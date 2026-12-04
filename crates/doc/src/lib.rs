@@ -13,6 +13,7 @@
 //!
 //! A materialized [`BoardState`] is the read model: mutations update it incrementally; undo,
 //! redo, and snapshot import trigger a full refresh (their deltas are opaque here).
+//! Geometry changes move or scale absolute path points together with their bounds.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -473,7 +474,6 @@ impl BoardDoc {
         Ok(id)
     }
 
-    /// Overwrite an element's bounds. No commit — group per gesture.
     /// Set an element's rotation (radians, counter-clockwise about its center).
     pub fn set_rotation(&self, id: ElementId, rotation: f32) -> Result<(), DocError> {
         let rotation = Element::normalize_rotation(rotation);
@@ -490,21 +490,54 @@ impl BoardDoc {
         Ok(())
     }
 
+    /// Resize the bounds and the absolute path points together. No commit.
     pub fn set_geometry(&self, id: ElementId, bounds: Aabb) -> Result<(), DocError> {
-        let key = id_key(id);
-        let element = self.element_container(&key)?;
+        self.update_geometry(id, |slot| {
+            let old_size = slot.bounds.size();
+            let new_size = bounds.size();
+            // A collapsed axis has no extent to scale. Its points translate with the origin.
+            let scale = |old, new| if old == 0.0 { 1.0 } else { new / old };
+            let sx = scale(old_size.width, new_size.width);
+            let sy = scale(old_size.height, new_size.height);
+            let points = slot
+                .points
+                .iter()
+                .map(|p| {
+                    Point::new(
+                        bounds.min.x + (p.x - slot.bounds.min.x) * sx,
+                        bounds.min.y + (p.y - slot.bounds.min.y) * sy,
+                    )
+                })
+                .collect();
+            (bounds, points)
+        })
+    }
+
+    fn update_geometry(
+        &self,
+        id: ElementId,
+        update: impl FnOnce(&Element) -> (Aabb, Vec<Point>),
+    ) -> Result<(), DocError> {
+        let element = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let slot = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        let (bounds, points) = update(slot);
         element.insert("x", f64::from(bounds.min.x))?;
         element.insert("y", f64::from(bounds.min.y))?;
         element.insert("w", f64::from(bounds.size().width))?;
         element.insert("h", f64::from(bounds.size().height))?;
-        self.state
-            .lock()
-            .map(|mut state| {
-                if let Some(slot) = state.elements.iter_mut().find(|e| e.id == id) {
-                    slot.bounds = bounds;
-                }
-            })
-            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        if !points.is_empty() {
+            element.insert("points", flat_points(&points))?;
+        }
+        slot.bounds = bounds;
+        slot.points = points;
         Ok(())
     }
 
@@ -543,40 +576,18 @@ impl BoardDoc {
     /// Move an element by a world-space delta: bounds origin *and* any absolute points
     /// (strokes, connectors) translate together. No commit.
     pub fn translate(&self, id: ElementId, dx: f32, dy: f32) -> Result<(), DocError> {
-        let (bounds, points) = {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
-            let element = state
-                .elements
-                .iter()
-                .find(|e| e.id == id)
-                .ok_or(DocError::NoSuchElement(id))?;
-            (element.bounds, element.points.clone())
-        };
-        let moved_bounds = Aabb::from_min_size(
-            Point::new(bounds.min.x + dx, bounds.min.y + dy),
-            bounds.size(),
-        );
-        self.set_geometry(id, moved_bounds)?;
-        if !points.is_empty() {
-            let moved: Vec<Point> = points
+        self.update_geometry(id, |slot| {
+            let bounds = Aabb::from_min_size(
+                Point::new(slot.bounds.min.x + dx, slot.bounds.min.y + dy),
+                slot.bounds.size(),
+            );
+            let points = slot
+                .points
                 .iter()
                 .map(|p| Point::new(p.x + dx, p.y + dy))
                 .collect();
-            self.element_container(&id_key(id))?
-                .insert("points", flat_points(&moved))?;
-            self.state
-                .lock()
-                .map(|mut state| {
-                    if let Some(slot) = state.elements.iter_mut().find(|e| e.id == id) {
-                        slot.points = moved;
-                    }
-                })
-                .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
-        }
-        Ok(())
+            (bounds, points)
+        })
     }
 
     /// Decode an encoded image (PNG/JPEG) and place it as a new element, sized to fit
@@ -1242,6 +1253,34 @@ mod tests {
         let element = &board.elements()[0];
         assert_eq!(element.bounds.min, Point::new(7.0, 9.0));
         assert_eq!(element.bounds.size(), Size::new(80.0, 60.0));
+        Ok(())
+    }
+
+    #[test]
+    fn resizing_rescales_absolute_path_points_and_undo_restores_them()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let board = BoardDoc::new();
+        let points = vec![Point::new(30.0, 40.0), Point::new(10.0, 20.0)];
+        let bounds = Aabb::from_two_points(points[0], points[1]);
+        let id = board.insert_element(
+            &ElementSpec::simple(ElementKind::Connector, bounds, 0).with_points(points.clone()),
+        )?;
+        board.commit();
+
+        let resized = Aabb::from_min_size(Point::new(20.0, 30.0), Size::new(40.0, 60.0));
+        board.set_geometry(id, resized)?;
+        board.commit();
+        let element = &board.elements()[0];
+        assert_eq!(element.bounds, resized);
+        assert_eq!(
+            element.points,
+            [Point::new(60.0, 90.0), Point::new(20.0, 30.0)]
+        );
+
+        board.undo()?;
+        let element = &board.elements()[0];
+        assert_eq!(element.bounds, bounds);
+        assert_eq!(element.points, points);
         Ok(())
     }
 

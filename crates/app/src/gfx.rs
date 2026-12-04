@@ -215,31 +215,14 @@ impl Gfx {
         }
     }
 
-    fn blit(
-        &mut self,
-        render_pass: &mut wgpu::RenderPass<'static>,
-        viewport: eframe::egui::epaint::ViewportInPixels,
-    ) {
+    fn blit(&mut self, render_pass: &mut wgpu::RenderPass<'static>) {
         let Some(blitter) = self.blitter.as_ref() else {
             return;
         };
         let Some(bind_group) = blitter.bind_group.as_ref() else {
             return;
         };
-        render_pass.set_viewport(
-            viewport.left_px as f32,
-            viewport.top_px as f32,
-            viewport.width_px as f32,
-            viewport.height_px as f32,
-            0.0,
-            1.0,
-        );
-        render_pass.set_scissor_rect(
-            viewport.left_px as u32,
-            viewport.top_px as u32,
-            viewport.width_px as u32,
-            viewport.height_px as u32,
-        );
+        // egui sets the callback viewport and its painter's scissor.
         render_pass.set_pipeline(&blitter.pipeline);
         render_pass.set_bind_group(0, bind_group, &[]);
         render_pass.draw(0..3, 0..1);
@@ -272,12 +255,12 @@ impl eframe::egui_wgpu::CallbackTrait for VelloCallback {
 
     fn paint(
         &self,
-        info: eframe::egui::PaintCallbackInfo,
+        _info: eframe::egui::PaintCallbackInfo,
         render_pass: &mut wgpu::RenderPass<'static>,
         _callback_resources: &eframe::egui_wgpu::CallbackResources,
     ) {
         if let Some(mut gfx) = lock_or_log(&self.gfx, "gfx") {
-            gfx.blit(render_pass, info.viewport_in_pixels());
+            gfx.blit(render_pass);
         }
     }
 }

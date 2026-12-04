@@ -127,6 +127,9 @@ One Loro `LoroDoc` per board. Containers:
 Per frame: `doc → scene cache → culled, LOD-filtered display list → Vello pass` composed with
 the egui pass on one shared wgpu surface.
 
+- **Canvas viewport:** the camera uses physical pixels relative to the canvas. The shell
+  rounds the canvas edges to match the GPU callback and uses that viewport for pointer
+  input, zoom anchors, and egui overlays.
 - **Spatial index:** loose quadtree over element AABBs, maintained incrementally; queries are
   viewport-cull, hit-test, and marquee.
 - **LOD tiers (D7):** t0 full fidelity; t1 (element < ~12px screen) simplified strokes, text

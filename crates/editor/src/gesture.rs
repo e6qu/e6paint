@@ -7,9 +7,10 @@
 //! — hit-testing, selection changes, snapping, draft lifecycles, slop
 //! thresholds — lives here, free of egui and of document mutation, so
 //! interaction behavior is table-driven and property testable.
+//! Handle hit testing uses the same selection frame as the shell's overlay.
 
 use crate::{Selection, Tool, resize};
-use e6_scene::{Aabb, Element, ElementId, ElementKind, Point, Size, geom};
+use e6_scene::{Aabb, Element, ElementId, ElementKind, Point, Size};
 
 /// Screen-pixel movement below which a press-release counts as a click.
 pub const CLICK_SLOP_PX: f32 = 4.0;
@@ -84,6 +85,8 @@ pub struct ResizeGesture {
     pub original: Aabb,
     pub rotation: f32,
     pub anchor: Point,
+    /// Keeps the grabbed edge at the same offset from the pointer.
+    pub grab_offset: Point,
     /// Original bounds per selected element, in selection order.
     pub members: Vec<(ElementId, Aabb)>,
 }
@@ -144,6 +147,10 @@ pub enum Command {
         color: u32,
         width: f32,
     },
+    InsertConnector {
+        start: Point,
+        end: Point,
+    },
     InsertPlaced {
         kind: ElementKind,
         bounds: Aabb,
@@ -197,13 +204,12 @@ pub fn cancel(state: &mut GestureState) -> Vec<Command> {
     }
 }
 
-/// Whether a world point hits the topmost unlocked, visible element.
-fn topmost_at(elements: &[Element], world: Point) -> Option<Element> {
+/// The topmost unlocked, visible element at a world point.
+pub fn topmost_at(elements: &[Element], world: Point) -> Option<&Element> {
     elements
         .iter()
         .rev()
         .find(|e| !e.locked && !e.hidden && e.bounds.contains(e.to_local(world)))
-        .cloned()
 }
 
 /// Elements whose `frame` tag names `frame_id`, in paint order.
@@ -236,7 +242,7 @@ fn group_members(elements: &[Element], id: ElementId) -> Vec<ElementId> {
 fn selection_bounds(elements: &[Element], selection: &Selection) -> Option<Aabb> {
     let mut bounds: Option<Aabb> = None;
     for element in elements {
-        if selection.contains(element.id) {
+        if selection.contains(element.id) && !element.hidden && !element.locked {
             bounds = Some(match bounds {
                 Some(b) => b.union(element.bounds),
                 None => element.bounds,
@@ -246,7 +252,7 @@ fn selection_bounds(elements: &[Element], selection: &Selection) -> Option<Aabb>
     bounds
 }
 
-/// Snap `delta` against the non-selected elements; returns the corrected delta
+/// Snap `delta` against visible non-selected elements and return the corrected delta
 /// plus the guide positions that fired.
 fn snapped_delta(
     elements: &[Element],
@@ -258,7 +264,7 @@ fn snapped_delta(
 ) -> (f32, f32, Vec<f32>, Vec<f32>) {
     let candidates: Vec<Aabb> = elements
         .iter()
-        .filter(|e| !selection.contains(e.id))
+        .filter(|e| !e.hidden && !selection.contains(e.id))
         .map(|e| e.bounds)
         .collect();
     let snap = crate::align::snap_delta(
@@ -304,9 +310,10 @@ fn select_step(
                     commands.push(Command::BeginEditingInserted);
                     state.tool = Tool::Select;
                 }
-                Some(_) => {
-                    // A double-click over a plain element is an ordinary press.
-                    commands.extend(select_press(state, elements, selection, view, at));
+                Some(element) => {
+                    if !selection.contains(element.id) {
+                        commands.push(Command::Select(vec![element.id]));
+                    }
                 }
             }
         }
@@ -315,11 +322,14 @@ fn select_step(
         }
         PointerEvent::Move { at } => {
             if let Some(resize) = state.resize.as_ref() {
+                let at = Point::new(at.x - resize.grab_offset.x, at.y - resize.grab_offset.y);
                 if resize.rotation == 0.0 {
                     let new_union = resize::resize_bounds(resize.original, resize.handle, at);
                     for (id, orig) in &resize.members {
-                        // Locked members hold still, as with translation.
-                        if elements.iter().any(|e| e.id == *id && e.locked) {
+                        if !elements
+                            .iter()
+                            .any(|e| e.id == *id && !e.locked && !e.hidden)
+                        {
                             continue;
                         }
                         let mapped = resize::scale_bounds_into(*orig, resize.original, new_union);
@@ -333,6 +343,12 @@ fn select_step(
                     let Some((id, orig)) = resize.members.first() else {
                         return commands;
                     };
+                    if !elements
+                        .iter()
+                        .any(|e| e.id == *id && !e.locked && !e.hidden)
+                    {
+                        return commands;
+                    }
                     let bounds = resize::resize_bounds_rotated(
                         *orig,
                         resize.handle,
@@ -354,11 +370,15 @@ fn select_step(
                     state.guides_y = gy;
                     let dx = dx + sdx;
                     let dy = dy + sdy;
-                    for id in selection.iter() {
-                        if elements.iter().any(|e| e.id == id && e.locked) {
-                            continue;
-                        }
-                        commands.push(Command::Translate { id, dx, dy });
+                    for element in elements
+                        .iter()
+                        .filter(|e| selection.contains(e.id) && !e.locked && !e.hidden)
+                    {
+                        commands.push(Command::Translate {
+                            id: element.id,
+                            dx,
+                            dy,
+                        });
                     }
                 }
                 drag.last = at;
@@ -415,54 +435,22 @@ fn select_press(
     at: Point,
 ) -> Vec<Command> {
     let mut commands = Vec::new();
-    if !selection.is_empty() {
-        let selected: Vec<(ElementId, Aabb, f32)> = selection
-            .iter()
-            .filter_map(|id| {
-                elements
-                    .iter()
-                    .find(|e| e.id == id)
-                    .map(|e| (e.id, e.bounds, e.rotation))
-            })
-            .collect();
-        let grab = GRAB_PX / view.zoom.max(0.01);
-        let all_unrotated = selected.iter().all(|(_, _, r)| *r == 0.0);
-
-        // A multi selection resizes its union when every member is unrotated;
-        // a single rotated element keeps its local-frame resize.
-        let (hit_bounds, frame_rotation, frame_center) = if selected.len() == 1 {
-            let (_, bounds, rotation) = selected[0];
-            (bounds, rotation, bounds.center())
-        } else if all_unrotated {
-            let mut union = selected[0].1;
-            for (_, bounds, _) in selected.iter().skip(1) {
-                union = union.union(*bounds);
-            }
-            (union, 0.0, union.center())
-        } else {
-            // Any rotated member in a multi selection: no handles.
-            return commands;
-        };
-
-        let local = geom::unrotate_about(at, frame_center, frame_rotation);
-        if let Some(handle) = resize::handle_at(hit_bounds, local, grab) {
-            let anchor = geom::rotate_about(
-                resize::anchor_point(handle, hit_bounds),
-                frame_center,
-                frame_rotation,
-            );
-            state.resize = Some(ResizeGesture {
-                handle,
-                original: hit_bounds,
-                rotation: frame_rotation,
-                anchor,
-                members: selected
-                    .iter()
-                    .map(|(id, bounds, _)| (*id, *bounds))
-                    .collect(),
-            });
-            return commands;
-        }
+    let members = elements
+        .iter()
+        .filter(|e| selection.contains(e.id) && !e.hidden);
+    if let Some(frame) = resize::ResizeFrame::from_members(members.clone())
+        && let Some(handle) = frame.handle_at(at, GRAB_PX / view.zoom)
+    {
+        let handle_point = frame.to_world(resize::handle_point(handle, frame.bounds));
+        state.resize = Some(ResizeGesture {
+            handle,
+            original: frame.bounds,
+            rotation: frame.rotation,
+            anchor: frame.to_world(resize::anchor_point(handle, frame.bounds)),
+            grab_offset: Point::new(at.x - handle_point.x, at.y - handle_point.y),
+            members: members.map(|e| (e.id, e.bounds)).collect(),
+        });
+        return commands;
     }
     match topmost_at(elements, at) {
         Some(element) => {
@@ -588,14 +576,7 @@ fn connector_step(state: &mut GestureState, view: View, event: PointerEvent) -> 
             if let Some(Draft::Connector { start, end }) = state.draft.take()
                 && (start.x - end.x).hypot(start.y - end.y) * view.zoom > CLICK_SLOP_PX
             {
-                let bounds = Aabb::from_two_points(start, end);
-                commands.push(Command::InsertShape {
-                    kind: ElementKind::Connector,
-                    bounds,
-                    fill: 0x0000_0000,
-                    stroke: INK,
-                    stroke_width: 2.0,
-                });
+                commands.push(Command::InsertConnector { start, end });
                 commands.push(Command::Commit);
                 commands.push(Command::SelectInserted);
                 state.tool = Tool::Select;
@@ -901,8 +882,8 @@ mod tests {
         let mut h = Harness::new(Tool::Select, vec![rect(1, 100.0, 100.0, 100.0, 100.0)]);
         h.selection.set([ElementId::from_raw(1)]);
 
-        h.feed(press(200.0, 200.0));
-        h.feed(move_to(260.0, 240.0));
+        h.feed(press(197.0, 198.0));
+        h.feed(move_to(257.0, 238.0));
 
         match h.commands.first() {
             Some(Command::SetGeometry { id, bounds }) => {
@@ -996,7 +977,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_selection_with_a_rotated_member_gets_no_handles() {
+    fn multi_selection_with_a_rotated_member_moves_without_resizing() {
         let mut rotated = rect(1, 0.0, 0.0, 50.0, 50.0);
         rotated.rotation = 1.2;
         let mut h = Harness::new(
@@ -1006,13 +987,44 @@ mod tests {
         h.selection
             .set([ElementId::from_raw(1), ElementId::from_raw(2)]);
 
-        h.feed(press(150.0, 150.0));
-        h.feed(move_to(200.0, 200.0));
+        h.feed(press(125.0, 125.0));
+        h.feed(move_to(150.0, 155.0));
 
-        assert!(
-            h.commands.is_empty(),
-            "rotated members suppress multi resize"
+        assert!(h.state.resize.is_none());
+        assert_eq!(
+            h.commands
+                .iter()
+                .filter(|command| matches!(command, Command::Translate { .. }))
+                .count(),
+            2
         );
+    }
+
+    #[test]
+    fn stale_selection_ids_do_not_intercept_a_canvas_press() {
+        let mut h = Harness::new(Tool::Select, Vec::new());
+        h.selection
+            .set([ElementId::from_raw(1), ElementId::from_raw(2)]);
+
+        h.feed(press(125.0, 125.0));
+
+        assert!(h.state.marquee.is_some());
+        assert!(h.selection.is_empty());
+    }
+
+    #[test]
+    fn connector_keeps_the_order_of_its_endpoints() {
+        let mut h = Harness::new(Tool::Connector, Vec::new());
+        h.feed(press(150.0, 100.0));
+        h.feed(move_to(60.0, 40.0));
+        h.feed(PointerEvent::Release {
+            at: Point::new(60.0, 40.0),
+        });
+
+        assert!(h.commands.iter().any(|command| matches!(
+            command, Command::InsertConnector {start, end}
+                if *start == Point::new(150.0, 100.0) && *end == Point::new(60.0, 40.0)
+        )));
     }
 
     #[test]

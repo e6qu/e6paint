@@ -10,7 +10,56 @@
 //! re-anchored so the painted anchor stays put while the painted handle
 //! follows the pointer.
 
-use e6_scene::{Aabb, Point};
+use e6_scene::{Aabb, Element, Point, geom};
+
+/// The bounds and orientation used for both handle painting and hit testing.
+#[derive(Debug, Clone, Copy)]
+pub struct ResizeFrame {
+    pub bounds: Aabb,
+    pub rotation: f32,
+    pub multiple: bool,
+}
+
+impl ResizeFrame {
+    pub fn from_members<'a>(members: impl IntoIterator<Item = &'a Element>) -> Option<Self> {
+        let mut members = members.into_iter().filter(|element| !element.hidden);
+        let first = members.next()?;
+        let mut bounds = first.bounds;
+        let mut multiple = false;
+        let mut has_unlocked = !first.locked;
+        for element in members {
+            if first.rotation != 0.0 || element.rotation != 0.0 {
+                return None;
+            }
+            bounds = bounds.union(element.bounds);
+            multiple = true;
+            has_unlocked |= !element.locked;
+        }
+        let size = bounds.size();
+        (has_unlocked && size.width > 0.0 && size.height > 0.0).then_some(Self {
+            bounds,
+            rotation: first.rotation,
+            multiple,
+        })
+    }
+
+    pub fn to_world(self, point: Point) -> Point {
+        geom::rotate_about(point, self.bounds.center(), self.rotation)
+    }
+
+    pub fn handle_at(self, world: Point, grab: f32) -> Option<ResizeHandle> {
+        let local = geom::unrotate_about(world, self.bounds.center(), self.rotation);
+        handle_at(self.bounds, local, grab)
+    }
+
+    pub fn handle_points(self) -> [Point; 8] {
+        use ResizeHandle::*;
+        [
+            NorthWest, North, NorthEast, East, SouthEast, South, SouthWest, West,
+        ]
+        .map(|handle| self.to_world(handle_point(handle, self.bounds)))
+    }
+}
 
 /// The eight resize handles of a selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -2,6 +2,7 @@
 //!
 //! This shell crate owns every impure boundary: GPU, window, DOM, and storage. Core logic
 //! stays in the core crates.
+//! The GPU callback and egui overlays share one viewport for board rendering and input.
 
 pub mod app;
 pub mod collab_ws;

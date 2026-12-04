@@ -1,12 +1,15 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
 //!
-//! Canvas text is drawn here as an egui overlay until parley-in-vello lands; it is drawn
-//! above the vello scene, so heavily stacked boards may show text over later shapes.
+//! Canvas text is drawn above the Vello scene in egui points. The overlay and canvas
+//! input share the same pixel-aligned viewport as the GPU callback.
 
 pub use e6_editor::Tool;
 use e6_scene::{Camera, Element, ElementId, ElementKind};
 
+mod canvas;
 pub mod icons;
+
+pub use canvas::CanvasViewport;
 
 /// Commands from the right-hand panels (library + layers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -661,20 +664,20 @@ pub fn draw_status_bar(ui: &mut egui::Ui, state: &HudState) {
 /// both position and font size divide by `pixels_per_point`. Tiny text (< 4 px on screen)
 /// is dropped — the first LOD tier, applied to text early.
 pub fn draw_canvas_text(
-    ui: &mut egui::Ui,
+    painter: &egui::Painter,
     camera: &Camera,
     elements: &[Element],
-    pixels_per_point: f32,
+    viewport: CanvasViewport,
 ) {
     for element in elements {
         let labelled = matches!(
             element.kind,
             ElementKind::Text | ElementKind::Sticky | ElementKind::Frame
         );
-        if !labelled || element.text.is_empty() {
+        if !labelled || element.hidden || element.text.is_empty() {
             continue;
         }
-        let screen = camera.world_to_screen(element.bounds.min);
+        let pos = viewport.project(camera, element.bounds.min);
         let font_px = element.font_size * camera.zoom;
         if font_px < 4.0 {
             continue;
@@ -682,27 +685,15 @@ pub fn draw_canvas_text(
         let ink = element.stroke_color;
         // Frame labels sit just above the top-left corner; content labels inside.
         let (pos, anchor) = if element.kind == ElementKind::Frame {
-            (
-                egui::Pos2::new(
-                    screen.x / pixels_per_point,
-                    screen.y / pixels_per_point - 6.0,
-                ),
-                egui::Align2::LEFT_BOTTOM,
-            )
+            (pos + egui::vec2(0.0, -6.0), egui::Align2::LEFT_BOTTOM)
         } else {
-            (
-                egui::Pos2::new(
-                    screen.x / pixels_per_point + 6.0,
-                    screen.y / pixels_per_point + 4.0,
-                ),
-                egui::Align2::LEFT_TOP,
-            )
+            (pos + egui::vec2(6.0, 4.0), egui::Align2::LEFT_TOP)
         };
-        ui.painter().text(
+        painter.text(
             pos,
             anchor,
             element.text.as_str(),
-            egui::FontId::proportional(font_px / pixels_per_point),
+            egui::FontId::proportional(font_px / viewport.pixels_per_point),
             egui::Color32::from_rgba_unmultiplied(
                 ((ink >> 16) & 0xFF) as u8,
                 ((ink >> 8) & 0xFF) as u8,
