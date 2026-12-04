@@ -2595,7 +2595,7 @@ impl E6App {
 
         let response = ui.interact(
             map_rect,
-            egui::Id::new("e6_minimap"),
+            egui::Id::unique("e6_minimap"),
             egui::Sense::click_and_drag(),
         );
         if (response.clicked() || response.dragged())
@@ -2868,7 +2868,7 @@ impl eframe::App for E6App {
         }
         let response = ui.interact(
             viewport.rect,
-            egui::Id::new("e6_canvas"),
+            egui::Id::unique("e6_canvas"),
             egui::Sense::click_and_drag(),
         );
         response.widget_info(|| {
