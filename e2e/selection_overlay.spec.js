@@ -1,7 +1,5 @@
-const { test, expect } = require("@playwright/test");
+const { test: base, expect } = require("@playwright/test");
 const { collector, waitPainted } = require("./helpers");
-
-test.use({ headless: false });
 
 function waitForFrame(page) {
   return page.evaluate(
@@ -10,6 +8,22 @@ function waitForFrame(page) {
 }
 
 for (const deviceScaleFactor of [1, 2]) {
+  const test = base.extend({
+    browser: async ({ playwright, launchOptions }, use) => {
+      // Eframe sizes the backing surface from ResizeObserver's device pixels,
+      // so browser context emulation alone leaves that surface at native scale.
+      const browser = await playwright.chromium.launch({
+        ...launchOptions,
+        headless: false,
+        args: [...(launchOptions.args ?? []), `--force-device-scale-factor=${deviceScaleFactor}`],
+      });
+      try {
+        await use(browser);
+      } finally {
+        await browser.close();
+      }
+    },
+  });
   test.describe(`selection at device scale ${deviceScaleFactor}`, () => {
     test.use({ deviceScaleFactor });
 
@@ -23,6 +37,9 @@ for (const deviceScaleFactor of [1, 2]) {
       });
 
       const canvas = page.locator("#e6paint_canvas");
+      await expect.poll(() => canvas.evaluate((el) => el.width / el.clientWidth)).toBe(
+        deviceScaleFactor,
+      );
       await page.mouse.click(250, 200);
       await page.keyboard.press("4");
       await page.mouse.move(300, 240);
