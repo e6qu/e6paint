@@ -1,6 +1,6 @@
 //! Coordinate mapping for the canvas shared by the GPU scene and egui overlays.
 
-use e6_scene::{Camera, Point, Size};
+use e6_scene::{Camera, Element, Point, Size};
 use egui::emath::GuiRounding as _;
 
 /// The camera uses canvas-local physical pixels. Egui uses window-relative points.
@@ -33,11 +33,24 @@ impl CanvasViewport {
         let screen = camera.world_to_screen(world);
         self.rect.min + egui::vec2(screen.x, screen.y) / self.pixels_per_point
     }
+
+    pub fn outline(self, camera: &Camera, element: &Element, stroke: egui::Stroke) -> egui::Shape {
+        let project = |world| self.project(camera, world);
+        if element.rotation == 0.0 {
+            let rect =
+                egui::Rect::from_two_pos(project(element.bounds.min), project(element.bounds.max));
+            egui::Shape::rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Middle)
+        } else {
+            let corners = element.rotated_corners().map(project);
+            egui::Shape::closed_line(corners.to_vec(), stroke)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use e6_scene::{Aabb, ElementId, ElementKind};
 
     #[test]
     fn projection_matches_callback_pixels_and_pointer_at_multiple_scales() {
@@ -47,6 +60,12 @@ mod tests {
             zoom: 2.5,
         };
         let world = Point::new(100.0, 140.0);
+        let element = Element::new(
+            ElementId::from_raw(1),
+            ElementKind::Rect,
+            Aabb::from_min_size(world, Size::new(60.0, 40.0)),
+            0,
+        );
         for scale in [1.0, 1.25, 2.0] {
             let viewport = CanvasViewport::new(rect, scale);
             let callback = egui::epaint::ViewportInPixels::from_points(&rect, scale, [2000, 2000]);
@@ -59,6 +78,11 @@ mod tests {
             assert!((pos.y * scale - (callback.top_px as f32 + 250.0)).abs() < 0.001);
             let hit = camera.screen_to_world(viewport.local_pixels(pos));
             assert!((hit.x - world.x).abs() < 0.001 && (hit.y - world.y).abs() < 0.001);
+            let shape = viewport.outline(&camera, &element, egui::Stroke::NONE);
+            assert!(
+                matches!(shape, egui::Shape::Rect(outline) if outline.rect.min == pos
+                && outline.rect.max == viewport.project(&camera, element.bounds.max))
+            );
         }
     }
 }

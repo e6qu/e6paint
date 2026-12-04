@@ -2401,12 +2401,11 @@ impl E6App {
             } else if let Some(element) = gesture::topmost_at(&elements, world)
                 && !self.selection.contains(element.id)
             {
-                paint_outline(
-                    &painter,
+                painter.add(viewport.outline(
+                    &self.camera,
                     element,
-                    project,
                     egui::Stroke::new(1.0, accent.gamma_multiply(0.65)),
-                );
+                ));
             }
         }
 
@@ -2443,7 +2442,7 @@ impl E6App {
         }
 
         for element in selected {
-            paint_outline(&painter, element, project, selection_stroke);
+            painter.add(viewport.outline(&self.camera, element, selection_stroke));
         }
         if let Some(frame) = frame {
             if frame.multiple {
@@ -2508,22 +2507,6 @@ fn resize_cursor(handle: resize::ResizeHandle) -> egui::CursorIcon {
         NorthEast | SouthWest => egui::CursorIcon::ResizeNeSw,
         North | South => egui::CursorIcon::ResizeVertical,
         East | West => egui::CursorIcon::ResizeHorizontal,
-    }
-}
-
-fn paint_outline(
-    painter: &egui::Painter,
-    element: &Element,
-    project: impl Fn(Point) -> egui::Pos2,
-    stroke: egui::Stroke,
-) {
-    if element.rotation == 0.0 {
-        let rect =
-            egui::Rect::from_two_pos(project(element.bounds.min), project(element.bounds.max));
-        painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Middle);
-    } else {
-        let corners = element.rotated_corners().map(project);
-        painter.add(egui::Shape::closed_line(corners.to_vec(), stroke));
     }
 }
 
@@ -2615,6 +2598,7 @@ impl E6App {
 
 impl eframe::App for E6App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        ui.ctx().request_repaint();
         // Miro-light chrome: panels, menus, and widgets render light everywhere.
         static LIGHT: std::sync::Once = std::sync::Once::new();
         LIGHT.call_once(|| ui.ctx().set_theme(egui::Theme::Light));
@@ -2670,7 +2654,6 @@ impl eframe::App for E6App {
                     egui::Color32::from_rgb(44, 48, 60),
                 );
             }
-            ui.ctx().request_repaint();
             return;
         }
 
@@ -2903,8 +2886,6 @@ impl eframe::App for E6App {
         self.draw_minimap(ui, viewport, &elements);
         self.draw_zoom_widget(ui, viewport);
         self.draw_text_editor(ui.ctx(), viewport);
-
-        ui.ctx().request_repaint();
     }
 }
 
