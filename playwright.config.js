@@ -32,7 +32,7 @@ module.exports = {
       // target/ where the specs poll them. One shell string so the redirect and
       // inline env actually apply.
       command:
-        "RUST_LOG=info E6PAINT_RELAY_DB=../../target/e2e-relay.db exec ../../target/debug/e6-relay > ../../target/e2e-relay.log 2>&1",
+        "RUST_LOG=info,e6_relay::geometry=debug E6PAINT_RELAY_DB=../../target/e2e-relay.db exec ../../target/debug/e6-relay > ../../target/e2e-relay.log 2>&1",
       cwd: "crates/app",
       port: 8480,
       reuseExistingServer: true,

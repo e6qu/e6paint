@@ -52,6 +52,8 @@ pub struct View {
     /// The pen tool's ink color and stroke width.
     pub pen_color: u32,
     pub pen_width: f32,
+    pub fill: u32,
+    pub sticky: u32,
 }
 
 /// In-progress gesture bookkeeping. Everything here is derivable from the
@@ -74,7 +76,7 @@ pub struct GestureState {
 /// An element move in progress.
 #[derive(Debug, Clone, Copy)]
 pub struct Drag {
-    /// World position of the previous event; deltas come from this.
+    /// Anchor after snapping, so small pointer deltas accumulate past a guide.
     pub last: Point,
 }
 
@@ -159,6 +161,7 @@ pub enum Command {
         name: String,
         stroke: Option<(u32, f32)>,
     },
+    Remove(ElementId),
     Select(Vec<ElementId>),
     ToggleSelect(ElementId),
     ClearSelection,
@@ -186,9 +189,10 @@ pub fn step(
         Tool::Select => select_step(state, elements, selection, view, event),
         Tool::Pen => pen_step(state, view, event),
         Tool::Rect | Tool::Ellipse => shape_step(state, view, event),
-        Tool::Connector => connector_step(state, view, event),
-        Tool::Text | Tool::Sticky | Tool::Frame => {
-            place_step(state, elements, selection, view, event)
+        Tool::Connector | Tool::Line => connector_step(state, view, event),
+        Tool::Eraser => erase_step(state, elements, view, event),
+        Tool::Text | Tool::Sticky | Tool::Frame | Tool::Comment => {
+            place_step(state, elements, view, event)
         }
         Tool::Pan | Tool::Image => Vec::new(),
     }
@@ -197,19 +201,80 @@ pub fn step(
 /// Escape pressed: drop the in-flight draft or marquee; if neither is active,
 /// clear the selection.
 pub fn cancel(state: &mut GestureState) -> Vec<Command> {
-    if state.draft.take().is_some() || state.marquee.take().is_some() {
+    state.press = None;
+    state.guides_x.clear();
+    state.guides_y.clear();
+    if state.drag.take().is_some() || state.resize.take().is_some() {
+        vec![Command::ReattachSelectionToFrames, Command::Commit]
+    } else if state.draft.take().is_some() || state.marquee.take().is_some() {
         Vec::new()
     } else {
         vec![Command::ClearSelection]
     }
 }
 
-/// The topmost unlocked, visible element at a world point.
-pub fn topmost_at(elements: &[Element], world: Point) -> Option<&Element> {
-    elements
-        .iter()
-        .rev()
-        .find(|e| !e.locked && !e.hidden && e.bounds.contains(e.to_local(world)))
+/// A line can have zero height or width. Its bounding box alone is neither a
+/// useful target for horizontal lines nor a good approximation for diagonals.
+pub fn topmost_at_zoom(elements: &[Element], world: Point, zoom: f32) -> Option<&Element> {
+    // Drawing a frame around existing objects must leave the contents selectable.
+    let mut frame = None;
+    let hit = elements.iter().rev().find(|e| {
+        if e.locked || e.hidden {
+            return false;
+        }
+        let p = e.to_local(world);
+        match e.kind {
+            ElementKind::Frame => {
+                if frame.is_none() && e.bounds.contains(p) {
+                    frame = Some(*e);
+                }
+                false
+            }
+            ElementKind::Stroke | ElementKind::Connector => {
+                let tolerance = 5.0 / zoom + e.stroke_width / 2.0;
+                e.points.windows(2).any(|segment| {
+                    let (a, b) = (segment[0], segment[1]);
+                    let (dx, dy) = (b.x - a.x, b.y - a.y);
+                    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy)
+                        / (dx * dx + dy * dy).max(f32::EPSILON))
+                    .clamp(0.0, 1.0);
+                    (p.x - a.x - dx * t).hypot(p.y - a.y - dy * t) <= tolerance
+                })
+            }
+            ElementKind::Ellipse => {
+                let c = e.bounds.center();
+                let size = e.bounds.size();
+                ((p.x - c.x) / size.width.max(0.01)).hypot((p.y - c.y) / size.height.max(0.01))
+                    <= 0.5
+            }
+            _ => e.bounds.contains(p),
+        }
+    });
+    hit.or(frame)
+}
+
+fn erase_step(
+    state: &mut GestureState,
+    elements: &[Element],
+    view: View,
+    event: PointerEvent,
+) -> Vec<Command> {
+    let at = match event {
+        PointerEvent::Press { at } | PointerEvent::Move { at } => at,
+        PointerEvent::Release { at } => {
+            if state.press.take().is_some() {
+                return vec![Command::Commit];
+            }
+            return topmost_at_zoom(elements, at, view.zoom)
+                .filter(|e| e.kind != ElementKind::Frame)
+                .map_or_else(Vec::new, |e| vec![Command::Remove(e.id), Command::Commit]);
+        }
+        PointerEvent::DoubleClick { .. } => return Vec::new(),
+    };
+    state.press = Some(at);
+    topmost_at_zoom(elements, at, view.zoom)
+        .filter(|e| e.kind != ElementKind::Frame)
+        .map_or_else(Vec::new, |e| vec![Command::Remove(e.id)])
 }
 
 /// Elements whose `frame` tag names `frame_id`, in paint order.
@@ -287,9 +352,17 @@ fn select_step(
     let mut commands = Vec::new();
     match event {
         PointerEvent::DoubleClick { at } => {
-            match topmost_at(elements, at) {
+            match topmost_at_zoom(elements, at, view.zoom) {
                 Some(element)
-                    if matches!(element.kind, ElementKind::Text | ElementKind::Sticky) =>
+                    if matches!(
+                        element.kind,
+                        ElementKind::Text
+                            | ElementKind::Sticky
+                            | ElementKind::Comment
+                            | ElementKind::Frame
+                            | ElementKind::Rect
+                            | ElementKind::Ellipse
+                    ) =>
                 {
                     commands.push(Command::Select(vec![element.id]));
                     commands.push(Command::BeginEditing(element.id));
@@ -300,7 +373,7 @@ fn select_step(
                     commands.push(Command::InsertPlaced {
                         kind: ElementKind::Sticky,
                         bounds,
-                        fill: STICKY_FILL,
+                        fill: view.sticky,
                         font: 24.0,
                         name: String::new(),
                         stroke: None,
@@ -370,6 +443,7 @@ fn select_step(
                     state.guides_y = gy;
                     let dx = dx + sdx;
                     let dy = dy + sdy;
+                    drag.last = Point::new(drag.last.x + dx, drag.last.y + dy);
                     for element in elements
                         .iter()
                         .filter(|e| selection.contains(e.id) && !e.locked && !e.hidden)
@@ -381,7 +455,6 @@ fn select_step(
                         });
                     }
                 }
-                drag.last = at;
             } else if let Some(marquee) = state.marquee.as_mut() {
                 marquee.end = at;
             }
@@ -392,12 +465,12 @@ fn select_step(
             // A stationary click arrives as a bare release (egui reports
             // clicked, never drag_started): select what is under the pointer.
             if state.drag.is_none() && state.resize.is_none() && state.marquee.is_none() {
-                match topmost_at(elements, at) {
+                match topmost_at_zoom(elements, at, view.zoom) {
                     Some(element) => {
                         if view.shift {
                             commands.push(Command::ToggleSelect(element.id));
                         } else {
-                            commands.push(Command::Select(vec![element.id]));
+                            commands.push(Command::Select(group_members(elements, element.id)));
                         }
                     }
                     None => commands.push(Command::ClearSelection),
@@ -411,7 +484,7 @@ fn select_step(
                 if !clicked_without_drag {
                     let hits: Vec<ElementId> = elements
                         .iter()
-                        .filter(|e| !e.hidden && e.bounds.intersects(region))
+                        .filter(|e| !e.hidden && !e.locked && e.bounds.intersects(region))
                         .map(|e| e.id)
                         .collect();
                     commands.push(Command::Select(hits));
@@ -452,12 +525,12 @@ fn select_press(
         });
         return commands;
     }
-    match topmost_at(elements, at) {
+    match topmost_at_zoom(elements, at, view.zoom) {
         Some(element) => {
             if view.shift {
                 commands.push(Command::ToggleSelect(element.id));
             } else {
-                if !selection.contains(element.id) {
+                if !selection.contains(element.id) || element.kind == ElementKind::Frame {
                     let mut members = match element.kind {
                         ElementKind::Frame => frame_members(elements, element.id),
                         _ => group_members(elements, element.id),
@@ -533,11 +606,24 @@ fn shape_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<
             }
         }
         PointerEvent::Move { at } => {
-            if let Some(Draft::Shape { end, .. }) = state.draft.as_mut() {
-                *end = at;
+            if let Some(Draft::Shape { start, end, .. }) = state.draft.as_mut() {
+                let (dx, dy) = (at.x - start.x, at.y - start.y);
+                let side = dx.abs().max(dy.abs());
+                *end = if view.shift {
+                    Point::new(start.x + side.copysign(dx), start.y + side.copysign(dy))
+                } else {
+                    at
+                };
             }
         }
-        PointerEvent::Release { .. } => {
+        PointerEvent::Release { at } => {
+            if state.draft.is_none() {
+                state.draft = Some(Draft::Shape {
+                    kind,
+                    start: at,
+                    end: Point::new(at.x + 160.0, at.y + if view.shift { 160.0 } else { 100.0 }),
+                });
+            }
             if let Some(Draft::Shape { kind, start, end }) = state.draft.take()
                 && (start.x - end.x).hypot(start.y - end.y) * view.zoom > CLICK_SLOP_PX
             {
@@ -545,9 +631,9 @@ fn shape_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<
                 commands.push(Command::InsertShape {
                     kind,
                     bounds,
-                    fill: 0x0000_0000,
-                    stroke: INK,
-                    stroke_width: 2.0,
+                    fill: view.fill,
+                    stroke: view.pen_color,
+                    stroke_width: view.pen_width,
                 });
                 commands.push(Command::Commit);
                 commands.push(Command::SelectInserted);
@@ -568,15 +654,31 @@ fn connector_step(state: &mut GestureState, view: View, event: PointerEvent) -> 
             }
         }
         PointerEvent::Move { at } => {
-            if let Some(Draft::Connector { end, .. }) = state.draft.as_mut() {
+            if let Some(Draft::Connector { start, end }) = state.draft.as_mut() {
                 *end = at;
+                if view.shift {
+                    if (at.x - start.x).abs() >= (at.y - start.y).abs() {
+                        end.y = start.y;
+                    } else {
+                        end.x = start.x;
+                    }
+                }
             }
         }
         PointerEvent::Release { .. } => {
             if let Some(Draft::Connector { start, end }) = state.draft.take()
                 && (start.x - end.x).hypot(start.y - end.y) * view.zoom > CLICK_SLOP_PX
             {
-                commands.push(Command::InsertConnector { start, end });
+                if state.tool == Tool::Line {
+                    commands.push(Command::InsertStroke {
+                        bounds: Aabb::from_two_points(start, end),
+                        points: vec![start, end],
+                        color: view.pen_color,
+                        width: view.pen_width,
+                    });
+                } else {
+                    commands.push(Command::InsertConnector { start, end });
+                }
                 commands.push(Command::Commit);
                 commands.push(Command::SelectInserted);
                 state.tool = Tool::Select;
@@ -590,15 +692,29 @@ fn connector_step(state: &mut GestureState, view: View, event: PointerEvent) -> 
 fn place_step(
     state: &mut GestureState,
     elements: &[Element],
-    selection: &Selection,
     view: View,
     event: PointerEvent,
 ) -> Vec<Command> {
-    let _ = selection;
+    if state.tool == Tool::Frame {
+        match event {
+            PointerEvent::Press { at } => {
+                state.draft = Some(Draft::Shape {
+                    kind: ElementKind::Frame,
+                    start: at,
+                    end: at,
+                })
+            }
+            PointerEvent::Move { at } => {
+                if let Some(Draft::Shape { end, .. }) = &mut state.draft {
+                    *end = at;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut drawn = None;
     let mut commands = Vec::new();
-    // Placement happens on release over the same spot: drags are ignored, and
-    // the press position is tracked so coalesced releases can tell the two
-    // apart.
+    // A drag defines a custom frame. Other placement tools require a click.
     let press = match event {
         PointerEvent::Press { at } => {
             state.press = Some(at);
@@ -611,7 +727,15 @@ fn place_step(
                 None => Some(at),
                 Some(press) => {
                     let moved = (press.x - at.x).hypot(press.y - at.y) * view.zoom;
-                    (moved <= CLICK_SLOP_PX).then_some(at)
+                    state.draft = None;
+                    if state.tool == Tool::Frame && moved > CLICK_SLOP_PX {
+                        let bounds = Aabb::from_two_points(press, at);
+                        if bounds.size().width.min(bounds.size().height) * view.zoom > CLICK_SLOP_PX
+                        {
+                            drawn = Some(bounds);
+                        }
+                    }
+                    (drawn.is_some() || moved <= CLICK_SLOP_PX).then_some(at)
                 }
             }
         }
@@ -627,11 +751,13 @@ fn place_step(
     let (kind, size, fill, font) = match state.tool {
         Tool::Text => (ElementKind::Text, TEXT_PLACE_SIZE, INK, 28.0),
         Tool::Frame => (ElementKind::Frame, FRAME_SIZE, 0x0000_0000, 20.0),
-        _ => (ElementKind::Sticky, STICKY_SIZE, STICKY_FILL, 24.0),
+        Tool::Comment => (ElementKind::Comment, 210.0, 0xFFFF_FFFF, 17.0),
+        _ => (ElementKind::Sticky, STICKY_SIZE, view.sticky, 24.0),
     };
     let short_side = match kind {
         ElementKind::Frame => size * 0.75,
         ElementKind::Sticky => size,
+        ElementKind::Comment => 80.0,
         _ => 48.0,
     };
     let frame_count = elements
@@ -644,7 +770,7 @@ fn place_step(
         String::new()
     };
     let stroke = (kind == ElementKind::Frame).then_some((0xFF7C_7CE8, 2.0));
-    let bounds = Aabb::from_min_size(at, Size::new(size, short_side));
+    let bounds = drawn.unwrap_or_else(|| Aabb::from_min_size(at, Size::new(size, short_side)));
     commands.push(Command::InsertPlaced {
         kind,
         bounds,
@@ -655,7 +781,9 @@ fn place_step(
     });
     commands.push(Command::Commit);
     commands.push(Command::SelectInserted);
-    commands.push(Command::BeginEditingInserted);
+    if kind != ElementKind::Frame {
+        commands.push(Command::BeginEditingInserted);
+    }
     state.tool = Tool::Select;
     commands
 }
@@ -680,6 +808,8 @@ mod tests {
             shift: false,
             pen_color: 0xFF00_00FF,
             pen_width: 2.0,
+            fill: 0,
+            sticky: STICKY_FILL,
         }
     }
 
@@ -1231,6 +1361,87 @@ mod tests {
                 expected_min.1
             );
         }
+    }
+
+    #[test]
+    fn constrained_tools_match_their_previews() -> Result<(), Box<dyn std::error::Error>> {
+        let mut v = view();
+        v.shift = true;
+        v.fill = 0xFFAA_EEEE;
+        for tool in [Tool::Rect, Tool::Ellipse, Tool::Line] {
+            let mut state = GestureState {
+                tool,
+                ..Default::default()
+            };
+            let selection = Selection::new();
+            for event in [press(100., 100.), move_to(35., 80.)] {
+                assert!(step(&mut state, &[], &selection, v, event).is_empty());
+            }
+            let commands = step(&mut state, &[], &selection, v, release(35., 80.));
+            match commands.first().ok_or("missing drawing")? {
+                Command::InsertShape {
+                    bounds,
+                    fill,
+                    stroke,
+                    ..
+                } => {
+                    assert_eq!(bounds.size(), Size::new(65., 65.));
+                    assert_eq!((*fill, *stroke), (v.fill, v.pen_color));
+                }
+                Command::InsertStroke { points, .. } => {
+                    assert_eq!(points, &[at(100., 100.), at(35., 100.)])
+                }
+                other => return Err(format!("unexpected {other:?}").into()),
+            }
+            assert_eq!(state.tool, Tool::Select);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn erasing_hits_the_line_in_screen_space_and_respects_locks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut line = rect(1, 0., 0., 100., 100.).with_points(vec![at(0., 0.), at(100., 100.)]);
+        line.kind = ElementKind::Stroke;
+        assert!(topmost_at_zoom(std::slice::from_ref(&line), at(10., 80.), 1.).is_none());
+        assert!(topmost_at_zoom(std::slice::from_ref(&line), at(10., 14.), 1.).is_some());
+        assert!(topmost_at_zoom(std::slice::from_ref(&line), at(10., 14.), 4.).is_none());
+        let mut h = Harness::new(Tool::Eraser, vec![line]);
+        h.feed(release(50., 50.));
+        assert_eq!(
+            h.commands,
+            [Command::Remove(ElementId::from_raw(1)), Command::Commit]
+        );
+        h.elements[0].locked = true;
+        h.commands.clear();
+        h.feed(release(50., 50.));
+        assert!(h.commands.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn framing_a_drawing_keeps_it_selectable() -> Result<(), Box<dyn std::error::Error>> {
+        let mut frame = rect(2, 0., 0., 100., 100.);
+        frame.kind = ElementKind::Frame;
+        let objects = [rect(1, 10., 10., 40., 40.), frame];
+        for (x, index) in [(25., 0), (80., 1)] {
+            let hit = topmost_at_zoom(&objects, Point::new(x, x), 1.).ok_or("no hit")?;
+            assert_eq!(hit.id, objects[index].id);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dragged_frame_uses_the_drawn_bounds() -> Result<(), Box<dyn std::error::Error>> {
+        let mut h = Harness::new(Tool::Frame, vec![]);
+        h.feed(press(120., 200.));
+        h.feed(move_to(20., 40.));
+        h.feed(release(20., 40.));
+        assert!(
+            matches!(h.commands.first(),Some(Command::InsertPlaced{kind:ElementKind::Frame,bounds,..}) if bounds.min==at(20.,40.) && bounds.size()==Size::new(100.,160.))
+        );
+        assert!(h.state.draft.is_none());
+        Ok(())
     }
 
     #[test]

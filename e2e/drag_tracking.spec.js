@@ -94,7 +94,7 @@ for (const dsf of [1, 2]) {
     let clickSpot = 0;
     async function pressKey(key) {
       clickSpot += 1;
-      await page.mouse.click(box.x + 60 + clickSpot * 12, box.y + 45);
+      await page.mouse.click(box.x + 60 + clickSpot * 12, box.y + 95);
       await page.waitForTimeout(150);
       await page.keyboard.press(key);
       await page.waitForTimeout(300);

@@ -1,0 +1,85 @@
+use e6_scene::{Aabb, Element, ElementId, ElementKind, Point, Size};
+use e6_ui::{BoardView, Chrome, HudAvailability, HudCommand, HudState, Tool};
+use egui_kittest::Harness;
+
+pub struct Board {
+    pub chrome: Chrome,
+    pub command: HudCommand,
+    pub can_undo: bool,
+    pub read_only: bool,
+    pub selected: bool,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self {
+            chrome: Chrome::default(),
+            command: HudCommand::None,
+            can_undo: true,
+            read_only: false,
+            selected: false,
+        }
+    }
+}
+
+pub fn board(state: Board) -> Harness<'static, Board> {
+    Harness::builder()
+        .with_size(egui::vec2(1280., 800.))
+        .build_ui_state(
+            |ui, state| {
+                let rect = ui.available_rect_before_wrap();
+                let hud = HudState {
+                    title: "Untitled board".into(),
+                    zoom: 1.,
+                    visible_elements: 3,
+                    total_elements: 3,
+                    selected_elements: usize::from(state.selected),
+                    frame_ms: 0.,
+                    notice: None,
+                    notice_until: None,
+                };
+                let available = HudAvailability {
+                    can_undo: state.can_undo,
+                    can_redo: state.can_undo,
+                    has_selection: state.selected,
+                    can_group: state.selected,
+                    any_selected_locked: false,
+                    sketch: false,
+                    can_share_view: true,
+                    can_present: true,
+                    show_grid: true,
+                };
+                let element = Element::new(
+                    ElementId::from_raw(1),
+                    ElementKind::Sticky,
+                    Aabb::from_min_size(Point::ZERO, Size::new(100., 100.)),
+                    0xFFF7_E97B,
+                );
+                let mut selection = e6_editor::Selection::new();
+                if state.selected {
+                    selection.set([element.id]);
+                }
+                let command = state.chrome.draw(
+                    ui.ctx(),
+                    &BoardView {
+                        hud: &hud,
+                        available: &available,
+                        active: Tool::Select,
+                        elements: &[element],
+                        selection: &selection,
+                        selection_rect: state.selected.then(|| {
+                            egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(100.))
+                        }),
+                        people: &[],
+                        read_only: state.read_only,
+                        in_room: false,
+                    },
+                );
+                if command != HudCommand::None {
+                    state.command = command;
+                }
+                assert_eq!(rect, ui.available_rect_before_wrap());
+            },
+            state,
+        )
+}

@@ -54,125 +54,125 @@ pub fn torture_board() -> Vec<Element> {
     demo_board(10_000)
 }
 
-/// The first-run board: a small, hand-designed welcome instead of the random
-/// perf scatter. Dark-canvas palette; light text.
+/// An editable three-frame retrospective. Even the pen marks are board objects.
 pub fn welcome_board() -> Vec<Element> {
-    const INK: u32 = 0xFF1A_1A2E;
-    const MUTED: u32 = 0xFF6F_6F85;
-    const ACCENT: u32 = 0xFF4C_8DEF;
-
+    use ElementKind::{Frame, Sticky, Stroke, Text};
+    const INK: u32 = 0xFF23_253A;
+    const VIOLET: u32 = 0xFF58_4DDD;
     let mut elements = Vec::new();
-    let mut add = |mut element: Element| {
-        element.id = ElementId::from_raw(elements.len() as u64 + 1);
-        elements.push(element);
+    let mut add = |mut e: Element| {
+        e.id = ElementId::from_raw(elements.len() as u64 + 1);
+        elements.push(e);
     };
-
-    add(Element::new(
-        ElementId::from_raw(1),
-        ElementKind::Text,
-        Aabb::from_min_size(Point::new(40.0, 40.0), Size::new(560.0, 56.0)),
-        INK,
-    )
-    .with_text("Welcome to e6paint".to_owned(), 40.0));
-
-    add(Element::new(
-        ElementId::from_raw(2),
-        ElementKind::Text,
-        Aabb::from_min_size(Point::new(40.0, 110.0), Size::new(660.0, 28.0)),
-        MUTED,
-    )
-    .with_text(
-        "An infinite canvas for diagrams. Draw with the tool rail on the left.".to_owned(),
-        18.0,
-    ));
-
-    // A frame with members: created inside, moved together.
-    add(Element::new(
-        ElementId::from_raw(3),
-        ElementKind::Frame,
-        Aabb::from_min_size(Point::new(40.0, 170.0), Size::new(340.0, 250.0)),
-        ACCENT,
-    )
-    .with_text("Try it".to_owned(), 20.0)
-    .outlined(ACCENT, 2.0));
-
-    add(Element::new(
-        ElementId::from_raw(4),
-        ElementKind::Sticky,
-        Aabb::from_min_size(Point::new(60.0, 220.0), Size::new(130.0, 95.0)),
-        0xFFE0_6644,
-    )
-    .with_text("Digits 1-9 pick tools".to_owned(), 16.0));
-
-    add(Element::new(
-        ElementId::from_raw(5),
-        ElementKind::Rect,
-        Aabb::from_min_size(Point::new(220.0, 230.0), Size::new(120.0, 80.0)),
-        0xFFFF_FFFF,
-    )
-    .with_text("Drag me".to_owned(), 16.0)
-    .outlined(0xFF8A_8AA8, 2.0));
-
-    // Connector: rect -> ellipse, demonstrating arrows.
-    add(Element::new(
-        ElementId::from_raw(6),
-        ElementKind::Connector,
-        Aabb::from_min_size(Point::new(340.0, 265.0), Size::new(70.0, 20.0)),
-        MUTED,
-    )
-    .with_points(vec![Point::new(345.0, 270.0), Point::new(405.0, 280.0)]));
-
-    add(Element::new(
-        ElementId::from_raw(7),
-        ElementKind::Ellipse,
-        Aabb::from_min_size(Point::new(408.0, 255.0), Size::new(90.0, 65.0)),
-        0xFF2E_5E4E,
-    )
-    .with_text("fun".to_owned(), 16.0)
-    .outlined(MUTED, 2.0));
-
-    add(Element::new(
-        ElementId::from_raw(8),
-        ElementKind::Text,
-        Aabb::from_min_size(Point::new(440.0, 170.0), Size::new(420.0, 28.0)),
-        INK,
-    )
-    .with_text(
-        "Multiplayer: top bar -> Share -> open the link on another device.".to_owned(),
-        18.0,
-    ));
-
-    add(Element::new(
-        ElementId::from_raw(9),
-        ElementKind::Text,
-        Aabb::from_min_size(Point::new(440.0, 210.0), Size::new(420.0, 28.0)),
-        MUTED,
-    )
-    .with_text(
-        "Diagrams from code: the mol tab in the drawer, cmd/ctrl+Enter renders.".to_owned(),
-        18.0,
-    ));
-
-    add(Element::new(
-        ElementId::from_raw(10),
-        ElementKind::Text,
-        Aabb::from_min_size(Point::new(440.0, 250.0), Size::new(420.0, 28.0)),
-        MUTED,
-    )
-    .with_text(
-        "Export: cmd/ctrl+E for SVG (+shift for PNG).".to_owned(),
-        18.0,
-    ));
-
-    add(Element::new(
-        ElementId::from_raw(11),
-        ElementKind::Text,
-        Aabb::from_min_size(Point::new(440.0, 290.0), Size::new(420.0, 28.0)),
-        MUTED,
-    )
-    .with_text("Everything autosaves in this browser.".to_owned(), 18.0));
-
-    let _ = add; // closure used above
+    let item = |kind, x, y, w, h, color| {
+        Element::new(
+            ElementId::from_raw(0),
+            kind,
+            Aabb::from_min_size(Point::new(x, y), Size::new(w, h)),
+            color,
+        )
+    };
+    add(item(Text, 0., 0., 600., 62., INK).with_text("Sprint retrospective".into(), 48.));
+    let line = |coords: &[(f32, f32)], color, width| {
+        let points: Vec<_> = coords.iter().map(|&(x, y)| Point::new(x, y)).collect();
+        Aabb::from_points(&points).map(|bounds| {
+            Element::new(ElementId::from_raw(0), Stroke, bounds, color)
+                .outlined(color, width)
+                .with_points(points)
+        })
+    };
+    for path in [
+        &[
+            (154., 65.),
+            (209., 60.),
+            (308., 58.),
+            (392., 59.),
+            (440., 63.),
+            (376., 62.),
+            (302., 65.),
+        ][..],
+        &[(461., 22.), (471., 8.)],
+        &[(470., 32.), (490., 26.)],
+        &[(470., 44.), (485., 50.)],
+    ] {
+        if let Some(e) = line(path, VIOLET, 3.8) {
+            add(e);
+        }
+    }
+    let columns = [
+        (
+            "01   Celebrate",
+            "What went well?",
+            0xFFAE_EED6,
+            0xFFCC_F5DF,
+            [
+                "Shipped the\nbeta early",
+                "Pairing on\ntricky bugs",
+                "Faster code\nreviews",
+                "Clearer\nhandoffs",
+            ],
+        ),
+        (
+            "02   Reflect",
+            "What slowed us down?",
+            0xFFFF_D3C0,
+            0xFFFF_E59C,
+            [
+                "Too many\nmeetings",
+                "Flaky tests\nin CI",
+                "Late scope\nchanges",
+                "Unclear\nownership",
+            ],
+        ),
+        (
+            "03   Experiment",
+            "What should we try?",
+            0xFFC9_C0FF,
+            0xFFCC_DEFF,
+            [
+                "No-meeting\nWednesdays",
+                "Assign a\nrelease lead",
+                "Shorter\nstandups",
+                "Friday\ndemo hour",
+            ],
+        ),
+    ];
+    for (i, (name, question, a, b, notes)) in columns.into_iter().enumerate() {
+        let x = i as f32 * 366.;
+        add(item(Frame, x, 144., 310., 360., 0xFFFF_FFFF)
+            .outlined(0xFFCC_D0DE, 1.3)
+            .with_text(name.into(), 16.));
+        add(item(Text, x + 16., 158., 282., 36., INK).with_text(question.into(), 23.));
+        for (j, text) in notes.into_iter().enumerate() {
+            let (dx, dy) = ((j % 2) as f32 * 140., (j / 2) as f32 * 140.);
+            let mut note = item(
+                Sticky,
+                x + 22. + dx,
+                211. + dy,
+                126.,
+                126.,
+                if j == 0 || j == 3 { a } else { b },
+            )
+            .with_text(text.into(), 17.);
+            note.rotation = [-0.045, 0.015, 0., 0.04][(i + j) % 4];
+            add(note);
+        }
+        if i < 2 {
+            let path = [
+                (x + 317., 327.),
+                (x + 327., 321.),
+                (x + 338., 320.),
+                (x + 349., 322.),
+                (x + 358., 327.),
+                (x + 350., 316.),
+                (x + 358., 327.),
+                (x + 345., 330.),
+            ];
+            if let Some(e) = line(&path, INK, 2.7) {
+                add(e);
+            }
+        }
+    }
     elements
 }
 

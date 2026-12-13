@@ -9,7 +9,8 @@
 //! Mutating methods do *not* commit; callers group a gesture's ops and call [`BoardDoc::commit`]
 //! once, which makes it a single undo step ([`UndoManager`] groups by commit). Undo/redo restore
 //! exactly what a commit contained, including id-counter mints, so single-peer ids stay
-//! collision-free. Multi-peer uniqueness needs per-peer id namespaces at the collab milestone.
+//! collision-free. Shared keys use a peer-specific sequence independent of undo.
+//! Joining a room starts from an empty replica to avoid concurrent default writes.
 //!
 //! A materialized [`BoardState`] is the read model: mutations update it incrementally; undo,
 //! redo, and snapshot import trigger a full refresh (their deltas are opaque here).
@@ -31,6 +32,7 @@ pub struct BoardState {
 /// A fresh element to place; the document mints its id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementSpec {
+    pub image: Option<ImageAsset>,
     pub kind: ElementKind,
     pub bounds: Aabb,
     pub color: u32,
@@ -49,6 +51,7 @@ impl ElementSpec {
     /// A filled element without payload.
     pub fn simple(kind: ElementKind, bounds: Aabb, color: u32) -> Self {
         Self {
+            image: None,
             kind,
             bounds,
             color,
@@ -71,6 +74,7 @@ impl ElementSpec {
     /// Mirror an existing element (minus identity) into a fresh placement spec.
     pub fn of(element: &Element) -> Self {
         Self {
+            image: element.image.clone(),
             kind: element.kind,
             bounds: element.bounds,
             color: element.color,
@@ -160,6 +164,7 @@ fn kind_to_str(kind: ElementKind) -> &'static str {
         ElementKind::Sticky => "sticky",
         ElementKind::Image => "image",
         ElementKind::Frame => "frame",
+        ElementKind::Comment => "comment",
         ElementKind::Connector => "connector",
         ElementKind::Sector => "sector",
     }
@@ -175,6 +180,7 @@ fn kind_from_str(raw: &str) -> Result<ElementKind, DocError> {
         "image" => Ok(ElementKind::Image),
         "frame" => Ok(ElementKind::Frame),
         "sector" => Ok(ElementKind::Sector),
+        "comment" => Ok(ElementKind::Comment),
         "connector" => Ok(ElementKind::Connector),
         other => Err(DocError::Corrupt(format!("unknown element kind {other:?}"))),
     }
@@ -185,6 +191,7 @@ pub struct BoardDoc {
     doc: LoroDoc,
     undo: Mutex<UndoManager>,
     state: Mutex<BoardState>,
+    shared_sequence: Option<Mutex<u64>>,
 }
 
 impl Default for BoardDoc {
@@ -203,9 +210,28 @@ impl BoardDoc {
             doc,
             undo: Mutex::new(undo),
             state: Mutex::new(BoardState::default()),
+            shared_sequence: None,
         };
         built.commit();
         built
+    }
+
+    /// Join without writing local defaults that would compete with remote metadata.
+    pub fn room_replica() -> Self {
+        let doc = LoroDoc::new();
+        Self {
+            undo: Mutex::new(UndoManager::new(&doc)),
+            doc,
+            state: Mutex::new(BoardState::default()),
+            shared_sequence: Some(Mutex::new(0)),
+        }
+    }
+
+    /// Keep a peer's sequence across reconnects and undo. Loro assigns each
+    /// document instance its own peer ID, including after a snapshot restore.
+    pub fn enable_sharing(&mut self) -> u64 {
+        self.shared_sequence.get_or_insert_with(|| Mutex::new(0));
+        self.doc.peer_id()
     }
 
     /// Rebuild a document from a [`BoardDoc::snapshot`]. Undo history does not survive;
@@ -218,6 +244,7 @@ impl BoardDoc {
             doc,
             undo: Mutex::new(undo),
             state: Mutex::new(BoardState::default()),
+            shared_sequence: None,
         };
         built.refresh()?;
         Ok(built)
@@ -393,9 +420,26 @@ impl BoardDoc {
         Ok(())
     }
 
-    /// Mint the next element id from the `meta.next_id` counter. Must run inside the same
-    /// transaction as the op that uses it, so undo/redo move counter and element together.
+    /// Local boards use the original transactional counter. A shared counter
+    /// could issue the same key to two offline editors. Reserve the high bit for
+    /// keys derived from a peer and its own sequence, stored verbatim on the wire.
     fn mint_id(&self) -> Result<ElementId, DocError> {
+        if let Some(sequence) = &self.shared_sequence {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut next = sequence
+                .lock()
+                .map_err(|_| DocError::Corrupt("sequence mutex poisoned".into()))?;
+            *next = next
+                .checked_add(1)
+                .ok_or_else(|| DocError::Corrupt("peer sequence exhausted".into()))?;
+            let mut hash = DefaultHasher::new();
+            (self.doc.peer_id(), *next).hash(&mut hash);
+            let id = ElementId::from_raw(hash.finish() | (1 << 63));
+            if self.doc.get_map("elements").get(&id_key(id)).is_some() {
+                return Err(DocError::Corrupt("duplicate shared element ID".into()));
+            }
+            return Ok(id);
+        }
         let meta = self.doc.get_map("meta");
         let next = match meta.get("next_id") {
             Some(slot) => match slot.get_deep_value() {
@@ -404,7 +448,10 @@ impl BoardDoc {
             },
             None => return Err(DocError::Corrupt("meta.next_id missing".into())),
         };
-        meta.insert("next_id", next + 1)?;
+        let following = next
+            .checked_add(1)
+            .ok_or_else(|| DocError::Corrupt("next_id exhausted".into()))?;
+        meta.insert("next_id", following)?;
         let raw = u64::try_from(next).map_err(|_| DocError::Corrupt("next_id negative".into()))?;
         Ok(ElementId::from_raw(raw))
     }
@@ -415,8 +462,9 @@ impl BoardDoc {
         let id = self.mint_id()?;
         let key = id_key(id);
         // Attachment is resolved before the read model locks: std Mutex is not reentrant.
-        let attached_frame = self
-            .frames_containing(spec.bounds.center())
+        let attached_frame = (spec.kind != ElementKind::Frame)
+            .then(|| self.frames_containing(spec.bounds.center()))
+            .flatten()
             .map(|f| id_key(f.id));
         let element: LoroMap = self
             .doc
@@ -432,6 +480,9 @@ impl BoardDoc {
         element.insert("stroke_width", f64::from(spec.stroke_width))?;
         element.insert("font_size", f64::from(spec.font_size))?;
         element.insert("rot", f64::from(spec.rotation))?;
+        if let Some(asset) = &spec.image {
+            element.insert("png", asset.encoded.as_ref().clone())?;
+        }
         if !spec.points.is_empty() {
             element.insert("points", flat_points(&spec.points))?;
         }
@@ -441,11 +492,9 @@ impl BoardDoc {
         if let Some(provenance) = &spec.provenance {
             element.insert("prov", provenance.as_str())?;
         }
-        // New elements attach to any frame that contains their center.
-        let attached = self.frames_containing(spec.bounds.center());
         self.doc.get_movable_list("zorder").push(key.as_str())?;
-        if let Some(frame) = attached {
-            element.insert("frame", id_key(frame.id).as_str())?;
+        if let Some(frame) = &attached_frame {
+            element.insert("frame", frame.as_str())?;
         }
 
         self.state
@@ -466,11 +515,30 @@ impl BoardDoc {
                     frame: attached_frame,
                     locked: false,
                     hidden: false,
-                    image: None,
+                    image: spec.image.clone(),
                     provenance: spec.provenance.clone(),
                 });
             })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        Ok(id)
+    }
+
+    /// A frame drawn around existing objects should carry them on its first move.
+    pub fn insert_frame(&self, spec: &ElementSpec) -> Result<ElementId, DocError> {
+        if spec.kind != ElementKind::Frame {
+            return Err(DocError::Corrupt("frame placement requires a frame".into()));
+        }
+        let id = self.insert_element(spec)?;
+        let key = id_key(id);
+        for element in self.elements() {
+            if element.kind != ElementKind::Frame
+                && !element.hidden
+                && !element.locked
+                && spec.bounds.contains(element.bounds.center())
+            {
+                self.set_frame_tag(element.id, Some(&key))?;
+            }
+        }
         Ok(id)
     }
 
@@ -557,6 +625,25 @@ impl BoardDoc {
         Ok(())
     }
 
+    /// Update the outline without changing fill or path geometry.
+    pub fn set_outline(&self, id: ElementId, color: u32, width: f32) -> Result<(), DocError> {
+        let map = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let slot = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        map.insert("stroke_color", i64::from(color))?;
+        map.insert("stroke_width", f64::from(width))?;
+        slot.stroke_color = color;
+        slot.stroke_width = width;
+        Ok(())
+    }
+
     /// Overwrite an element's fill color. No commit.
     pub fn set_color(&self, id: ElementId, color: u32) -> Result<(), DocError> {
         let key = id_key(id);
@@ -603,51 +690,9 @@ impl BoardDoc {
             Point::ZERO,
             Size::new(asset.width as f32 * scale, asset.height as f32 * scale),
         );
-        let id = self.mint_id()?;
-        let key = id_key(id);
-        let attached_frame = self
-            .frames_containing(bounds.center())
-            .map(|f| id_key(f.id));
-        let element: LoroMap = self
-            .doc
-            .get_map("elements")
-            .insert_container(&key, LoroMap::new())?;
-        element.insert("kind", kind_to_str(ElementKind::Image))?;
-        element.insert("x", f64::from(bounds.min.x))?;
-        element.insert("y", f64::from(bounds.min.y))?;
-        element.insert("w", f64::from(bounds.size().width))?;
-        element.insert("h", f64::from(bounds.size().height))?;
-        element.insert("color", i64::from(0xFFFF_FFFF_u32))?;
-        element.insert("png", encoded)?;
-        if let Some(frame) = attached_frame.as_deref() {
-            element.insert("frame", frame)?;
-        }
-        self.doc.get_movable_list("zorder").push(key.as_str())?;
-
-        self.state
-            .lock()
-            .map(|mut state| {
-                state.elements.push(Element {
-                    id,
-                    kind: ElementKind::Image,
-                    bounds,
-                    rotation: 0.0,
-                    color: 0xFFFF_FFFF,
-                    stroke_color: 0xFFFF_FFFF,
-                    stroke_width: 0.0,
-                    points: Vec::new(),
-                    text: String::new(),
-                    font_size: 24.0,
-                    group: None,
-                    frame: attached_frame,
-                    locked: false,
-                    hidden: false,
-                    image: Some(asset),
-                    provenance: None,
-                });
-            })
-            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
-        Ok(id)
+        let mut spec = ElementSpec::simple(ElementKind::Image, bounds, 0xFFFF_FFFF);
+        spec.image = Some(asset);
+        self.insert_element(&spec)
     }
 
     /// Remove every element whose provenance key starts with `prefix`, skipping
@@ -817,16 +862,7 @@ impl BoardDoc {
     }
 
     fn mint_group_key(&self) -> Result<String, DocError> {
-        let meta = self.doc.get_map("meta");
-        let next = match meta.get("next_id") {
-            Some(slot) => match slot.get_deep_value() {
-                LoroValue::I64(raw) if raw > 0 => raw,
-                other => return Err(DocError::Corrupt(format!("bad next_id {other:?}"))),
-            },
-            None => return Err(DocError::Corrupt("meta.next_id missing".into())),
-        };
-        meta.insert("next_id", next + 1)?;
-        Ok(format!("grp_{next}"))
+        Ok(format!("grp_{}", self.mint_id()?.raw()))
     }
 
     /// Move the element to the top of the paint order. No commit.
@@ -1015,6 +1051,7 @@ fn decode_image(encoded: &[u8]) -> Result<ImageAsset, DocError> {
     let rgba = decoded.to_rgba8();
     let (width, height) = rgba.dimensions();
     Ok(ImageAsset {
+        encoded: Arc::new(encoded.to_vec()),
         width,
         height,
         rgba: Arc::new(rgba.into_raw()),
@@ -1519,8 +1556,12 @@ mod tests {
         assert_eq!(asset.rgba.len(), 4 * 3 * 4);
         assert_eq!(asset.rgba[0], 255, "red channel of the fixture");
 
+        board.insert_element(&ElementSpec::of(element))?;
+        board.commit();
         let restored = BoardDoc::from_snapshot(&board.snapshot()?)?;
         assert_eq!(restored.elements()[0].image, element.image);
+        assert_eq!(restored.elements()[1].image, element.image);
+        assert_eq!(asset.encoded.as_ref(), &png);
         Ok(())
     }
 
@@ -1530,6 +1571,37 @@ mod tests {
             BoardDoc::new().insert_image(vec![0xFF, 0xD8, 0xDE, 0xAD]),
             Err(DocError::Corrupt(_))
         ));
+    }
+
+    #[test]
+    fn concurrent_room_insertions_preserve_both_elements_and_the_title()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut host = BoardDoc::new();
+        host.enable_sharing();
+        host.set_title("Shared")?;
+        let guest = BoardDoc::room_replica();
+        guest.apply_remote(&host.full_updates()?)?;
+        let first = host.insert_element(&spec(0., 0., ElementKind::Rect))?;
+        let second = guest.insert_element(&spec(10., 10., ElementKind::Sticky))?;
+        assert_ne!(first, second);
+        let host_updates = host.full_updates()?;
+        host.apply_remote(&guest.full_updates()?)?;
+        guest.apply_remote(&host_updates)?;
+        assert_eq!(host.elements().len(), 2);
+        assert_eq!(host.elements(), guest.elements());
+        assert_eq!(host.title(), "Shared");
+        assert_eq!(guest.title(), "Shared");
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_frame_adopts_existing_contents() -> Result<(), Box<dyn std::error::Error>> {
+        let board = BoardDoc::new();
+        let note = board.insert_element(&spec(0., 0., ElementKind::Sticky))?;
+        board.insert_element(&spec(100., 100., ElementKind::Rect))?;
+        let frame = board.insert_frame(&spec(0., 0., ElementKind::Frame))?;
+        assert_eq!(board.frame_members(frame), vec![note]);
+        Ok(())
     }
 
     #[test]

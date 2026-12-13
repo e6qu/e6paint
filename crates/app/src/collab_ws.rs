@@ -55,7 +55,6 @@ pub struct JoinFlow {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[cfg(target_arch = "wasm32")]
 impl JoinFlow {
     /// Start the join flow against `relay_http_base` (e.g. `http://127.0.0.1:8480`).
     /// The WS URL is derived from it (http→ws).
@@ -179,6 +178,11 @@ impl JoinFlow {
         self.ready.borrow_mut().take()
     }
 
+    /// Keep incoming reconnect frames on the queue the app drains.
+    pub fn reconnect(&self, url: &str) -> Result<Transport, String> {
+        Transport::connect(url, self.events.clone())
+    }
+
     /// Snapshot of queued socket events.
     pub fn drain_events(&self) -> Vec<WsEvent> {
         self.events
@@ -195,10 +199,12 @@ async fn join_via_fetch(promise: wasm_bindgen_futures::JsFuture) -> Result<RoomC
     if !response.ok() {
         return Err(format!("room creation returned {}", response.status()));
     }
-    let json_future = response
-        .json()
-        .map_err(|err| format!("response.json failed: {err:?}"))?;
-    let text = json_future.await.map_err(|err| format!("{err:?}"))?;
+    let body = response
+        .text()
+        .map_err(|err| format!("response.text failed: {err:?}"))?;
+    let text = JsFuture::from(body)
+        .await
+        .map_err(|err| format!("{err:?}"))?;
     let text = text.as_string().ok_or("room json was not text")?;
     let value: serde_json::Value = serde_json::from_str(&text).map_err(|err| err.to_string())?;
     let room_id = value["room_id"]
@@ -228,7 +234,6 @@ pub fn to_ws_url(relay_http_base: &str, connection: &RoomConnection) -> String {
     )
 }
 
-#[cfg(target_arch = "wasm32")]
 #[cfg(target_arch = "wasm32")]
 impl Transport {
     /// Open a socket; socket events are pushed into `events`.
@@ -290,5 +295,18 @@ impl Transport {
     /// Whether the socket is still open.
     pub fn is_open(&self) -> bool {
         self.socket.ready_state() == web_sys::WebSocket::OPEN
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for Transport {
+    fn drop(&mut self) {
+        // A stale socket must not call a dropped Rust closure after reconnect.
+        self.socket.set_onopen(None);
+        self.socket.set_onmessage(None);
+        self.socket.set_onclose(None);
+        if let Err(err) = self.socket.close() {
+            log::error!("socket close failed: {err:?}");
+        }
     }
 }

@@ -13,7 +13,7 @@ use vello::{AaConfig, RenderParams, Renderer, RendererOptions, Scene};
 
 /// Canvas background behind the board, drawn by vello itself (Miro-light).
 fn base_color() -> vello::peniko::Color {
-    vello::peniko::Color::from_rgb8(0xF5, 0xF5, 0xF7)
+    vello::peniko::Color::from_rgb8(0xF7, 0xF8, 0xFB)
 }
 
 /// One frame's CPU-side work product, handed from `update` to the paint callback.

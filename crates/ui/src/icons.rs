@@ -1,172 +1,276 @@
-//! Hand-drawn vector tool icons. No bundled icon fonts: every glyph is a few
-//! painter primitives, so the binary stays free of third-party assets (AGENTS:
-//! icon sets are user-loaded, never redistributed).
-
+//! Original line icons on a 24-point grid, shared by the toolbar and flyouts.
 use e6_editor::Tool;
-use egui::{Color32, Pos2, Rect, Stroke, Vec2};
+use egui::{Color32, Painter, Rect, Shape, Stroke, StrokeKind};
 
-/// Draw `tool`'s icon centered in `rect`, stroked/filled in `color`.
-pub fn tool_icon(painter: &egui::Painter, rect: Rect, tool: Tool, color: Color32) {
-    let c = rect.center();
-    let s = rect.size().min_elem() * 0.55;
-    let stroke = Stroke::new(1.6, color);
-    match tool {
-        Tool::Select => {
-            // Cursor arrow, tilted like a pointer.
-            let tip = Pos2::new(c.x - s * 0.35, c.y - s * 0.45);
-            let pts = [
-                tip,
-                Pos2::new(tip.x + s * 0.18, tip.y + s * 0.78),
-                Pos2::new(tip.x + s * 0.38, tip.y + s * 0.44),
-                Pos2::new(tip.x + s * 0.74, tip.y + s * 0.52),
-            ];
-            painter.add(egui::Shape::convex_polygon(
-                pts.to_vec(),
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Tool::Pan => {
-            // Four-way move arrows.
-            let arm = s * 0.42;
-            let head = s * 0.16;
-            for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
-                let tip = Pos2::new(c.x + dx * arm, c.y + dy * arm);
-                let left = Pos2::new(
-                    c.x + dx * (arm - head) - dy * head,
-                    c.y + dy * (arm - head) + dx * head,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    Tool(Tool),
+    Templates,
+    Shapes,
+    More,
+    Undo,
+    Redo,
+    Layers,
+    Help,
+    Fit,
+    Plus,
+    Minus,
+    Menu,
+    Play,
+    Close,
+    Back,
+    Next,
+    People,
+    Sticker,
+    Code,
+    Logo,
+    Clock,
+}
+
+pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
+    let s = (r.height() * 0.62).min(24.) / 24.;
+    let pt = |x: f32, y: f32| r.center() + egui::vec2(x - 12., y - 12.) * s;
+    let stroke = Stroke::new(1.7 * s, color);
+    let path = |pts: &[(f32, f32)]| {
+        p.add(Shape::line(
+            pts.iter().map(|&(x, y)| pt(x, y)).collect(),
+            stroke,
+        ));
+    };
+    let circle = |x, y, d| {
+        p.circle_stroke(pt(x, y), d * s, stroke);
+    };
+    let rect = |x, y, w, h| {
+        p.rect_stroke(
+            Rect::from_min_max(pt(x, y), pt(x + w, y + h)),
+            2.,
+            stroke,
+            StrokeKind::Middle,
+        );
+    };
+    let fill = |pts: &[(f32, f32)], ink| {
+        p.add(Shape::convex_polygon(
+            pts.iter().map(|&(x, y)| pt(x, y)).collect(),
+            ink,
+            Stroke::NONE,
+        ));
+    };
+    match icon {
+        Icon::Logo => {
+            for (shift, ink) in [(6., Color32::from_rgb(179, 171, 255)), (0., color)] {
+                fill(
+                    &[
+                        (1., 7. + shift),
+                        (12., 1. + shift),
+                        (23., 7. + shift),
+                        (12., 13. + shift),
+                    ],
+                    ink,
                 );
-                let right = Pos2::new(
-                    c.x + dx * (arm - head) + dy * head,
-                    c.y + dy * (arm - head) - dx * head,
-                );
-                painter.line_segment([c, tip], stroke);
-                painter.add(egui::Shape::convex_polygon(
-                    vec![tip, left, right],
-                    color,
-                    Stroke::NONE,
-                ));
             }
-            painter.circle_filled(c, s * 0.08, color);
+            p.line_segment([pt(8., 7.), pt(15., 7.)], Stroke::new(2., Color32::WHITE));
         }
-        Tool::Pen => {
-            // Diagonal pencil: body + tip.
-            let dir = Vec2::new(0.7, 0.7).normalized();
-            let side = Vec2::new(-dir.y, dir.x) * s * 0.14;
-            let start = Pos2::new(c.x - dir.x * s * 0.45, c.y - dir.y * s * 0.45);
-            let body_end = Pos2::new(c.x + dir.x * s * 0.22, c.y + dir.y * s * 0.22);
-            let tip = Pos2::new(c.x + dir.x * s * 0.48, c.y + dir.y * s * 0.48);
-            let body = vec![
-                start + side,
-                body_end + side,
-                tip,
-                body_end - side,
-                start - side,
-            ];
-            painter.add(egui::Shape::convex_polygon(body, color, Stroke::NONE));
-            painter.line_segment([start - side, start + side], Stroke::new(1.0, color));
-        }
-        Tool::Rect => {
-            let half = s * 0.38;
-            painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::splat(half * 2.0)),
-                0.0,
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-        }
-        Tool::Ellipse => {
-            painter.circle_stroke(c, s * 0.4, stroke);
-        }
-        Tool::Connector => {
-            let from = Pos2::new(c.x - s * 0.42, c.y + s * 0.3);
-            let to = Pos2::new(c.x + s * 0.42, c.y - s * 0.3);
-            painter.line_segment([from, to], stroke);
-            let head = s * 0.18;
-            let dir = Vec2::new(to.x - from.x, to.y - from.y).normalized();
-            let left = Pos2::new(
-                to.x - dir.x * head - dir.y * head,
-                to.y - dir.y * head + dir.x * head,
-            );
-            let right = Pos2::new(
-                to.x - dir.x * head + dir.y * head,
-                to.y - dir.y * head - dir.x * head,
-            );
-            painter.add(egui::Shape::convex_polygon(
-                vec![to, left, right],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Tool::Text => {
-            // A bold T: top bar + stem.
-            let w = s * 0.7;
-            let bar_h = s * 0.14;
-            let stem_w = s * 0.14;
-            let top = c.y - s * 0.42;
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(c.x - w / 2.0, top), Vec2::new(w, bar_h)),
-                0.0,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(
-                    Pos2::new(c.x - stem_w / 2.0, top),
-                    Vec2::new(stem_w, s * 0.84),
-                ),
-                0.0,
-                color,
-            );
-        }
-        Tool::Sticky => {
-            // Filled note with a folded corner.
-            let half = s * 0.38;
-            let fold = s * 0.18;
-            let tl = Pos2::new(c.x - half, c.y - half);
-            let tr = Pos2::new(c.x + half, c.y - half);
-            let br_inner = Pos2::new(c.x + half - fold, c.y + half);
-            let bl = Pos2::new(c.x - half, c.y + half);
-            let br = Pos2::new(c.x + half, c.y + half);
-            painter.add(egui::Shape::convex_polygon(
-                vec![tl, tr, br, br_inner, bl],
-                color,
-                Stroke::NONE,
-            ));
-            painter.line_segment(
-                [br_inner, Pos2::new(c.x + half - fold, c.y + half - fold)],
-                stroke,
-            );
-            let _ = br;
-        }
-        Tool::Frame => {
-            // Four corner brackets.
-            let half = s * 0.4;
-            let arm = s * 0.22;
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let corner = Pos2::new(c.x + sx * half, c.y + sy * half);
-                painter.line_segment([corner, Pos2::new(corner.x - sx * arm, corner.y)], stroke);
-                painter.line_segment([corner, Pos2::new(corner.x, corner.y - sy * arm)], stroke);
+        Icon::Tool(t) => match t {
+            Tool::Select => {
+                fill(&[(4., 2.), (21., 11.), (12., 13.), (8., 21.)], color);
+                path(&[(10., 11.), (17., 20.)]);
+            }
+            Tool::Pan => path(&[
+                (6., 12.),
+                (6., 5.),
+                (8., 4.),
+                (9., 5.),
+                (9., 11.),
+                (9., 3.),
+                (11., 2.),
+                (12., 3.),
+                (12., 11.),
+                (12., 4.),
+                (14., 3.),
+                (15., 4.),
+                (15., 11.),
+                (15., 6.),
+                (17., 5.),
+                (18., 7.),
+                (18., 16.),
+                (15., 21.),
+                (9., 21.),
+                (2., 13.),
+                (3., 11.),
+                (6., 13.),
+            ]),
+            Tool::Pen => {
+                path(&[
+                    (3., 21.),
+                    (4., 15.),
+                    (16., 3.),
+                    (18., 3.),
+                    (21., 6.),
+                    (21., 8.),
+                    (9., 20.),
+                    (3., 21.),
+                ]);
+                path(&[(13., 6.), (18., 11.)]);
+            }
+            Tool::Rect => rect(3., 4., 18., 16.),
+            Tool::Ellipse => circle(12., 12., 9.),
+            Tool::Connector | Tool::Line => {
+                path(&[(3., 20.), (21., 4.)]);
+                if t == Tool::Connector {
+                    path(&[(11., 4.), (21., 4.), (21., 14.)]);
+                }
+            }
+            Tool::Text => {
+                path(&[(4., 8.), (4., 4.), (20., 4.), (20., 8.)]);
+                path(&[(12., 4.), (12., 20.)]);
+                path(&[(8., 20.), (16., 20.)]);
+            }
+            Tool::Sticky => {
+                path(&[
+                    (4., 3.),
+                    (21., 3.),
+                    (21., 14.),
+                    (14., 21.),
+                    (3., 21.),
+                    (3., 3.),
+                    (4., 3.),
+                ]);
+                path(&[(14., 21.), (14., 14.), (21., 14.)]);
+            }
+            Tool::Frame => {
+                for v in [6., 18.] {
+                    path(&[(v, 2.), (v, 22.)]);
+                    path(&[(2., v), (22., v)]);
+                }
+            }
+            Tool::Image => {
+                rect(3., 3., 18., 18.);
+                circle(9., 9., 2.);
+                path(&[(4., 19.), (11., 14.), (14., 16.), (20., 10.)]);
+            }
+            Tool::Eraser => {
+                path(&[
+                    (3., 14.),
+                    (14., 3.),
+                    (21., 10.),
+                    (10., 21.),
+                    (8., 21.),
+                    (3., 16.),
+                    (3., 14.),
+                ]);
+                path(&[(8., 9.), (15., 16.)]);
+                path(&[(9., 21.), (21., 21.)]);
+            }
+            Tool::Comment => {
+                path(&[
+                    (5., 3.),
+                    (19., 3.),
+                    (21., 5.),
+                    (21., 16.),
+                    (19., 18.),
+                    (11., 18.),
+                    (5., 22.),
+                    (5., 18.),
+                    (3., 16.),
+                    (3., 5.),
+                    (5., 3.),
+                ]);
+                path(&[(7., 9.), (17., 9.)]);
+                path(&[(7., 13.), (14., 13.)]);
+            }
+        },
+        Icon::Templates => {
+            for x in [3., 14.] {
+                for y in [3., 14.] {
+                    rect(x, y, 7., 7.);
+                }
             }
         }
-        Tool::Image => {
-            // Picture: frame + sun + mountain.
-            let half = s * 0.4;
-            let frame = Rect::from_center_size(c, Vec2::splat(half * 2.0));
-            painter.rect_stroke(frame, 0.0, stroke, egui::StrokeKind::Middle);
-            painter.circle_filled(
-                Pos2::new(c.x - half * 0.4, c.y - half * 0.35),
-                s * 0.07,
-                color,
-            );
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    Pos2::new(frame.left() + 2.0, frame.bottom() - 2.0),
-                    Pos2::new(c.x - half * 0.1, c.y + half * 0.1),
-                    Pos2::new(c.x + half * 0.3, frame.bottom() - 2.0),
-                ],
-                color,
-                Stroke::NONE,
-            ));
+        Icon::Shapes => {
+            rect(3., 3., 13., 13.);
+            p.circle_filled(pt(15., 15.), 6.5 * s, Color32::WHITE);
+            circle(15., 15., 6.5);
+        }
+        Icon::Undo | Icon::Redo => {
+            let x = |a: f32| if icon == Icon::Undo { a } else { 24. - a };
+            path(&[(x(9.), 4.), (x(3.), 10.), (x(9.), 16.)]);
+            path(&[
+                (x(4.), 10.),
+                (x(14.), 10.),
+                (x(18.), 11.),
+                (x(20.), 14.),
+                (x(20.), 19.),
+            ]);
+        }
+        Icon::Layers => {
+            path(&[(2., 8.), (12., 3.), (22., 8.), (12., 13.), (2., 8.)]);
+            for y in [12., 16.] {
+                path(&[(2., y), (12., y + 5.), (22., y)]);
+            }
+        }
+        Icon::Help => {
+            circle(12., 12., 10.);
+            path(&[
+                (9., 9.),
+                (10., 7.),
+                (13., 7.),
+                (15., 9.),
+                (15., 11.),
+                (12., 13.),
+                (12., 15.),
+            ]);
+            p.circle_filled(pt(12., 18.), 1., color);
+        }
+        Icon::Fit => {
+            for (x, y) in [(3., 3.), (21., 3.), (3., 21.), (21., 21.)] {
+                path(&[((x + 12.) * 0.5, y), (x, y), (x, (y + 12.) * 0.5)]);
+            }
+        }
+        Icon::Plus | Icon::More | Icon::Minus => {
+            path(&[(4., 12.), (20., 12.)]);
+            if icon != Icon::Minus {
+                path(&[(12., 4.), (12., 20.)]);
+            }
+        }
+        Icon::Menu => {
+            for y in [5., 12., 19.] {
+                p.circle_filled(pt(12., y), 1.75 * s, color);
+            }
+        }
+        Icon::Play => fill(&[(6., 3.), (21., 12.), (6., 21.)], color),
+        Icon::Close => {
+            path(&[(5., 5.), (19., 19.)]);
+            path(&[(5., 19.), (19., 5.)]);
+        }
+        Icon::Back => path(&[(15., 5.), (8., 12.), (15., 19.)]),
+        Icon::Next => path(&[(9., 5.), (16., 12.), (9., 19.)]),
+        Icon::People => {
+            circle(12., 8., 4.);
+            path(&[
+                (4., 21.),
+                (5., 17.),
+                (9., 15.),
+                (15., 15.),
+                (19., 17.),
+                (20., 21.),
+            ]);
+        }
+        Icon::Sticker => {
+            circle(12., 12., 9.5);
+            path(&[(7., 14.), (9., 16.5), (12., 17.), (15., 16.5), (17., 14.)]);
+            for x in [9., 15.] {
+                p.circle_filled(pt(x, 9.), 1.2 * s, color);
+            }
+        }
+        Icon::Code => {
+            path(&[(7., 6.), (1., 12.), (7., 18.)]);
+            path(&[(17., 6.), (23., 12.), (17., 18.)]);
+            path(&[(14., 3.), (10., 21.)]);
+        }
+        Icon::Clock => {
+            circle(12., 13., 8.5);
+            path(&[(12., 7.), (12., 13.), (16., 15.)]);
+            path(&[(9., 1.5), (15., 1.5)]);
         }
     }
 }

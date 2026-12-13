@@ -30,6 +30,8 @@ pub enum ElementKind {
     Text,
     /// Sticky note (`text` on a rounded, colored card).
     Sticky,
+    /// A shared text annotation pinned to the board.
+    Comment,
     /// Raster image.
     Image,
     /// Named region and present-mode waypoint.
@@ -82,6 +84,8 @@ pub struct Element {
 /// Decoded, straight-alpha RGBA8 pixels for an [`ElementKind::Image`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageAsset {
+    /// Original PNG or JPEG, retained for lossless copying and SVG embedding.
+    pub encoded: std::sync::Arc<Vec<u8>>,
     pub width: u32,
     pub height: u32,
     pub rgba: std::sync::Arc<Vec<u8>>,

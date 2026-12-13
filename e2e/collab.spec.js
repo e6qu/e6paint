@@ -111,7 +111,7 @@ test("share-link peers join, edits sync, and the room persists", async ({
     const before = relayLogCount("batch from");
     await page.keyboard.press("7");
     await page.waitForTimeout(300);
-    await page.mouse.click(box.x + 120, box.y + 40);
+    await page.mouse.click(box.x + 120, box.y + 120);
     await page.waitForTimeout(1_000);
     await page.keyboard.type("shared note", { delay: 120 });
     await page.keyboard.press("Escape");

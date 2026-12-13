@@ -13,13 +13,16 @@ use std::collections::BTreeSet;
 
 use e6_scene::{Aabb, ElementId};
 
-/// Board tools (locked set for v1).
+/// Board tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
     #[default]
     Select,
     Pan,
     Pen,
+    Line,
+    Eraser,
+    Comment,
     Rect,
     Ellipse,
     Connector,

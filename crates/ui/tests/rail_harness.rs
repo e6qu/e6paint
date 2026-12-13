@@ -1,40 +1,33 @@
-//! Headless interaction tests for the left tool rail.
-
-use e6_ui::{DrawerTab, Tool, draw_right_drawer, draw_tool_bar};
-use egui_kittest::{Harness, kittest::Queryable};
+mod common;
+use common::{Board, board};
+use e6_ui::{HudCommand, Tool};
+use egui_kittest::kittest::Queryable;
 
 #[test]
-fn rail_icons_are_labeled_and_pick_tools() {
-    let mut harness = Harness::builder().allow_missing_glyphs().build_ui_state(
-        |ui, state: &mut Option<Tool>| {
-            let picked = draw_tool_bar(ui, Tool::Select);
-            if let Some(tool) = picked {
-                *state = Some(tool);
-            }
-        },
-        None,
-    );
-
-    // Icons carry accessible labels (name + digit hotkey).
-    harness.get_by_label("Pen — 3").click();
-    harness.run();
-    assert_eq!(*harness.state(), Some(Tool::Pen));
-
-    harness.get_by_label("Frame — 9").click();
-    harness.run();
-    assert_eq!(*harness.state(), Some(Tool::Frame));
+fn rail_picks_tools() -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = board(Board::default());
+    assert_eq!(h.state().command, HudCommand::None);
+    for (label, t) in [
+        ("Pen — 3", Tool::Pen),
+        ("Frame — 9", Tool::Frame),
+        ("Select / Hand   V / H", Tool::Pan),
+    ] {
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(h.state().command, HudCommand::Tool(t));
+    }
+    Ok(())
 }
 
 #[test]
-fn rail_reports_no_pick_when_idle() {
-    let mut harness = Harness::builder().allow_missing_glyphs().build_ui_state(
-        |ui, state: &mut Option<Tool>| {
-            *state = draw_tool_bar(ui, Tool::Select);
-        },
-        None,
-    );
-    harness.run();
-    assert_eq!(*harness.state(), None);
-    let _ = draw_right_drawer; // drawer coverage lives in top_bar_harness
-    let _ = DrawerTab::Library;
+fn viewers_keep_navigation_without_editing() -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = board(Board {
+        read_only: true,
+        ..Default::default()
+    });
+    assert!(h.query_by_label("Pen — 3").is_none());
+    h.get_by_label("Zoom in").click();
+    h.run();
+    assert_eq!(h.state().command, HudCommand::Zoom(1.2));
+    Ok(())
 }

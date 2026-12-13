@@ -1497,8 +1497,10 @@ dependencies = [
 name = "e6-render"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "criterion",
  "e6-scene",
+ "epaint_default_fonts",
  "proptest",
  "resvg",
  "vello",

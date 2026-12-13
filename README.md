@@ -12,44 +12,46 @@ first-class citizens.* Rust core, compiled to WebAssembly. Clean-sheet successor
 **Try it in your browser:** [e6qu.github.io/e6paint](https://e6qu.github.io/e6paint/) —
 the live app, canvas only (WebGPU required).
 
-## Status — M0 ✅ · M1 scene core ✅ · M2 whiteboard kit ✅ · M3 deep zoom ✅ · M4 DSL waves 1–3 ✅ · M5 multiplayer ✅ · M6 closeout ✅ · M7 exports + share links ✅ · M8 hardening ✅ → **v1.0**
+## The board
 
-A pan/zoom infinite canvas through **eframe + egui + Vello**, building for native and
-**web (WebGPU/WASM via trunk)**. The board is a **Loro CRDT document**. Draw with the
-tool bar: pen, rectangles, ellipses, arrow connectors, sticky notes, text (inline
-editor), **frames** (elements created inside attach; dragging a frame carries its
-members; dropping outside detaches), and PNG/JPEG images. Marquee multi-select with
-shift-click; align/distribute; group/lock; z-order; sketch theme. **Present mode** walks
-the frames with an animated camera (→/←/Esc). **Library** presets, **layers**, and a
-**mol code panel** (flow/state/seq/er/class/git/timeline/pie/gantt diagrams from
-text, Mermaid + DOT import, re-apply with provenance) sit on the
-right; a **minimap** in the corner; LOD tiers keep far-out zoom cheap. **Export SVG**
-produces a vector snapshot of the board alongside the JSON dump. cmd/ctrl+Z undo — every gesture is one step. Autosaved locally
-(OPFS / cache dir), restored on load; Export JSON and Export SVG/PNG. Fresh installs
-seed a demo board.
+e6paint is an infinite whiteboard for native desktops and WebGPU browsers. The same
+Rust editor, Loro document and Vello renderer run on both. The first local session opens
+an editable sprint retrospective. Later sessions restore your board from browser OPFS
+or the native cache. A room link opens the shared document separately. If a local board
+cannot be read, autosave pauses to preserve the original file. Export any new work
+before closing that session. An explicit reset replaces the local board.
 
-**Multiplayer**: Share copies a join link — room id + access token in the URL — to the
-clipboard; the action bar has **Share edit** (write token) and, for the room's creator,
-**Share view** (read-only token). Opening a link joins the room directly (a room-first
-session: board content comes from the room, never from local demo/restore/autosave).
-Hosted deployments point the client at their relay with `?relay=https://…`. Remote
-cursors render live and edits sync as CRDT batches (full-history, idempotent) through
-the relay; snapshots persist server-side and greet joiners. View-only tokens join
-without edit rights; the relay compacts room docs periodically and auto-reconnects on
-drops.
+## Working on a board
 
-| | measured |
-|---|---|
-| wasm binary | 12.8 MB raw / **4.67 MB gz** with resvg PNG export linked (release + wasm-opt; budget: 5 MB gz) |
-| gate | `make check` green: rustfmt, clippy `-D warnings` (host + wasm target), 104 tests, 2 browser e2e specs |
-| realtime | relay e2e: join snapshots, batch fan-out, presence routing, token auth, read-only peers |
-| renderer | single paint path: Vello on WebGPU; without a GPU surface the app refuses to start (fail loudly — CPU rasterization exists for PNG export, not as a canvas fallback) |
-| display-list rebuild | **~0.29 ms** for the 10k torture board (`cargo bench -p e6-render`; 16 ms frame budget) |
-| doc store | loro 1.16 (snapshot + JSON dump + undo + peer sync verified against source) |
+| Location | Controls |
+| --- | --- |
+| Top left | Click the title to rename. Open the three-dot menu to find content, change the view, toggle sketch outlines, export SVG, PNG or JSON, or reset a local board after confirmation. |
+| Left | Toggle Select and Hand, insert a template, place a sticky or text, draw shapes and lines, sketch, erase, add frames, stamp symbols or leave a comment. More tools opens image upload and the mol diagram editor. Undo and redo sit below the tools. |
+| Above a selection | Adjust color and stroke, arrange, rotate, group, lock, duplicate or delete. A locked object can be selected in Layers to unlock it. |
+| Top right | Start a local timer, browse comments, see participants, present frames or share the board. Compact screens keep Present and Share visible. |
+| Bottom right | Browse frames and layers, zoom, fit the board and open keyboard help. Click the percentage to toggle the minimap, grid and reduced motion or return to 100%. |
 
-Milestone ladder complete through M8 — **v1.0** ([DESIGN.md §11](DESIGN.md)). The
-post-v1.0 backlog is empty; candidates for a future cycle: full screen-reader
-coverage of canvas content, plugin-style DSL block extensions.
+Drag a sticky note, text, rectangle, frame or comment directly from the left toolbar
+onto the canvas. You can also click a tool and then click the canvas. Drag with a shape
+or frame tool to set the size.
+
+**Presenting** starts at the first visible frame, or at a frame chosen in Frames and
+layers. Use the on-screen arrows, Left/Right, Space or Enter. The camera moves through
+the board, then shows the active frame and objects centered inside it. Escape or Exit
+restores the working view. Frames follow paint order.
+
+**Collaboration** runs in the web app. Share creates a relay room and copies the edit
+link. Only the creator can copy a separate view-only link. URLs contain access tokens.
+The relay defaults to `http://127.0.0.1:8480` for local development. Set
+`?relay=https://…` for a hosted relay. Edits and cursor positions travel over WebSocket.
+Comments are shared editable annotations. The timer runs on the current device.
+
+**Exports** preserve uploaded images in SVG and PNG. The browser PNG worker limits
+the output buffer to 256 MiB (8192 × 8192 pixels at a square aspect ratio). Use SVG
+for boards with widely spaced objects.
+
+**Diagram code** accepts mol source, with Mermaid import. Expansion creates editable
+board objects and tracks their source for reapplication.
 
 ## Quick start
 
@@ -57,27 +59,41 @@ Prerequisites: [rustup](https://rustup.rs) (the pinned toolchain installs itself
 `rust-toolchain.toml`), then `make install-tools` once (adds the wasm32 target + trunk).
 
 ```sh
+cargo run -p e6-relay # optional local sharing server in a separate terminal
 make run-web        # http://localhost:8080 (trunk serve)
 make run-native     # native window
 make check          # the gate: fmt-check + clippy -D warnings + tests
 make build-web      # release web build into crates/app/dist
+npm ci              # install the browser test dependencies
 npm run pw:install  # once: Chromium for e2e (downloads into ./.playwright-browsers)
 npm run test:e2e    # Playwright e2e against the live wasm app (boots trunk serve)
 ```
 
-**Controls:** tool rail (Select · Pan · Pen · Rect · Ellipse · Arrow · Text · Sticky ·
-Frame; digits **1–9** pick tools in that order) ·
-wheel = pan · pinch or cmd/ctrl+wheel = zoom at pointer · drag empty canvas = marquee ·
-space+drag = pan on any tool · double-click text/sticky = edit ·
-shift-click = add/remove from selection · drag selection = move (groups move together) ·
-Alt/Option+drag = duplicate · Arrows = nudge selection (shift = 10 px) · cmd/ctrl+C/X/V = copy/cut/paste · cmd/ctrl+A = select all · cmd/ctrl+G (+shift) = group/ungroup · ]/[ = front/back · Delete = remove · Esc = cancel · R = rotate selection 15° · cmd/ctrl+Z undo (+shift/Y redo) ·
-cmd/ctrl+Enter = expand the mol panel · cmd/ctrl+E = export SVG (ctrl+shift+E = PNG). The action bar has
-Align/Distribute, Group/Ungroup, Lock/Unlock, Sketch toggle, Front/Back, Undo/Redo,
-Reset, and Export JSON.
+On desktop, set `E6PAINT_BOARD_DIR` to a separate directory to work on a different
+local board. That directory holds `board.e6p` and the exported files. The default
+location remains the e6paint folder in the platform cache.
+
+## Shortcuts and gestures
+
+- Pan with the wheel, two fingers, Space + drag, or a middle or right drag. Pinch or
+  use Ctrl/Cmd + wheel to zoom around the pointer. The board has no scroll boundaries.
+- Use V for Select, H for Hand, P for Pen, E for Eraser, S for Shapes, O for Ellipse,
+  A for Arrow, L for Line, N for Sticky, T for Text, F for Frame and C for Comment.
+  The original 1–9 bindings still select, in order, Select, Hand, Pen, Rectangle,
+  Ellipse, Arrow, Text, Sticky and Frame.
+- Drag to draw a frame, or click for a default size. Hold Shift to draw a square,
+  circle or axis-aligned line. Double-click to edit labels. Escape closes editing.
+- Drag empty space for a marquee, Shift-click to toggle membership, Alt/Option-drag
+  to duplicate and arrow keys to nudge. Hold Shift for ten-point steps.
+- Ctrl/Cmd + C/X/V copies, cuts or pastes board objects. Ctrl/Cmd + A selects all
+  visible unlocked objects. Ctrl/Cmd + D duplicates, G groups, Shift + G ungroups,
+  Z undoes and Shift + Z redoes. R rotates 15°. Brackets change stacking order.
+- Ctrl/Cmd + F opens board search. Ctrl/Cmd + Enter expands diagram code.
+  Ctrl/Cmd + E exports SVG and Ctrl/Cmd + Shift + E exports PNG.
 
 ## Workspace
 
-Ten-crate DAG, pure core / impure shell ([AGENTS.md](AGENTS.md) §Workspace DAG):
+Workspace DAG, pure core / impure shell ([AGENTS.md](AGENTS.md) §Workspace DAG):
 
 | crate | role |
 |-------|------|
@@ -88,7 +104,8 @@ Ten-crate DAG, pure core / impure shell ([AGENTS.md](AGENTS.md) §Workspace DAG)
 | `render` | scene → Vello display list, LOD, SVG export (pure) |
 | `editor` | tools, selection, gestures |
 | `collab` | presence, throttling, transport port, share-query parsing |
-| `ui` | egui chrome: HUD, panels |
+| `ui` | egui board controls, selection inspector and overlays |
+| `render-worker` | WebAssembly PNG export worker |
 | `app` | eframe shell: native + web |
 | `relay` | axum collab server: rooms, write/read tokens, snapshots, compaction — `E6PAINT_RELAY_ADDR`, `E6PAINT_RELAY_DB`, `E6PAINT_COMPACT_EVERY` env |
 
@@ -96,7 +113,9 @@ Ten-crate DAG, pure core / impure shell ([AGENTS.md](AGENTS.md) §Workspace DAG)
 
 ## License
 
-AGPL-3.0-or-later, verbatim [LICENSE](LICENSE). Bundled assets will carry source URL,
-license, and pinned commit; vendor icon sets stay user-loaded, never redistributed.
+AGPL-3.0-or-later, verbatim [LICENSE](LICENSE). The board controls use original vector icons.
+PNG export uses egui's [Ubuntu Light](https://github.com/emilk/egui/blob/7c0b40402271e8d40cda69f87cf3c2617c2e4382/crates/epaint_default_fonts/fonts/Ubuntu-Light.ttf)
+under the [Ubuntu Font Licence 1.0](https://github.com/emilk/egui/blob/7c0b40402271e8d40cda69f87cf3c2617c2e4382/crates/epaint_default_fonts/fonts/UFL.txt).
+Vendor icon sets stay user-loaded.
 
 Copyright (c) 2026 Adrian Mârza and e6paint contributors
