@@ -196,6 +196,19 @@ pub struct Backoff {
     attempt: u32,
 }
 
+/// Keep the first unanswered ping's deadline. Sending a new ping before
+/// the previous pong arrives would postpone the timeout indefinitely.
+pub fn ping_due(
+    last_ping: Option<Instant>,
+    last_pong: Option<Instant>,
+    now: Instant,
+    interval: Duration,
+) -> bool {
+    last_ping.is_none_or(|sent| {
+        last_pong.is_some_and(|pong| pong >= sent) && now.duration_since(sent) >= interval
+    })
+}
+
 /// A ping is considered unanswered when it went out at least `timeout` ago and
 /// no pong arrived after it. No ping outstanding means the connection is
 /// presumed healthy (the heartbeat sends one on its interval).
@@ -392,6 +405,30 @@ mod share_tests {
             now,
             web_time::Duration::from_secs(15)
         ));
+    }
+
+    #[test]
+    fn missing_pong_does_not_restart_the_timeout() -> Result<(), Box<dyn std::error::Error>> {
+        let start = Instant::now();
+        let interval = Duration::from_secs(5);
+        let deadline = interval * 3;
+        assert!(ping_due(None, None, start, interval));
+        for n in 1..=3 {
+            assert!(!ping_due(Some(start), None, start + interval * n, interval));
+        }
+        assert!(pong_timed_out(
+            Some(start),
+            None,
+            start + deadline,
+            deadline
+        ));
+        assert!(ping_due(
+            Some(start),
+            Some(start + interval),
+            start + interval,
+            interval
+        ));
+        Ok(())
     }
 
     #[test]

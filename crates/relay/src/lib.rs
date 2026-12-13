@@ -76,7 +76,7 @@ async fn healthz() -> impl IntoResponse {
 /// comment and the e2e are the contract).
 async fn create_room(
     State(state): State<Arc<RelayState>>,
-) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     let room_id = uuid::Uuid::new_v4().to_string();
     let token = uuid::Uuid::new_v4().to_string();
     let read_token = uuid::Uuid::new_v4().to_string();
@@ -84,11 +84,16 @@ async fn create_room(
         let db = state.db.lock().map_err(|_| internal("room db poisoned"))?;
         store::insert_room(&db, &room_id, &token, &read_token).map_err(|err| internal(&err))?;
     }
-    Ok(Json(json!({
-        "room_id": room_id,
-        "token": token,
-        "read_token": read_token,
-    })))
+    // The static client and relay can live on different origins. This public
+    // POST only mints a fresh room, with no cookies or access to existing rooms.
+    Ok((
+        [(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+        Json(json!({
+            "room_id": room_id,
+            "token": token,
+            "read_token": read_token,
+        })),
+    ))
 }
 
 fn internal(message: &str) -> (StatusCode, Json<serde_json::Value>) {
@@ -373,6 +378,13 @@ pub(crate) mod tests {
             .body(Body::empty())?;
         let response = app.oneshot(request).await?;
         assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .ok_or("missing CORS header")?,
+            "*"
+        );
         let body = http_body_util::BodyExt::collect(response.into_body())
             .await?
             .to_bytes();

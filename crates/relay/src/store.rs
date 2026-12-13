@@ -14,15 +14,22 @@ pub fn open(path: &Path) -> Result<Connection, String> {
         "CREATE TABLE IF NOT EXISTS rooms (
             id       TEXT PRIMARY KEY,
             token    TEXT NOT NULL,
+            read_token TEXT,
             snapshot BLOB,
             updated_at INTEGER NOT NULL DEFAULT 0
         );",
     )
     .map_err(|err| err.to_string())?;
-    // Schema v2: read-only token. Existing databases get the column added; the relay
-    // is pre-1.0, so there is no migration promise beyond this.
-    if let Err(err) = conn.execute_batch("ALTER TABLE rooms ADD COLUMN read_token TEXT;") {
-        log::warn!("schema upgrade (read_token) skipped: {err}");
+    let has_view_token: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('rooms') WHERE name = 'read_token')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())?;
+    if !has_view_token {
+        conn.execute_batch("ALTER TABLE rooms ADD COLUMN read_token TEXT;")
+            .map_err(|err| format!("adding room view tokens failed: {err}"))?;
     }
     Ok(conn)
 }
@@ -87,6 +94,20 @@ mod tests {
             std::process::id(),
             uuid::Uuid::new_v4()
         ));
+        let legacy = Connection::open(&path)?;
+        legacy.execute_batch(
+            "CREATE TABLE rooms (id TEXT PRIMARY KEY, token TEXT NOT NULL, snapshot BLOB, updated_at INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO rooms (id, token) VALUES ('old', 'legacy');"
+        )?;
+        drop(legacy);
+        let conn = open(&path)?;
+        assert_eq!(
+            load_room(&conn, "old")?
+                .ok_or("lost legacy room")?
+                .read_token,
+            None
+        );
+        drop(conn);
         let conn = open(&path)?;
         insert_room(&conn, "room-1", "tok-1", "ro-tok-1")?;
 

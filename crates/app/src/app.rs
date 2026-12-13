@@ -2,20 +2,23 @@
 
 #[cfg(target_arch = "wasm32")]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::{
+    borrow::Cow,
+    sync::{Arc, Mutex},
+};
 use web_time::{Duration, Instant};
 
 #[cfg(target_arch = "wasm32")]
 use e6_collab::{self, Backoff, ClientIdentity, Outbox, SendThrottle, frame, presence_json};
 use e6_doc::{BoardDoc, ElementSpec};
-use e6_editor::{Selection, Tool};
+use e6_editor::{Selection, Tool, gesture, resize};
 use e6_render::build_display_list;
 use e6_scene::{
     Aabb, Camera, Element, ElementId, ElementKind, MAX_ZOOM, MIN_ZOOM, Point, Size, welcome_board,
 };
 use e6_ui::{
-    DrawerTab, HudAvailability, HudCommand, HudState, draw_canvas_text, draw_status_bar,
-    draw_tool_bar, draw_top_bar,
+    BoardView, CanvasViewport, Chrome, DrawerTab, HudAvailability, HudCommand, HudState,
+    draw_canvas_text,
 };
 use vello::Scene;
 
@@ -60,8 +63,7 @@ struct CollabSession {
     backoff: Backoff,
     /// When due, retry the socket connection.
     reconnect_at: Option<Instant>,
-    /// The relay told us this token is view-only: edits stay local and are not
-    /// synced (the relay would reject them anyway).
+    /// Remain view-only until the relay grants edit access.
     read_only: bool,
     /// Liveness: when the last ping went out and when the last pong came back.
     /// A ping without a pong inside the timeout means the transport is dead.
@@ -97,13 +99,12 @@ impl CameraTween {
     }
 }
 
-/// Root application state.
-/// The async OPFS restore's verdict: a usable board, or an empty store (which
-/// seeds the demo). Read errors leave the slot empty — the board starts fresh.
+/// Only an empty store permits a first-run seed.
 #[cfg(target_arch = "wasm32")]
 enum RestoreOutcome {
     Restored(BoardDoc),
     Empty,
+    Failed(String),
 }
 
 pub struct E6App {
@@ -145,20 +146,23 @@ pub struct E6App {
     #[cfg(target_arch = "wasm32")]
     relay_http_base: String,
     fitted: bool,
-    /// Which right-drawer tab is active.
-    drawer_tab: DrawerTab,
+    chrome: Chrome,
+    previous_view: Option<Camera>,
     /// Canvas viewport in physical pixels, remembered for present-mode fitting.
     last_viewport: Size,
-    /// Canvas rect in egui points; anchor for the zoom widget.
-    last_canvas_rect: Option<egui::Rect>,
+    pixels_per_point: f32,
+    /// A pan owns its pointer drag until release, even if Space is released first.
+    pan_drag: bool,
+    wheel_on_canvas: bool,
     /// Dot grid on/off (the canvas dots are a visual aid, not content).
     show_grid: bool,
     /// A committed gesture is not yet autosaved.
     dirty: bool,
-    /// mol code panel state (source text + last expansion errors).
-    code_panel: e6_ui::CodePanelState,
-    /// Stroke settings for the Pen tool.
-    pen: e6_ui::PenSettings,
+    restore_error: Option<String>,
+    #[cfg(target_arch = "wasm32")]
+    restoring: bool,
+    #[cfg(target_arch = "wasm32")]
+    save_error: Arc<Mutex<Option<String>>>,
     /// Source text of the last mol expansion (drives re-apply).
     mol_applied: Option<String>,
     /// Live collaboration session state (web only).
@@ -167,9 +171,10 @@ pub struct E6App {
     /// Web-only: in-flight join flow + socket events inbox.
     #[cfg(target_arch = "wasm32")]
     join_flow: Option<crate::collab_ws::JoinFlow>,
-    /// Web-only: socket events inbox shared by the join flow and reconnects.
     #[cfg(target_arch = "wasm32")]
-    ws_events: Arc<Mutex<Vec<crate::collab_ws::WsEvent>>>,
+    copy_on_join: bool,
+    #[cfg(target_arch = "wasm32")]
+    clipboard_result: Arc<Mutex<Option<Result<(), String>>>>,
     /// Web-only: gate so at most one OPFS save runs at a time.
     #[cfg(target_arch = "wasm32")]
     save_inflight: Arc<AtomicBool>,
@@ -188,20 +193,6 @@ pub struct E6App {
     file_closure: Option<wasm_bindgen::closure::Closure<dyn FnMut()>>,
 }
 
-/// One alignment guide line from a drag snap, in world coordinates.
-/// Pointer position in canvas-local physical pixels: the camera's screen space
-/// starts at the canvas rect's top-left, which sits inside the egui panels. Every
-/// pointer→world conversion must go through this, or selections and clicks land
-/// offset by the panel footprint.
-fn canvas_pos(response: &egui::Response, pos: egui::Pos2, pixels_per_point: f32) -> Point {
-    canvas_pos_in(response.rect, pos, pixels_per_point)
-}
-
-fn canvas_pos_in(rect: egui::Rect, pos: egui::Pos2, pixels_per_point: f32) -> Point {
-    let local = pos - rect.min;
-    Point::new(local.x * pixels_per_point, local.y * pixels_per_point)
-}
-
 impl E6App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
         // eframe paints through wgpu only (glow is not enabled), so a missing render
@@ -215,6 +206,7 @@ impl E6App {
             &render_state.device,
             render_state.target_format,
         )));
+        e6_ui::configure(&cc.egui_ctx);
         let mut app = Self {
             doc: BoardDoc::new(),
             selection: Selection::new(),
@@ -252,20 +244,28 @@ impl E6App {
             #[cfg(target_arch = "wasm32")]
             relay_http_base: RELAY_HTTP_BASE.to_owned(),
             fitted: false,
-            drawer_tab: DrawerTab::Library,
+            chrome: Chrome::default(),
+            previous_view: None,
             last_viewport: Size::new(1.0, 1.0),
-            last_canvas_rect: None,
+            pixels_per_point: 1.,
+            pan_drag: false,
+            wheel_on_canvas: false,
             show_grid: true,
             dirty: false,
-            code_panel: e6_ui::CodePanelState::default(),
-            pen: e6_ui::PenSettings::default(),
+            restore_error: None,
+            #[cfg(target_arch = "wasm32")]
+            restoring: false,
+            #[cfg(target_arch = "wasm32")]
+            save_error: Arc::new(Mutex::new(None)),
             mol_applied: None,
             #[cfg(target_arch = "wasm32")]
             collab: None,
             #[cfg(target_arch = "wasm32")]
             join_flow: None,
             #[cfg(target_arch = "wasm32")]
-            ws_events: Arc::new(Mutex::new(Vec::new())),
+            copy_on_join: false,
+            #[cfg(target_arch = "wasm32")]
+            clipboard_result: Arc::new(Mutex::new(None)),
             #[cfg(target_arch = "wasm32")]
             save_inflight: Arc::new(AtomicBool::new(false)),
             #[cfg(target_arch = "wasm32")]
@@ -282,7 +282,9 @@ impl E6App {
         #[cfg(not(target_arch = "wasm32"))]
         let room_first = false;
         app.room_first = room_first;
-        if !room_first {
+        if room_first {
+            app.doc = BoardDoc::room_replica();
+        } else {
             // A room-first session takes its content from the room: no demo seed
             // and no local board restore may interfere with it. Local web sessions
             // seed from the restore verdict (Empty) so a saved board never flashes
@@ -290,17 +292,16 @@ impl E6App {
             #[cfg(not(target_arch = "wasm32"))]
             app.restore_native();
             #[cfg(target_arch = "wasm32")]
-            app.restore_web();
-            #[cfg(not(target_arch = "wasm32"))]
-            app.load_demo_board_if_unseeded();
+            {
+                app.restoring = true;
+                app.restore_web();
+            }
         }
         #[cfg(target_arch = "wasm32")]
         app.setup_file_picker();
         Ok(app)
     }
 
-    /// Share-link startup: `?room=…&token=…` joins directly, skipping the demo seed.
-    #[cfg(target_arch = "wasm32")]
     /// Returns true when the page was opened via a share link: the session is then
     /// room-first — board content comes from the room, never from the local demo
     /// seed, restore, or autosave slot (which belong to whatever board was local
@@ -451,24 +452,17 @@ impl E6App {
     fn restore_web(&mut self) {
         let inbox = self.pending_restore.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            match storage::web::load_snapshot().await {
+            let outcome = match storage::web::load_snapshot().await {
                 Ok(Some(bytes)) => match BoardDoc::from_snapshot(&bytes) {
-                    Ok(doc) => {
-                        if Self::is_stale_demo(&doc) {
-                            log::info!("saved board is the old demo; starting fresh");
-                        } else if let Ok(mut slot) = inbox.lock() {
-                            *slot = Some(RestoreOutcome::Restored(doc));
-                        }
-                    }
-                    Err(err) => log::error!("saved board is unusable ({err}); starting fresh"),
+                    Ok(doc) => RestoreOutcome::Restored(doc),
+                    Err(err) => RestoreOutcome::Failed(err.to_string()),
                 },
-                Ok(None) => {
-                    log::info!("no saved board yet; showing demo");
-                    if let Ok(mut slot) = inbox.lock() {
-                        *slot = Some(RestoreOutcome::Empty);
-                    }
-                }
-                Err(err) => log::error!("reading the saved board failed ({err}); starting fresh"),
+                Ok(None) => RestoreOutcome::Empty,
+                Err(err) => RestoreOutcome::Failed(err),
+            };
+            match inbox.lock() {
+                Ok(mut slot) => *slot = Some(outcome),
+                Err(err) => log::error!("restore queue unavailable: {err}"),
             }
         });
     }
@@ -477,6 +471,23 @@ impl E6App {
     fn insert_image_bytes(&mut self, bytes: Vec<u8>) {
         match self.doc.insert_image(bytes) {
             Ok(id) => {
+                if let Some(bounds) = self
+                    .doc
+                    .with_elements(|es| es.iter().find(|e| e.id == id).map(|e| e.bounds))
+                {
+                    let center = self.viewport_center_world();
+                    if let Err(err) = self
+                        .doc
+                        .translate(
+                            id,
+                            center.x - bounds.center().x,
+                            center.y - bounds.center().y,
+                        )
+                        .and_then(|_| self.doc.reattach_to_frame(id))
+                    {
+                        log::error!("image placement failed: {err}");
+                    }
+                }
                 self.doc.commit();
                 self.dirty = true;
                 self.selection.set([id]);
@@ -503,8 +514,12 @@ impl E6App {
         if let Err(err) = self.doc.set_seeded() {
             log::error!("seed flag failed: {err}");
         }
+        if let Err(err) = self.doc.set_title("Sprint retrospective") {
+            log::error!("board title failed: {err}");
+        }
         self.doc.commit();
         self.selection.clear();
+        self.fitted = false;
         self.dirty = true;
     }
 
@@ -514,28 +529,21 @@ impl E6App {
         match storage::native::load(&path) {
             Ok(Some(bytes)) => match BoardDoc::from_snapshot(&bytes) {
                 Ok(doc) => {
-                    if Self::is_stale_demo(&doc) {
-                        log::info!(
-                            "saved board at {} is the old demo; starting fresh",
-                            path.display()
-                        );
-                    } else {
-                        log::info!("restored board from {}", path.display());
-                        self.replace_doc(doc);
-                    }
+                    log::info!("restored board from {}", path.display());
+                    self.replace_doc(doc);
                 }
-                Err(err) => log::error!(
-                    "snapshot at {} is unusable ({err}); starting fresh",
-                    path.display()
-                ),
+                Err(err) => self.restore_error = Some(format!("{} ({err})", path.display())),
             },
-            Ok(None) => log::info!("no saved board yet; autosaves to {}", path.display()),
-            Err(err) => log::error!("reading {} failed ({err}); starting fresh", path.display()),
+            Ok(None) => self.load_demo_board_if_unseeded(),
+            Err(err) => self.restore_error = Some(format!("{} ({err})", path.display())),
         }
     }
 
     /// Push a committed gesture's snapshot to local storage at most once concurrently.
     fn autosave(&mut self) {
+        if self.restore_error.is_some() {
+            return;
+        }
         let snapshot = match self.doc.snapshot() {
             Ok(bytes) => bytes,
             Err(err) => {
@@ -556,9 +564,13 @@ impl E6App {
                 return;
             }
             let inflight = self.save_inflight.clone();
+            let errors = self.save_error.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 if let Err(err) = storage::web::save_snapshot(&snapshot).await {
                     log::error!("OPFS autosave failed: {err}");
+                    if let Ok(mut slot) = errors.lock() {
+                        *slot = Some(err);
+                    }
                 }
                 inflight.store(false, Ordering::SeqCst);
             });
@@ -619,33 +631,62 @@ impl E6App {
 
     /// Frame the whole board on first sight of a real viewport.
     fn fit_camera(&mut self, viewport: Size) {
-        let elements = self.doc.elements();
-        let Some(first) = elements.first() else {
-            // An empty board has nothing to fit: keep the default camera instead
-            // of retrying every frame (and never fit-jump onto the user's first
-            // stroke).
-            self.fitted = true;
-            return;
-        };
-        let mut bounds = first.bounds;
-        for element in elements {
-            bounds = bounds.union(element.bounds);
+        let bounds = self.doc.with_elements(|elements| {
+            elements
+                .iter()
+                .filter(|e| !e.hidden)
+                .map(|e| e.bounds)
+                .reduce(Aabb::union)
+        });
+        if let Some(bounds) = bounds {
+            let scale = self.pixels_per_point;
+            let padded = Size::new(
+                (viewport.width - 112. * scale).max(viewport.width * 0.6),
+                (viewport.height - 120. * scale).max(viewport.height * 0.6),
+            );
+            self.camera = Self::camera_fit(bounds, padded);
+            self.camera.pan_by(Point::new(
+                (viewport.width - padded.width) / 2. + 24. * scale,
+                (viewport.height - padded.height) / 2.,
+            ));
         }
-        self.camera = Self::camera_fit(bounds, viewport);
+        // Even an empty board has completed the initial fit.
         self.fitted = true;
     }
 
-    /// Present mode: animate the camera to frame `index`.
+    fn presentation_frames(&self) -> Vec<Element> {
+        self.doc
+            .frames()
+            .into_iter()
+            .filter(|e| !e.hidden)
+            .collect()
+    }
+
     fn present_at(&mut self, index: usize, viewport: Size) {
-        let frames = self.doc.frames();
+        let frames = self.presentation_frames();
         if frames.is_empty() {
             return;
         }
         let index = index.min(frames.len() - 1);
+        self.previous_view.get_or_insert(self.camera);
         self.present = Some(index);
+        let mut to = Self::camera_fit(
+            frames[index].bounds,
+            Size::new(
+                viewport.width,
+                (viewport.height - 112. * self.pixels_per_point).max(viewport.height * 0.55),
+            ),
+        );
+        to.origin.y = frames[index].bounds.center().y
+            - (viewport.height * 0.5 - 8. * self.pixels_per_point) / to.zoom;
+        if self.chrome.reduced_motion {
+            self.camera = to;
+            self.camera_tween = None;
+            return;
+        }
         self.camera_tween = Some(CameraTween {
             from: self.camera,
-            to: Self::camera_fit(frames[index].bounds, viewport),
+            to,
             started: Instant::now(),
         });
     }
@@ -653,7 +694,9 @@ impl E6App {
     fn exit_present(&mut self) {
         self.present = None;
         self.camera_tween = None;
-        self.fitted = false;
+        if let Some(camera) = self.previous_view.take() {
+            self.camera = camera;
+        }
     }
     /// Advance the tween and handle present-mode navigation. Returns true while
     /// presenting (the caller then skips editing gestures).
@@ -661,9 +704,19 @@ impl E6App {
         let Some(index) = self.present else {
             return false;
         };
+        let count = self.presentation_frames().len();
+        if count == 0 {
+            self.exit_present();
+            return false;
+        }
+        if index >= count || viewport != self.last_viewport {
+            self.present_at(index, viewport);
+            self.last_viewport = viewport;
+        }
         if let Some(tween) = self.camera_tween.as_mut() {
             self.camera = tween.camera_now();
             if tween.finished() {
+                self.camera = tween.to;
                 self.camera_tween = None;
             }
         }
@@ -678,11 +731,11 @@ impl E6App {
         });
         if exit {
             self.exit_present();
-            return false;
+            return true;
         }
-        if next {
+        if next && index + 1 < count {
             self.present_at(index + 1, viewport);
-        } else if prev {
+        } else if prev && index > 0 {
             self.present_at(index.saturating_sub(1), viewport);
         }
         true
@@ -720,8 +773,63 @@ impl E6App {
 
     fn run_hud_command(&mut self, command: HudCommand) {
         let viewport = self.last_viewport;
+        if matches!(
+            command,
+            HudCommand::Fit
+                | HudCommand::Zoom(_)
+                | HudCommand::Focus(_)
+                | HudCommand::Present
+                | HudCommand::BeginPresentation(_)
+        ) {
+            self.wheel_on_canvas = false;
+        }
         match command {
             HudCommand::None => {}
+            HudCommand::Tool(tool) => self.apply_tool(tool),
+            HudCommand::ExitPresentation => self.exit_present(),
+            HudCommand::BeginPresentation(i) => {
+                self.end_editing();
+                self.present_at(i, viewport);
+            }
+            HudCommand::Zoom(factor) => self.camera.zoom_at(
+                Point::new(viewport.width / 2., viewport.height / 2.),
+                factor,
+            ),
+            HudCommand::ActualSize => {
+                self.run_hud_command(HudCommand::Zoom(self.pixels_per_point / self.camera.zoom))
+            }
+            HudCommand::Fit => self.fit_camera(viewport),
+            HudCommand::Duplicate => self.duplicate_selection(),
+            HudCommand::Delete => self.delete_selection(),
+            HudCommand::Rename => match self.doc.set_title(self.chrome.new_title.trim()) {
+                Ok(()) => {
+                    self.doc.commit();
+                    self.dirty = true;
+                }
+                Err(err) => log::error!("rename failed: {err}"),
+            },
+            HudCommand::Panel(action) => self.handle_panel_action(action, &self.doc.elements()),
+            HudCommand::Code(action) => match action {
+                e6_ui::CodeAction::None => {}
+                e6_ui::CodeAction::ImportMermaid => self.import_mermaid(),
+                e6_ui::CodeAction::Expand => self.expand_mol(),
+            },
+            HudCommand::Focus(id) => {
+                if let Some(e) = self.doc.elements().iter().find(|e| e.id == id && !e.hidden) {
+                    self.selection.set([id]);
+                    self.gesture.tool = Tool::Select;
+                    self.camera = Self::camera_fit(e.bounds, viewport);
+                    if e.kind != ElementKind::Frame && self.camera.zoom > 2. {
+                        self.camera.zoom_at(
+                            Point::new(viewport.width / 2., viewport.height / 2.),
+                            2. / self.camera.zoom,
+                        );
+                    }
+                }
+            }
+            HudCommand::Outline(pen) => {
+                self.for_selected(|doc, id| doc.set_outline(id, pen.color, pen.width))
+            }
             HudCommand::Present => {
                 self.end_editing();
                 self.present_at(0, viewport);
@@ -741,6 +849,8 @@ impl E6App {
                 self.dirty = true;
             }
             HudCommand::Reset => {
+                self.restore_error = None;
+                self.hud.notice = None;
                 self.replace_doc(BoardDoc::new());
                 if !self.room_first {
                     self.load_demo_board_if_unseeded();
@@ -790,58 +900,14 @@ impl E6App {
                 self.doc.commit();
                 self.dirty = true;
             }
-            HudCommand::ShareEdit => {
+            HudCommand::ShareEdit | HudCommand::ShareView =>
+            {
                 #[cfg(target_arch = "wasm32")]
-                {
-                    if let Some(session) = self.collab.as_ref() {
-                        let location = web_sys::window()
-                            .and_then(|window| window.location().href().ok())
-                            .unwrap_or_default();
-                        let base = match location.split_once('?') {
-                            Some((base, _)) => base.to_owned(),
-                            None => location,
-                        };
-                        // The write token grants full edit rights: keep it out of logs.
-                        let link = format!(
-                            "{base}?room={}&token={}",
-                            session.room.room_id, session.room.token
-                        );
-                        storage::web::copy_to_clipboard(&link);
-                        log::info!("edit link copied to the clipboard");
-                    } else {
-                        self.start_share();
-                    }
+                if self.collab.is_some() {
+                    self.copy_link(command == HudCommand::ShareView);
+                } else {
+                    self.start_share();
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                log::info!("sharing is web-only");
-            }
-            HudCommand::ShareView => {
-                #[cfg(target_arch = "wasm32")]
-                {
-                    if let Some(session) = self.collab.as_ref() {
-                        let Some(read_token) = session.room.read_token.as_deref() else {
-                            // Unreachable through the UI (the button is gated), but a
-                            // stale command must still not pass silently.
-                            log::warn!("no read token: only the room creator can share view links");
-                            return;
-                        };
-                        let location = web_sys::window()
-                            .and_then(|window| window.location().href().ok())
-                            .unwrap_or_default();
-                        let base = match location.split_once('?') {
-                            Some((base, _)) => base.to_owned(),
-                            None => location,
-                        };
-                        let link =
-                            format!("{base}?room={}&token={read_token}", session.room.room_id);
-                        storage::web::copy_to_clipboard(&link);
-                        log::info!("view-only link copied to the clipboard");
-                    } else {
-                        self.start_share();
-                    }
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                log::info!("sharing is web-only");
             }
             HudCommand::ToggleSketch => {
                 let next = !self.doc.sketch();
@@ -875,8 +941,7 @@ impl E6App {
 
     fn handle_panel_action(&mut self, action: e6_ui::PanelAction, elements: &[Element]) {
         match action {
-            e6_ui::PanelAction::None => {}
-            e6_ui::PanelAction::SetStickyColor(color) => {
+            e6_ui::PanelAction::SetColor(color) => {
                 for id in self.selection.iter() {
                     if let Err(err) = self.doc.set_color(id, color) {
                         log::error!("sticky recolor failed: {err}");
@@ -885,15 +950,13 @@ impl E6App {
                 self.doc.commit();
                 self.dirty = true;
             }
-            e6_ui::PanelAction::Select(id) => {
-                self.selection.set([id]);
-                self.gesture.tool = Tool::Select;
-            }
             e6_ui::PanelAction::ToggleHidden(id) => {
                 let current = elements.iter().find(|e| e.id == id).map(|e| e.hidden);
                 if let Some(hidden) = current {
                     if let Err(err) = self.doc.set_hidden(id, !hidden) {
                         log::error!("visibility toggle failed: {err}");
+                    } else if !hidden && self.selection.contains(id) {
+                        self.selection.toggle(id);
                     }
                     self.doc.commit();
                     self.dirty = true;
@@ -917,6 +980,10 @@ impl E6App {
             )
         };
         let result = match entry {
+            LibraryEntry::Stamp(text, color) => self.doc.insert_element(
+                &ElementSpec::simple(ElementKind::Text, place((-40., -40.), (80., 80.)), color)
+                    .with_text(text.into(), 64.),
+            ),
             LibraryEntry::Sticky => self.doc.insert_element(
                 &ElementSpec::simple(
                     ElementKind::Sticky,
@@ -1013,24 +1080,25 @@ impl E6App {
 
     /// Parse + expand the code panel text and stamp the blocks as frames.
     fn expand_mol(&mut self) {
-        let text = self.code_panel.text.clone();
-        self.code_panel.errors.clear();
+        let text = self.chrome.code.text.clone();
+        self.chrome.code.errors.clear();
         let document = match e6_dsl::parse(&text) {
             Ok(document) => document,
             Err(errors) => {
-                self.code_panel.errors = errors.iter().map(|err| err.to_string()).collect();
+                self.chrome.code.errors = errors.iter().map(|err| err.to_string()).collect();
                 return;
             }
         };
         let expansion = match e6_dsl::expand(&document, &e6_dsl::ExpandOptions::default()) {
             Ok(expansion) => expansion,
             Err(err) => {
-                self.code_panel.errors.push(err.to_string());
+                self.chrome.code.errors.push(err.to_string());
                 return;
             }
         };
         if expansion.blocks.is_empty() {
-            self.code_panel
+            self.chrome
+                .code
                 .errors
                 .push("nothing to expand: the document has no blocks".into());
             return;
@@ -1040,7 +1108,8 @@ impl E6App {
         if self.mol_applied.is_some()
             && let Err(err) = self.doc.remove_by_provenance("mol:")
         {
-            self.code_panel
+            self.chrome
+                .code
                 .errors
                 .push(format!("re-apply removal failed: {err}"));
             return;
@@ -1092,7 +1161,8 @@ impl E6App {
                     .with_provenance(format!("{block_prefix}frame")),
             );
             if let Err(err) = frame {
-                self.code_panel
+                self.chrome
+                    .code
                     .errors
                     .push(format!("frame insert failed: {err}"));
                 continue;
@@ -1138,7 +1208,8 @@ impl E6App {
                 match self.doc.insert_element(&spec) {
                     Ok(id) => block_ids.push(id),
                     Err(err) => self
-                        .code_panel
+                        .chrome
+                        .code
                         .errors
                         .push(format!("node insert failed: {err}")),
                 }
@@ -1160,7 +1231,8 @@ impl E6App {
                 ) {
                     Ok(_) => {}
                     Err(err) => self
-                        .code_panel
+                        .chrome
+                        .code
                         .errors
                         .push(format!("edge insert failed: {err}")),
                 }
@@ -1204,7 +1276,8 @@ impl E6App {
                 self.camera = Self::camera_fit(bounds, self.last_viewport);
             }
         } else {
-            self.code_panel
+            self.chrome
+                .code
                 .errors
                 .push("expansion produced no placeable content".into());
         }
@@ -1212,23 +1285,62 @@ impl E6App {
 
     /// Convert imported Mermaid text into mol in the editor, logging warnings.
     fn import_mermaid(&mut self) {
-        let text = self.code_panel.text.clone();
-        self.code_panel.errors.clear();
+        let text = self.chrome.code.text.clone();
+        self.chrome.code.errors.clear();
         match e6_dsl::import_mermaid(&text) {
             Ok(conversion) => {
                 for warning in &conversion.warnings {
                     log::info!("mermaid import: {warning}");
                 }
-                self.code_panel.text = conversion.mol;
+                self.chrome.code.text = conversion.mol;
             }
-            Err(err) => self.code_panel.errors.push(err),
+            Err(err) => self.chrome.code.errors.push(err),
         }
     }
 
     /// Web-only: kick off room creation + socket join.
     #[cfg(target_arch = "wasm32")]
+    fn copy_link(&mut self, view: bool) {
+        let Some(s) = self.collab.as_ref() else {
+            self.notify("No room connected");
+            return;
+        };
+        let token = if view {
+            s.room.read_token.as_ref()
+        } else {
+            Some(&s.room.token)
+        };
+        let Some(token) = token else {
+            self.notify("Only the room creator can copy a view link");
+            return;
+        };
+        let Some(window) = web_sys::window() else {
+            self.notify("Cannot read the board address");
+            return;
+        };
+        let Ok(url) = window.location().href() else {
+            self.notify("Cannot read the board address");
+            return;
+        };
+        let base = url.split(['?', '#']).next().unwrap_or(&url);
+        let mut link = format!("{base}?room={}&token={token}", s.room.room_id);
+        if self.relay_http_base != RELAY_HTTP_BASE {
+            link.push_str("&relay=");
+            link.push_str(&self.relay_http_base);
+        }
+        let inbox = self.clipboard_result.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = storage::web::copy_to_clipboard(&link).await;
+            if let Ok(mut slot) = inbox.lock() {
+                *slot = Some(result);
+            }
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
     fn start_share(&mut self) {
         self.collab = None;
+        self.copy_on_join = true;
         self.notify("creating room...");
         self.join_flow = Some(crate::collab_ws::JoinFlow::start(
             self.relay_http_base.as_str(),
@@ -1238,31 +1350,27 @@ impl E6App {
     /// Build the collab session once the join flow produced a transport.
     #[cfg(target_arch = "wasm32")]
     fn build_session(&mut self, transport: crate::collab_ws::Transport) {
-        let peer = format!("p{}", js_sys::Date::now() as u64);
+        let peer = format!("p{:016x}", self.doc.enable_sharing());
         // Stable, cheap tint from the peer string (palette spread, not security).
         let tint_byte = 60 + (peer.bytes().map(u32::from).sum::<u32>() % 160);
+        let Some(room) = self.join_flow.as_ref().and_then(|flow| flow.take_room()) else {
+            self.notify("The relay did not return a room");
+            return;
+        };
         self.collab = Some(CollabSession {
             identity: ClientIdentity {
                 peer: peer.clone(),
                 name: format!("guest-{}", &peer[1..6]),
                 color: 0xFF00_0000 | 0x00_8888 | (tint_byte << 16),
             },
-            room: self
-                .join_flow
-                .as_ref()
-                .and_then(|flow| flow.take_room())
-                .unwrap_or(crate::collab_ws::RoomConnection {
-                    room_id: String::new(),
-                    token: String::new(),
-                    read_token: None,
-                }),
+            room,
             transport: Some(transport),
             relay_http_base: self.relay_http_base.clone(),
             outbox: Outbox::new(),
             presence_throttle: SendThrottle::default(),
             backoff: Backoff::default(),
             reconnect_at: None,
-            read_only: false,
+            read_only: true,
             last_ping_sent: None,
             last_pong_at: None,
             remote_cursors: Vec::new(),
@@ -1277,15 +1385,19 @@ impl E6App {
             return;
         };
         let url = crate::collab_ws::to_ws_url(&session.relay_http_base, &session.room);
-        match crate::collab_ws::Transport::connect(&url, self.ws_events.clone()) {
+        let Some(flow) = self.join_flow.as_ref() else {
+            self.notify("Missing room event queue");
+            return;
+        };
+        match flow.reconnect(&url) {
             Ok(transport) => {
                 session.transport = Some(transport);
-                session.backoff.reset();
+                session.last_ping_sent = None;
+                session.last_pong_at = None;
                 session.reconnect_at = None;
                 // Announce our (possibly divergent) history; redundant batches merge
                 // idempotently on every peer.
-                self.dirty = true;
-                log::info!("reconnected to room {}", session.room.room_id);
+                log::info!("reconnecting to room {}", session.room.room_id);
             }
             Err(err) => {
                 let delay = session.backoff.fail();
@@ -1344,7 +1456,11 @@ impl E6App {
             crate::collab_ws::WsEvent::Failed(message) => {
                 self.notify(format!("share failed: {message}"));
             }
-            crate::collab_ws::WsEvent::Open => {}
+            crate::collab_ws::WsEvent::Open => {
+                if let Some(session) = self.collab.as_mut() {
+                    session.backoff.reset();
+                }
+            }
             crate::collab_ws::WsEvent::Frame(bytes) => {
                 let Some((tag, payload)) = frame::unwrap(&bytes) else {
                     return;
@@ -1357,17 +1473,30 @@ impl E6App {
                         }
                     }
                     frame::TAG_WELCOME => {
-                        let read_only = serde_json::from_slice::<serde_json::Value>(payload)
+                        let Some(read_only) = serde_json::from_slice::<serde_json::Value>(payload)
                             .ok()
                             .and_then(|value| value["read_only"].as_bool())
-                            .unwrap_or(false);
+                        else {
+                            self.notify("The relay sent an invalid access level");
+                            return;
+                        };
                         let session = self.collab.as_mut();
                         if let Some(session) = session {
+                            if session.read_only && !read_only {
+                                self.gesture.tool = Tool::Select;
+                            }
                             session.read_only = read_only;
+                            if !read_only {
+                                self.dirty = true;
+                            }
+                            if session.room.read_token.is_some() && self.copy_on_join {
+                                self.copy_on_join = false;
+                                self.copy_link(false);
+                            }
                         }
                         if read_only {
-                            log::info!("view-only session: edits stay on this device");
-                            self.notify("view-only session: edits stay on this device");
+                            log::info!("view-only session");
+                            self.notify("view-only session");
                         }
                     }
                     frame::TAG_SNAPSHOT => {
@@ -1597,7 +1726,69 @@ impl E6App {
         // Read per-event key state (see key_pressed_with_modifiers): the
         // global queue is cleared by text-agent focus churn on room-first
         // pages, so shortcuts poll each key individually.
-        let tracked: [(egui::Key, e6_editor::shortcut::ShortcutKey); 13] = [
+        use egui::Key;
+        if self.editing.is_none() && !ctx.text_edit_focused() {
+            if let Some(mods) = Self::key_pressed_with_modifiers(ctx, Key::F)
+                && (mods.ctrl || mods.command)
+            {
+                self.chrome.panel = Some(DrawerTab::Layers);
+                return;
+            }
+            for (key, t) in [
+                (Key::V, Tool::Select),
+                (Key::H, Tool::Pan),
+                (Key::P, Tool::Pen),
+                (Key::E, Tool::Eraser),
+                (Key::N, Tool::Sticky),
+                (Key::T, Tool::Text),
+                (Key::S, Tool::Rect),
+                (Key::O, Tool::Ellipse),
+                (Key::L, Tool::Line),
+                (Key::F, Tool::Frame),
+                (Key::C, Tool::Comment),
+                (Key::A, Tool::Connector),
+            ] {
+                if Self::key_pressed_with_modifiers(ctx, key)
+                    .is_some_and(|m| !m.ctrl && !m.command && !m.alt)
+                {
+                    self.chrome.panel = match t {
+                        Tool::Pen => Some(DrawerTab::Pen),
+                        Tool::Rect => Some(DrawerTab::Shapes),
+                        Tool::Sticky => Some(DrawerTab::Notes),
+                        _ => None,
+                    };
+                    self.apply_tool(t);
+                    return;
+                }
+            }
+            let clip = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Copy if !self.selection.is_empty() => {
+                        Some(e6_editor::shortcut::ShortcutAction::CopySelection)
+                    }
+                    egui::Event::Cut if !self.selection.is_empty() => {
+                        Some(e6_editor::shortcut::ShortcutAction::CutSelection)
+                    }
+                    egui::Event::Paste(_) if !self.clipboard.is_empty() => {
+                        Some(e6_editor::shortcut::ShortcutAction::Paste)
+                    }
+                    _ => None,
+                })
+            });
+            if let Some(action) = clip {
+                self.run_shortcut_action(action);
+                return;
+            }
+        }
+        use e6_editor::shortcut::ShortcutKey as K;
+        let tracked = [
+            (Key::C, K::C),
+            (Key::X, K::X),
+            (Key::V, K::V),
+            (Key::ArrowUp, K::ArrowUp),
+            (Key::ArrowLeft, K::ArrowLeft),
+            (Key::ArrowDown, K::ArrowDown),
+            (Key::ArrowRight, K::ArrowRight),
             (egui::Key::Escape, e6_editor::shortcut::ShortcutKey::Escape),
             (egui::Key::Delete, e6_editor::shortcut::ShortcutKey::Delete),
             (
@@ -1657,7 +1848,7 @@ impl E6App {
             },
             e6_editor::shortcut::ShortcutContext {
                 editing: self.editing.is_some(),
-                keyboard_busy: ctx.egui_wants_keyboard_input(),
+                keyboard_busy: self.editing.is_some() || ctx.text_edit_focused(),
                 has_selection: !self.selection.is_empty(),
                 clipboard_nonempty: !self.clipboard.is_empty(),
             },
@@ -1671,6 +1862,22 @@ impl E6App {
     /// Execute a keyboard action resolved by the pure shortcut mapping.
     fn run_shortcut_action(&mut self, action: e6_editor::shortcut::ShortcutAction) {
         use e6_editor::shortcut::ShortcutAction;
+        if matches!(
+            action,
+            ShortcutAction::DeleteSelection
+                | ShortcutAction::NudgeSelection { .. }
+                | ShortcutAction::RotateSelection
+                | ShortcutAction::CutSelection
+                | ShortcutAction::Group
+                | ShortcutAction::Ungroup
+                | ShortcutAction::BringToFront
+                | ShortcutAction::SendToBack
+        ) && self.doc.with_elements(|es| {
+            es.iter()
+                .any(|e| self.selection.contains(e.id) && (e.hidden || e.locked))
+        }) {
+            return;
+        }
         match action {
             ShortcutAction::ExpandMol => self.expand_mol(),
             ShortcutAction::CancelGesture => {
@@ -1678,31 +1885,19 @@ impl E6App {
                 // buffer and closes in draw_text_editor, so queued keystrokes
                 // survive); the pure mapping defers when editing is open.
                 let commands = e6_editor::gesture::cancel(&mut self.gesture);
-                let consumed = !commands.is_empty();
                 for command in commands {
                     self.apply_command(command);
                 }
-                if !consumed {
-                    self.selection.clear();
-                }
+                self.chrome.panel = None;
+                self.gesture.tool = Tool::Select;
             }
-            ShortcutAction::DeleteSelection => {
-                let ids: Vec<ElementId> = self.selection.iter().collect();
-                for id in &ids {
-                    if let Err(err) = self.doc.remove_element(*id) {
-                        log::error!("delete failed: {err}");
-                    }
-                }
-                self.doc.commit();
-                self.dirty = true;
-                self.selection.clear();
-            }
+            ShortcutAction::DeleteSelection => self.delete_selection(),
             ShortcutAction::RotateSelection => self.rotate_selection(15_f32.to_radians()),
             ShortcutAction::NudgeSelection { dx, dy } => {
                 // Screen pixels -> world units; the burst commits as one
                 // undo step after the arrows settle.
-                let wx = dx / self.camera.zoom.max(0.01);
-                let wy = dy / self.camera.zoom.max(0.01);
+                let wx = dx * self.pixels_per_point / self.camera.zoom;
+                let wy = dy * self.pixels_per_point / self.camera.zoom;
                 for id in self.selection.iter() {
                     if let Err(err) = self.doc.translate(id, wx, wy) {
                         log::error!("nudge failed: {err}");
@@ -1737,7 +1932,13 @@ impl E6App {
             }
             ShortcutAction::ApplyTool(tool) => self.apply_tool(tool),
             ShortcutAction::SelectAll => {
-                let ids: Vec<ElementId> = self.doc.elements().iter().map(|e| e.id).collect();
+                let ids: Vec<ElementId> = self
+                    .doc
+                    .elements()
+                    .iter()
+                    .filter(|e| !e.hidden && !e.locked)
+                    .map(|e| e.id)
+                    .collect();
                 self.selection.set(ids);
             }
             ShortcutAction::Group => self.run_hud_command(HudCommand::Group),
@@ -1749,61 +1950,54 @@ impl E6App {
     /// Switch tools the way a tool-bar click does: leave text editing, drop any
     /// in-flight draft and marquee.
     fn apply_tool(&mut self, tool: Tool) {
-        #[cfg(target_arch = "wasm32")]
-        self.end_editing();
-        self.gesture.draft = None;
-        self.gesture.marquee = None;
-        self.gesture.tool = tool;
+        if self.editing.is_some() {
+            self.end_editing();
+        }
+        if tool != Tool::Select {
+            self.selection.clear();
+        }
+        self.gesture = gesture::GestureState {
+            tool,
+            ..Default::default()
+        };
     }
 
-    /// Wheel pans; pinch or cmd/ctrl+wheel zooms at the pointer (the Excalidraw/Miro
-    /// convention); primary-drag pans when the tool owns panning and no gesture is active.
-    fn handle_camera_input(&mut self, response: &egui::Response, pixels_per_point: f32) {
-        #[cfg(target_arch = "wasm32")]
-        if response.hovered()
-            && let Some(pos) = response.hover_pos()
-            && let Some(world) = Some(self.camera.screen_to_world(canvas_pos(
-                response,
-                pos,
-                pixels_per_point,
-            )))
-            && self.collab.is_some()
-        {
-            self.broadcast_presence(world, Instant::now());
+    /// Wheel pans the hovered canvas. Pinch or command-wheel zooms at the pointer.
+    fn handle_camera_input(&mut self, response: &egui::Response, viewport: CanvasViewport) {
+        // Smoothed wheel events outlive their source. A fit command or a scroll
+        // inside a flyout must never leak residual motion into the next view.
+        if response.ctx.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+        }) {
+            self.wheel_on_canvas = response.hovered();
         }
-
+        let Some(pos) = response.hover_pos() else {
+            return;
+        };
+        let pointer = viewport.local_pixels(pos);
         let (scroll, zoom_delta, zoom_modifier) = response.ctx.input(|input| {
             (
-                input.smooth_scroll_delta,
+                if self.wheel_on_canvas || input.multi_touch().is_some() {
+                    input.translation_delta()
+                } else {
+                    egui::Vec2::ZERO
+                },
                 input.zoom_delta(),
                 input.modifiers.command || input.modifiers.ctrl,
             )
         });
-        let pointer = response
-            .hover_pos()
-            .map(|pos| canvas_pos(response, pos, pixels_per_point));
-
         match e6_scene::camera::wheel_zoom_factor(zoom_delta, scroll.y, zoom_modifier) {
-            Some(factor) => {
-                if let Some(at) = pointer {
-                    self.camera.zoom_at(at, factor);
-                }
-            }
-            None => {
-                self.camera.pan_by(Point::new(
-                    scroll.x * pixels_per_point,
-                    scroll.y * pixels_per_point,
-                ));
-            }
+            Some(factor) => self.camera.zoom_at(pointer, factor),
+            None => self.camera.pan_by(Point::new(
+                scroll.x * viewport.pixels_per_point,
+                scroll.y * viewport.pixels_per_point,
+            )),
         }
-
-        let pans_on_drag = self.gesture.tool == Tool::Pan || self.space_held(response);
-        if pans_on_drag && self.gesture.draft.is_none() && response.dragged() {
-            let drag = response.drag_delta();
-            self.camera.pan_by(Point::new(
-                drag.x * pixels_per_point,
-                drag.y * pixels_per_point,
-            ));
+        #[cfg(target_arch = "wasm32")]
+        if self.collab.is_some() {
+            self.broadcast_presence(self.camera.screen_to_world(pointer), Instant::now());
         }
     }
 
@@ -1890,7 +2084,12 @@ impl E6App {
     /// Announce board/selection changes to screen readers (web only).
     #[cfg(target_arch = "wasm32")]
     fn update_screen_reader_announcement(&mut self) {
-        let summary = Self::board_announcement(self.hud.total_elements, self.hud.selected_elements);
+        let summary = if let Some(index) = self.present {
+            let frames = self.presentation_frames();
+            format!("Presenting frame {} of {}", index + 1, frames.len())
+        } else {
+            Self::board_announcement(self.hud.total_elements, self.hud.selected_elements)
+        };
         if summary == self.announced {
             return;
         }
@@ -1902,33 +2101,6 @@ impl E6App {
         };
         region.set_text_content(Some(&summary));
         self.announced = summary;
-    }
-
-    /// A saved board matching the pre-1.0 demo scatter signature: thousands of
-    /// Rect/Ellipse elements with no text. Such autosaves predate the welcome
-    /// board and are replaced instead of restored.
-    fn is_stale_demo(doc: &BoardDoc) -> bool {
-        let elements = doc.elements();
-        elements.len() >= 2_000
-            && elements
-                .iter()
-                .all(|e| matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse))
-            && elements.iter().all(|e| e.text.is_empty())
-    }
-
-    /// The fill color of the single selected sticky, for the drawer palette.
-    fn selected_sticky_color(&self) -> Option<u32> {
-        if self.selection.len() != 1 {
-            return None;
-        }
-        let id = self.selection.iter().next()?;
-        self.doc.with_elements(|elements| {
-            elements
-                .iter()
-                .find(|e| e.id == id)
-                .filter(|e| e.kind == ElementKind::Sticky)
-                .map(|e| e.color)
-        })
     }
 
     /// Rotate every selected element by `delta` radians (counter-clockwise).
@@ -2045,10 +2217,13 @@ impl E6App {
     /// (its own undo step, matching duplicate), and the copy is painted above
     /// the original so it becomes the topmost hit.
     fn duplicate_at(&mut self, world: Point) -> bool {
-        let Some(element) = self.topmost_at(world) else {
+        let elements = self.doc.elements();
+        let Some(element) =
+            gesture::topmost_at_zoom(&elements, world, self.camera.zoom / self.pixels_per_point)
+        else {
             return false;
         };
-        match self.doc.insert_element(&ElementSpec::of(&element)) {
+        match self.doc.insert_element(&ElementSpec::of(element)) {
             Ok(new_id) => {
                 self.doc.commit();
                 self.dirty = true;
@@ -2062,84 +2237,94 @@ impl E6App {
         }
     }
 
-    /// Select gestures are suppressed while space is held: space+drag pans (the
-    /// Miro convention), regardless of the active tool.
-    fn space_held(&self, response: &egui::Response) -> bool {
-        response.ctx.input(|input| input.key_down(egui::Key::Space))
+    fn space_held(&self, ctx: &egui::Context) -> bool {
+        self.editing.is_none()
+            && !ctx.text_edit_focused()
+            && ctx.input(|input| input.key_down(egui::Key::Space))
     }
 
-    fn world_at(&self, response: &egui::Response, pixels_per_point: f32) -> Option<Point> {
-        response
-            .interact_pointer_pos()
-            .map(|pos| canvas_pos(response, pos, pixels_per_point))
-            .map(|screen| self.camera.screen_to_world(screen))
-    }
-
-    /// World position of the current press's origin. Drag-start handling must
-    /// use this instead of [`Self::world_at`]: when the press and the first
-    /// moves land in one frame (fast input, batched drivers), the latest
-    /// pointer position has already advanced past the press, and recording it
-    /// as the gesture origin shifts every subsequent delta.
-    fn world_at_press(&self, response: &egui::Response, pixels_per_point: f32) -> Option<Point> {
+    /// The press origin can precede the first drag event when input is batched.
+    fn world_at_press(&self, response: &egui::Response, viewport: CanvasViewport) -> Option<Point> {
         response
             .ctx
             .input(|input| input.pointer.press_origin())
-            .map(|pos| canvas_pos(response, pos, pixels_per_point))
-            .map(|screen| self.camera.screen_to_world(screen))
+            .map(|pos| self.camera.screen_to_world(viewport.local_pixels(pos)))
     }
 
-    /// Dispatch the active tool's gesture. `select` moves elements; creation tools build
-    /// a draft and commit it as one element.
-    fn handle_canvas_gesture(&mut self, response: &egui::Response, pixels_per_point: f32) {
-        // Space+drag pans (handle_camera_input); placement/selection gestures yield.
-        if self.space_held(response) {
-            response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+    fn handle_canvas_gesture(&mut self, response: &egui::Response, viewport: CanvasViewport) {
+        let primary = egui::PointerButton::Primary;
+        let middle = egui::PointerButton::Middle;
+        let wants_pan = self.gesture.tool == Tool::Pan || self.space_held(&response.ctx);
+        if response.drag_started_by(egui::PointerButton::Secondary)
+            || response.drag_started_by(middle)
+            || (response.drag_started_by(primary) && wants_pan)
+        {
+            self.pan_drag = true;
+        }
+        if self.pan_drag {
+            let delta = if response.drag_started() {
+                response.total_drag_delta()
+            } else {
+                Some(response.ctx.input(|input| input.pointer.delta()))
+            };
+            if let Some(delta) = delta {
+                self.camera.pan_by(Point::new(
+                    delta.x * viewport.pixels_per_point,
+                    delta.y * viewport.pixels_per_point,
+                ));
+            }
+            self.pan_drag = response.dragged();
+            response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             return;
         }
-        // Alt/Option + drag duplicates the grabbed element: the copy is
-        // created at drag start (egui only fires drag_started after the
-        // pointer commits to a drag, so a plain alt+click never duplicates)
-        // and the press below then drags the copy.
-        let alt_held = response.ctx.input(|input| input.modifiers.alt);
-        if response.drag_started()
-            && alt_held
-            && let Some(at) = self.world_at_press(response, pixels_per_point)
-        {
-            self.duplicate_at(at);
+        if response.hovered() && wants_pan {
+            response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
         }
-        let mut events: Vec<e6_editor::gesture::PointerEvent> = Vec::new();
-        if response.double_clicked()
-            && let Some(at) = self.world_at_press(response, pixels_per_point)
-        {
-            events.push(e6_editor::gesture::PointerEvent::DoubleClick { at });
-        } else if response.drag_started()
-            && let Some(at) = self.world_at_press(response, pixels_per_point)
-        {
-            events.push(e6_editor::gesture::PointerEvent::Press { at });
-        }
-        if response.dragged()
-            && let Some(at) = self.world_at(response, pixels_per_point)
-        {
-            events.push(e6_editor::gesture::PointerEvent::Move { at });
-        }
-        if response.drag_stopped() {
-            if let Some(at) = self.world_at(response, pixels_per_point) {
-                events.push(e6_editor::gesture::PointerEvent::Release { at });
+
+        let at = response
+            .interact_pointer_pos()
+            .map(|pos| self.camera.screen_to_world(viewport.local_pixels(pos)));
+        let mut events = Vec::new();
+        if let Some(pos) = self.chrome.dropped_at.take() {
+            let at = self.camera.screen_to_world(viewport.local_pixels(pos));
+            events.push(gesture::PointerEvent::Release { at });
+        } else if response.double_clicked_by(primary) && !wants_pan {
+            if let Some(at) = at {
+                events.push(gesture::PointerEvent::DoubleClick { at });
             }
-        } else if response.clicked()
-            && let Some(at) = self.world_at(response, pixels_per_point)
-        {
-            events.push(e6_editor::gesture::PointerEvent::Release { at });
+        } else {
+            if response.drag_started_by(primary)
+                && let Some(at) = self.world_at_press(response, viewport)
+            {
+                if self.gesture.tool == Tool::Select
+                    && response.ctx.input(|input| input.modifiers.alt)
+                {
+                    self.duplicate_at(at);
+                }
+                events.push(gesture::PointerEvent::Press { at });
+            }
+            if let Some(at) = at {
+                let stopped = response.drag_stopped_by(primary);
+                if response.dragged_by(primary) || stopped {
+                    events.push(gesture::PointerEvent::Move { at });
+                }
+                if stopped || (response.clicked_by(primary) && !wants_pan) {
+                    events.push(gesture::PointerEvent::Release { at });
+                }
+            }
         }
         if events.is_empty() {
             return;
         }
+        self.last_inserted = None;
         let elements = self.doc.elements();
         let view = e6_editor::gesture::View {
-            zoom: self.camera.zoom,
+            zoom: self.camera.zoom / viewport.pixels_per_point,
+            fill: self.chrome.fill,
+            sticky: self.chrome.note_color(),
             shift: response.ctx.input(|input| input.modifiers.shift),
-            pen_color: self.pen.color,
-            pen_width: self.pen.width,
+            pen_color: self.chrome.pen.color,
+            pen_width: self.chrome.pen.width,
         };
         for event in events {
             for command in
@@ -2154,6 +2339,12 @@ impl E6App {
     /// this only performs the mutation and surfaces errors.
     fn apply_command(&mut self, command: e6_editor::gesture::Command) {
         match command {
+            gesture::Command::Remove(id) => {
+                if let Err(err) = self.doc.remove_element(id) {
+                    log::error!("erase failed: {err}");
+                }
+                self.dirty = true;
+            }
             e6_editor::gesture::Command::Translate { id, dx, dy } => {
                 if let Err(err) = self.doc.translate(id, dx, dy) {
                     log::error!("move failed: {err}");
@@ -2177,6 +2368,19 @@ impl E6App {
                 match self.doc.insert_element(&spec) {
                     Ok(id) => self.last_inserted = Some(id),
                     Err(err) => log::error!("insert failed: {err}"),
+                }
+            }
+            gesture::Command::InsertConnector { start, end } => {
+                let spec = ElementSpec::simple(
+                    ElementKind::Connector,
+                    Aabb::from_two_points(start, end),
+                    0x0000_0000,
+                )
+                .outlined(self.chrome.pen.color, self.chrome.pen.width)
+                .with_points(vec![start, end]);
+                match self.doc.insert_element(&spec) {
+                    Ok(id) => self.last_inserted = Some(id),
+                    Err(err) => log::error!("connector insert failed: {err}"),
                 }
             }
             e6_editor::gesture::Command::InsertStroke {
@@ -2205,7 +2409,12 @@ impl E6App {
                 if let Some((color, width)) = stroke {
                     spec = spec.outlined(color, width);
                 }
-                match self.doc.insert_element(&spec) {
+                let placed = if kind == ElementKind::Frame {
+                    self.doc.insert_frame(&spec)
+                } else {
+                    self.doc.insert_element(&spec)
+                };
+                match placed {
                     Ok(id) => self.last_inserted = Some(id),
                     Err(err) => log::error!("placement failed: {err}"),
                 }
@@ -2241,46 +2450,31 @@ impl E6App {
             }
         }
     }
-    /// Text and sticky tools place on click, then hand over to the text editor.
-    /// Miro convention: double-click empty canvas drops a sticky and opens it.
-    /// Topmost unlocked, visible element under a world point (paint-order reverse
-    /// scan). Locked elements stay marquee-selectable so they can be unlocked again;
-    /// hidden elements are unreachable from canvas entirely.
-    fn topmost_at(&self, world: Point) -> Option<Element> {
-        self.doc.with_elements(|elements| {
-            elements
-                .iter()
-                .rev()
-                .find(|e| !e.locked && !e.hidden && e.bounds.contains(e.to_local(world)))
-                .cloned()
-        })
-    }
 
     /// The inline text editor for text/sticky elements, anchored over the canvas.
-    fn draw_text_editor(&mut self, ctx: &egui::Context, pixels_per_point: f32) {
+    fn draw_text_editor(&mut self, ctx: &egui::Context, viewport: CanvasViewport) {
         let Some(id) = self.editing else { return };
         let elements = self.doc.elements();
-        let Some(element) = elements.iter().find(|e| e.id == id) else {
-            self.editing = None;
-            self.editing_focused = false;
+        let Some(element) = elements.iter().find(|e| e.id == id && !e.hidden) else {
+            self.end_editing();
             return;
         };
-        let screen = self.camera.world_to_screen(element.bounds.min);
+        let position = viewport.project(&self.camera, element.bounds.min);
         let zoom = self.camera.zoom;
         let mut text = element.text.clone();
-        let width = element.bounds.size().width * zoom / pixels_per_point;
-        let font_px = (element.font_size * zoom / pixels_per_point).max(10.0);
+        let width = element.bounds.size().width * zoom / viewport.pixels_per_point;
+        let font_px = (element.font_size * zoom / viewport.pixels_per_point).clamp(10.0, 64.0);
         drop(elements);
         let mut changed = false;
         let mut submitted = false;
         egui::Area::new(egui::Id::unique(("e6_text_editor", id.raw())))
-            .fixed_pos(egui::Pos2::new(
-                screen.x / pixels_per_point,
-                screen.y / pixels_per_point,
-            ))
+            .fixed_pos(position)
+            .constrain(false)
             .show(ctx, |ui| {
+                ui.shrink_clip_rect(viewport.rect);
                 let response = egui::TextEdit::multiline(&mut text)
-                    .desired_width(width)
+                    .desired_rows(2)
+                    .desired_width(width.clamp(80., viewport.rect.width().max(80.)))
                     .font(egui::FontId::proportional(font_px))
                     .show(ui);
                 changed = response.response.changed();
@@ -2309,12 +2503,14 @@ impl E6App {
     fn paint(
         &mut self,
         ui: &mut egui::Ui,
-        rect: egui::Rect,
-        pixels_per_point: f32,
+        viewport: CanvasViewport,
         elements: &[Element],
+        hover: Option<egui::Pos2>,
     ) {
-        let mut elements = elements.to_vec();
-        if let Some(draft) = self.gesture.draft.as_ref() {
+        let mut elements = Cow::Borrowed(elements);
+        if let Some(draft) = self.gesture.draft.as_ref()
+            && self.present.is_none()
+        {
             let preview = match draft {
                 e6_editor::gesture::Draft::Pen { points, .. } => {
                     let Some(bounds) = Aabb::from_points(points) else {
@@ -2324,9 +2520,9 @@ impl E6App {
                         ElementId::from_raw(0),
                         ElementKind::Stroke,
                         bounds,
-                        self.pen.color,
+                        self.chrome.pen.color,
                     );
-                    element.stroke_width = self.pen.width;
+                    element.stroke_width = self.chrome.pen.width;
                     element.points = points.clone();
                     element
                 }
@@ -2337,8 +2533,14 @@ impl E6App {
                         Aabb::from_two_points(*start, *end),
                         0x0000_0000,
                     );
-                    element.stroke_color = INK;
-                    element.stroke_width = 2.0;
+                    if *kind == ElementKind::Frame {
+                        element.stroke_color = 0xFF7C_7CE8;
+                        element.stroke_width = 2.;
+                    } else {
+                        element.color = self.chrome.fill;
+                        element.stroke_color = self.chrome.pen.color;
+                        element.stroke_width = self.chrome.pen.width;
+                    }
                     element
                 }
                 e6_editor::gesture::Draft::Connector { start, end } => {
@@ -2348,34 +2550,39 @@ impl E6App {
                         Aabb::from_two_points(*start, *end),
                         0x0000_0000,
                     );
-                    element.stroke_color = INK;
-                    element.stroke_width = 2.0;
+                    if self.gesture.tool == Tool::Line {
+                        element.kind = ElementKind::Stroke;
+                    }
+                    element.stroke_color = self.chrome.pen.color;
+                    element.stroke_width = self.chrome.pen.width;
+                    element.points = vec![*start, *end];
                     element
                 }
             };
-            elements.push(preview);
+            elements.to_mut().push(preview);
         }
 
-        let viewport = Size::new(
-            rect.width() * pixels_per_point,
-            rect.height() * pixels_per_point,
-        );
+        let size = viewport.size();
+        if size.width <= 0.0 || size.height <= 0.0 {
+            return;
+        }
+        let painter = ui.painter_at(viewport.rect);
         let mut scene = Scene::new();
         let stats = build_display_list(
             &mut scene,
             &self.camera,
-            viewport,
+            size,
             &elements,
             self.doc.sketch(),
-            self.show_grid,
+            self.show_grid && self.present.is_none(),
         );
-        self.hud.zoom = self.camera.zoom;
+        self.hud.zoom = self.camera.zoom / viewport.pixels_per_point;
         self.hud.visible_elements = stats.visible;
 
         let job = FrameJob {
             scene,
-            width: viewport.width.max(1.0) as u32,
-            height: viewport.height.max(1.0) as u32,
+            width: size.width as u32,
+            height: size.height as u32,
         };
         match self.frame_job.lock() {
             Ok(mut slot) => *slot = Some(job),
@@ -2383,29 +2590,31 @@ impl E6App {
         }
 
         let callback = eframe::egui_wgpu::Callback::new_paint_callback(
-            rect,
+            viewport.rect,
             VelloCallback {
                 gfx: self.gfx.clone(),
                 job: self.frame_job.clone(),
             },
         );
-        ui.painter().add(callback);
-        draw_canvas_text(ui, &self.camera, &elements, pixels_per_point);
+        painter.add(callback);
+        draw_canvas_text(&painter, &self.camera, &elements, viewport, self.editing);
+        if self.present.is_some() {
+            return;
+        }
 
         // Remote presence cursors (collab sessions, web only).
         #[cfg(target_arch = "wasm32")]
         if let Some(session) = self.collab.as_ref() {
             for cursor in &session.remote_cursors {
-                let screen = self.camera.world_to_screen(cursor.at);
-                let pos = egui::Pos2::new(screen.x / pixels_per_point, screen.y / pixels_per_point);
+                let pos = viewport.project(&self.camera, cursor.at);
                 let tint = egui::Color32::from_rgba_unmultiplied(
                     ((cursor.color >> 16) & 0xFF) as u8,
                     ((cursor.color >> 8) & 0xFF) as u8,
                     (cursor.color & 0xFF) as u8,
                     255,
                 );
-                ui.painter().circle_filled(pos, 5.0, tint);
-                ui.painter().text(
+                painter.circle_filled(pos, 5.0, tint);
+                painter.text(
                     pos + egui::vec2(8.0, -2.0),
                     egui::Align2::LEFT_TOP,
                     cursor.name.as_str(),
@@ -2415,333 +2624,131 @@ impl E6App {
             }
         }
 
-        // Hover affordance: the element the cursor would grab lights up before
-        // the click (Select tool only, not while dragging or space-panning).
-        if self.gesture.tool == Tool::Select
+        let project = |world| viewport.project(&self.camera, world);
+        let selected = elements
+            .iter()
+            .filter(|element| !element.hidden && self.selection.contains(element.id));
+        let frame = resize::ResizeFrame::from_members(selected.clone());
+        let accent = egui::Color32::from_rgb(13, 135, 231);
+        let selection_stroke = egui::Stroke::new(1.5, accent);
+        if let Some(resizing) = &self.gesture.resize {
+            ui.ctx().set_cursor_icon(resize_cursor(resizing.handle));
+        } else if let Some(pos) = hover
+            && self.gesture.tool == Tool::Select
             && self.gesture.drag.is_none()
-            && !ui.input(|i| i.key_down(egui::Key::Space))
-            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+            && self.gesture.marquee.is_none()
+            && !self.space_held(ui.ctx())
         {
-            let world = canvas_pos_in(rect, pos, pixels_per_point);
-            // Resize-handle hover wins: show the axis resize cursor. The
-            // handles sit on the single element, or on the selection's union
-            // for a multi selection (all members unrotated).
-            let selection_elements: Vec<&Element> = elements
-                .iter()
-                .filter(|e| self.selection.contains(e.id))
-                .collect();
-            let (handle_bounds, frame_rotation, frame_center) = if selection_elements.len() == 1 {
-                let element = selection_elements[0];
-                (element.bounds, element.rotation, element.bounds.center())
-            } else if selection_elements.len() > 1
-                && selection_elements.iter().all(|e| e.rotation == 0.0)
-            {
-                let mut union = selection_elements[0].bounds;
-                for element in selection_elements.iter().skip(1) {
-                    union = union.union(element.bounds);
-                }
-                (union, 0.0, union.center())
-            } else {
-                (
-                    Aabb::from_min_size(Point::ZERO, Size::new(1.0, 1.0)),
-                    0.0,
-                    Point::ZERO,
+            let world = self.camera.screen_to_world(viewport.local_pixels(pos));
+            if let Some(handle) = frame.and_then(|frame| {
+                frame.handle_at(
+                    world,
+                    gesture::GRAB_PX * viewport.pixels_per_point / self.camera.zoom,
                 )
-            };
-            if !selection_elements.is_empty()
-                && frame_rotation == 0.0
-                && let Some(handle) = e6_editor::resize::handle_at(
-                    handle_bounds,
-                    e6_scene::geom::unrotate_about(world, frame_center, frame_rotation),
-                    10.0 / self.camera.zoom.max(0.01),
-                )
-            {
-                let cursor = match handle {
-                    e6_editor::resize::ResizeHandle::NorthWest
-                    | e6_editor::resize::ResizeHandle::SouthEast => egui::CursorIcon::ResizeNwSe,
-                    e6_editor::resize::ResizeHandle::NorthEast
-                    | e6_editor::resize::ResizeHandle::SouthWest => egui::CursorIcon::ResizeNeSw,
-                    e6_editor::resize::ResizeHandle::North
-                    | e6_editor::resize::ResizeHandle::South => egui::CursorIcon::ResizeVertical,
-                    e6_editor::resize::ResizeHandle::East
-                    | e6_editor::resize::ResizeHandle::West => egui::CursorIcon::ResizeHorizontal,
-                };
-                ui.ctx().set_cursor_icon(cursor);
-                return;
-            }
-            if let Some(element) = self.topmost_at(world)
+            }) {
+                ui.ctx().set_cursor_icon(resize_cursor(handle));
+            } else if let Some(element) =
+                gesture::topmost_at_zoom(&elements, world, self.camera.zoom / self.pixels_per_point)
                 && !self.selection.contains(element.id)
             {
-                if element.rotation == 0.0 {
-                    let min = self.camera.world_to_screen(element.bounds.min);
-                    let max = self.camera.world_to_screen(element.bounds.max);
-                    let hover_rect = egui::Rect::from_two_pos(
-                        egui::Pos2::new(min.x / pixels_per_point, min.y / pixels_per_point),
-                        egui::Pos2::new(max.x / pixels_per_point, max.y / pixels_per_point),
-                    );
-                    ui.painter().rect_stroke(
-                        hover_rect,
-                        0.0,
-                        egui::Stroke::new(
-                            1.5 * pixels_per_point,
-                            egui::Color32::from_rgb(90, 145, 255),
-                        ),
-                        egui::StrokeKind::Middle,
-                    );
-                } else {
-                    let corners: Vec<egui::Pos2> = element
-                        .rotated_corners()
-                        .iter()
-                        .map(|world| {
-                            let screen = self.camera.world_to_screen(*world);
-                            egui::Pos2::new(
-                                screen.x / pixels_per_point,
-                                screen.y / pixels_per_point,
-                            )
-                        })
-                        .collect();
-                    ui.painter().add(egui::Shape::closed_line(
-                        corners,
-                        egui::Stroke::new(
-                            1.5 * pixels_per_point,
-                            egui::Color32::from_rgb(90, 145, 255),
-                        ),
-                    ));
-                }
+                painter.add(viewport.outline(
+                    &self.camera,
+                    element,
+                    egui::Stroke::new(1.0, accent.gamma_multiply(0.65)),
+                ));
             }
         }
 
-        // Marquee selection rectangle, drawn as canvas chrome above the scene.
         if let Some(marquee) = self.gesture.marquee.as_ref() {
-            let a = self.camera.world_to_screen(marquee.start);
-            let b = self.camera.world_to_screen(marquee.end);
-            let rect = egui::Rect::from_two_pos(
-                egui::Pos2::new(a.x / pixels_per_point, a.y / pixels_per_point),
-                egui::Pos2::new(b.x / pixels_per_point, b.y / pixels_per_point),
-            );
-            ui.painter().rect_filled(
+            let rect = egui::Rect::from_two_pos(project(marquee.start), project(marquee.end));
+            painter.rect_filled(rect, 0.0, accent.gamma_multiply(0.12));
+            painter.rect_stroke(
                 rect,
                 0.0,
-                egui::Color32::from_rgba_unmultiplied(90, 145, 255, 26),
-            );
-            ui.painter().rect_stroke(
-                rect,
-                0.0,
-                egui::Stroke::new(1.0, egui::Color32::from_rgb(90, 145, 255)),
+                egui::Stroke::new(1.0, accent),
                 egui::StrokeKind::Middle,
             );
         }
-
-        self.draw_selection_overlay(ui, rect, pixels_per_point, &elements);
-
-        self.draw_minimap(ui, rect, pixels_per_point, &elements);
-        self.draw_zoom_widget(ui, rect);
-        draw_status_bar(ui, &self.hud);
-    }
-
-    /// Selection chrome: Figma-blue outlines on every selected element, drag
-    /// handles on single selection. Drawn above the scene so a click always
-    /// shows what it hit.
-    fn draw_selection_overlay(
-        &mut self,
-        ui: &mut egui::Ui,
-        canvas_rect: egui::Rect,
-        pixels_per_point: f32,
-        elements: &[Element],
-    ) {
-        if self.selection.is_empty() {
-            return;
+        let guide = egui::Stroke::new(1.0, accent.gamma_multiply(0.55));
+        for &x in &self.gesture.guides_x {
+            let x = project(Point::new(x, 0.0)).x;
+            painter.line_segment(
+                [
+                    egui::pos2(x, viewport.rect.top()),
+                    egui::pos2(x, viewport.rect.bottom()),
+                ],
+                guide,
+            );
         }
-        let painter = ui.painter_at(canvas_rect);
-        let stroke = egui::Stroke::new(
-            1.5 * pixels_per_point,
-            egui::Color32::from_rgb(13, 153, 255),
-        );
-        let count = self.selection.len();
-        let to_screen = |world: Point| {
-            let screen = self.camera.world_to_screen(world);
-            egui::Pos2::new(screen.x / pixels_per_point, screen.y / pixels_per_point)
-        };
-        // Multi selection: the union box carries the resize handles (all
-        // members unrotated, matching the reducer's resize support).
-        let selected: Vec<&Element> = elements
-            .iter()
-            .filter(|e| self.selection.contains(e.id))
-            .collect();
-        if count > 1 {
-            let all_unrotated = selected.iter().all(|e| e.rotation == 0.0);
-            if all_unrotated {
-                let mut union = selected[0].bounds;
-                for element in selected.iter().skip(1) {
-                    union = union.union(element.bounds);
-                }
-                let min = to_screen(union.min);
-                let max = to_screen(union.max);
-                let union_rect = egui::Rect::from_two_pos(min, max);
+        for &y in &self.gesture.guides_y {
+            let y = project(Point::new(0.0, y)).y;
+            painter.line_segment(
+                [
+                    egui::pos2(viewport.rect.left(), y),
+                    egui::pos2(viewport.rect.right(), y),
+                ],
+                guide,
+            );
+        }
+
+        for element in selected {
+            painter.add(viewport.outline(&self.camera, element, selection_stroke));
+        }
+        if let Some(frame) = frame {
+            if frame.multiple {
+                let rect =
+                    egui::Rect::from_two_pos(project(frame.bounds.min), project(frame.bounds.max));
                 painter.rect_stroke(
-                    union_rect,
-                    4.0,
-                    egui::Stroke::new(
-                        1.0 * pixels_per_point,
-                        egui::Color32::from_rgb(13, 153, 255),
-                    ),
+                    rect,
+                    0.0,
+                    egui::Stroke::new(1.0, accent),
                     egui::StrokeKind::Middle,
                 );
-                let center = union.center();
-                let handle_locals = [
-                    Point::new(union.min.x, union.min.y),
-                    Point::new(center.x, union.min.y),
-                    Point::new(union.max.x, union.min.y),
-                    Point::new(union.max.x, center.y),
-                    Point::new(union.max.x, union.max.y),
-                    Point::new(center.x, union.max.y),
-                    Point::new(union.min.x, union.max.y),
-                    Point::new(union.min.x, center.y),
-                ];
-                for local in handle_locals {
-                    let handle =
-                        egui::Rect::from_center_size(to_screen(local), egui::Vec2::splat(8.0));
-                    painter.rect_filled(handle, 2.0, egui::Color32::WHITE);
-                    painter.rect_stroke(handle, 2.0, stroke, egui::StrokeKind::Middle);
-                }
+            }
+            for point in frame.handle_points() {
+                let handle = egui::Rect::from_center_size(project(point), egui::Vec2::splat(8.0));
+                painter.rect_filled(handle, 2.0, egui::Color32::WHITE);
+                painter.rect_stroke(handle, 2.0, selection_stroke, egui::StrokeKind::Middle);
             }
         }
-        for id in self.selection.iter() {
-            let Some(element) = elements.iter().find(|e| e.id == id) else {
-                continue;
-            };
-            let to_screen = |world: Point| {
-                let screen = self.camera.world_to_screen(world);
-                egui::Pos2::new(screen.x / pixels_per_point, screen.y / pixels_per_point)
-            };
-            if element.rotation == 0.0 {
-                let min = to_screen(element.bounds.min);
-                let max = to_screen(element.bounds.max);
-                let rect = egui::Rect::from_two_pos(min, max);
-                painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Middle);
-            } else {
-                // The outline follows the painted geometry: corners rotated
-                // about the element center.
-                let corners: Vec<egui::Pos2> = element
-                    .rotated_corners()
-                    .iter()
-                    .map(|p| to_screen(*p))
-                    .collect();
-                painter.add(egui::Shape::closed_line(
-                    corners,
-                    egui::Stroke::new(
-                        1.5 * pixels_per_point,
-                        egui::Color32::from_rgb(13, 153, 255),
-                    ),
-                ));
-            }
-            if count == 1 {
-                // Eight handles: four corners + four edge midpoints, matching
-                // editor::resize::handle_at. Rotated elements draw them at the
-                // painted positions of the local handle points.
-                let bounds = element.bounds;
-                let center = bounds.center();
-                let locals = [
-                    Point::new(bounds.min.x, bounds.min.y),
-                    Point::new(center.x, bounds.min.y),
-                    Point::new(bounds.max.x, bounds.min.y),
-                    Point::new(bounds.max.x, center.y),
-                    Point::new(bounds.max.x, bounds.max.y),
-                    Point::new(center.x, bounds.max.y),
-                    Point::new(bounds.min.x, bounds.max.y),
-                    Point::new(bounds.min.x, center.y),
-                ];
-                for local in locals {
-                    let world = e6_scene::geom::rotate_about(local, center, element.rotation);
-                    let handle =
-                        egui::Rect::from_center_size(to_screen(world), egui::Vec2::splat(8.0));
-                    painter.rect_filled(handle, 2.0, egui::Color32::WHITE);
-                    painter.rect_stroke(handle, 2.0, stroke, egui::StrokeKind::Middle);
-                }
-            }
-        }
-    }
-
-    /// Bottom-left zoom widget, Miro-style: zoom out, percentage, zoom in, fit.
-    /// Widget actions zoom around the canvas center.
-    fn draw_zoom_widget(&mut self, ui: &mut egui::Ui, canvas_rect: egui::Rect) {
-        self.last_canvas_rect = Some(canvas_rect);
-        egui::Area::new(egui::Id::unique("e6_zoom_widget"))
-            .anchor(egui::Align2::LEFT_BOTTOM, [12.0, -12.0])
-            .show(ui, |ui| {
-                egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(0xFF, 0xFF, 0xFF))
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgb(224, 224, 230),
-                    ))
-                    .inner_margin(egui::Margin::symmetric(6, 2))
-                    .corner_radius(6.0)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let center_screen = canvas_rect.center();
-                            let world_center = self
-                                .camera
-                                .screen_to_world(Point::new(center_screen.x, center_screen.y));
-                            if ui.button("−").clicked() {
-                                self.camera.zoom_at(world_center, 1.0 / 1.2);
-                            }
-                            let zoom_pct = format!("{}%", (self.camera.zoom * 100.0) as u32);
-                            if ui
-                                .add(egui::Button::new(egui::RichText::new(zoom_pct).small()))
-                                .clicked()
-                            {
-                                // Click the percentage to reset to 100%.
-                                self.camera.zoom_at(world_center, 1.0 / self.camera.zoom);
-                            }
-                            if ui.button("+").clicked() {
-                                self.camera.zoom_at(world_center, 1.2);
-                            }
-                            ui.separator();
-                            if ui
-                                .add(egui::Button::new(egui::RichText::new("Fit").small()))
-                                .clicked()
-                            {
-                                let viewport = Size::new(
-                                    canvas_rect.width() * ui.ctx().pixels_per_point(),
-                                    canvas_rect.height() * ui.ctx().pixels_per_point(),
-                                );
-                                self.fit_camera(viewport);
-                                self.fitted = true;
-                            }
-                        });
-                    });
-            });
     }
 }
 
-/// Bottom-right minimap implementation lives with the app below.
+fn resize_cursor(handle: resize::ResizeHandle) -> egui::CursorIcon {
+    use resize::ResizeHandle::*;
+    match handle {
+        NorthWest | SouthEast => egui::CursorIcon::ResizeNwSe,
+        NorthEast | SouthWest => egui::CursorIcon::ResizeNeSw,
+        North | South => egui::CursorIcon::ResizeVertical,
+        East | West => egui::CursorIcon::ResizeHorizontal,
+    }
+}
+
 impl E6App {
     /// Minimap: element bounds scaled into a fixed box, viewport outlined, click/drag
     /// to move the camera. Dense boards draw a capped sample.
-    fn draw_minimap(
-        &mut self,
-        ui: &mut egui::Ui,
-        available: egui::Rect,
-        pixels_per_point: f32,
-        elements: &[Element],
-    ) {
-        if elements.is_empty() {
+    fn draw_minimap(&mut self, ui: &mut egui::Ui, viewport: CanvasViewport, elements: &[Element]) {
+        let visible = elements.iter().filter(|element| !element.hidden);
+        let Some(bounds) = visible
+            .clone()
+            .map(|element| element.bounds)
+            .reduce(Aabb::union)
+        else {
+            return;
+        };
+        let available = viewport.rect;
+        let (box_w, box_h) = (170.0_f32, 120.0_f32);
+        if available.width() < 360.0 || available.height() < 140.0 {
             return;
         }
-        let (box_w, box_h) = (170.0_f32, 120.0_f32);
         let map_rect = egui::Rect::from_min_size(
             egui::Pos2::new(
                 available.right() - box_w - 10.0,
-                available.bottom() - box_h - 10.0,
+                available.bottom() - box_h - 72.0,
             ),
             egui::Vec2::new(box_w, box_h),
         );
 
-        let mut bounds = elements[0].bounds;
-        for element in elements {
-            bounds = bounds.union(element.bounds);
-        }
         let scale =
             (box_w / bounds.size().width.max(1.0)).min(box_h / bounds.size().height.max(1.0));
         // Center the fitted content inside the box, Miro-style.
@@ -2756,48 +2763,44 @@ impl E6App {
             )
         };
 
-        ui.painter().rect_filled(
+        let painter = ui.painter_at(map_rect);
+        painter.rect_filled(
             map_rect,
             4.0,
             egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235),
         );
-        let step = elements.len().div_ceil(2000);
-        for (index, element) in elements.iter().enumerate() {
-            if index % step != 0 {
-                continue;
-            }
+        let step = visible.clone().count().div_ceil(2000);
+        for element in visible.step_by(step) {
             let a = to_map(element.bounds.min);
             let b = to_map(element.bounds.max);
-            ui.painter().rect_filled(
+            painter.rect_filled(
                 egui::Rect::from_two_pos(a, b),
                 0.0,
                 egui::Color32::from_rgba_unmultiplied(120, 120, 150, 150),
             );
         }
-        let viewport_world = self.camera.viewport_aabb(Size::new(
-            available.width() * pixels_per_point,
-            available.height() * pixels_per_point,
-        ));
+        let viewport_size = viewport.size();
+        let viewport_world = self.camera.viewport_aabb(viewport_size);
         let viewport_rect =
             egui::Rect::from_two_pos(to_map(viewport_world.min), to_map(viewport_world.max));
-        ui.painter().rect_stroke(
+        painter.rect_stroke(
             viewport_rect,
             0.0,
-            egui::Stroke::new(1.0, egui::Color32::WHITE),
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(13, 135, 231)),
             egui::StrokeKind::Middle,
         );
 
-        let response = ui.allocate_rect(map_rect, egui::Sense::click_and_drag());
+        let response = ui.interact(
+            map_rect,
+            egui::Id::unique("e6_minimap"),
+            egui::Sense::click_and_drag(),
+        );
         if (response.clicked() || response.dragged())
             && let Some(pos) = response.interact_pointer_pos()
         {
             let world = Point::new(
                 bounds.min.x + (pos.x - map_rect.left() - offset.x) / scale,
                 bounds.min.y + (pos.y - map_rect.top() - offset.y) / scale,
-            );
-            let viewport_size = Size::new(
-                available.width() * pixels_per_point,
-                available.height() * pixels_per_point,
             );
             self.camera.origin = Point::new(
                 world.x - viewport_size.width / (2.0 * self.camera.zoom),
@@ -2809,9 +2812,7 @@ impl E6App {
 
 impl eframe::App for E6App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // Miro-light chrome: panels, menus, and widgets render light everywhere.
-        static LIGHT: std::sync::Once = std::sync::Once::new();
-        LIGHT.call_once(|| ui.ctx().set_theme(egui::Theme::Light));
+        ui.ctx().request_repaint();
         let now = Instant::now();
         if let Some(last) = self.last_frame {
             let delta_ms = now.duration_since(last).as_secs_f32() * 1000.0;
@@ -2828,14 +2829,9 @@ impl eframe::App for E6App {
         }
 
         let pixels_per_point = ui.ctx().pixels_per_point();
-        let available = ui.available_rect_before_wrap();
-        let viewport = Size::new(
-            available.width() * pixels_per_point,
-            available.height() * pixels_per_point,
-        );
-        self.last_viewport = viewport;
-        let elements = self.doc.elements();
-        self.hud.total_elements = elements.len();
+        self.pixels_per_point = pixels_per_point;
+        let full_viewport = CanvasViewport::new(ui.available_rect_before_wrap(), pixels_per_point);
+        self.hud.total_elements = self.doc.with_elements(<[Element]>::len);
         self.hud.selected_elements = self.selection.len();
         #[cfg(target_arch = "wasm32")]
         self.update_screen_reader_announcement();
@@ -2851,33 +2847,6 @@ impl eframe::App for E6App {
             self.nudge_burst = false;
         }
 
-        // Present mode owns the input: advance the tween, navigate, skip editing.
-        if self.present_step(ui.ctx(), viewport) {
-            if let Some(index) = self.present {
-                let frames = self.doc.frames();
-                let label = format!(
-                    "Frame {} / {} \u{b7} \u{2192} next \u{b7} \u{2190} back \u{b7} Esc exit",
-                    index + 1,
-                    frames.len()
-                );
-                ui.painter().text(
-                    egui::Pos2::new(available.center().x, 18.0),
-                    egui::Align2::CENTER_TOP,
-                    label,
-                    egui::FontId::proportional(14.0),
-                    egui::Color32::from_rgba_unmultiplied(235, 235, 245, 220),
-                );
-            }
-            self.paint(
-                ui,
-                ui.available_rect_before_wrap(),
-                pixels_per_point,
-                &elements,
-            );
-            ui.ctx().request_repaint();
-            return;
-        }
-
         // Drain the async web restore, the picked image, then flush a pending autosave.
         #[cfg(target_arch = "wasm32")]
         {
@@ -2886,15 +2855,25 @@ impl eframe::App for E6App {
                 .lock()
                 .ok()
                 .and_then(|mut slot| slot.take());
+            if restored.is_some() {
+                self.restoring = false;
+            }
+            if self.restoring {
+                ui.centered_and_justified(|ui| ui.spinner());
+                return;
+            }
             match restored {
                 Some(RestoreOutcome::Restored(doc)) => {
                     log::info!("restored board from OPFS");
                     self.replace_doc(doc);
                 }
-                // An empty store is what seeds the demo; a read error starts
-                // empty (the fresh-user demo path only fires once per store).
+                Some(RestoreOutcome::Failed(err)) => self.restore_error = Some(err),
                 Some(RestoreOutcome::Empty) => self.load_demo_board_if_unseeded(),
                 None => {}
+            }
+            let failure = self.save_error.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(err) = failure {
+                self.notify(format!("Could not save your board. {err}"));
             }
             let picked = self
                 .pending_image
@@ -2916,6 +2895,17 @@ impl eframe::App for E6App {
         }
         #[cfg(target_arch = "wasm32")]
         {
+            let copied = self
+                .clipboard_result
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some(result) = copied {
+                match result {
+                    Ok(()) => self.notify("Board link copied"),
+                    Err(err) => self.notify(format!("Could not copy link: {err}")),
+                }
+            }
             let events = self
                 .join_flow
                 .as_ref()
@@ -2933,10 +2923,12 @@ impl eframe::App for E6App {
                 let now = Instant::now();
                 const PING_INTERVAL: Duration = Duration::from_secs(5);
                 const PONG_TIMEOUT: Duration = Duration::from_secs(15);
-                let ping_due = session
-                    .last_ping_sent
-                    .map(|sent| now.duration_since(sent) >= PING_INTERVAL)
-                    .unwrap_or(true);
+                let ping_due = e6_collab::ping_due(
+                    session.last_ping_sent,
+                    session.last_pong_at,
+                    now,
+                    PING_INTERVAL,
+                );
                 if ping_due {
                     session.last_ping_sent = Some(now);
                     let frame = frame::wrap(frame::TAG_PING, &[]);
@@ -2985,7 +2977,13 @@ impl eframe::App for E6App {
                 self.hud.notice = None;
                 self.hud.notice_until = None;
             }
-            if self.dirty {
+            if self.dirty
+                && (self.room_first || !self.save_inflight.load(Ordering::SeqCst))
+                && self.gesture.drag.is_none()
+                && self.gesture.resize.is_none()
+                && !self.nudge_burst
+                && self.gesture.press.is_none()
+            {
                 if !self.room_first {
                     self.autosave();
                 }
@@ -3003,101 +3001,187 @@ impl eframe::App for E6App {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.dirty {
+        if self.dirty
+            && self.gesture.drag.is_none()
+            && self.gesture.resize.is_none()
+            && !self.nudge_burst
+            && self.gesture.press.is_none()
+        {
             self.autosave();
             self.dirty = false;
         }
 
-        if let Some(picked) = draw_tool_bar(ui, self.gesture.tool) {
-            self.apply_tool(picked);
+        let viewport = full_viewport;
+        if !viewport.rect.is_positive() {
+            return;
         }
+        let elements = self.doc.elements();
+        if self.present_step(ui.ctx(), viewport.size()) {
+            let frame = self
+                .present
+                .and_then(|i| self.presentation_frames().get(i).cloned());
+            if let Some(frame) = frame
+                && self.camera_tween.is_none()
+            {
+                let slide: Vec<_> = elements
+                    .into_iter()
+                    .filter(|e| {
+                        e.id == frame.id
+                            || (e.kind != ElementKind::Frame
+                                && frame.bounds.contains(e.bounds.center()))
+                    })
+                    .collect();
+                self.paint(ui, viewport, &slide, None);
+            } else {
+                self.paint(ui, viewport, &elements, None);
+            }
+            if let Some(index) = self.present {
+                let c = e6_ui::presentation(ui.ctx(), index, self.presentation_frames().len());
+                self.run_hud_command(c);
+            }
+            return;
+        }
+        if self.fitted && self.last_viewport != viewport.size() {
+            self.camera.pan_by(Point::new(
+                (viewport.size().width - self.last_viewport.width) / 2.,
+                (viewport.size().height - self.last_viewport.height) / 2.,
+            ));
+        }
+        self.last_viewport = viewport.size();
+        if !self.fitted {
+            self.fit_camera(viewport.size());
+        }
+        #[cfg(target_arch = "wasm32")]
+        let (people, read_only, can_share_view, in_room) = if let Some(s) = self.collab.as_ref() {
+            (
+                s.remote_cursors
+                    .iter()
+                    .map(|c| c.name.clone())
+                    .collect::<Vec<_>>(),
+                s.read_only,
+                s.room.read_token.is_some(),
+                true,
+            )
+        } else {
+            (Vec::new(), false, false, self.room_first)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (people, read_only, can_share_view, in_room) = (Vec::new(), false, false, false);
         self.hud.title = self.doc.title();
-        let availability = HudAvailability {
+        if self.hud.title.is_empty() {
+            self.hud.title = "Untitled board".into();
+        }
+        let available = HudAvailability {
             can_undo: self.doc.can_undo(),
             can_redo: self.doc.can_redo(),
             has_selection: !self.selection.is_empty(),
             can_group: self.selection.len() >= 2,
-            any_selected_locked: self
-                .doc
-                .elements()
+            any_selected_locked: elements
                 .iter()
                 .any(|e| self.selection.contains(e.id) && e.locked),
             sketch: self.doc.sketch(),
-            // The read token exists only on web sessions; native has no collab.
-            #[cfg(target_arch = "wasm32")]
-            can_share_view: self
-                .collab
-                .as_ref()
-                .is_some_and(|session| session.room.read_token.is_some()),
-            #[cfg(not(target_arch = "wasm32"))]
-            can_share_view: false,
-            can_present: !self.doc.frames().is_empty(),
+            can_share_view,
+            can_present: elements
+                .iter()
+                .any(|e| e.kind == ElementKind::Frame && !e.hidden),
             show_grid: self.show_grid,
         };
-        let command = draw_top_bar(ui, &self.hud, &availability);
-        self.run_hud_command(command);
-        self.handle_shortcuts(ui.ctx());
-
-        // The right drawer consumes canvas space, so it draws before the canvas.
-        let sticky_color = self.selected_sticky_color();
-        let pen_settings = (self.gesture.tool == Tool::Pen).then_some(&mut self.pen);
-        let (drawer_tab, panel_action, code_action) = e6_ui::draw_right_drawer(
-            ui,
-            self.drawer_tab,
-            &elements,
-            &self.selection,
-            &mut self.code_panel,
-            pen_settings,
-            sticky_color,
+        let selection_rect = if self.editing.is_none()
+            && self.gesture.tool == Tool::Select
+            && self.gesture.drag.is_none()
+            && self.gesture.resize.is_none()
+        {
+            elements
+                .iter()
+                .filter(|e| !e.hidden && self.selection.contains(e.id))
+                .map(|e| {
+                    egui::Rect::from_two_pos(
+                        viewport.project(&self.camera, e.bounds.min),
+                        viewport.project(&self.camera, e.bounds.max),
+                    )
+                })
+                .reduce(egui::Rect::union)
+        } else {
+            None
+        };
+        if let Some(err) = &self.restore_error {
+            self.hud.notice = Some(format!(
+                "Could not open your saved board. Autosave is paused to protect it. {err}"
+            ));
+        }
+        let command = self.chrome.draw(
+            ui.ctx(),
+            &BoardView {
+                hud: &self.hud,
+                available: &available,
+                active: self.gesture.tool,
+                elements: &elements,
+                selection: &self.selection,
+                selection_rect,
+                people: &people,
+                read_only,
+                in_room,
+            },
         );
-        self.drawer_tab = drawer_tab;
-        if let Some(action) = panel_action {
-            self.handle_panel_action(action, &elements);
+        self.run_hud_command(command);
+        if !read_only {
+            if !self.chrome.keyboard_busy() {
+                self.handle_shortcuts(ui.ctx());
+            }
+        } else {
+            self.gesture.tool = Tool::Pan;
         }
-        match code_action {
-            e6_ui::CodeAction::None => {}
-            e6_ui::CodeAction::Expand => self.expand_mol(),
-            e6_ui::CodeAction::ImportMermaid => self.import_mermaid(),
-        }
-
-        let available = ui.available_rect_before_wrap();
-        let response = ui.allocate_rect(available, egui::Sense::click_and_drag());
+        let response = ui.interact(
+            viewport.rect,
+            egui::Id::unique("e6_canvas"),
+            egui::Sense::click_and_drag(),
+        );
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Canvas, true, "e6paint board canvas")
         });
         // Tool-appropriate cursor (Miro convention); space+drag overrides to grab
         // inside handle_canvas_gesture.
-        response.ctx.set_cursor_icon(match self.gesture.tool {
-            Tool::Select => egui::CursorIcon::Default,
-            Tool::Pan => egui::CursorIcon::Grab,
-            Tool::Text => egui::CursorIcon::Text,
-            Tool::Pen
-            | Tool::Rect
-            | Tool::Ellipse
-            | Tool::Connector
-            | Tool::Sticky
-            | Tool::Frame => egui::CursorIcon::Crosshair,
-            Tool::Image => egui::CursorIcon::Default,
-        });
-        let rect = response.rect;
-        // A canvas press ends text editing (the click itself is consumed by the editor
-        // area, which sits above the canvas).
+        if response.hovered() {
+            response.ctx.set_cursor_icon(match self.gesture.tool {
+                Tool::Select => egui::CursorIcon::Default,
+                Tool::Pan => egui::CursorIcon::Grab,
+                Tool::Text => egui::CursorIcon::Text,
+                Tool::Pen
+                | Tool::Line
+                | Tool::Comment
+                | Tool::Eraser
+                | Tool::Rect
+                | Tool::Ellipse
+                | Tool::Connector
+                | Tool::Sticky
+                | Tool::Frame => egui::CursorIcon::Crosshair,
+                Tool::Image => egui::CursorIcon::Default,
+            });
+        }
         if response.drag_started() || response.clicked() {
-            self.end_editing();
+            if !matches!(self.chrome.panel, Some(DrawerTab::Code | DrawerTab::Layers)) {
+                self.chrome.panel = None;
+            }
+            if self.editing.is_some() {
+                self.end_editing();
+            }
         }
-        self.handle_camera_input(&response, pixels_per_point);
-        self.handle_canvas_gesture(&response, pixels_per_point);
-        if !self.fitted && rect.is_positive() {
-            let viewport = Size::new(
-                rect.width() * pixels_per_point,
-                rect.height() * pixels_per_point,
-            );
-            self.fit_camera(viewport);
+        self.handle_camera_input(&response, viewport);
+        self.handle_canvas_gesture(&response, viewport);
+        let elements = if response.clicked()
+            || response.dragged()
+            || response.drag_stopped()
+            || command != HudCommand::None
+        {
+            self.doc.elements()
+        } else {
+            elements
+        };
+        self.paint(ui, viewport, &elements, response.hover_pos());
+        if self.chrome.minimap && self.chrome.panel.is_none() {
+            self.draw_minimap(ui, viewport, &elements);
         }
-        self.paint(ui, rect, pixels_per_point, &elements);
-        self.draw_text_editor(ui.ctx(), pixels_per_point);
-
-        ui.ctx().request_repaint();
+        self.draw_text_editor(ui.ctx(), viewport);
     }
 }
 
@@ -3133,20 +3217,5 @@ mod announcement_tests {
             E6App::board_announcement(5, 2),
             E6App::board_announcement(5, 2)
         );
-    }
-}
-
-#[cfg(test)]
-mod canvas_pos_tests {
-    use super::*;
-
-    /// Regression: pointer math used absolute egui coordinates, displacing every
-    /// selection by the panel footprint (the canvas rect starts inside panels).
-    #[test]
-    fn canvas_pos_is_rect_relative_physical() {
-        let rect =
-            egui::Rect::from_min_size(egui::Pos2::new(52.0, 0.0), egui::Vec2::new(800.0, 600.0));
-        let world_screen = canvas_pos_in(rect, egui::Pos2::new(600.0, 300.0), 2.0);
-        assert_eq!(world_screen, Point::new((600.0 - 52.0) * 2.0, 300.0 * 2.0));
     }
 }

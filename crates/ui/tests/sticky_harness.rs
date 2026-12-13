@@ -1,39 +1,21 @@
-//! Headless tests for the sticky palette in the drawer.
-
-use e6_ui::{CodePanelState, DrawerTab, PanelAction, draw_right_drawer};
-use egui_kittest::{Harness, kittest::Queryable};
-use std::cell::RefCell;
+mod common;
+use common::{Board, board};
+use e6_ui::{HudCommand, PanelAction};
+use egui_kittest::kittest::Queryable;
 
 #[test]
-fn sticky_palette_dispatches_recolor() {
-    let current: RefCell<Option<u32>> = RefCell::new(Some(0xFFF7_E97B)); // yellow
-    let picked: RefCell<Option<PanelAction>> = RefCell::new(None);
-
-    let mut harness = Harness::builder().allow_missing_glyphs().build_ui_state(
-        |ui, state: &mut DrawerTab| {
-            let current = current.borrow().as_ref().copied();
-            let (_tab, panel_action, _code) = draw_right_drawer(
-                ui,
-                *state,
-                &[],
-                &e6_editor::Selection::new(),
-                &mut CodePanelState::default(),
-                None,
-                current,
-            );
-            eprintln!("DEBUG closure panel_action: {:?}", panel_action);
-            if let Some(e6_ui::PanelAction::SetStickyColor(color)) = panel_action {
-                *picked.borrow_mut() = Some(e6_ui::PanelAction::SetStickyColor(color));
-            }
-        },
-        DrawerTab::Library,
+fn sticky_palette_dispatches_recolor() -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = board(Board {
+        selected: true,
+        ..Default::default()
+    });
+    for label in ["Style", "Sticky color 3"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    assert_eq!(
+        h.state().command,
+        HudCommand::Panel(PanelAction::SetColor(0xFFB3_DEDD))
     );
-
-    harness.get_by_label("Sticky color 3").click();
-    harness.run();
-    let picked = *picked.borrow();
-    assert!(
-        matches!(picked, Some(PanelAction::SetStickyColor(c)) if c == 0xFFB3_DEDD),
-        "mint swatch dispatches recolor"
-    );
+    Ok(())
 }

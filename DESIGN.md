@@ -88,7 +88,7 @@ review + a CI `cargo-modules`/`cargo-deny` check where practical.
 | `dsl` | core | Native DSL lexer/parser (spanned errors, recovery), printer, Mermaid→DSL translators (family by family), DOT importer |
 | `layout` | core | Pure layout engines: layered (sugiyama), tree/radial, lane/slab (sequence, gitGraph, timeline), grid (block, gantt), chart (pie), orthogonal router; deterministic, seeded, property-tested |
 | `render` | core | Scene → cached Vello display list: styles, sketch-mode stroke roughening (seeded, cache-only — never stored), text shaping cache hooks, SVG writer, SVG→PNG rasterization (resvg), LOD tier application, viewport culling |
-| `editor` | core | Tools state machine (select/pen/shape/connector/text/sticky/image/frame/pan), selection model, align/distribute, group ops, present-mode sequencer, clipboard model |
+| `editor` | core | Tools state machine (select/pen/eraser/shape/line/connector/text/sticky/comment/image/frame/pan), selection model, align/distribute, group ops, present-mode sequencer, clipboard model |
 | `collab` | core+shell-traits | Sync glue: Loro update batching/throttling, presence model, reconnect/backoff policy, room token handling (transport injected via trait) |
 | `ui` | shell | egui panels: toolbar, outline, layers, inspector, library, dialogs, menus, theme (light/dark/sketch preview) |
 | `app` | shell, wasm | eframe app: shared wgpu device, Vello pass + egui pass composition, OPFS persistence, web entry |
@@ -111,7 +111,10 @@ One Loro `LoroDoc` per board. Containers:
 | `tree` | tree | logical membership: frames ⊃ groups ⊃ elements (membership is logical, *not* spatial nesting) |
 | `dsl_blocks` | map (id → text) | DSL source of diagram blocks; expansion output carries provenance `(block_id, node_key)` |
 
-- **IDs:** client-minted typed IDs (`el_*`, `fr_*`, `blk_*`; prefixed ULID-style). Never reused.
+- Local boards mint sequential IDs. Shared boards derive 64-bit keys from the Loro peer ID
+  and a per-instance sequence. Their high bit separates them from local IDs. The actual
+  keys travel in the document as `el_*` and `grp_*` strings. A joining browser starts
+  with an empty replica so local defaults cannot overwrite the shared title.
 - **Coordinates:** absolute board coordinates on every element. Frame/group moves propagate to
   members as explicit transactions (move-together), which keeps the renderer and hit-tester
   trivially simple. Revisit only if move-together churn proves costly under collab.
@@ -120,13 +123,25 @@ One Loro `LoroDoc` per board. Containers:
 - **Undo/redo:** Loro's undo manager scoped per participant; one gesture = one transaction.
 - **Snapshots:** `doc.export(.snapshot())` → `.e6p`; relay and OPFS store snapshots plus tails of
   binary updates for cheap incremental sync.
-- Text elements and DSL bodies are Loro `text` containers, so concurrent label edits merge.
+- Element labels and comments use the element map’s string field. Concurrent edits to a single label resolve at field granularity.
 
 ## 6. Scene & rendering pipeline
 
 Per frame: `doc → scene cache → culled, LOD-filtered display list → Vello pass` composed with
 the egui pass on one shared wgpu surface.
 
+- **Canvas viewport:** the camera uses physical pixels relative to the canvas. The shell
+  rounds the canvas edges to match the GPU callback and uses that viewport for pointer
+  input, zoom anchors, and egui overlays. Floating controls and inspectors share a fixed
+  full-window viewport. Opening them never moves the origin. Zoom readouts and handle
+  hit zones are in logical points. Wheel motion belongs to the surface that received it.
+- **Presentation:** the shell saves the working camera, walks visible frames in paint
+  order and restores that camera on exit. The tween shows the spatial context. At rest
+  the active frame shows objects whose centers are within it. Reduced motion skips the
+  tween. Relay and storage processing continue while presenting.
+- **Annotations:** a comment is an editable `comment` board element. Lines use the
+  two-point stroke representation. Pen and shape styles are stored in the same Loro
+  fields as other objects. A zero-alpha fill leaves the interior transparent.
 - **Spatial index:** loose quadtree over element AABBs, maintained incrementally; queries are
   viewport-cull, hit-test, and marquee.
 - **LOD tiers (D7):** t0 full fidelity; t1 (element < ~12px screen) simplified strokes, text
@@ -136,10 +151,10 @@ the egui pass on one shared wgpu surface.
   panning re-projects, editing invalidates only touched fragments.
 - **Sketch theme:** seeded jitter (deterministic per element + zoom bucket) applied when building
   fragments, so it looks hand-drawn without polluting geometry or collaborating as churn.
-- **Text:** cosmic-text/parley shaping, glyph cache; font collection bundled (OFL), subset for
-  wasm size.
-- **Export:** SVG writer consumes the same display-list primitives; PNG via offscreen wgpu
-  render-to-texture. JSON dump = lossy pretty scene dump for grepping (D12).
+- **Text:** egui draws a rotated label overlay above Vello. Text being edited is drawn once by the inline editor.
+- **Export:** the SVG writer serializes scene objects. PNG uses resvg in a dedicated web worker or in-process on native.
+  The web raster buffer is capped at 256 MiB. SVG embeds uploaded PNG and JPEG data.
+  The rasterizer loads the same Ubuntu Light font bundled with egui. JSON is a lossy scene dump for grepping (D12).
 
 ## 7. The DSL ("mol") and importers
 
@@ -194,16 +209,23 @@ Primary and only paint path: **Vello on WebGPU** (evergreen 2026 browsers). The 
 - **Transport:** WebSocket to relay. Two channels multiplexed: `sync` (binary Loro updates,
   snapshot exchange) and `presence` (ephemeral JSON: cursor, selection, name, color — never in
   the CRDT).
-- **Rooms:** token-gated (opaque capability tokens, write; read-only later). No accounts (§3).
-  Read-only shipped (M6): the relay marks the peer at join and rejects its batches; presence
-  still flows.
+- Rooms use opaque edit and view tokens without accounts (§3).
+  The relay reports access at join and rejects edits from view-only participants.
+  The client keeps editing disabled until the relay grants access. Public room creation
+  supports cross-origin POST requests from the static client. The response grants tokens
+  for that new room alone. Browser tests explicitly enable rectangle geometry logging.
+  The relay omits board contents from its normal logs.
 - **Session modes (web):** a page opened via a share link is *room-first* — board content
   comes exclusively from the room; the local demo seed, OPFS restore, and autosave slot stay
   out of the way (a joiner's local board can never leak into someone else's room). Pages can
   point at any relay with `?relay=https://…` (validated http(s)); without it, the local dev
-  default applies. Reset on a room-first session clears the board and syncs the clear.
-- **Sync:** clients push throttled update batches (~30ms); server fans out and persists periodic
-  snapshots (frontier + blob) to SQLite; late joiners get snapshot + tail. GC merges old tails.
+  default applies. Reset is restricted to local boards outside a room. Local restoration
+  completes before editing starts. A failed restore disables autosave until reset or a
+  successful reload to protect the existing snapshot.
+- Clients send full Loro updates after committed changes and on a writable reconnect.
+  The relay distributes batches and persists periodic snapshots to SQLite. New participants
+  receive a snapshot before the access level. A pending ping retains its original deadline
+  until a pong arrives or the connection times out.
 - **Offline:** everything is local-first; edits queue as Loro updates and merge on reconnect
   (CRDT semantics, no conflict UI in v1; concurrent *moves* are last-writer-wins per field —
   documented, acceptable at 10k-element-board scale for now).

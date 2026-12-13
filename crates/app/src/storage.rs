@@ -6,9 +6,12 @@
 pub mod native {
     use std::path::{Path, PathBuf};
 
-    /// Where the autosaved board snapshot lives. Falls back to the temp dir when the
-    /// platform has no cache dir; callers log the resolved path.
+    /// Board snapshots and exports share a directory. An explicit board
+    /// directory isolates separate native sessions from the default board.
     pub fn board_path() -> PathBuf {
+        if let Some(directory) = std::env::var_os("E6PAINT_BOARD_DIR") {
+            return PathBuf::from(directory).join("board.e6p");
+        }
         let mut path = dirs::cache_dir().unwrap_or_else(std::env::temp_dir);
         path.push("e6paint");
         path.push("board.e6p");
@@ -169,18 +172,16 @@ pub mod web {
     }
 
     /// Copy text to the clipboard (async under the hood; errors surfaced).
-    pub fn copy_to_clipboard(text: &str) {
-        let Some(window) = web_sys::window() else {
-            log::error!("clipboard copy failed: no window");
-            return;
-        };
+    pub async fn copy_to_clipboard(text: &str) -> Result<(), String> {
+        let window = web_sys::window().ok_or("missing browser window")?;
         let clipboard = window.navigator().clipboard();
-        let promise = clipboard.write_text(text);
-        wasm_bindgen_futures::spawn_local(async move {
-            if let Err(err) = wasm_bindgen_futures::JsFuture::from(promise).await {
-                log::error!("clipboard write failed: {err:?}");
-            }
-        });
+        if clipboard.is_undefined() {
+            return Err("Clipboard unavailable in this browser context".into());
+        }
+        wasm_bindgen_futures::JsFuture::from(clipboard.write_text(text))
+            .await
+            .map_err(|err| describe_js_error("clipboard write", err))?;
+        Ok(())
     }
 
     /// The dedicated PNG rasterization worker (built by the trunk pre-build

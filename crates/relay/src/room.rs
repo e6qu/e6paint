@@ -121,14 +121,11 @@ pub fn spawn(
                                     "batch from {} imported ({status:?}); broadcasting",
                                     peer.0
                                 );
-                                // Compact element geometry after every import:
-                                // the e2e specs assert board state from this
-                                // line instead of parsing snapshots.
-                                let elements = doc.get_map("elements").get_deep_value();
-                                log::info!(
+                                log::debug!(
+                                    target: "e6_relay::geometry",
                                     "DOCDBG room={} {}",
                                     room_id,
-                                    serde_json::to_string(&elements).unwrap_or_default()
+                                    rectangle_bounds(&doc)
                                 );
                                 dirty = true;
                                 batches_since_compact += 1;
@@ -181,6 +178,30 @@ pub fn spawn(
     });
 }
 
+/// Browser drag tests need numeric bounds. Never log the full document,
+/// which can include private notes and uploaded files.
+fn rectangle_bounds(doc: &LoroDoc) -> serde_json::Value {
+    use loro::{Container, LoroValue, ValueOrContainer};
+    let mut bounds = Vec::new();
+    doc.get_map("elements").for_each(|_, entry| {
+        let ValueOrContainer::Container(Container::Map(element)) = entry else {
+            return;
+        };
+        if !matches!(element.get("kind"), Some(ValueOrContainer::Value(LoroValue::String(kind))) if kind.as_str() == "rect") {
+            return;
+        }
+        let mut rect = serde_json::json!({"kind": "rect"});
+        for key in ["x", "y", "w", "h"] {
+            let Some(ValueOrContainer::Value(LoroValue::Double(value))) = element.get(key) else {
+                return;
+            };
+            rect[key] = value.into();
+        }
+        bounds.push(rect);
+    });
+    serde_json::Value::Array(bounds)
+}
+
 fn export_snapshot(doc: &LoroDoc) -> Result<Vec<u8>, String> {
     doc.export(loro::ExportMode::Snapshot)
         .map_err(|err| err.to_string())
@@ -201,6 +222,27 @@ fn wrap(tag: u8, payload: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod compact_tests {
     use super::*;
+
+    #[test]
+    fn drag_diagnostics_exclude_board_content() -> Result<(), Box<dyn std::error::Error>> {
+        let doc = LoroDoc::new();
+        let rect = doc
+            .get_map("elements")
+            .insert_container("id", loro::LoroMap::new())?;
+        rect.insert("kind", "rect")?;
+        rect.insert("text", "private")?;
+        rect.insert("png", vec![42_u8])?;
+        for key in ["x", "y", "w", "h"] {
+            rect.insert(key, 1.0_f64)?;
+        }
+        assert_eq!(
+            rectangle_bounds(&doc),
+            serde_json::json!([
+                {"kind": "rect", "x": 1.0, "y": 1.0, "w": 1.0, "h": 1.0}
+            ])
+        );
+        Ok(())
+    }
 
     #[test]
     fn compaction_preserves_state() -> Result<(), Box<dyn std::error::Error>> {
