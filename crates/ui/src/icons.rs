@@ -14,6 +14,10 @@ pub enum Icon {
     Group,
     Ungroup,
     Align,
+    TextAlign(e6_scene::TextAlign),
+    Visibility(bool),
+    Up,
+    Down,
     Route,
     Pause,
     Pin,
@@ -90,6 +94,43 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
             } else {
                 path(&[(2., 7.), (2., 2.), (7., 2.)]);
                 path(&[(22., 17.), (22., 22.), (17., 22.)]);
+            }
+        }
+        Icon::Visibility(visible) => {
+            path(&[
+                (1., 12.),
+                (5., 7.),
+                (9., 5.),
+                (15., 5.),
+                (19., 7.),
+                (23., 12.),
+                (19., 17.),
+                (15., 19.),
+                (9., 19.),
+                (5., 17.),
+                (1., 12.),
+            ]);
+            circle(12., 12., 3.);
+            if !visible {
+                path(&[(3., 3.), (21., 21.)]);
+            }
+        }
+        Icon::Up | Icon::Down => {
+            let y = |v: f32| if icon == Icon::Up { v } else { 24. - v };
+            path(&[(5., y(11.)), (12., y(4.)), (19., y(11.))]);
+            path(&[(12., y(4.)), (12., y(20.))]);
+        }
+        Icon::TextAlign(align) => {
+            for y in [4., 14.] {
+                path(&[(3., y), (21., y)]);
+            }
+            let x = match align {
+                e6_scene::TextAlign::Center => 6.,
+                e6_scene::TextAlign::Right => 9.,
+                _ => 3.,
+            };
+            for y in [9., 19.] {
+                path(&[(x, y), (x + 12., y)]);
             }
         }
         Icon::Align => {

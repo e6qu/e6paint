@@ -295,7 +295,7 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
         ui.horizontal(|ui| {
             let mut size = current;
             ui.label("Size");
-            if ui.button("−").clicked() {
+            if glyph(ui, Icon::Minus, "Smaller text", false, 26.).clicked() {
                 size = (size - 2.).max(1.);
             }
             let edited = ui
@@ -306,7 +306,7 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
                         .suffix(" px"),
                 )
                 .changed();
-            if ui.button("+").clicked() {
+            if glyph(ui, Icon::Plus, "Larger text", false, 26.).clicked() {
                 size = (size + 2.).min(1024.);
             }
             if edited || size != current {
@@ -334,7 +334,15 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
                     (TextAlign::Center, "Center"),
                     (TextAlign::Right, "Right"),
                 ] {
-                    if ui.selectable_label(e.text_align() == value, name).clicked() {
+                    if glyph(
+                        ui,
+                        Icon::TextAlign(value),
+                        name,
+                        e.text_align() == value,
+                        32.,
+                    )
+                    .clicked()
+                    {
                         *cmd = HudCommand::Format(TextChange::Align(value));
                     }
                 }

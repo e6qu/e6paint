@@ -1036,7 +1036,15 @@ impl Chrome {
                                     if !frames.is_empty() {
                                         ui.horizontal(|ui| {
                                             ui.strong("Presentation path");
-                                            if ui.button("Overview").clicked() {
+                                            if glyph(
+                                                ui,
+                                                Icon::Map,
+                                                "Presentation overview",
+                                                false,
+                                                30.,
+                                            )
+                                            .clicked()
+                                            {
                                                 *cmd = HudCommand::Overview;
                                             }
                                         });
@@ -1055,33 +1063,34 @@ impl Chrome {
                                                 *cmd = HudCommand::BeginPresentation(index);
                                             }
                                             if !view.read_only {
-                                                for (dir, label, enabled) in [
-                                                    (-1, "↑", index > 0),
-                                                    (1, "↓", index + 1 < frames.len()),
+                                                for (dir, icon, label, enabled) in [
+                                                    (-1, Icon::Up, "Move frame earlier", index > 0),
+                                                    (
+                                                        1,
+                                                        Icon::Down,
+                                                        "Move frame later",
+                                                        index + 1 < frames.len(),
+                                                    ),
                                                 ] {
                                                     if ui
-                                                        .add_enabled(
-                                                            enabled,
-                                                            egui::Button::new(label),
-                                                        )
-                                                        .on_hover_text("Move in path")
+                                                        .add_enabled_ui(enabled, |ui| {
+                                                            glyph(ui, icon, label, false, 26.)
+                                                        })
+                                                        .inner
                                                         .clicked()
                                                     {
                                                         *cmd = HudCommand::OrderFrame(e.id, dir);
                                                     }
                                                 }
                                             }
-                                            let name =
-                                                if e.text.is_empty() { "Frame" } else { &e.text };
+                                            let name = if e.text.is_empty() {
+                                                format!("Frame {}", index + 1)
+                                            } else {
+                                                e.text.clone()
+                                            };
                                             if ui
-                                                .add(
-                                                    egui::Button::new(format!(
-                                                        "{}. {}",
-                                                        index + 1,
-                                                        name
-                                                    ))
-                                                    .truncate(),
-                                                )
+                                                .add(egui::Button::new(&name).truncate())
+                                                .on_hover_text(format!("Focus on {name}"))
                                                 .clicked()
                                             {
                                                 *cmd = HudCommand::Focus(e.id);
@@ -1089,7 +1098,16 @@ impl Chrome {
                                         });
                                     }
                                     ui.separator();
-                                } else if !view.read_only && ui.button("Add comment").clicked() {
+                                } else if !view.read_only
+                                    && glyph(
+                                        ui,
+                                        Icon::Tool(Tool::Comment),
+                                        "Add comment",
+                                        false,
+                                        30.,
+                                    )
+                                    .clicked()
+                                {
                                     *cmd = HudCommand::Tool(Tool::Comment);
                                     self.panel = None;
                                 }
@@ -1111,13 +1129,18 @@ impl Chrome {
                                     ui.push_id(e.id.raw(), |ui| {
                                         ui.horizontal(|ui| {
                                             if !view.read_only
-                                                && ui
-                                                    .small_button(if e.hidden {
-                                                        "Show"
+                                                && glyph(
+                                                    ui,
+                                                    Icon::Visibility(!e.hidden),
+                                                    if e.hidden {
+                                                        "Show layer"
                                                     } else {
-                                                        "Hide"
-                                                    })
-                                                    .clicked()
+                                                        "Hide layer"
+                                                    },
+                                                    false,
+                                                    26.,
+                                                )
+                                                .clicked()
                                             {
                                                 *cmd = HudCommand::Panel(
                                                     PanelAction::ToggleHidden(e.id),

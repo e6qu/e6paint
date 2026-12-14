@@ -1060,19 +1060,28 @@ impl BoardApi {
                 self.end_editing();
                 self.present_at(0, viewport);
             }
-            HudCommand::Undo => {
-                if let Err(err) = self.doc.undo() {
-                    self.fail(format!("undo failed: {err}"));
+            HudCommand::Undo | HudCommand::Redo => {
+                let (name, result) = if command == HudCommand::Undo {
+                    ("undo", self.doc.undo())
+                } else {
+                    ("redo", self.doc.redo())
+                };
+                match result {
+                    Err(err) => self.fail(format!("{name} failed: {err}")),
+                    Ok(false) => {}
+                    Ok(true) => {
+                        // Undo can remove an insertion or restore a hidden layer.
+                        // Keep the toolbar attached only to surviving visible members.
+                        let ids = self.doc.with_elements(|es| {
+                            es.iter()
+                                .filter(|e| !e.hidden && self.selection.contains(e.id))
+                                .map(|e| e.id)
+                                .collect::<Vec<_>>()
+                        });
+                        self.selection.set(ids);
+                        self.dirty = true;
+                    }
                 }
-                self.selection.clear();
-                self.dirty = true;
-            }
-            HudCommand::Redo => {
-                if let Err(err) = self.doc.redo() {
-                    self.fail(format!("redo failed: {err}"));
-                }
-                self.selection.clear();
-                self.dirty = true;
             }
             HudCommand::Reset => {
                 self.restore_error = None;

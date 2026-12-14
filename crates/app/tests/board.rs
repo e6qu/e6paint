@@ -274,6 +274,7 @@ fn templates_are_editable_connected_and_presentable() -> TestResult<()> {
         )?;
         run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
         assert!(snapshot(&mut api)?.elements().is_empty());
+        assert_eq!(run(&mut api, json!({"op":"read"}))?["selection"], json!([]));
     }
     Ok(())
 }
@@ -327,6 +328,11 @@ fn group_resize_uses_press_time_sizes_even_after_hitting_font_limit() -> TestRes
     run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
     let es = snapshot(&mut api)?.elements();
     assert_eq!((es[0].font_size, es[1].font_size), (16., 32.));
+    for action in ["Redo", "Undo"] {
+        let state = run(&mut api, json!({"op":"read"}))?;
+        assert_eq!(state["selection"], json!([a, b]));
+        run(&mut api, json!({"op":"toolbar","command":action}))?;
+    }
     Ok(())
 }
 
