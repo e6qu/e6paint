@@ -27,18 +27,49 @@ before closing that session. An explicit reset replaces the local board.
 | --- | --- |
 | Top left | Click the title to rename. Open the three-dot menu to find content, change the view, toggle sketch outlines, export SVG, PNG or JSON, or reset a local board after confirmation. |
 | Left | Toggle Select and Hand, insert a template, place a sticky or text, draw shapes and lines, sketch, erase, add frames, stamp symbols or leave a comment. More tools opens image upload and the mol diagram editor. Undo and redo sit below the tools. |
-| Above a selection | Adjust color and stroke, arrange, rotate, group, lock, duplicate or delete. A locked object can be selected in Layers to unlock it. |
+| Above a selection | Change shape, fill, border, routing, arrowheads, labels and type size. Arrange, rotate, group, lock, duplicate or delete. A locked object can be selected in Layers to unlock it. |
 | Top right | Start a local timer, browse comments, see participants, present frames or share the board. Compact screens keep Present and Share visible. |
-| Bottom right | Browse frames and layers, zoom, fit the board and open keyboard help. Click the percentage to toggle the minimap, grid and reduced motion or return to 100%. |
+| Bottom right | Open the minimap, browse frames and layers, zoom, fit the board and open keyboard help. Click the percentage to toggle the minimap, grid and reduced motion or return to 100%. |
 
 Drag a sticky note, text, rectangle, frame or comment directly from the left toolbar
 onto the canvas. You can also click a tool and then click the canvas. Drag with a shape
-or frame tool to set the size.
+or frame tool to set the size. Right-click a selection for editing and stacking actions.
+Right-click blank space to add content or paste at the pointer.
 
-**Presenting** starts at the first visible frame, or at a frame chosen in Frames and
-layers. Use the on-screen arrows, Left/Right, Space or Enter. The camera moves through
-the board, then shows the active frame and objects centered inside it. Escape or Exit
-restores the working view. Frames follow paint order.
+**Drawing** opens from Shapes or S. Click or drag one of the ten shapes, choose a
+line or connector and turn on Keep drawing for repeated placements. Hold Shift to
+constrain proportions or directions and Alt/Option to draw from the center. Click
+a blue dot on a selected shape to grow the diagram. Drag the dot to another shape to
+connect them. Drag either end of a selected line to reconnect it. Ctrl/Cmd suppresses
+snapping. Double-click a shape or line, press Enter or F2, or start typing to label
+it. Select the line to change its route, stroke, end markers or label position.
+
+**Formatting** stays available as you type. Open Aa to choose Sans or Mono,
+size, alignment and text color. New sticky notes fit their text automatically.
+Pick a size to switch to manual sizing, or enable Auto fit on an older note.
+Ctrl/Cmd+B, I and U toggle bold, italic and underline for the whole label.
+Use Shift+Enter for another line inside a sticky. Select multiple notes to
+format them together. The fill and stroke menus include custom colors and
+opacity. Shape fills include hatch and crosshatch. Line styles include
+solid, dashed, dotted and dash-dot previews.
+
+**Templates** offers a flowchart, mind map and org chart. Each creates an
+editable frame with connected shapes. The frame joins the presentation path
+and Undo removes the whole insertion. See the [journey review](UX.md).
+
+**Navigating** works at every zoom level. Open the map next to Frames and layers.
+Click anywhere on the map to jump or drag the blue viewport to pan. Fit brings the
+whole board back into view.
+
+**Presenting** starts at the first visible frame or a frame chosen in Frames and
+layers. Use the up and down buttons in the presentation path to reorder frames
+independently of their stacking order. Home opens the overview. Click a frame to
+fly there or use End to reach the last frame. Left and Right step through the path.
+Page Up and Page Down also step through frames. Click the counter to jump by
+name. Space and Enter advance. The clock sets playback speed and looping.
+Play starts at five seconds per frame by default. Pan and zoom to explore
+a detail. Escape or Exit restores the working camera. Reduce motion in the zoom
+menu switches to instant transitions.
 
 **Collaboration** runs in the web app. Share creates a relay room and copies the edit
 link. Only the creator can copy a separate view-only link. URLs contain access tokens.
@@ -73,6 +104,23 @@ On desktop, set `E6PAINT_BOARD_DIR` to a separate directory to work on a differe
 local board. That directory holds `board.e6p` and the exported files. The default
 location remains the e6paint folder in the platform cache.
 
+## Board API, CLI and MCP
+
+Run `cargo build -p e6-app`. Start `target/debug/e6-app --api` for the desktop board
+or `target/debug/e6-app serve` for an empty headless board. A second terminal can now
+control that board.
+
+```sh
+target/debug/e6-app call '{"op":"create","kind":"Rect","bounds":{"min":{"x":80,"y":40},"max":{"x":240,"y":140}},"text":"Review","diagram":{"form":"Diamond"}}'
+target/debug/e6-app read
+target/debug/e6-app schema
+```
+
+The HTTP API at `http://127.0.0.1:7456/api/v1/command`, the browser's
+`window.e6paint.command` and the MCP tool `board_command` at `/mcp` accept the
+same command objects. [API.md](API.md) covers configuration, browser attachment,
+access control, stateless MCP requests and examples.
+
 ## Shortcuts and gestures
 
 - Pan with the wheel, two fingers, Space + drag, or a middle or right drag. Pinch or
@@ -106,7 +154,7 @@ Workspace DAG, pure core / impure shell ([AGENTS.md](AGENTS.md) §Workspace DAG)
 | `collab` | presence, throttling, transport port, share-query parsing |
 | `ui` | egui board controls, selection inspector and overlays |
 | `render-worker` | WebAssembly PNG export worker |
-| `app` | eframe shell: native + web |
+| `app` | Board API, eframe desktop and web hosts, HTTP, MCP and CLI |
 | `relay` | axum collab server: rooms, write/read tokens, snapshots, compaction — `E6PAINT_RELAY_ADDR`, `E6PAINT_RELAY_DB`, `E6PAINT_COMPACT_EVERY` env |
 
 `reference/mermollusc` is a read-only reference clone, excluded from the repo.

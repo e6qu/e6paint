@@ -5,6 +5,11 @@
 
 pub mod camera;
 pub mod demo;
+pub mod diagram;
+pub use diagram::{
+    Anchor, Diagram, Family, FillStyle, Form, LabelPosition, Pattern, Route, Side, TextAlign, Tip,
+    Typography,
+};
 pub mod element;
 pub mod geom;
 pub mod index;

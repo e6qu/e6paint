@@ -1,7 +1,8 @@
 //! Points, sizes, and axis-aligned boxes in board space.
 
 /// A point or offset in 2D space (world or screen, depending on context).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Point {
     pub x: f32,
     pub y: f32,
@@ -16,7 +17,8 @@ impl Point {
 }
 
 /// A width/height pair.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Size {
     pub width: f32,
     pub height: f32,
@@ -33,17 +35,18 @@ impl Size {
 }
 
 /// An axis-aligned bounding box, stored as corner points.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct Aabb {
     pub min: Point,
     pub max: Point,
 }
 
 impl Aabb {
-    /// Box from its minimum corner and a size. The caller must pass a positive size —
-    /// use [`Aabb::checked_from_min_size`] for untrusted input.
+    /// Axis-aligned paths can have zero width or height. For shapes requiring
+    /// area, use [`Aabb::checked_from_min_size`].
     pub fn from_min_size(min: Point, size: Size) -> Self {
-        debug_assert!(size.is_positive(), "degenerate bounds are meaningless");
+        debug_assert!(size.width >= 0. && size.height >= 0., "negative extent");
         Self {
             min,
             max: Point::new(min.x + size.width, min.y + size.height),

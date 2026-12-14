@@ -3,8 +3,43 @@
 use crate::geom::{Aabb, Point};
 
 /// Typed, client-minted element identifier; never reused within a board.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(schemars::JsonSchema),
+    schemars(with = "WireId")
+)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "WireId", into = "WireId")]
 pub struct ElementId(u64);
+
+// JavaScript numbers cannot round-trip the upper bits of peer-minted handles.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum WireId {
+    Number(u64),
+    Decimal(String),
+}
+impl From<ElementId> for WireId {
+    fn from(id: ElementId) -> Self {
+        if id.0 > 9_007_199_254_740_991 {
+            Self::Decimal(id.0.to_string())
+        } else {
+            Self::Number(id.0)
+        }
+    }
+}
+impl TryFrom<WireId> for ElementId {
+    type Error = std::num::ParseIntError;
+    fn try_from(id: WireId) -> Result<Self, Self::Error> {
+        match id {
+            WireId::Number(n) => Ok(Self(n)),
+            WireId::Decimal(s) => s.parse().map(Self),
+        }
+    }
+}
 
 impl ElementId {
     /// Wrap a raw handle. Opaque; minted by the document layer.
@@ -18,7 +53,8 @@ impl ElementId {
 }
 
 /// Kind of a scene element. Closed union — adding a kind is a deliberate, compile-time event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementKind {
     /// Axis-aligned rectangle (also the LOD placeholder shape).
     Rect,
@@ -50,6 +86,7 @@ pub enum ElementKind {
 pub struct Element {
     pub id: ElementId,
     pub kind: ElementKind,
+    pub diagram: crate::Diagram,
     pub bounds: Aabb,
     /// Fill color, `0xAARRGGBB`.
     pub color: u32,
@@ -97,6 +134,7 @@ impl Element {
         Self {
             id,
             kind,
+            diagram: crate::Diagram::for_kind(kind),
             bounds,
             color,
             stroke_color: color,

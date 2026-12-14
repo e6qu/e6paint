@@ -38,7 +38,7 @@ fn golden_path() -> std::path::PathBuf {
 
 #[test]
 fn svg_export_matches_golden() -> Result<(), Box<dyn std::error::Error>> {
-    let svg = export_svg(&fixture(), "Golden board");
+    let svg = export_svg(&fixture(), "Golden board")?;
     let path = golden_path();
     if std::env::var_os("E6PAINT_UPDATE_GOLDENS").is_some() {
         if let Some(parent) = path.parent() {

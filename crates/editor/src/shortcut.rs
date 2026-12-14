@@ -59,7 +59,8 @@ pub struct ShortcutContext {
 }
 
 /// A keyboard-triggered board action.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum ShortcutAction {
     ExpandMol,
     /// Escape: drop the in-flight draft or marquee; the shell clears the

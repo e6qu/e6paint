@@ -12,11 +12,16 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+serde.workspace = true
 web-time.workspace = true
 egui.workspace = true
 e6-editor.workspace = true
+e6-render.workspace = true
 e6-scene.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true
 kittest.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+schemars.workspace = true

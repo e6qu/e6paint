@@ -10,7 +10,7 @@
 //! Handle hit testing uses the same selection frame as the shell's overlay.
 
 use crate::{Selection, Tool, resize};
-use e6_scene::{Aabb, Element, ElementId, ElementKind, Point, Size};
+use e6_scene::{Aabb, Anchor, Element, ElementId, ElementKind, Point, Size};
 
 /// Screen-pixel movement below which a press-release counts as a click.
 pub const CLICK_SLOP_PX: f32 = 4.0;
@@ -31,7 +31,8 @@ pub const STICKY_SIZE: f32 = 220.0;
 pub const FRAME_SIZE: f32 = 640.0;
 
 /// One pointer transition, already converted to world coordinates.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum PointerEvent {
     /// A press began at `at` (the true press origin, not a later position).
     Press { at: Point },
@@ -49,6 +50,8 @@ pub struct View {
     pub zoom: f32,
     /// Shift is held: clicks add to / remove from the selection.
     pub shift: bool,
+    pub free: bool,
+    pub centered: bool,
     /// The pen tool's ink color and stroke width.
     pub pen_color: u32,
     pub pen_width: f32,
@@ -119,6 +122,8 @@ pub enum Draft {
         end: Point,
     },
     Connector {
+        anchors: [Option<Anchor>; 2],
+        editing: Option<(ElementId, bool)>,
         start: Point,
         end: Point,
     },
@@ -149,7 +154,15 @@ pub enum Command {
         color: u32,
         width: f32,
     },
+    Grow(Anchor),
+    Reconnect {
+        id: ElementId,
+        points: [Point; 2],
+        anchors: [Option<Anchor>; 2],
+    },
     InsertConnector {
+        arrow: bool,
+        anchors: [Option<Anchor>; 2],
         start: Point,
         end: Point,
     },
@@ -185,11 +198,20 @@ pub fn step(
     view: View,
     event: PointerEvent,
 ) -> Vec<Command> {
+    if matches!(state.draft, Some(Draft::Connector { .. })) {
+        return crate::connection::step(state, elements, view, event);
+    }
+    if state.tool == Tool::Select
+        && let Some(commands) =
+            crate::connection::start_handle(state, elements, selection, view, event)
+    {
+        return commands;
+    }
     match state.tool {
         Tool::Select => select_step(state, elements, selection, view, event),
         Tool::Pen => pen_step(state, view, event),
         Tool::Rect | Tool::Ellipse => shape_step(state, view, event),
-        Tool::Connector | Tool::Line => connector_step(state, view, event),
+        Tool::Connector | Tool::Line => crate::connection::step(state, elements, view, event),
         Tool::Eraser => erase_step(state, elements, view, event),
         Tool::Text | Tool::Sticky | Tool::Frame | Tool::Comment => {
             place_step(state, elements, view, event)
@@ -232,7 +254,16 @@ pub fn topmost_at_zoom(elements: &[Element], world: Point, zoom: f32) -> Option<
             }
             ElementKind::Stroke | ElementKind::Connector => {
                 let tolerance = 5.0 / zoom + e.stroke_width / 2.0;
-                e.points.windows(2).any(|segment| {
+                if e.is_line() && !e.text.is_empty() {
+                    let c = e.label_center();
+                    if (p.x - c.x).abs()
+                        <= e.font_size * (0.32 * e.text.chars().count() as f32 + 0.4)
+                        && (p.y - c.y).abs() <= e.font_size * 0.75
+                    {
+                        return true;
+                    }
+                }
+                e.path().windows(2).any(|segment| {
                     let (a, b) = (segment[0], segment[1]);
                     let (dx, dy) = (b.x - a.x, b.y - a.y);
                     let t = (((p.x - a.x) * dx + (p.y - a.y) * dy)
@@ -240,6 +271,13 @@ pub fn topmost_at_zoom(elements: &[Element], world: Point, zoom: f32) -> Option<
                     .clamp(0.0, 1.0);
                     (p.x - a.x - dx * t).hypot(p.y - a.y - dy * t) <= tolerance
                 })
+            }
+            ElementKind::Rect if e.diagram.form != e6_scene::Form::Rectangle => {
+                let polygon = e.diagram.form.polygon(e.bounds);
+                polygon
+                    .iter()
+                    .zip(polygon.iter().cycle().skip(1))
+                    .all(|(a, b)| (b.x - a.x) * (p.y - a.y) >= (b.y - a.y) * (p.x - a.x) - 0.001)
             }
             ElementKind::Ellipse => {
                 let c = e.bounds.center();
@@ -353,17 +391,7 @@ fn select_step(
     match event {
         PointerEvent::DoubleClick { at } => {
             match topmost_at_zoom(elements, at, view.zoom) {
-                Some(element)
-                    if matches!(
-                        element.kind,
-                        ElementKind::Text
-                            | ElementKind::Sticky
-                            | ElementKind::Comment
-                            | ElementKind::Frame
-                            | ElementKind::Rect
-                            | ElementKind::Ellipse
-                    ) =>
-                {
+                Some(element) if element.can_label() => {
                     commands.push(Command::Select(vec![element.id]));
                     commands.push(Command::BeginEditing(element.id));
                 }
@@ -397,7 +425,29 @@ fn select_step(
             if let Some(resize) = state.resize.as_ref() {
                 let at = Point::new(at.x - resize.grab_offset.x, at.y - resize.grab_offset.y);
                 if resize.rotation == 0.0 {
-                    let new_union = resize::resize_bounds(resize.original, resize.handle, at);
+                    let mut new_union = resize::resize_bounds(resize.original, resize.handle, at);
+                    if view.shift {
+                        let s = resize.original.size();
+                        let t = new_union.size();
+                        let scale =
+                            if (t.width / s.width - 1.).abs() > (t.height / s.height - 1.).abs() {
+                                t.width / s.width
+                            } else {
+                                t.height / s.height
+                            };
+                        let anchor =
+                            resize::handle_point(resize::opposite(resize.handle), resize.original);
+                        let resized = |p: Point| {
+                            Point::new(
+                                anchor.x + (p.x - anchor.x) * scale,
+                                anchor.y + (p.y - anchor.y) * scale,
+                            )
+                        };
+                        new_union = Aabb::from_two_points(
+                            resized(resize.original.min),
+                            resized(resize.original.max),
+                        );
+                    }
                     for (id, orig) in &resize.members {
                         if !elements
                             .iter()
@@ -627,7 +677,15 @@ fn shape_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<
             if let Some(Draft::Shape { kind, start, end }) = state.draft.take()
                 && (start.x - end.x).hypot(start.y - end.y) * view.zoom > CLICK_SLOP_PX
             {
+                let start = if view.centered {
+                    Point::new(2. * start.x - end.x, 2. * start.y - end.y)
+                } else {
+                    start
+                };
                 let bounds = Aabb::from_two_points(start, end);
+                if bounds.size().width.min(bounds.size().height) * view.zoom < 1. {
+                    return commands;
+                }
                 commands.push(Command::InsertShape {
                     kind,
                     bounds,
@@ -635,50 +693,6 @@ fn shape_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<
                     stroke: view.pen_color,
                     stroke_width: view.pen_width,
                 });
-                commands.push(Command::Commit);
-                commands.push(Command::SelectInserted);
-                state.tool = Tool::Select;
-            }
-        }
-        PointerEvent::DoubleClick { .. } => {}
-    }
-    commands
-}
-
-fn connector_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<Command> {
-    let mut commands = Vec::new();
-    match event {
-        PointerEvent::Press { at } => {
-            if state.draft.is_none() {
-                state.draft = Some(Draft::Connector { start: at, end: at });
-            }
-        }
-        PointerEvent::Move { at } => {
-            if let Some(Draft::Connector { start, end }) = state.draft.as_mut() {
-                *end = at;
-                if view.shift {
-                    if (at.x - start.x).abs() >= (at.y - start.y).abs() {
-                        end.y = start.y;
-                    } else {
-                        end.x = start.x;
-                    }
-                }
-            }
-        }
-        PointerEvent::Release { .. } => {
-            if let Some(Draft::Connector { start, end }) = state.draft.take()
-                && (start.x - end.x).hypot(start.y - end.y) * view.zoom > CLICK_SLOP_PX
-            {
-                if state.tool == Tool::Line {
-                    commands.push(Command::InsertStroke {
-                        bounds: Aabb::from_two_points(start, end),
-                        points: vec![start, end],
-                        color: view.pen_color,
-                        width: view.pen_width,
-                    });
-                } else {
-                    commands.push(Command::InsertConnector { start, end });
-                }
                 commands.push(Command::Commit);
                 commands.push(Command::SelectInserted);
                 state.tool = Tool::Select;
@@ -806,6 +820,8 @@ mod tests {
         View {
             zoom: 1.0,
             shift: false,
+            free: false,
+            centered: false,
             pen_color: 0xFF00_00FF,
             pen_width: 2.0,
             fill: 0,
@@ -1152,7 +1168,7 @@ mod tests {
         });
 
         assert!(h.commands.iter().any(|command| matches!(
-            command, Command::InsertConnector {start, end}
+            command, Command::InsertConnector {start, end, ..}
                 if *start == Point::new(150.0, 100.0) && *end == Point::new(60.0, 40.0)
         )));
     }
@@ -1388,8 +1404,13 @@ mod tests {
                     assert_eq!(bounds.size(), Size::new(65., 65.));
                     assert_eq!((*fill, *stroke), (v.fill, v.pen_color));
                 }
-                Command::InsertStroke { points, .. } => {
-                    assert_eq!(points, &[at(100., 100.), at(35., 100.)])
+                Command::InsertConnector {
+                    start,
+                    end,
+                    arrow: false,
+                    ..
+                } => {
+                    assert_eq!([*start, *end], [at(100., 100.), at(35., 100.)])
                 }
                 other => return Err(format!("unexpected {other:?}").into()),
             }

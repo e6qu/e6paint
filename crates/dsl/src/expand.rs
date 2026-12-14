@@ -364,9 +364,6 @@ fn connection_points(a: &ExpandedNode, b: &ExpandedNode, direction: Direction) -
     }
 }
 
-// Edge labels are carried in the AST; wave 1 places them as small text elements next to
-// the connector midpoint in the app layer.
-
 /// Parse `YYYY-MM-DD` into a day number (days from civil algorithm, proleptic
 /// Gregorian). Pure and deterministic.
 pub fn parse_date(word: &str) -> Option<i64> {

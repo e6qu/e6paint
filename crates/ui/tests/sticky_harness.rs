@@ -9,7 +9,7 @@ fn sticky_palette_dispatches_recolor() -> Result<(), Box<dyn std::error::Error>>
         selected: true,
         ..Default::default()
     });
-    for label in ["Style", "Sticky color 3"] {
+    for label in ["Fill color", "Sticky color 3"] {
         h.get_by_label(label).click();
         h.run();
     }
@@ -17,5 +17,33 @@ fn sticky_palette_dispatches_recolor() -> Result<(), Box<dyn std::error::Error>>
         h.state().command,
         HudCommand::Panel(PanelAction::SetColor(0xFFB3_DEDD))
     );
+    Ok(())
+}
+
+#[test]
+fn sticky_typography_dispatches_individual_properties() -> Result<(), Box<dyn std::error::Error>> {
+    use e6_ui::TextChange;
+    for (path, expected) in [
+        (vec!["Bold"], HudCommand::Format(TextChange::Bold(true))),
+        (
+            vec!["Aa  24", "Mono"],
+            HudCommand::Format(TextChange::Family(e6_scene::Family::Mono)),
+        ),
+        (
+            vec!["Aa  24", "Auto fit"],
+            HudCommand::Format(TextChange::AutoFit(true)),
+        ),
+        (vec!["Aa  24", "32"], HudCommand::FontSize(32.)),
+    ] {
+        let mut h = board(Board {
+            selected: true,
+            ..Default::default()
+        });
+        for name in path {
+            h.get_by_label(name).click();
+            h.run();
+        }
+        assert_eq!(h.state().command, expected);
+    }
     Ok(())
 }

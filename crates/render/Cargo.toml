@@ -17,6 +17,8 @@ vello.workspace = true
 resvg.workspace = true
 base64.workspace = true
 epaint_default_fonts.workspace = true
+ttf-parser.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

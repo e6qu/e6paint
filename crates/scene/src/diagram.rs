@@ -1,0 +1,383 @@
+//! Shared paths for painting, picking, label layout, minimaps and exports.
+//! A connection stores two endpoints. Intermediate points are derived from
+//! its route, so moving a bound node never leaves stale bends in the document.
+use crate::{Aabb, Element, ElementId, ElementKind, Point, geom::rotate_about};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Form {
+    #[default]
+    Rectangle,
+    Rounded,
+    Ellipse,
+    Diamond,
+    Triangle,
+    Hexagon,
+    Parallelogram,
+    Trapezoid,
+    Pentagon,
+    Octagon,
+}
+
+impl Form {
+    pub const ALL: [(Self, &'static str); 10] = [
+        (Self::Rectangle, "Rectangle"),
+        (Self::Rounded, "Rounded rectangle"),
+        (Self::Ellipse, "Ellipse"),
+        (Self::Diamond, "Diamond"),
+        (Self::Triangle, "Triangle"),
+        (Self::Hexagon, "Hexagon"),
+        (Self::Parallelogram, "Parallelogram"),
+        (Self::Trapezoid, "Trapezoid"),
+        (Self::Pentagon, "Pentagon"),
+        (Self::Octagon, "Octagon"),
+    ];
+
+    pub fn kind(self) -> ElementKind {
+        if self == Self::Ellipse {
+            ElementKind::Ellipse
+        } else {
+            ElementKind::Rect
+        }
+    }
+
+    pub fn polygon(self, bounds: Aabb) -> Vec<Point> {
+        let s = bounds.size();
+        let p =
+            |x: f32, y: f32| Point::new(bounds.min.x + s.width * x, bounds.min.y + s.height * y);
+        let vertices: &[(f32, f32)] = match self {
+            Self::Rectangle => &[(0., 0.), (1., 0.), (1., 1.), (0., 1.)],
+            Self::Diamond => &[(0.5, 0.), (1., 0.5), (0.5, 1.), (0., 0.5)],
+            Self::Triangle => &[(0.5, 0.), (1., 1.), (0., 1.)],
+            Self::Hexagon => &[
+                (0.22, 0.),
+                (0.78, 0.),
+                (1., 0.5),
+                (0.78, 1.),
+                (0.22, 1.),
+                (0., 0.5),
+            ],
+            Self::Parallelogram => &[(0.2, 0.), (1., 0.), (0.8, 1.), (0., 1.)],
+            Self::Trapezoid => &[(0.18, 0.), (0.82, 0.), (1., 1.), (0., 1.)],
+            Self::Pentagon => &[(0.5, 0.), (1., 0.4), (0.8, 1.), (0.2, 1.), (0., 0.4)],
+            Self::Octagon => &[
+                (0.28, 0.),
+                (0.72, 0.),
+                (1., 0.28),
+                (1., 0.72),
+                (0.72, 1.),
+                (0.28, 1.),
+                (0., 0.72),
+                (0., 0.28),
+            ],
+            Self::Rounded | Self::Ellipse => {
+                let r = s.width.min(s.height) * 0.18;
+                let (rx, ry) = if self == Self::Rounded {
+                    (r, r)
+                } else {
+                    (s.width / 2., s.height / 2.)
+                };
+                let mut points = Vec::with_capacity(52);
+                for (i, (x, y)) in [(1., 1.), (0., 1.), (0., 0.), (1., 0.)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let corner = p(x, y);
+                    for j in 0..=12 {
+                        let angle = (i * 12 + j) as f32 * std::f32::consts::TAU / 48.;
+                        points.push(Point::new(
+                            corner.x + rx * (angle.cos() + 1. - 2. * x),
+                            corner.y + ry * (angle.sin() + 1. - 2. * y),
+                        ));
+                    }
+                }
+                return points;
+            }
+        };
+        vertices.iter().map(|&(x, y)| p(x, y)).collect()
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FillStyle {
+    #[default]
+    Solid,
+    Hatch,
+    Crosshatch,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pattern {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+    DashDot,
+}
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Route {
+    #[default]
+    Straight,
+    Elbow,
+    Curve,
+}
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tip {
+    #[default]
+    None,
+    Arrow,
+    Open,
+    Circle,
+    Diamond,
+}
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Side {
+    North,
+    East,
+    South,
+    West,
+}
+impl Side {
+    pub const ALL: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::North => Self::South,
+            Self::East => Self::West,
+            Self::South => Self::North,
+            Self::West => Self::East,
+        }
+    }
+    pub fn direction(self) -> Point {
+        match self {
+            Self::North => Point::new(0., -1.),
+            Self::East => Point::new(1., 0.),
+            Self::South => Point::new(0., 1.),
+            Self::West => Point::new(-1., 0.),
+        }
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Anchor {
+    pub id: ElementId,
+    pub side: Side,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Diagram {
+    pub order: Option<u32>,
+    pub form: Form,
+    pub pattern: Pattern,
+    pub fill_style: FillStyle,
+    pub route: Route,
+    pub tips: [Tip; 2],
+    pub anchors: [Option<Anchor>; 2],
+    pub label_color: Option<u32>,
+    pub label_position: LabelPosition,
+    pub typography: Typography,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Typography {
+    pub family: Family,
+    pub align: TextAlign,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    /// New stickies opt in. Older boards keep their explicit point sizes.
+    pub auto_fit: bool,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Family {
+    #[default]
+    Sans,
+    Mono,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextAlign {
+    #[default]
+    Auto,
+    Left,
+    Center,
+    Right,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LabelPosition {
+    Start,
+    #[default]
+    Middle,
+    End,
+}
+
+impl Diagram {
+    pub fn for_kind(kind: ElementKind) -> Self {
+        let mut style = Self::default();
+        match kind {
+            ElementKind::Ellipse => style.form = Form::Ellipse,
+            ElementKind::Connector => style.tips[1] = Tip::Arrow,
+            _ => {}
+        }
+        style
+    }
+
+    pub fn path<'a>(&self, points: &'a [Point]) -> Cow<'a, [Point]> {
+        let [a, b] = points else {
+            return Cow::Borrowed(points);
+        };
+        if self.route == Route::Straight || a.x == b.x || a.y == b.y {
+            return Cow::Borrowed(points);
+        }
+        let vertical = self.anchors[0].map_or_else(
+            || (b.y - a.y).abs() > (b.x - a.x).abs(),
+            |anchor| matches!(anchor.side, Side::North | Side::South),
+        );
+        let c = Aabb::from_two_points(*a, *b).center();
+        let (p, q) = if vertical {
+            (Point::new(a.x, c.y), Point::new(b.x, c.y))
+        } else {
+            (Point::new(c.x, a.y), Point::new(c.x, b.y))
+        };
+        if self.route == Route::Elbow {
+            if self.anchors[1]
+                .is_some_and(|end| matches!(end.side, Side::North | Side::South) != vertical)
+            {
+                let corner = if vertical {
+                    Point::new(a.x, b.y)
+                } else {
+                    Point::new(b.x, a.y)
+                };
+                return Cow::Owned(vec![*a, corner, *b]);
+            }
+            return Cow::Owned(vec![*a, p, q, *b]);
+        }
+        Cow::Owned(
+            (0..=32)
+                .map(|i| {
+                    let t = i as f32 / 32.;
+                    let u = 1. - t;
+                    let cubic = |a, p, q, b| {
+                        u * u * u * a + 3. * u * u * t * p + 3. * u * t * t * q + t * t * t * b
+                    };
+                    Point::new(cubic(a.x, p.x, q.x, b.x), cubic(a.y, p.y, q.y, b.y))
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Element {
+    pub fn is_line(&self) -> bool {
+        matches!(self.kind, ElementKind::Connector | ElementKind::Stroke) && self.points.len() == 2
+    }
+    pub fn is_node(&self) -> bool {
+        matches!(
+            self.kind,
+            ElementKind::Rect
+                | ElementKind::Ellipse
+                | ElementKind::Sticky
+                | ElementKind::Text
+                | ElementKind::Comment
+        )
+    }
+    pub fn can_label(&self) -> bool {
+        self.is_node() || self.is_line() || self.kind == ElementKind::Frame
+    }
+    pub fn path(&self) -> Cow<'_, [Point]> {
+        self.diagram.path(&self.points)
+    }
+    pub fn port(&self, side: Side) -> Point {
+        let d = side.direction();
+        let c = self.bounds.center();
+        let s = self.bounds.size();
+        let half = match self.diagram.form {
+            Form::Triangle => 0.25,
+            Form::Parallelogram => 0.4,
+            Form::Trapezoid => 0.41,
+            Form::Pentagon => 0.5 - 0.2 / 6.,
+            _ => 0.5,
+        };
+        rotate_about(
+            Point::new(c.x + d.x * s.width * half, c.y + d.y * s.height * 0.5),
+            c,
+            self.rotation,
+        )
+    }
+    pub fn label_center(&self) -> Point {
+        let c = self.bounds.center();
+        if self.diagram.form == Form::Triangle {
+            return Point::new(c.x, c.y + self.bounds.size().height * 0.14);
+        }
+        if !self.is_line() {
+            return c;
+        }
+        let path = self.path();
+        let len = |p: &[Point]| (p[1].x - p[0].x).hypot(p[1].y - p[0].y);
+        let mut remaining = path.windows(2).map(len).sum::<f32>()
+            * match self.diagram.label_position {
+                LabelPosition::Start => 0.25,
+                LabelPosition::Middle => 0.5,
+                LabelPosition::End => 0.75,
+            };
+        for segment in path.windows(2) {
+            let distance = len(segment);
+            if distance > 0. && remaining <= distance {
+                let t = remaining / distance;
+                return Point::new(
+                    segment[0].x + (segment[1].x - segment[0].x) * t,
+                    segment[0].y + (segment[1].y - segment[0].y) * t,
+                );
+            }
+            remaining -= distance;
+        }
+        c
+    }
+    pub fn text_align(&self) -> TextAlign {
+        match self.diagram.typography.align {
+            TextAlign::Auto if matches!(self.kind, ElementKind::Text | ElementKind::Frame) => {
+                TextAlign::Left
+            }
+            TextAlign::Auto => TextAlign::Center,
+            a => a,
+        }
+    }
+
+    pub fn label_ink(&self) -> u32 {
+        if let Some(color) = self.diagram.label_color {
+            return color;
+        }
+        if self.kind == ElementKind::Text {
+            return self.color;
+        }
+        if self.kind == ElementKind::Frame {
+            return 0xFF53_576B;
+        }
+        let [alpha, r, g, b] = self.color.to_be_bytes();
+        let over_white = |v| 255 - (255 - u32::from(v)) * u32::from(alpha) / 255;
+        if !self.is_line()
+            && 299 * over_white(r) + 587 * over_white(g) + 114 * over_white(b) < 135000
+        {
+            0xFFFF_FFFF
+        } else {
+            0xFF23_253A
+        }
+    }
+}

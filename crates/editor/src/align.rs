@@ -5,7 +5,8 @@
 
 use e6_scene::{Aabb, ElementId, Point};
 /// How to arrange the selection inside its union bounds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlignMode {
     Left,
     CenterH,

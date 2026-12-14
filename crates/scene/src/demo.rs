@@ -154,6 +154,7 @@ pub fn welcome_board() -> Vec<Element> {
                 if j == 0 || j == 3 { a } else { b },
             )
             .with_text(text.into(), 17.);
+            note.diagram.typography.auto_fit = true;
             note.rotation = [-0.045, 0.015, 0., 0.04][(i + j) % 4];
             add(note);
         }

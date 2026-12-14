@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use e6_scene::{Aabb, Element, ElementId, ElementKind, ImageAsset, Point, Size};
+use e6_scene::{Aabb, Diagram, Element, ElementId, ElementKind, ImageAsset, Point, Size};
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 
 /// Read model: the materialized board, elements in paint order.
@@ -29,11 +29,43 @@ pub struct BoardState {
     pub elements: Vec<Element>,
 }
 
+fn write_diagram(map: &LoroMap, diagram: Diagram) -> Result<(), DocError> {
+    let json = serde_json::to_string(&diagram).map_err(|err| DocError::Corrupt(err.to_string()))?;
+    map.insert("diagram", json.as_str())?;
+    Ok(())
+}
+
+// The target shape is authoritative. Recompute attached endpoints after local
+// geometry edits and CRDT merges without writing redundant remote operations.
+fn resolve_links(elements: &mut [Element], changed: Option<ElementId>) {
+    if !elements.iter().any(|e| e.diagram.anchors != [None; 2]) {
+        return;
+    }
+    let ports: HashMap<_, _> = elements
+        .iter()
+        .filter(|e| e.is_node() && changed.is_none_or(|id| e.id == id))
+        .map(|e| (e.id, e6_scene::Side::ALL.map(|side| e.port(side))))
+        .collect();
+    for line in elements.iter_mut().filter(|e| e.is_line()) {
+        for (i, anchor) in line.diagram.anchors.iter().enumerate() {
+            if let Some(anchor) = anchor
+                && let Some(sides) = ports.get(&anchor.id)
+            {
+                line.points[i] = sides[anchor.side as usize];
+            }
+        }
+        if line.diagram.anchors != [None; 2] {
+            line.bounds = Aabb::from_two_points(line.points[0], line.points[1]);
+        }
+    }
+}
+
 /// A fresh element to place; the document mints its id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementSpec {
     pub image: Option<ImageAsset>,
     pub kind: ElementKind,
+    pub diagram: Diagram,
     pub bounds: Aabb,
     pub color: u32,
     pub stroke_color: u32,
@@ -52,6 +84,11 @@ impl ElementSpec {
     pub fn simple(kind: ElementKind, bounds: Aabb, color: u32) -> Self {
         Self {
             image: None,
+            diagram: {
+                let mut d = Diagram::for_kind(kind);
+                d.typography.auto_fit = kind == ElementKind::Sticky;
+                d
+            },
             kind,
             bounds,
             color,
@@ -76,6 +113,7 @@ impl ElementSpec {
         Self {
             image: element.image.clone(),
             kind: element.kind,
+            diagram: element.diagram,
             bounds: element.bounds,
             color: element.color,
             stroke_color: element.stroke_color,
@@ -471,6 +509,9 @@ impl BoardDoc {
             .get_map("elements")
             .insert_container(&key, LoroMap::new())?;
         element.insert("kind", kind_to_str(spec.kind))?;
+        if spec.diagram != Diagram::for_kind(spec.kind) {
+            write_diagram(&element, spec.diagram)?;
+        }
         element.insert("x", f64::from(spec.bounds.min.x))?;
         element.insert("y", f64::from(spec.bounds.min.y))?;
         element.insert("w", f64::from(spec.bounds.size().width))?;
@@ -503,6 +544,7 @@ impl BoardDoc {
                 state.elements.push(Element {
                     id,
                     kind: spec.kind,
+                    diagram: spec.diagram,
                     bounds: spec.bounds,
                     color: spec.color,
                     rotation: spec.rotation,
@@ -552,6 +594,7 @@ impl BoardDoc {
             .map(|mut state| {
                 if let Some(slot) = state.elements.iter_mut().find(|e| e.id == id) {
                     slot.rotation = rotation;
+                    resolve_links(&mut state.elements, Some(id));
                 }
             })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
@@ -606,6 +649,69 @@ impl BoardDoc {
         }
         slot.bounds = bounds;
         slot.points = points;
+        let changed = slot.is_node().then_some(id);
+        resolve_links(&mut state.elements, changed);
+        Ok(())
+    }
+
+    pub fn set_diagram(&self, id: ElementId, diagram: Diagram) -> Result<(), DocError> {
+        let map = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let slot = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        if matches!(slot.kind, ElementKind::Rect | ElementKind::Ellipse)
+            && diagram.form.kind() != slot.kind
+        {
+            map.insert("kind", kind_to_str(diagram.form.kind()))?;
+            slot.kind = diagram.form.kind();
+        }
+        let reconnect =
+            slot.diagram.form != diagram.form || slot.diagram.anchors != diagram.anchors;
+        write_diagram(&map, diagram)?;
+        slot.diagram = diagram;
+        if reconnect {
+            resolve_links(&mut state.elements, None);
+        }
+        Ok(())
+    }
+
+    pub fn set_line(
+        &self,
+        id: ElementId,
+        points: [Point; 2],
+        diagram: Diagram,
+    ) -> Result<(), DocError> {
+        self.set_diagram(id, diagram)?;
+        self.update_geometry(id, |_| {
+            (Aabb::from_two_points(points[0], points[1]), points.to_vec())
+        })
+    }
+
+    pub fn set_font_size(&self, id: ElementId, size: f32) -> Result<(), DocError> {
+        let map = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let slot = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        if slot.diagram.typography.auto_fit {
+            let mut diagram = slot.diagram;
+            diagram.typography.auto_fit = false;
+            write_diagram(&map, diagram)?;
+            slot.diagram = diagram;
+        }
+        map.insert("font_size", f64::from(size))?;
+        slot.font_size = size;
         Ok(())
     }
 
@@ -723,6 +829,24 @@ impl BoardDoc {
 
     /// Remove an element and its paint-order entry. No commit.
     pub fn remove_element(&self, id: ElementId) -> Result<(), DocError> {
+        // Freeze detached ends at their current location, including after reload.
+        let attached = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?
+            .elements
+            .iter()
+            .filter(|e| e.is_line() && e.diagram.anchors.iter().flatten().any(|a| a.id == id))
+            .cloned()
+            .collect::<Vec<_>>();
+        for mut line in attached {
+            for anchor in &mut line.diagram.anchors {
+                if anchor.is_some_and(|a| a.id == id) {
+                    *anchor = None;
+                }
+            }
+            self.set_line(line.id, [line.points[0], line.points[1]], line.diagram)?;
+        }
         // Removing a frame detaches its members: their tags would otherwise
         // reference a frame that no longer exists — ghost state that would
         // persist through snapshots.
@@ -973,6 +1097,7 @@ impl BoardDoc {
                 ordered.push(element);
             }
         }
+        resolve_links(&mut ordered, None);
         self.state
             .lock()
             .map(|mut state| state.elements = ordered)
@@ -1064,10 +1189,17 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         return Err(DocError::Corrupt(format!("{key:?} is not a map")));
     };
     let kind = kind_from_str(field_str(&fields, "kind")?.as_str())?;
-    let bounds = Aabb::from_min_size(
-        Point::new(field_f64(&fields, "x")?, field_f64(&fields, "y")?),
-        Size::new(field_f64(&fields, "w")?, field_f64(&fields, "h")?),
-    );
+    let min = Point::new(field_f64(&fields, "x")?, field_f64(&fields, "y")?);
+    let size = Size::new(field_f64(&fields, "w")?, field_f64(&fields, "h")?);
+    if ![min.x, min.y, size.width, size.height]
+        .into_iter()
+        .all(f32::is_finite)
+        || size.width < 0.
+        || size.height < 0.
+    {
+        return Err(DocError::Corrupt(format!("{key:?} has invalid geometry")));
+    }
+    let bounds = Aabb::from_min_size(min, size);
     let color = field_i64(&fields, "color")?;
     let color = u32::try_from(color)
         .map_err(|_| DocError::Corrupt(format!("{key:?} color out of range")))?;
@@ -1121,7 +1253,14 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         Some(_) => return Err(DocError::Corrupt(format!("{key:?} png is not binary"))),
         None => None,
     };
+    let diagram = match fields.get("diagram") {
+        None => Diagram::for_kind(kind),
+        Some(LoroValue::String(data)) => serde_json::from_str(data.as_str())
+            .map_err(|err| DocError::Corrupt(format!("{key:?} diagram: {err}")))?,
+        Some(_) => return Err(DocError::Corrupt(format!("{key:?} invalid diagram"))),
+    };
     Ok(Element {
+        diagram,
         id,
         kind,
         bounds,
@@ -1200,7 +1339,16 @@ struct DumpBoard {
 
 #[derive(serde::Serialize)]
 struct DumpElement {
-    id: u64,
+    locked: bool,
+    hidden: bool,
+    rotation: f32,
+    frame: Option<String>,
+    group: Option<String>,
+    diagram: Diagram,
+    font_size: f32,
+    stroke_color: u32,
+    stroke_width: f32,
+    id: ElementId,
     kind: &'static str,
     x: f32,
     y: f32,
@@ -1221,7 +1369,16 @@ impl DumpBoard {
                 .elements
                 .iter()
                 .map(|element| DumpElement {
-                    id: element.id.raw(),
+                    diagram: element.diagram,
+                    font_size: element.font_size,
+                    stroke_color: element.stroke_color,
+                    stroke_width: element.stroke_width,
+                    id: element.id,
+                    locked: element.locked,
+                    hidden: element.hidden,
+                    rotation: element.rotation,
+                    frame: element.frame.clone(),
+                    group: element.group.clone(),
                     kind: kind_to_str(element.kind),
                     x: element.bounds.min.x,
                     y: element.bounds.min.y,
