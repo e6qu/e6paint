@@ -30,4 +30,10 @@ function collector(page) {
   return lines;
 }
 
-module.exports = { waitPainted, collector, modKey };
+function waitForFrame(page) {
+  return page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+}
+
+module.exports = { waitPainted, collector, waitForFrame, modKey };

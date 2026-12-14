@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { collector, waitPainted } = require("./helpers");
+const { collector, waitPainted, waitForFrame } = require("./helpers");
 
 test.use({
   viewport: { width: 1360, height: 840 },
@@ -17,19 +17,24 @@ test("infinite panning, zoom and presentation preserve the working view", async 
   const canvas = page.locator("#e6paint_canvas");
   await expect(announcement).toHaveText(/^[1-9]\d* elements on the board/, { timeout: 45000 });
   const move = async (x, y, cursor) => {
-    await page.mouse.move(x, y);
+    await canvas.hover({ position: { x, y }, steps: 4 });
     await expect(canvas).toHaveCSS("cursor", cursor);
   };
   await page.mouse.click(760, 92);
   await page.keyboard.press("4");
   await move(520, 200, "crosshair");
   await page.mouse.down();
-  await page.mouse.move(600, 310, { steps: 6 });
-  // Render the live draft before releasing, including on a cold GPU.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await page.mouse.move(680, 420, { steps: 6 });
+  await waitForFrame(page);
+  await page.mouse.move(680, 420, { steps: 12 });
+  await waitForFrame(page);
   await page.mouse.up();
   await expect(announcement).toHaveText(/1 element selected$/);
+  // Drawing to the viewport center keeps this corner fixed during zoom.
+  const { elements, selection, view } = await page.evaluate(() => window.e6paint.command({ op: "read" }));
+  const shape = elements.find(e => e.id === selection[0]);
+  expect(shape.kind).toBe("Rect");
+  expect(shape.bounds.max.x).toBeCloseTo(view.center.x, 1);
+  expect(shape.bounds.max.y).toBeCloseTo(view.center.y, 1);
   await move(678, 418, "nwse-resize");
 
   // Zoom around the centre handle, then pan away from all content.
