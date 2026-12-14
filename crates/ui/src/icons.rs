@@ -41,6 +41,9 @@ pub enum Icon {
     Code,
     Logo,
     Clock,
+    Moon,
+    Sun,
+    Trash,
 }
 
 pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
@@ -331,7 +334,7 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
                 if color == Color32::WHITE {
                     crate::ACCENT
                 } else {
-                    Color32::WHITE
+                    p.ctx().global_style().visuals.window_fill
                 },
             );
             circle(15., 15., 6.5);
@@ -412,6 +415,45 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
             path(&[(17., 6.), (23., 12.), (17., 18.)]);
             path(&[(14., 3.), (10., 21.)]);
         }
+        Icon::Trash => {
+            path(&[(3., 6.), (21., 6.)]);
+            path(&[(9., 6.), (9., 3.), (15., 3.), (15., 6.)]);
+            path(&[(5., 6.), (6.5, 21.), (17.5, 21.), (19., 6.)]);
+            for x in [10., 14.] {
+                path(&[(x, 10.), (x, 17.)]);
+            }
+        }
+        Icon::Sun => {
+            circle(12., 12., 4.5);
+            for i in 0..8 {
+                let (y, x) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                path(&[
+                    (12. + 7.5 * x, 12. + 7.5 * y),
+                    (12. + 10. * x, 12. + 10. * y),
+                ]);
+            }
+        }
+        Icon::Moon => path(&[
+            (10., 3.),
+            (9., 5.),
+            (9., 8.),
+            (10., 11.),
+            (13., 14.),
+            (16., 15.),
+            (19., 15.),
+            (21., 14.),
+            (20., 17.),
+            (17., 20.),
+            (14., 21.),
+            (10., 21.),
+            (6., 19.),
+            (4., 16.),
+            (3., 13.),
+            (3., 10.),
+            (4., 7.),
+            (7., 4.),
+            (10., 3.),
+        ]),
         Icon::Clock => {
             circle(12., 13., 8.5);
             path(&[(12., 7.), (12., 13.), (16., 15.)]);

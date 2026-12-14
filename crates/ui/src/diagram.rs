@@ -1,5 +1,5 @@
 //! Shape picker and context-sensitive drawing controls.
-use super::chrome::{ACCENT, INK, TINT, glyph, rgb, swatches};
+use super::chrome::{glyph, rgb, swatches};
 use super::icons::Icon;
 use crate::{HudCommand, PEN_COLORS, PanelAction, PenSettings, STICKY_COLORS, TextChange, Tool};
 use e6_scene::{
@@ -11,7 +11,8 @@ fn tile(ui: &mut Ui, name: &str, active: bool, side: f32) -> Response {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     if active || response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(r, 6., TINT);
+        ui.painter()
+            .rect_filled(r, 6., ui.visuals().widgets.hovered.weak_bg_fill);
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -48,7 +49,12 @@ fn preview(ui: &Ui, b: &Response, form: Form) {
             egui::Order::Tooltip,
             egui::Id::unique("diagram_preview"),
         ));
-        symbol(&p, Rect::from_min_size(pos, vec2(80., 50.)), form, ACCENT);
+        symbol(
+            &p,
+            Rect::from_min_size(pos, vec2(80., 50.)),
+            form,
+            ui.visuals().selection.stroke.color,
+        );
     }
 }
 
@@ -61,7 +67,16 @@ fn grid(ui: &mut Ui, current: Option<Form>, drop: &mut Option<egui::Pos2>) -> Op
                 let active = Some(form) == current;
                 let b = tile(ui, name, active, side);
                 let r = b.rect.shrink2(vec2(side * 0.21, side * 0.26));
-                symbol(ui.painter(), r, form, if active { ACCENT } else { INK });
+                symbol(
+                    ui.painter(),
+                    r,
+                    form,
+                    if active {
+                        ui.visuals().selection.stroke.color
+                    } else {
+                        ui.visuals().text_color()
+                    },
+                );
                 preview(ui, &b, form);
                 let destination = dropped(ui, &b);
                 if b.clicked() || destination.is_some() {
@@ -112,13 +127,21 @@ fn pattern_options(ui: &mut Ui, pattern: &mut Pattern) {
             let (r, response) = ui.allocate_exact_size(vec2(42., 30.), Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
             if active || response.hovered() || response.has_focus() {
-                ui.painter().rect_filled(r, 6., TINT);
+                ui.painter()
+                    .rect_filled(r, 6., ui.visuals().widgets.hovered.weak_bg_fill);
             }
             stroke_preview(
                 ui,
                 r.shrink(5.),
                 value,
-                Stroke::new(2., if active { ACCENT } else { INK }),
+                Stroke::new(
+                    2.,
+                    if active {
+                        ui.visuals().selection.stroke.color
+                    } else {
+                        ui.visuals().text_color()
+                    },
+                ),
             );
             if response.on_hover_text(label).clicked() {
                 *pattern = value;
@@ -129,7 +152,7 @@ fn pattern_options(ui: &mut Ui, pattern: &mut Pattern) {
 
 fn style_popup(button: &Response) -> egui::Popup<'_> {
     egui::Popup::from_toggle_button_response(button)
-        .frame(super::chrome::surface(10))
+        .frame(super::chrome::surface(&button.ctx, 10))
         .gap(10.)
         .align(egui::RectAlign::BOTTOM_START)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -217,8 +240,29 @@ fn emphasis(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
     }
 }
 
+fn alignment(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
+    use e6_scene::TextAlign;
+    for (value, label) in [
+        (TextAlign::Left, "Align text left"),
+        (TextAlign::Center, "Center text"),
+        (TextAlign::Right, "Align text right"),
+    ] {
+        if glyph(
+            ui,
+            Icon::TextAlign(value),
+            label,
+            e.text_align() == value,
+            30.,
+        )
+        .clicked()
+        {
+            *cmd = HudCommand::Format(TextChange::Align(value));
+        }
+    }
+}
+
 pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
-    use e6_scene::{Family, TextAlign};
+    use e6_scene::Family;
     let t = e.diagram.typography;
     let auto = t.auto_fit && e.kind == ElementKind::Sticky;
     let current = match super::cached_label(ui.ctx(), e) {
@@ -248,12 +292,16 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
             egui::Button::new(
                 egui::RichText::new(format!("{current:.0}"))
                     .size(14.)
-                    .color(if auto { ACCENT } else { INK }),
+                    .color(if auto {
+                        ui.visuals().selection.stroke.color
+                    } else {
+                        ui.visuals().text_color()
+                    }),
             )
             .fill(if auto {
-                TINT
+                ui.visuals().widgets.hovered.weak_bg_fill
             } else {
-                Color32::from_rgb(244, 245, 249)
+                ui.visuals().widgets.inactive.weak_bg_fill
             })
             .corner_radius(7.),
         )
@@ -327,26 +375,8 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
         if compact {
             ui.horizontal(|ui| emphasis(ui, e, cmd));
         }
-        if !e.is_line() {
-            ui.horizontal(|ui| {
-                for (value, name) in [
-                    (TextAlign::Left, "Left"),
-                    (TextAlign::Center, "Center"),
-                    (TextAlign::Right, "Right"),
-                ] {
-                    if glyph(
-                        ui,
-                        Icon::TextAlign(value),
-                        name,
-                        e.text_align() == value,
-                        32.,
-                    )
-                    .clicked()
-                    {
-                        *cmd = HudCommand::Format(TextChange::Align(value));
-                    }
-                }
-            });
+        if compact {
+            ui.horizontal(|ui| alignment(ui, e, cmd));
         }
         ui.separator();
         ui.strong("Text color");
@@ -372,6 +402,8 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
         step(ui, cmd, 2.);
         ui.separator();
         emphasis(ui, e, cmd);
+        ui.separator();
+        alignment(ui, e, cmd);
     }
 }
 
@@ -418,6 +450,13 @@ impl Pins {
             .map(|(f, _)| Shortcut::Shape(f))
             .chain(LINES)
             .filter(move |t| self.contains(*t))
+    }
+    pub fn set(&mut self, tool: Shortcut, pinned: bool) {
+        if pinned {
+            self.0 |= tool.bit();
+        } else {
+            self.0 &= !tool.bit();
+        }
     }
     fn contains(self, tool: Shortcut) -> bool {
         self.0 & tool.bit() != 0
@@ -487,8 +526,12 @@ impl Shortcut {
     }
 
     fn choose(self, chrome: &mut crate::Chrome, cmd: &mut HudCommand) {
+        *cmd = HudCommand::Tool(self.activate(chrome));
+    }
+
+    pub fn activate(self, chrome: &mut crate::Chrome) -> Tool {
         chrome.panel = None;
-        *cmd = HudCommand::Tool(match self {
+        match self {
             Self::Shape(form) => {
                 chrome.form = form;
                 if form == Form::Ellipse {
@@ -508,7 +551,7 @@ impl Shortcut {
                     Tool::Connector
                 }
             }
-        });
+        }
     }
 
     pub(super) fn button(
@@ -527,7 +570,11 @@ impl Shortcut {
             self.name().to_owned()
         };
         let b = tile(ui, &label, on, side);
-        let color = if on { ACCENT } else { INK };
+        let color = if on {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().text_color()
+        };
         if let Self::Shape(form) = self {
             symbol(
                 ui.painter(),
@@ -565,8 +612,11 @@ impl Shortcut {
             }
         }
         if rail || chrome.drawing.pins.contains(self) {
-            ui.painter()
-                .circle_filled(b.rect.right_top() + vec2(-4., 4.), 2.3, ACCENT);
+            ui.painter().circle_filled(
+                b.rect.right_top() + vec2(-4., 4.),
+                2.3,
+                ui.visuals().selection.stroke.color,
+            );
         }
         let drop = dropped(ui, &b);
         if b.clicked() || drop.is_some() {
@@ -575,7 +625,8 @@ impl Shortcut {
         }
         b.context_menu(|ui| {
             if ui.button(self.pin_label(chrome)).clicked() {
-                chrome.drawing.pins.0 ^= self.bit();
+                let pinned = chrome.drawing.pins.contains(self);
+                chrome.drawing.pins.set(self, !pinned);
                 ui.close();
             }
         });
@@ -707,7 +758,7 @@ pub(super) fn ribbon(
     ui.separator();
     let pinned = chrome.drawing.pins.contains(current);
     if glyph(ui, Icon::Pin, &current.pin_label(chrome), pinned, 32.).clicked() {
-        chrome.drawing.pins.0 ^= current.bit();
+        chrome.drawing.pins.set(current, !pinned);
     }
 }
 
@@ -737,7 +788,7 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
             ui.painter(),
             b.rect.shrink2(vec2(6., 8.)),
             diagram.form,
-            INK,
+            ui.visuals().text_color(),
         );
         egui::Popup::menu(&b).show(|ui| {
             ui.set_width(218.);
@@ -765,7 +816,10 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
             ui,
             b.rect.shrink(5.),
             diagram.pattern,
-            Stroke::new(e.stroke_width.clamp(1.5, 4.), rgb(e.stroke_color)),
+            Stroke::new(
+                e.stroke_width.clamp(1.5, 4.),
+                super::chrome::preview_ink(ui, e.stroke_color),
+            ),
         );
         style_popup(&b).show(|ui| {
             ui.set_width(230.);
@@ -787,7 +841,11 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
             );
             if pen != original {
                 *cmd = HudCommand::Outline(PenSettings {
-                    width: if pen.width == 0. { 2. } else { pen.width },
+                    width: if pen.width == 0. {
+                        PenSettings::default().width
+                    } else {
+                        pen.width
+                    },
                     ..pen
                 });
             }
@@ -913,11 +971,11 @@ pub fn starters(ui: &mut Ui) -> Option<e6_editor::templates::Template> {
         b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, d.title));
         let p = ui.painter();
         if b.hovered() || b.has_focus() {
-            p.rect_filled(r, 6., TINT);
+            p.rect_filled(r, 6., ui.visuals().widgets.hovered.weak_bg_fill);
         }
         let map =
             |a: Point| r.left_center() + vec2(4. + a.x * 0.106, (a.y - SIZE.height * 0.5) * 0.106);
-        let ink = Stroke::new(1., INK);
+        let ink = Stroke::new(1., ui.visuals().text_color());
         for edge in d.edges {
             p.line_segment(
                 [
@@ -939,7 +997,7 @@ pub fn starters(ui: &mut Ui) -> Option<e6_editor::templates::Template> {
             egui::Align2::LEFT_CENTER,
             d.title,
             egui::FontId::proportional(14.),
-            INK,
+            ui.visuals().text_color(),
         );
         if b.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             choice = Some(kind);

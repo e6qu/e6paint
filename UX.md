@@ -8,6 +8,10 @@ retrospective with three frames, twelve notes and a release decision diagram.
 
 | Journey | Friction observed | Design and verification |
 | --- | --- | --- |
+| Align labels | Alignment was hidden behind the size control and absent on connectors. | Use the three alignment icons on a wide screen or the type menu on a small screen. Keep multiline connector text anchored to the route. Verify glyph positions, saved alignment and SVG anchors. |
+| Adjust stroke weight | The initial width was between presets. | Start on the third of six previews, remember the last choice and allow precise numeric widths. |
+| Switch lighting or start fresh | Local appearance and document content have separate lifetimes. | Keep the moon or sun at the top right. Confirm before clearing local content and preferences. Hide the trash action in shared rooms. |
+| Review visually with an agent | Reading object data hides the effect of zoom and overlays. | Capture the live editor, identify a note by pixel, edit its label and inspect the clean view. |
 | Place a shape or a note | The palette covered the drop area and suggested an extra step. | Select the tool and click the board. The top strip exposes optional choices. Drag directly from the rail to skip a click. |
 | Draw a diagram repeatedly | Arrows were hidden in a second menu. | Pick Arrow and pin it. Reload, draw from the rail and unpin. The branching icon in the header opens the diagram gallery. |
 | Navigate with a tool active | Opening any panel hid the minimap while its toggle stayed lit. | Keep the map visible next to panels. Check zoom, drag, jump, fit and close with Shapes armed and verify the object count. |

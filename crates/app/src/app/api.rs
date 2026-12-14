@@ -16,31 +16,66 @@ pub enum ExportFormat {
     Snapshot,
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Navigation {
+    First,
+    Previous,
+    Next,
+    Last,
+}
+
 /// Geometry uses world coordinates. Pan deltas and zoom pivots use viewport pixels.
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardCommand {
+    /// Inspect elements, selection, editing state, camera, tools and presentation path.
     Read {},
+    /// Capture PNG pixels. Live hosts include editor controls by default. Headless defaults to viewport.
+    Screenshot { scope: Option<ScreenshotScope> },
+    /// Identify the topmost object and world point at a location. Use screen for screenshot pixels.
+    HitTest {
+        at: Point,
+        #[serde(default)]
+        screen: bool,
+    },
+    /// Choose a palette shape, line, arrow or routed connector without placing it.
+    Pick { tool: e6_ui::Shortcut },
+    /// Pin or unpin a drawing tool without replacing other preferences.
+    Pin { tool: e6_ui::Shortcut, pinned: bool },
+    /// Restore initial drawing styles while keeping pinned tools.
+    ResetDefaults {},
+    /// Permanently clear the local board and preferences. Requires confirm=true. Unavailable in rooms.
+    ResetLocal { confirm: bool },
+    /// Filter layers or comments in board order from front to back. Open the corresponding panel if requested.
+    Search {
+        query: String,
+        #[serde(default)]
+        comments: bool,
+        #[serde(default)]
+        open: bool,
+    },
+    /// Move along the presentation path like the keyboard controls. Use the toolbar to start or exit.
+    Navigate { direction: Navigation },
+    /// Commit the inline editor and end text entry.
     FinishEditing {},
-    PasteAt {
-        at: Point,
-    },
-    Place {
-        tool: Tool,
-        at: Point,
-    },
-    RoomLink {
-        view: bool,
-    },
-    Toolbar {
-        command: HudCommand,
-    },
-    Shortcut {
-        action: ShortcutAction,
-    },
+    /// Paste the board clipboard centered at a world point.
+    PasteAt { at: Point },
+    /// Click once with a tool at a world point, using the current drawing settings.
+    Place { tool: Tool, at: Point },
+    /// Obtain the edit or viewer URL of an attached browser room. Treat links as secrets.
+    RoomLink { view: bool },
+    /// Run a toolbar action on the current selection, insert a template, format text or control playback.
+    Toolbar { command: HudCommand },
+    /// Invoke an editor shortcut such as SelectAll, CopySelection, Paste or Undo.
+    Shortcut { action: ShortcutAction },
+    /// Send a canvas gesture in world units or use screen=true for screenshot pixels. Release alone clicks.
     Pointer {
         events: Vec<gesture::PointerEvent>,
+        #[serde(default)]
+        screen: bool,
         #[serde(default)]
         shift: bool,
         #[serde(default)]
@@ -48,13 +83,11 @@ pub enum BoardCommand {
         #[serde(default)]
         centered: bool,
     },
-    Label {
-        id: ElementId,
-        text: String,
-    },
-    Rename {
-        title: String,
-    },
+    /// Set the text of a note, shape, frame, line or other label by ID.
+    Label { id: ElementId, text: String },
+    /// Set the board title.
+    Rename { title: String },
+    /// Create one object with explicit world bounds. Returns its ID.
     Create {
         kind: ElementKind,
         bounds: Aabb,
@@ -65,6 +98,7 @@ pub enum BoardCommand {
         points: Option<Vec<Point>>,
         font_size: Option<f32>,
     },
+    /// Create a connector attached to two node ports.
     Connect {
         start: Anchor,
         end: Anchor,
@@ -87,22 +121,21 @@ pub enum BoardCommand {
         label_color: Option<u32>,
         label_position: Option<e6_scene::LabelPosition>,
     },
-    Geometry {
-        id: ElementId,
-        bounds: Aabb,
-    },
-    Select {
-        ids: Vec<ElementId>,
-    },
-    Grow {
-        anchor: Anchor,
-    },
+    /// Set an object’s world bounds and scale its text with the object.
+    Geometry { id: ElementId, bounds: Aabb },
+    /// Select visible elements by ID. An empty list clears the selection.
+    Select { ids: Vec<ElementId> },
+    /// Extend a diagram from a port with a new node and attached arrow.
+    Grow { anchor: Anchor },
+    /// Move line endpoints or attach them to new ports, using null to detach an endpoint.
     Reconnect {
         id: ElementId,
         points: [Point; 2],
         anchors: [Option<Anchor>; 2],
     },
+    /// Update the dark theme, grid, minimap, repeat, reduced motion or drawing preferences. defaults replaces all styles and pins.
     Settings {
+        dark: Option<bool>,
         defaults: Option<e6_ui::DrawingDefaults>,
         form: Option<Form>,
         route: Option<Route>,
@@ -115,26 +148,19 @@ pub enum BoardCommand {
         reduced_motion: Option<bool>,
         grid: Option<bool>,
     },
-    Panel {
-        tab: Option<DrawerTab>,
-    },
-    View {
-        center: Point,
-        zoom: f32,
-    },
-    Pan {
-        delta: Point,
-    },
-    Zoom {
-        at: Point,
-        factor: f32,
-    },
-    Timer {
-        seconds: u32,
-    },
-    Image {
-        base64: String,
-    },
+    /// Open a board panel or pass null to close it.
+    Panel { tab: Option<DrawerTab> },
+    /// Set the camera center in world units and the absolute zoom factor.
+    View { center: Point, zoom: f32 },
+    /// Move the board by a delta in physical pixels.
+    Pan { delta: Point },
+    /// Zoom around a physical pixel in the current viewport.
+    Zoom { at: Point, factor: f32 },
+    /// Start a timer in seconds or stop it with zero.
+    Timer { seconds: u32 },
+    /// Insert PNG or JPEG bytes encoded as base64.
+    Image { base64: String },
+    /// Edit diagram source, optionally convert Mermaid and expand to editable board elements.
     Code {
         source: String,
         #[serde(default)]
@@ -142,9 +168,8 @@ pub enum BoardCommand {
         #[serde(default)]
         expand: bool,
     },
-    Export {
-        format: ExportFormat,
-    },
+    /// Export the whole board as SVG, PNG, JSON or a native snapshot. Use screenshot for the current view.
+    Export { format: ExportFormat },
 }
 
 fn check_point(p: Point) -> Result<(), String> {
@@ -208,9 +233,12 @@ impl BoardApi {
             "room": room, "title": self.doc.title(), "elements": elements,
             "selection": self.selection.iter().collect::<Vec<_>>(),
             "tool": self.gesture.tool, "editing": self.editing,
-            "panel": chrome.panel, "sketch": self.doc.sketch(),
+            "panel": chrome.panel, "search":chrome.search, "sketch": self.doc.sketch(),
+            "clipboard_count":self.clipboard.len(),
+            "code_errors":chrome.code.errors,
             "view": {
                 "center": self.viewport_center_world(), "zoom": self.camera.zoom,
+                "world":self.camera.viewport_aabb(self.last_viewport),"transitioning":self.camera_tween.is_some(),
                 "viewport": self.last_viewport, "pixels_per_point": self.pixels_per_point
             },
             "presentation": {
@@ -219,7 +247,8 @@ impl BoardApi {
                 "index": self.present, "overview": self.overview, "playing": self.auto_play.is_some()
             },
             "settings": {
-                "defaults":chrome.drawing,
+                "defaults":chrome.drawing, "dark":chrome.dark,
+                "widths":e6_ui::PEN_WIDTHS.map(|(_,w)|w),
                 "grid": self.show_grid, "minimap": chrome.minimap,
                 "reduced_motion": chrome.reduced_motion, "pen": chrome.drawing.pen,
                 "fill": chrome.drawing.fill, "sticky": chrome.note_color(), "form": chrome.form,
@@ -256,6 +285,25 @@ impl BoardApi {
             && !matches!(
                 command,
                 Read {}
+                    | Screenshot { .. }
+                    | HitTest { .. }
+                    | Navigate { .. }
+                    | Search { .. }
+                    | Panel {
+                        tab: None | Some(DrawerTab::Help | DrawerTab::Comments | DrawerTab::Layers)
+                    }
+                    | Timer { .. }
+                    | Settings {
+                        defaults: None,
+                        form: None,
+                        route: None,
+                        pattern: None,
+                        pen: None,
+                        fill: None,
+                        sticky: None,
+                        repeat: None,
+                        ..
+                    }
                     | Export { .. }
                     | View { .. }
                     | Pan { .. }
@@ -271,11 +319,28 @@ impl BoardApi {
                             | H::ActualSize
                             | H::Zoom(_)
                             | H::ToggleMinimap
+                            | H::ToggleGrid
+                            | H::ToggleTheme
+                            | H::ExportPng
+                            | H::ExportSvg
+                            | H::ExportJson
                             | H::Focus(_)
                     }
             )
         {
             return Err("Read-only board".into());
+        }
+        #[cfg(target_arch = "wasm32")]
+        if (self.room_first || self.collab.is_some() || self.join_flow.is_some())
+            && matches!(
+                command,
+                ResetLocal { .. }
+                    | Toolbar {
+                        command: H::Reset | H::ClearLocal
+                    }
+            )
+        {
+            return Err("Cannot reset local data while sharing a board".into());
         }
         let command = match command {
             Toolbar {
@@ -321,6 +386,17 @@ impl BoardApi {
         }
     }
 
+    fn world_point(&self, point: Point, screen: bool) -> Result<Point, String> {
+        check_point(point)?;
+        let at = if screen {
+            self.camera.screen_to_world(point)
+        } else {
+            point
+        };
+        check_point(at)?;
+        Ok(at)
+    }
+
     fn element(&self, id: ElementId) -> Result<Element, String> {
         self.doc
             .with_elements(|es| es.iter().find(|e| e.id == id).cloned())
@@ -344,6 +420,85 @@ impl BoardApi {
         use BoardCommand::*;
         match command {
             Read {} => return Ok(self.state()),
+            Screenshot {
+                scope: Some(ScreenshotScope::Editor),
+            } => {
+                return Err("Editor screenshots require a live host. Use scope viewport.".into());
+            }
+            Screenshot { .. } => return self.capture_viewport(),
+            HitTest { at, screen } => {
+                let at = self.world_point(at, screen)?;
+                let hit = |es: &[Element]| {
+                    gesture::topmost_at_zoom(es, at, self.camera.zoom / self.pixels_per_point)
+                        .map(|e| e.id)
+                };
+                let id = if self.present.is_some() {
+                    let mut visible = self.doc.elements();
+                    self.filter_slide(&mut visible);
+                    hit(&visible)
+                } else {
+                    self.doc.with_elements(hit)
+                };
+                return Ok(json!({"at":at,"screen":self.camera.world_to_screen(at),"id":id}));
+            }
+            Pick { tool } => {
+                let t = tool.activate(&mut self.chrome);
+                self.apply_tool(t);
+            }
+            Pin { tool, pinned } => self.chrome.drawing.pins.set(tool, pinned),
+            ResetDefaults {} => self.chrome.reset_defaults(),
+            ResetLocal { confirm } => {
+                if !confirm {
+                    return Err("Clearing local data requires confirm=true".into());
+                }
+                self.clear_local()?;
+            }
+            Search {
+                query,
+                comments,
+                open,
+            } => {
+                let needle = query.to_lowercase();
+                let matches = self.doc.with_elements(|es| {
+                    es.iter()
+                        .rev()
+                        .filter(|e| !comments || e.kind == ElementKind::Comment)
+                        .filter_map(|e| {
+                            let name = e6_ui::layer_name(e);
+                            name.to_lowercase().contains(&needle).then(|| {
+                                json!({
+                                    "id": e.id, "name": name, "kind": e.kind,
+                                    "hidden": e.hidden, "locked": e.locked
+                                })
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                });
+                if open {
+                    self.chrome.search = query;
+                    self.chrome.panel = Some(if comments {
+                        DrawerTab::Comments
+                    } else {
+                        DrawerTab::Layers
+                    });
+                }
+                return Ok(json!({"matches":matches}));
+            }
+            Navigate { direction } => {
+                let index = self.present.ok_or("Start a presentation first")?;
+                let count = self.presentation_frames().len();
+                let target = match direction {
+                    Navigation::First => 0,
+                    Navigation::Last => count.saturating_sub(1),
+                    Navigation::Next if self.overview => index,
+                    Navigation::Next if index + 1 < count => index + 1,
+                    Navigation::Previous if index > 0 => index - 1,
+                    _ => return Ok(Value::Null),
+                };
+                return self.dispatch(Toolbar {
+                    command: HudCommand::BeginPresentation(target),
+                });
+            }
             FinishEditing {} => self.end_editing(),
             PasteAt { at } => {
                 check_point(at)?;
@@ -371,6 +526,7 @@ impl BoardApi {
                 self.apply_tool(tool);
                 return self.dispatch(Pointer {
                     events: vec![gesture::PointerEvent::Release { at }],
+                    screen: false,
                     shift: false,
                     free: false,
                     centered: false,
@@ -413,7 +569,10 @@ impl BoardApi {
                             return Err("Element cannot be labeled".into());
                         }
                     }
-                    H::Focus(id) | H::Panel(e6_ui::PanelAction::ToggleHidden(id)) => {
+                    H::Focus(id) if self.element(id)?.hidden => {
+                        return Err("Element is hidden".into());
+                    }
+                    H::Panel(e6_ui::PanelAction::ToggleHidden(id)) => {
                         self.element(id)?;
                     }
                     H::BeginPresentation(i) if i >= self.presentation_frames().len() => {
@@ -489,15 +648,22 @@ impl BoardApi {
                 }
             }
             Pointer {
-                events,
+                mut events,
+                screen,
                 shift,
                 free,
                 centered,
             } => {
                 use gesture::PointerEvent::*;
-                for event in &events {
+                let tool = self.gesture.tool;
+                if tool == Tool::Image {
+                    return Err("Use image with base64 encoded bytes".into());
+                }
+                // Project the whole batch against the camera at press time.
+                let camera = self.camera;
+                for event in &mut events {
                     let (Press { at } | Move { at } | Release { at } | DoubleClick { at }) = event;
-                    check_point(*at)?;
+                    *at = self.world_point(*at, screen)?;
                 }
                 self.last_inserted = None;
                 let view = gesture::View {
@@ -510,8 +676,24 @@ impl BoardApi {
                     free,
                     centered,
                 };
-                let tool = self.gesture.tool;
                 for event in events {
+                    if tool == Tool::Pan {
+                        match event {
+                            Press { at } => self.gesture.press = Some(camera.world_to_screen(at)),
+                            Move { at } | Release { at } => {
+                                if let Some(last) = self.gesture.press {
+                                    let next = camera.world_to_screen(at);
+                                    self.dispatch(Pan {
+                                        delta: Point::new(next.x - last.x, next.y - last.y),
+                                    })?;
+                                    self.gesture.press =
+                                        matches!(event, Move { .. }).then_some(next);
+                                }
+                            }
+                            DoubleClick { .. } => self.gesture.press = None,
+                        }
+                        continue;
+                    }
                     if centered
                         && tool == Tool::Select
                         && let Press { at } = event
@@ -813,6 +995,7 @@ impl BoardApi {
                 return Ok(json!({"source":self.chrome.code.text}));
             }
             Settings {
+                dark,
                 defaults,
                 form,
                 route,
@@ -835,6 +1018,9 @@ impl BoardApi {
                 if let Some(p) = pen {
                     self.chrome.drawing.pen = p;
                     self.chrome.drawing.borderless = false;
+                }
+                if let Some(dark) = dark {
+                    self.chrome.dark = dark;
                 }
                 if let Some(v) = form {
                     self.chrome.form = v;
@@ -991,20 +1177,37 @@ function attach(port, token) {
         };
     });
 }
+let captureId = 0;
+let pendingCapture;
+export function beginCapture() {
+    const id = ++captureId;
+    const item = queue.shift();
+    const timer = setTimeout(() => finishCapture(id,"Editor capture timed out",false),25000);
+    pendingCapture = {item, id, timer};
+    return id;
+}
+export function finishCapture(id, output, ok) {
+    if (pendingCapture?.id !== id) return;
+    const {item, timer} = pendingCapture;
+    pendingCapture = undefined;
+    clearTimeout(timer);
+    if (ok) item.resolve(JSON.parse(output));
+    else item.reject(new Error(output));
+}
 export function nextCommand() {
     if (!window.e6paint) window.e6paint = {attach,command(body) {
         return new Promise((resolve,reject) => queue.push({body:JSON.stringify(body) ?? "null",resolve,reject}));
     }};
-    return queue[0]?.body;
+    return pendingCapture ? undefined : queue[0]?.body;
 }
 let rasterJobs = Promise.resolve();
-async function rasterize(svg) {
+async function rasterize(svg, scale) {
     const worker = new Worker("worker/render_worker_entry.js");
     try {
         const png = await new Promise((resolve,reject) => {
             worker.onerror = event => reject(new Error(event.message));
             worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.png);
-            worker.postMessage({svg,scale:2});
+            worker.postMessage({svg,scale});
         });
         return await new Promise((resolve,reject) => {
             const reader = new FileReader();
@@ -1019,23 +1222,43 @@ export function finishCommand(output,ok) {
     if (!ok) { item.reject(new Error(output)); return; }
     const result = JSON.parse(output);
     if (result.rasterizeSvg) {
-        rasterJobs = rasterJobs.then(() => rasterize(result.rasterizeSvg)).then(item.resolve,item.reject);
+        const {rasterizeSvg, ...metadata} = result;
+        rasterJobs = rasterJobs.then(() => rasterize(rasterizeSvg, metadata.scope === "viewport" ? 1 : 2))
+            .then(png => item.resolve({...metadata,...png}), item.reject);
     } else item.resolve(result);
 }
 "#)]
 extern "C" {
     fn nextCommand() -> Option<String>;
+    fn beginCapture() -> u32;
+    fn finishCapture(id: u32, output: &str, ok: bool);
     fn finishCommand(output: &str, ok: bool);
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(super) fn drain_browser(api: &mut BoardApi) {
+pub(super) fn drain_browser(api: &mut BoardApi, ctx: &egui::Context) {
     for _ in 0..32 {
         let Some(input) = nextCommand() else { break };
-        match serde_json::from_str(&input)
-            .map_err(|err| err.to_string())
-            .and_then(|cmd| api.execute(cmd))
-        {
+        // Leave the request queued until the saved board and camera are ready.
+        if api.restoring {
+            break;
+        }
+        let cmd: BoardCommand = match serde_json::from_str(&input) {
+            Ok(cmd) => cmd,
+            Err(err) => {
+                finishCommand(&err.to_string(), false);
+                continue;
+            }
+        };
+        if cmd.captures_editor() {
+            let id = beginCapture();
+            api.capture_editor(ctx, move |result| match result {
+                Ok(data) => finishCapture(id, &data.to_string(), true),
+                Err(message) => finishCapture(id, &message, false),
+            });
+            break;
+        }
+        match api.execute(cmd) {
             Ok(data) => finishCommand(&data.to_string(), true),
             Err(err) => finishCommand(&err, false),
         }

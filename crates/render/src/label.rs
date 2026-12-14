@@ -54,11 +54,15 @@ fn wrap<'a>(units: &[Unit<'a>], limit: f32, emit: impl FnMut(&'a str)) -> usize 
     rows
 }
 
+pub fn line_wrap_width(e: &Element) -> f32 {
+    280. * (e.font_size / 16.)
+}
+
 pub fn layout(e: &Element) -> Result<Label, String> {
     let bounds = e.bounds.size();
     let t = e.diagram.typography;
     let width = if e.is_line() {
-        280. * (e.font_size / 16.)
+        line_wrap_width(e)
     } else if e.kind == ElementKind::Text || e.kind == ElementKind::Frame {
         (bounds.width - 12.).max(1.)
     } else {
@@ -135,6 +139,14 @@ pub fn layout(e: &Element) -> Result<Label, String> {
     }
     let mut text = String::with_capacity(e.text.len());
     wrap(&units, width / label.size, |s| text.push_str(s));
+    // Center the entire label at its route anchor. Alignment moves the shorter
+    // rows inside that block, independently of the connector's label position.
+    if e.is_line() {
+        label.width = text
+            .lines()
+            .map(|line| line.chars().map(advance).sum::<f32>() * label.size)
+            .fold(0., f32::max);
+    }
     label.text = text;
     Ok(label)
 }

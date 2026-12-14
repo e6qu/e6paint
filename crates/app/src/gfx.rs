@@ -11,14 +11,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use eframe::wgpu;
 use vello::{AaConfig, RenderParams, Renderer, RendererOptions, Scene};
 
-/// Canvas background behind the board, drawn by vello itself (Miro-light).
-fn base_color() -> vello::peniko::Color {
-    vello::peniko::Color::from_rgb8(0xF7, 0xF8, 0xFB)
-}
-
 /// One frame's CPU-side work product, handed from `update` to the paint callback.
 pub struct FrameJob {
     pub scene: Scene,
+    pub dark: bool,
     pub width: u32,
     pub height: u32,
 }
@@ -205,7 +201,10 @@ impl Gfx {
             &job.scene,
             view,
             &RenderParams {
-                base_color: base_color(),
+                base_color: {
+                    let [r, g, b] = e6_render::paper(job.dark);
+                    vello::peniko::Color::from_rgb8(r, g, b)
+                },
                 width: job.width,
                 height: job.height,
                 antialiasing_method: AaConfig::Area,

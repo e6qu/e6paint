@@ -12,7 +12,7 @@ use web_time::{Duration, Instant};
 use e6_collab::{self, Backoff, ClientIdentity, Outbox, SendThrottle, frame, presence_json};
 use e6_doc::{BoardDoc, ElementSpec};
 use e6_editor::{Selection, Tool, gesture, resize};
-use e6_render::build_display_list;
+use e6_render::build_display_list_themed;
 use e6_scene::{
     Aabb, Camera, Element, ElementId, ElementKind, MAX_ZOOM, MIN_ZOOM, Point, Size, welcome_board,
 };
@@ -23,9 +23,11 @@ use e6_ui::{
 };
 use vello::Scene;
 mod api;
+mod capture;
 mod preferences;
 mod templates;
-pub use api::{BoardCommand, ExportFormat};
+pub use api::{BoardCommand, ExportFormat, Navigation};
+pub use capture::ScreenshotScope;
 
 use crate::gfx::{FrameJob, Gfx, VelloCallback};
 use crate::storage;
@@ -140,6 +142,7 @@ pub struct BoardApi {
     playback_repeat: bool,
     map_drag: Option<(Aabb, Point)>,
     context_at: Option<Point>,
+    pending_capture: Option<capture::Pending>,
     command_error: Option<String>,
 
     doc: BoardDoc,
@@ -179,7 +182,7 @@ pub struct BoardApi {
     relay_http_base: String,
     fitted: bool,
     chrome: Chrome,
-    last_defaults: e6_ui::DrawingDefaults,
+    last_preferences: Option<preferences::Preferences>,
     previous_view: Option<Camera>,
     /// Canvas viewport in physical pixels, remembered for present-mode fitting.
     last_viewport: Size,
@@ -286,6 +289,7 @@ impl E6App {
 impl BoardApi {
     pub fn empty() -> Self {
         Self {
+            pending_capture: None,
             command_error: None,
             overview: false,
             auto_play: None,
@@ -329,7 +333,7 @@ impl BoardApi {
             relay_http_base: RELAY_HTTP_BASE.to_owned(),
             fitted: false,
             chrome: Chrome::default(),
-            last_defaults: e6_ui::DrawingDefaults::default(),
+            last_preferences: Some(preferences::Preferences::default()),
             previous_view: None,
             last_viewport: Size::new(1280., 800.),
             pixels_per_point: 1.,
@@ -716,6 +720,19 @@ impl BoardApi {
         self.fitted = true;
     }
 
+    fn filter_slide(&self, elements: &mut Vec<Element>) {
+        if !self.overview
+            && self.camera_tween.is_none()
+            && let Some(i) = self.present
+            && let Some(frame) = self.presentation_frames().get(i)
+        {
+            elements.retain(|e| {
+                e.id == frame.id
+                    || (e.kind != ElementKind::Frame && frame.bounds.contains(e.bounds.center()))
+            });
+        }
+    }
+
     fn presentation_frames(&self) -> Vec<Element> {
         let mut frames = self.doc.frames();
         frames.retain(|e| !e.hidden);
@@ -847,7 +864,9 @@ impl BoardApi {
         if ctx.input(|i| i.key_pressed(egui::Key::Home)) {
             self.run_hud_command(HudCommand::Overview);
         } else if ctx.input(|i| i.key_pressed(egui::Key::End)) {
-            self.run_hud_command(HudCommand::BeginPresentation(count - 1));
+            self.send(BoardCommand::Navigate {
+                direction: Navigation::Last,
+            });
         }
         let (next, prev, exit) = ctx.input(|input| {
             (
@@ -865,14 +884,14 @@ impl BoardApi {
             self.run_hud_command(HudCommand::ExitPresentation);
             return true;
         }
-        if next && (self.overview || index + 1 < count) {
-            self.run_hud_command(HudCommand::BeginPresentation(if self.overview {
-                index
-            } else {
-                index + 1
-            }));
-        } else if prev && index > 0 {
-            self.run_hud_command(HudCommand::BeginPresentation(index - 1));
+        if next || prev {
+            self.send(BoardCommand::Navigate {
+                direction: if next {
+                    Navigation::Next
+                } else {
+                    Navigation::Previous
+                },
+            });
         }
         true
     }
@@ -944,8 +963,48 @@ impl BoardApi {
         }
     }
 
+    fn clear_local(&mut self) -> Result<(), String> {
+        let doc = BoardDoc::new();
+        // An intentionally empty document must survive the demo seed check on reload.
+        doc.set_seeded().map_err(|e| e.to_string())?;
+        doc.commit();
+        // Keep initialization metadata out of the user's undo stack.
+        let bytes = doc.snapshot().map_err(|e| e.to_string())?;
+        self.replace_doc(BoardDoc::from_snapshot(&bytes).map_err(|e| e.to_string())?);
+        self.restore_error = None;
+        self.hud.notice = None;
+        self.chrome = Chrome::default();
+        self.last_preferences = None;
+        self.gesture = Default::default();
+        self.clipboard.clear();
+        self.last_inserted = None;
+        self.nudge_burst = false;
+        self.last_nudge = None;
+        self.mol_applied = None;
+        self.context_at = None;
+        self.map_drag = None;
+        self.pan_drag = false;
+        self.wheel_on_canvas = false;
+        self.show_grid = true;
+        self.camera = Camera {
+            zoom: self.pixels_per_point,
+            ..Camera::default()
+        };
+        self.camera_tween = None;
+        self.previous_view = None;
+        self.present = None;
+        self.overview = false;
+        self.auto_play = None;
+        self.playback_seconds = 5;
+        self.playback_repeat = false;
+        self.fitted = true;
+        Ok(())
+    }
+
     fn run_hud_command(&mut self, command: HudCommand) {
-        if command == HudCommand::Rename {
+        if command == HudCommand::ClearLocal {
+            self.send(BoardCommand::ResetLocal { confirm: true });
+        } else if command == HudCommand::Rename {
             self.send(BoardCommand::Rename {
                 title: self.chrome.new_title.clone(),
             });
@@ -1011,7 +1070,10 @@ impl BoardApi {
                     self.auto_play = Some(Instant::now());
                 }
             }
-            HudCommand::Tool(tool) => self.apply_tool(tool),
+            HudCommand::Tool(tool) => {
+                self.chrome.panel = None;
+                self.apply_tool(tool);
+            }
             HudCommand::ExitPresentation => self.exit_present(),
             HudCommand::BeginPresentation(i) => {
                 self.end_editing();
@@ -1042,8 +1104,8 @@ impl BoardApi {
             },
             HudCommand::Focus(id) => {
                 if let Some(e) = self.doc.elements().iter().find(|e| e.id == id && !e.hidden) {
+                    self.apply_tool(Tool::Select);
                     self.selection.set([id]);
-                    self.gesture.tool = Tool::Select;
                     self.camera = Self::camera_fit(e.bounds, viewport);
                     if e.kind != ElementKind::Frame && self.camera.zoom > 2. {
                         self.camera.zoom_at(
@@ -1083,6 +1145,8 @@ impl BoardApi {
                     }
                 }
             }
+            HudCommand::ClearLocal => self.fail("Use reset_local with confirmation"),
+            HudCommand::ToggleTheme => self.chrome.dark = !self.chrome.dark,
             HudCommand::Reset => {
                 self.restore_error = None;
                 self.hud.notice = None;
@@ -2643,6 +2707,7 @@ impl BoardApi {
         let mods = response.ctx.input(|i| i.modifiers);
         self.send(BoardCommand::Pointer {
             events,
+            screen: false,
             shift: mods.shift,
             free: mods.ctrl || mods.command,
             centered: mods.alt,
@@ -2803,7 +2868,12 @@ impl BoardApi {
             Ok(l) => l,
             Err(err) => return self.fail(err),
         };
-        let mut width = layout.width * zoom / viewport.pixels_per_point;
+        let edit_width = if element.is_line() {
+            e6_render::label::line_wrap_width(element)
+        } else {
+            layout.width
+        };
+        let mut width = edit_width * zoom / viewport.pixels_per_point;
         let font_px = (layout.size * zoom / viewport.pixels_per_point).clamp(10.0, 96.0);
         let rows = layout.text.split('\n').count() as f32;
         if element.is_line() || (element.is_node() && element.kind != ElementKind::Text) {
@@ -2988,19 +3058,24 @@ impl BoardApi {
         }
         let painter = ui.painter_at(viewport.rect);
         let mut scene = Scene::new();
-        let stats = build_display_list(
+        if self.chrome.dark {
+            e6_render::dark_palette(elements.to_mut());
+        }
+        let stats = build_display_list_themed(
             &mut scene,
             &self.camera,
             size,
             &elements,
             self.doc.sketch(),
             self.show_grid && self.present.is_none(),
+            self.chrome.dark,
         );
         self.hud.zoom = self.camera.zoom / viewport.pixels_per_point;
         self.hud.visible_elements = stats.visible;
 
         let job = FrameJob {
             scene,
+            dark: self.chrome.dark,
             width: size.width as u32,
             height: size.height as u32,
         };
@@ -3248,13 +3323,19 @@ mod minimap;
 
 impl eframe::App for E6App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(inbox) = &self.inbox {
-            inbox.drain(&mut self.api);
+        if self.api.pending_capture.is_none() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(inbox) = &self.inbox {
+                inbox.drain(&mut self.api, ui.ctx());
+            }
+            #[cfg(target_arch = "wasm32")]
+            api::drain_browser(&mut self.api, ui.ctx());
         }
-        #[cfg(target_arch = "wasm32")]
-        api::drain_browser(&mut self.api);
+        if ui.ctx().global_style().visuals.dark_mode != self.api.chrome.dark {
+            e6_ui::configure_theme(ui.ctx(), self.api.chrome.dark);
+        }
         self.api.board_ui(ui, &self.renderer);
+        self.api.submit_capture(ui.ctx());
         if let Err(err) = self.api.persist_defaults() {
             self.api
                 .fail(format!("Could not save drawing defaults: {err}"));
@@ -3285,7 +3366,9 @@ impl BoardApi {
         self.hud.total_elements = self.doc.with_elements(<[Element]>::len);
         self.hud.selected_elements = self.selection.len();
         #[cfg(target_arch = "wasm32")]
-        self.update_screen_reader_announcement();
+        if !self.restoring {
+            self.update_screen_reader_announcement();
+        }
 
         self.tick();
         // Drain the async web restore, the picked image, then flush a pending autosave.
@@ -3477,25 +3560,9 @@ impl BoardApi {
                     self.run_hud_command(HudCommand::BeginPresentation(index));
                 }
             }
-            let frame = self
-                .present
-                .and_then(|i| self.presentation_frames().get(i).cloned());
-            if let Some(frame) = &frame
-                && !self.overview
-                && self.camera_tween.is_none()
-            {
-                let slide: Vec<_> = elements
-                    .into_iter()
-                    .filter(|e| {
-                        e.id == frame.id
-                            || (e.kind != ElementKind::Frame
-                                && frame.bounds.contains(e.bounds.center()))
-                    })
-                    .collect();
-                self.paint(renderer, ui, viewport, &slide, None);
-            } else {
-                self.paint(renderer, ui, viewport, &elements, None);
-            }
+            let mut elements = elements;
+            self.filter_slide(&mut elements);
+            self.paint(renderer, ui, viewport, &elements, None);
             if let Some(index) = self.present {
                 let frames = self.presentation_frames();
                 if self.overview {
@@ -3627,19 +3694,22 @@ impl BoardApi {
             });
             self.send(BoardCommand::Timer { seconds });
         }
-        if draft != controls {
+        // A panel or timer change must not send a drawing mutation to a viewer.
+        if draft != self.chrome.controls {
             self.send(BoardCommand::Settings {
-                form: Some(draft.form),
-                defaults: Some(draft.drawing),
+                dark: None,
+                form: (draft.form != controls.form).then_some(draft.form),
+                defaults: (draft.drawing != controls.drawing).then_some(draft.drawing),
                 pen: None,
                 pattern: None,
                 route: None,
                 sticky: None,
-                repeat: Some(draft.repeat),
-                minimap: Some(draft.minimap),
+                repeat: (draft.repeat != controls.repeat).then_some(draft.repeat),
+                minimap: (draft.minimap != controls.minimap).then_some(draft.minimap),
                 fill: None,
                 grid: None,
-                reduced_motion: Some(draft.reduced_motion),
+                reduced_motion: (draft.reduced_motion != controls.reduced_motion)
+                    .then_some(draft.reduced_motion),
             });
         }
         self.run_hud_command(command);

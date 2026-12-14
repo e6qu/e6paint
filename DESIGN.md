@@ -146,7 +146,16 @@ comes from the Rust types. A bounded queue serializes remote calls on the board
 owner's thread. Headless mode runs the controller without eframe or a GPU. The
 optional browser bridge delegates the queue to one authenticated local tab. Web
 room permissions are checked in that tab. The board remains a shared resource
-across independent MCP requests. See [API.md](API.md) for wire examples.
+across independent MCP requests. Named MCP tools derive their descriptions,
+argument schemas and references from the command enum. The CLI supplies the
+same operation tags. See [API.md](API.md) for wire examples.
+
+Live screenshots are asynchronous requests on the board host. It waits for the
+camera and editor layout, submits an egui viewport capture, then encodes the
+application surface as PNG. Clean screenshots use the SVG rasterizer with the
+camera’s world bounds and physical output dimensions. Both paths use the same
+slide filter. Theme colors apply to display copies only. Reset replaces local
+board and preference state while retaining host connections and storage queues.
 
 Per frame: `doc → scene cache → culled, LOD-filtered display list → Vello pass` composed with
 the egui pass on one shared wgpu surface.

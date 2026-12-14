@@ -56,9 +56,20 @@ struct Job {
 }
 pub struct Inbox(mpsc::Receiver<Job>);
 impl Inbox {
-    pub(crate) fn drain(&self, api: &mut BoardApi) {
+    pub(crate) fn drain(&self, api: &mut BoardApi, ctx: &egui::Context) {
         for job in self.0.try_iter().take(16) {
-            if !job.reply.is_closed() && job.reply.send(api.execute(job.command)).is_err() {
+            if job.reply.is_closed() {
+                continue;
+            }
+            if job.command.captures_editor() {
+                api.capture_editor(ctx, move |result| {
+                    if job.reply.send(result).is_err() {
+                        log::warn!("Screenshot client disconnected");
+                    }
+                });
+                break;
+            }
+            if job.reply.send(api.execute(job.command)).is_err() {
                 log::warn!("Command client disconnected before response");
             }
         }
@@ -86,6 +97,7 @@ impl Inbox {
 }
 
 mod browser;
+mod tools;
 #[derive(Clone)]
 struct Host {
     browser: Option<browser::Bridge>,
@@ -93,6 +105,7 @@ struct Host {
     authority: String,
     token: Option<String>,
     schema: Arc<Value>,
+    tools: Arc<Vec<Value>>,
 }
 impl Host {
     async fn run(&self, input: Value) -> Result<Value, String> {
@@ -123,12 +136,14 @@ fn start(bridge: bool) -> Result<Inbox, String> {
     if bridge && token.is_none() {
         return Err("Set E6PAINT_API_TOKEN before connecting a browser".into());
     }
+    let schema = schema();
     let host = Host {
         browser: bridge.then(browser::Bridge::default),
         tx,
         authority: format!("127.0.0.1:{port}"),
         token,
-        schema: Arc::new(schema()),
+        tools: Arc::new(tools::catalog(&schema)?),
+        schema: Arc::new(schema),
     };
     let app = Router::new()
         .route(
@@ -286,20 +301,24 @@ async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response
     }
     let mut result = match method {
         "server/discover" => {
-            json!({"supportedVersions":[VERSION],"capabilities":{"tools":{}},"instructions":"Use board_command with op read to inspect the shared board. Coordinates are in world units."})
+            json!({"supportedVersions":[VERSION],"capabilities":{"tools":{}},"instructions":"Use board_read for IDs and board_screenshot to see the current board. Coordinates are world units unless you request screen pixels. Each board_* tool also accepts the equivalent operation through board_command."})
         }
         "ping" => json!({}),
-        "tools/list" => {
-            json!({"tools":[{"name":TOOL,"description":"Inspect or edit the current e6paint board, draw, present and export. Use op read for current elements and IDs.","inputSchema":*h.schema}]})
-        }
+        "tools/list" => json!({"tools":*h.tools}),
         "tools/call" => {
-            if params["name"] != TOOL {
+            if !h.tools.iter().any(|tool| tool["name"] == params["name"]) {
                 return rpc_error(id, -32602, "Unknown tool", None);
             }
-            match h.run(params["arguments"].clone()).await {
-                Ok(data) => {
-                    json!({"content":[{"type":"text","text":data.to_string()}],"structuredContent":data,"isError":false})
-                }
+            let run = async {
+                let input = tools::arguments(params, &h.tools)?;
+                let image = input["op"] == "screenshot"
+                    || (input["op"] == "export" && input["format"] == "png")
+                    || (input["op"] == "toolbar" && input["command"] == "ExportPng")
+                    || (input["op"] == "shortcut" && input["action"] == "ExportPng");
+                tools::result(h.run(input).await?, image)
+            };
+            match run.await {
+                Ok(data) => data,
                 Err(err) => json!({"content":[{"type":"text","text":err}],"isError":true}),
             }
         }
@@ -310,8 +329,8 @@ async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response
     Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
 }
 
-fn call(input: &str) -> Result<(), String> {
-    let command: BoardCommand = serde_json::from_str(input).map_err(|err| err.to_string())?;
+fn call(input: Value) -> Result<Value, String> {
+    let command: BoardCommand = serde_json::from_value(input).map_err(|e| e.to_string())?;
     let body = serde_json::to_string(&command).map_err(|err| err.to_string())?;
     let port = port()?;
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
@@ -336,9 +355,30 @@ fn call(input: &str) -> Result<(), String> {
             head.lines().next().ok_or("Missing HTTP status")?
         ));
     }
-    let data: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
-    println!("{data}");
-    Ok(())
+    serde_json::from_str(body).map_err(|e| e.to_string())
+}
+
+fn arguments(input: &str) -> Result<Value, String> {
+    if input == "-" {
+        serde_json::from_reader(std::io::stdin().lock()).map_err(|e| e.to_string())
+    } else {
+        serde_json::from_str(input).map_err(|e| e.to_string())
+    }
+}
+
+fn save_screenshot(path: &str, scope: Option<&str>) -> Result<(), String> {
+    let result = call(json!({"op":"screenshot","scope":scope}))?;
+    let bytes = STANDARD
+        .decode(result["base64"].as_str().ok_or("Missing PNG data")?)
+        .map_err(|e| e.to_string())?;
+    if path == "-" {
+        std::io::stdout()
+            .lock()
+            .write_all(&bytes)
+            .map_err(|e| e.to_string())
+    } else {
+        std::fs::write(path, bytes).map_err(|e| format!("{path}: {e}"))
+    }
 }
 
 pub fn cli(args: &[String]) -> Result<(), String> {
@@ -355,19 +395,47 @@ pub fn cli(args: &[String]) -> Result<(), String> {
             println!("{}", schema());
             Ok(())
         }
-        [cmd] if cmd == "read" => call(r#"{"op":"read"}"#),
-        [cmd, input] if cmd == "call" && input == "-" => {
-            let mut body = String::new();
-            std::io::stdin()
-                .read_to_string(&mut body)
-                .map_err(|err| err.to_string())?;
-            call(&body)
+        [cmd] if cmd == "tools" => {
+            println!("{}", json!(tools::catalog(&schema())?));
+            Ok(())
         }
-        [cmd, input] if cmd == "call" => call(input),
+        [cmd, input] if cmd == "call" => {
+            println!("{}", call(arguments(input)?)?);
+            Ok(())
+        }
+        [cmd, path] if cmd == "screenshot" && !path.trim_start().starts_with('{') => {
+            save_screenshot(path, None)
+        }
+        [cmd, flag, path]
+            if cmd == "screenshot" && matches!(flag.as_str(), "--editor" | "--viewport") =>
+        {
+            save_screenshot(path, flag.strip_prefix("--"))
+        }
         [cmd] if cmd == "--help" || cmd == "-h" => {
             println!(
-                "e6-app [--api | serve | bridge | schema | read | call JSON | call -]\nSet E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
+                "e6-app [--api | serve | bridge | schema | tools | call JSON | call -]
+e6-app OPERATION [JSON | -]     omit op from the JSON fields
+e6-app screenshot [--editor | --viewport] FILE     use - for PNG on stdout
+Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
             );
+            for t in tools::catalog(&schema())?.iter().skip(1) {
+                let name = t["name"]
+                    .as_str()
+                    .and_then(|s| s.strip_prefix("board_"))
+                    .ok_or("Missing operation")?;
+                println!(
+                    "{name:18} {}",
+                    t["description"].as_str().ok_or("Missing description")?
+                );
+            }
+            Ok(())
+        }
+        [op, rest @ ..] if rest.len() <= 1 && op != "call" => {
+            let args = match rest.first() {
+                Some(s) => arguments(s)?,
+                None => json!({}),
+            };
+            println!("{}", call(tools::named(op, args)?)?);
             Ok(())
         }
         _ => Err("Unknown arguments. See e6-app --help".into()),

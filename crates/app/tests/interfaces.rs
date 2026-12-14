@@ -1,6 +1,7 @@
 //! Exercise the real network and CLI boundaries against one isolated board.
 #![cfg(not(target_arch = "wasm32"))]
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
@@ -127,6 +128,85 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
     assert_eq!(
         rpc(&req, "Mcp-Name: board_command\r\n")?.1["result"]["structuredContent"],
         state
+    );
+    let catalog = tools["result"]["tools"]
+        .as_array()
+        .ok_or("Missing MCP tools")?;
+    let projected: Value = serde_json::from_slice(&cli().arg("tools").output()?.stdout)?;
+    assert_eq!(tools["result"]["tools"], projected);
+    let variants = schema["oneOf"]
+        .as_array()
+        .ok_or("Missing command alternatives")?;
+    assert_eq!(catalog.len(), variants.len() + 1);
+    for v in variants {
+        let op = v["properties"]["op"]["const"]
+            .as_str()
+            .ok_or("Missing op")?;
+        let tool = catalog
+            .iter()
+            .find(|t| t["name"] == format!("board_{op}"))
+            .ok_or("Missing named tool")?;
+        assert!(tool["inputSchema"]["properties"].get("op").is_none());
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    }
+    let mut invoke = |name: &str, args: Value| -> TestResult<Value> {
+        req["params"]["name"] = json!(name);
+        req["params"]["arguments"] = args;
+        let (status, response) = rpc(&req, &format!("Mcp-Name: {name}\r\n"))?;
+        assert_eq!(status, 200, "{response}");
+        Ok(response["result"].clone())
+    };
+    assert_eq!(
+        invoke("board_read", json!({"op":"rename","title":"Wrong"}))?["isError"],
+        true
+    );
+    assert_eq!(
+        invoke("board_pin", json!({"tool":"Arrow","pinned":true}))?["isError"],
+        false
+    );
+    let search = cli().args(["search", r#"{"query":"review"}"#]).output()?;
+    assert!(
+        search.status.success(),
+        "{}",
+        String::from_utf8_lossy(&search.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&search.stdout)?["matches"][0]["id"],
+        created["id"]
+    );
+    let state: Value = serde_json::from_str(&http(port, api, auth, &json!({"op":"read"}))?.1)?;
+    assert_eq!(state["settings"]["defaults"]["pins"], json!(["Arrow"]));
+
+    let shot = json!({"op":"screenshot"});
+    let (status, body) = http(port, api, auth, &shot)?;
+    assert_eq!(status, 200);
+    let shot: Value = serde_json::from_str(&body)?;
+    assert_eq!(shot["scope"], "viewport");
+    let bytes = STANDARD.decode(shot["base64"].as_str().ok_or("No image")?)?;
+    let image = image::load_from_memory(&bytes)?;
+    assert_eq!((image.width(), image.height()), (1280, 800));
+    let out = cli().args(["screenshot", "-"]).output()?;
+    assert!(out.status.success());
+    assert_eq!(out.stdout, bytes);
+    for (name, args) in [
+        ("board_command", json!({"op":"screenshot"})),
+        ("board_screenshot", json!({})),
+    ] {
+        let result = invoke(name, args)?;
+        assert_eq!(result["isError"], false);
+        assert_eq!(result["content"][0]["type"], "image");
+        assert_eq!(result["content"][0]["mimeType"], "image/png");
+        assert_eq!(result["content"][0]["data"], shot["base64"]);
+        assert!(result["structuredContent"].get("base64").is_none());
+        assert_eq!(result["structuredContent"]["world"], shot["world"]);
+    }
+    assert_eq!(
+        invoke("board_screenshot", json!({"scope":"editor"}))?["isError"],
+        true
+    );
+    assert_eq!(
+        invoke("board_export", json!({"format":"png"}))?["content"][0]["type"],
+        "image"
     );
     Ok(())
 }

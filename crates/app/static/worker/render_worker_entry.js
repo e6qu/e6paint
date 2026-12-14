@@ -15,7 +15,7 @@ const handle = (job) => {
   }
 };
 
-wasm_bindgen('./render_worker_bg.wasm')
+wasm_bindgen({ module_or_path: './render_worker_bg.wasm' })
   .then(() => {
     ready = true;
     for (const job of queue.splice(0)) {
