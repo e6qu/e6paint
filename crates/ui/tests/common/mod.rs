@@ -4,6 +4,7 @@ use egui_kittest::Harness;
 
 pub struct Board {
     pub chrome: Chrome,
+    pub active: Tool,
     pub command: HudCommand,
     pub can_undo: bool,
     pub read_only: bool,
@@ -14,6 +15,7 @@ impl Default for Board {
     fn default() -> Self {
         Self {
             chrome: Chrome::default(),
+            active: Tool::Select,
             command: HudCommand::None,
             can_undo: true,
             read_only: false,
@@ -64,7 +66,7 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                     &BoardView {
                         hud: &hud,
                         available: &available,
-                        active: Tool::Select,
+                        active: state.active,
                         elements: &[element],
                         selection: &selection,
                         selection_rect: state.selected.then(|| {
@@ -75,6 +77,9 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                         in_room: false,
                     },
                 );
+                if let HudCommand::Tool(tool) = command {
+                    state.active = tool;
+                }
                 if command != HudCommand::None {
                     state.command = command;
                 }

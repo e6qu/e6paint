@@ -12,12 +12,15 @@ impl BoardApi {
     ) {
         let view = self.camera.viewport_aabb(viewport.size());
         let visible = elements.iter().filter(|e| !e.hidden);
-        let bounds = self
-            .map_drag
-            .map(|(b, _)| b)
-            .unwrap_or_else(|| visible.clone().fold(view, |b, e| b.union(e.bounds)));
+        let bounds = self.map_drag.map(|(b, _)| b).unwrap_or_else(|| {
+            visible.clone().fold(view, |b, e| {
+                e.rotated_corners()
+                    .into_iter()
+                    .fold(b, |b, p| b.union(Aabb::from_two_points(p, p)))
+            })
+        });
         let width = (viewport.rect.width() - 108.).clamp(128., 232.);
-        let height = (viewport.rect.height() * 0.22).clamp(70., 136.);
+        let height = e6_ui::minimap_height(viewport.rect.height());
         egui::Area::new(egui::Id::unique("board_map"))
             .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-16., -72.))
             .default_size(egui::Vec2::ZERO)
@@ -35,28 +38,7 @@ impl BoardApi {
                     })
                     .show(ui, |ui| {
                         ui.set_width(width);
-                        ui.horizontal(|ui| {
-                            ui.strong("Minimap");
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .small_button("×")
-                                        .on_hover_text("Close minimap")
-                                        .clicked()
-                                    {
-                                        self.run_hud_command(HudCommand::ToggleMinimap);
-                                    }
-                                    if ui
-                                        .small_button("Fit")
-                                        .on_hover_text("Show entire board")
-                                        .clicked()
-                                    {
-                                        self.run_hud_command(HudCommand::Fit);
-                                    }
-                                },
-                            );
-                        });
+                        self.run_hud_command(e6_ui::minimap_controls(ui));
                         let (rect, response) = ui.allocate_exact_size(
                             vec2(width, height),
                             egui::Sense::click_and_drag(),
@@ -68,8 +50,8 @@ impl BoardApi {
                         let center = bounds.center();
                         let project =
                             |p: Point| rect.center() + vec2(p.x - center.x, p.y - center.y) * scale;
-                        let highlight = Color32::from_rgb(47, 94, 225);
-                        for e in visible.take(3000) {
+                        let highlight = e6_ui::ACCENT;
+                        for e in visible {
                             let color = if self.selection.contains(e.id) {
                                 highlight
                             } else {
@@ -89,15 +71,10 @@ impl BoardApi {
                                     stroke,
                                 ));
                             } else if e.kind == ElementKind::Frame {
-                                painter.rect_stroke(
-                                    Rect::from_two_pos(
-                                        project(e.bounds.min),
-                                        project(e.bounds.max),
-                                    ),
-                                    1.,
+                                painter.add(egui::Shape::closed_line(
+                                    e.rotated_corners().into_iter().map(project).collect(),
                                     stroke,
-                                    StrokeKind::Middle,
-                                );
+                                ));
                             } else {
                                 let fill = if e.color >> 24 == 0 {
                                     Color32::WHITE

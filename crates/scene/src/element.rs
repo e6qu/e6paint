@@ -78,6 +78,39 @@ pub enum ElementKind {
     Connector,
 }
 
+/// The label scale is always measured from the press, even if an intermediate
+/// drag sample hit a font limit. Edge drags use the geometric mean so each
+/// axis contributes equally and a uniform resize preserves the type ratio.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResizeOrigin {
+    pub bounds: Aabb,
+    pub font_size: f32,
+}
+
+impl From<&Element> for ResizeOrigin {
+    fn from(e: &Element) -> Self {
+        Self {
+            bounds: e.bounds,
+            font_size: e.font_size,
+        }
+    }
+}
+
+impl ResizeOrigin {
+    pub fn font_at(self, bounds: Aabb, line: bool) -> f32 {
+        let measure = |b: Aabb| {
+            let size = b.size();
+            let (w, h) = (f64::from(size.width), f64::from(size.height));
+            if line { w.hypot(h) } else { (w * h).sqrt() }
+        };
+        let (old, new) = (measure(self.bounds), measure(bounds));
+        if old <= 0. || new <= 0. || old == new {
+            return self.font_size;
+        }
+        (f64::from(self.font_size) * new / old).clamp(1., 1024.) as f32
+    }
+}
+
 /// A placed element: identity, kind, world bounds, style, and kind payload.
 ///
 /// One struct with per-kind payload fields keeps the document mapping and the renderer

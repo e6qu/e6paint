@@ -23,6 +23,7 @@ use e6_ui::{
 };
 use vello::Scene;
 mod api;
+mod preferences;
 mod templates;
 pub use api::{BoardCommand, ExportFormat};
 
@@ -178,6 +179,7 @@ pub struct BoardApi {
     relay_http_base: String,
     fitted: bool,
     chrome: Chrome,
+    last_defaults: e6_ui::DrawingDefaults,
     previous_view: Option<Camera>,
     /// Canvas viewport in physical pixels, remembered for present-mode fitting.
     last_viewport: Size,
@@ -239,6 +241,9 @@ impl E6App {
         )));
         e6_ui::configure(&cc.egui_ctx);
         let mut app = BoardApi::empty();
+        if let Err(err) = app.restore_defaults() {
+            app.fail(format!("Could not restore drawing defaults: {err}"));
+        }
         #[cfg(target_arch = "wasm32")]
         let room_first = app.join_from_query_if_present();
         #[cfg(not(target_arch = "wasm32"))]
@@ -324,6 +329,7 @@ impl BoardApi {
             relay_http_base: RELAY_HTTP_BASE.to_owned(),
             fitted: false,
             chrome: Chrome::default(),
+            last_defaults: e6_ui::DrawingDefaults::default(),
             previous_view: None,
             last_viewport: Size::new(1280., 800.),
             pixels_per_point: 1.,
@@ -2048,13 +2054,7 @@ impl BoardApi {
                 if Self::key_pressed_with_modifiers(ctx, key)
                     .is_some_and(|m| !m.ctrl && !m.command && !m.alt)
                 {
-                    let tab = match t {
-                        Tool::Pen => Some(DrawerTab::Pen),
-                        Tool::Rect => Some(DrawerTab::Shapes),
-                        Tool::Sticky => Some(DrawerTab::Notes),
-                        _ => None,
-                    };
-                    self.send(BoardCommand::Panel { tab });
+                    self.send(BoardCommand::Panel { tab: None });
                     self.run_hud_command(HudCommand::Tool(t));
                     return;
                 }
@@ -2656,8 +2656,8 @@ impl BoardApi {
                 }
                 self.dirty = true;
             }
-            e6_editor::gesture::Command::SetGeometry { id, bounds } => {
-                if let Err(err) = self.doc.set_geometry(id, bounds) {
+            e6_editor::gesture::Command::SetGeometry { id, bounds, origin } => {
+                if let Err(err) = self.doc.resize_from(id, bounds, Some(origin)) {
                     self.fail(format!("resize failed: {err}"));
                 }
                 self.dirty = true;
@@ -2672,8 +2672,8 @@ impl BoardApi {
                 let mut spec =
                     ElementSpec::simple(kind, bounds, fill).outlined(stroke, stroke_width);
                 spec.diagram.form = self.chrome.form_for(kind);
-                spec.diagram.pattern = self.chrome.pattern;
                 spec.font_size = 18.;
+                self.apply_drawing_defaults(&mut spec);
                 match self.doc.insert_element(&spec) {
                     Ok(id) => self.last_inserted = Some(id),
                     Err(err) => self.fail(format!("insert failed: {err}")),
@@ -2715,9 +2715,10 @@ impl BoardApi {
                 color,
                 width,
             } => {
-                let spec = ElementSpec::simple(ElementKind::Stroke, bounds, color)
+                let mut spec = ElementSpec::simple(ElementKind::Stroke, bounds, color)
                     .outlined(color, width)
                     .with_points(points);
+                spec.diagram.pattern = self.chrome.drawing.pattern;
                 match self.doc.insert_element(&spec) {
                     Ok(id) => self.last_inserted = Some(id),
                     Err(err) => self.fail(format!("stroke insert failed: {err}")),
@@ -2735,6 +2736,7 @@ impl BoardApi {
                 if let Some((color, width)) = stroke {
                     spec = spec.outlined(color, width);
                 }
+                self.apply_drawing_defaults(&mut spec);
                 let placed = if kind == ElementKind::Frame {
                     self.doc.insert_frame(&spec)
                 } else {
@@ -2796,9 +2798,6 @@ impl BoardApi {
         let font_px = (layout.size * zoom / viewport.pixels_per_point).clamp(10.0, 96.0);
         let rows = layout.text.split('\n').count() as f32;
         if element.is_line() || (element.is_node() && element.kind != ElementKind::Text) {
-            if element.is_line() {
-                width = 220.;
-            }
             width = (width + 10.).clamp(112., viewport.rect.width().max(112.));
             position = viewport.project(&self.camera, element.label_center())
                 - egui::vec2(
@@ -2835,11 +2834,19 @@ impl BoardApi {
                         egui::Frame::new()
                             .inner_margin(3.)
                             .corner_radius(4.)
-                            .fill(if element.label_ink() == 0xFFFF_FFFF {
-                                egui::Color32::from_rgb(35, 37, 58)
-                            } else {
-                                egui::Color32::WHITE
-                            })
+                            .fill(
+                                if matches!(
+                                    element.kind,
+                                    ElementKind::Sticky | ElementKind::Comment
+                                ) && !element.text.is_empty()
+                                {
+                                    egui::Color32::TRANSPARENT
+                                } else if element.label_ink() == 0xFFFF_FFFF {
+                                    egui::Color32::from_rgb(35, 37, 58)
+                                } else {
+                                    egui::Color32::WHITE
+                                },
+                            )
                             .stroke(egui::Stroke::new(1., egui::Color32::from_rgb(83, 70, 215))),
                     )
                     .align(egui::Align2([
@@ -2891,9 +2898,9 @@ impl BoardApi {
                         ElementId::from_raw(0),
                         ElementKind::Stroke,
                         bounds,
-                        self.chrome.pen.color,
+                        self.chrome.drawing.pen.color,
                     );
-                    element.stroke_width = self.chrome.pen.width;
+                    element.stroke_width = self.chrome.drawing.pen.width;
                     element.points = points.clone();
                     element
                 }
@@ -2910,14 +2917,21 @@ impl BoardApi {
                         0x0000_0000,
                     );
                     if *kind == ElementKind::Frame {
-                        element.stroke_color = 0xFF7C_7CE8;
-                        element.stroke_width = 2.;
+                        element.color = self.chrome.drawing.frame;
+                        let p = self.default_stroke(*kind);
+                        element.stroke_color = p.color;
+                        element.stroke_width = p.width;
                     } else {
                         element.diagram.form = self.chrome.form_for(*kind);
-                        element.diagram.pattern = self.chrome.pattern;
-                        element.color = self.chrome.fill;
-                        element.stroke_color = self.chrome.pen.color;
-                        element.stroke_width = self.chrome.pen.width;
+                        element.diagram.pattern = self.chrome.drawing.pattern;
+                        element.color = self.chrome.drawing.fill;
+                        element.stroke_color = self.chrome.drawing.pen.color;
+                        element.stroke_width = if self.chrome.drawing.borderless {
+                            0.
+                        } else {
+                            self.chrome.drawing.pen.width
+                        };
+                        element.diagram.fill_style = self.chrome.drawing.fill_style;
                     }
                     element
                 }
@@ -2943,7 +2957,10 @@ impl BoardApi {
                     {
                         element = old.clone();
                         old.hidden = true;
-                        element.bounds = Aabb::from_two_points(*start, *end);
+                        let bounds = Aabb::from_two_points(*start, *end);
+                        element.font_size =
+                            e6_scene::ResizeOrigin::from(&element).font_at(bounds, true);
+                        element.bounds = bounds;
                         element.diagram.anchors = *anchors;
                         if *reverse {
                             element.diagram.tips.swap(0, 1);
@@ -3027,7 +3044,7 @@ impl BoardApi {
             .iter()
             .filter(|element| !element.hidden && self.selection.contains(element.id));
         let frame = resize::ResizeFrame::from_members(selected.clone());
-        let accent = egui::Color32::from_rgb(13, 135, 231);
+        let accent = e6_ui::ACCENT;
         let selection_stroke = egui::Stroke::new(1.5, accent);
         if let Some(resizing) = &self.gesture.resize {
             ui.ctx().set_cursor_icon(resize_cursor(resizing.handle));
@@ -3104,6 +3121,24 @@ impl BoardApi {
                 egui::Stroke::new(1.5, egui::Color32::WHITE),
             );
         }
+        if let Some(resizing) = &self.gesture.resize
+            && let Some(frame) = frame
+        {
+            let size = frame.bounds.size();
+            let mut dimensions = format!("{:.0} × {:.0}", size.width, size.height);
+            if !frame.multiple
+                && let Some(e) = selected.clone().next().filter(|e| !e.text.is_empty())
+            {
+                let font = match e6_render::label::layout(e) {
+                    Ok(label) => label.size,
+                    Err(message) => return self.fail(message),
+                };
+                dimensions.push_str(&format!("   ·   Aa {font:.1}"));
+            }
+            let handle =
+                project(frame.to_world(resize::handle_point(resizing.handle, frame.bounds)));
+            e6_ui::size_badge(&painter, viewport.rect, handle, &dimensions);
+        }
         for element in selected {
             if !element.is_line() {
                 painter.add(viewport.outline(&self.camera, element, selection_stroke));
@@ -3126,7 +3161,7 @@ impl BoardApi {
                     if plus {
                         painter.circle(
                             pos,
-                            if active { 9. } else { 5. },
+                            if active { 9. } else { 4. },
                             accent,
                             egui::Stroke::new(1.5, white),
                         );
@@ -3172,8 +3207,17 @@ impl BoardApi {
                 );
             }
             for point in frame.handle_points() {
-                let handle = egui::Rect::from_center_size(project(point), egui::Vec2::splat(8.0));
-                painter.rect_filled(handle, 2.0, egui::Color32::WHITE);
+                let pos = project(point);
+                let active = hover.is_some_and(|p| p.distance(pos) < gesture::GRAB_PX);
+                let handle = egui::Rect::from_center_size(
+                    pos,
+                    egui::Vec2::splat(if active { 11. } else { 8. }),
+                );
+                painter.rect_filled(
+                    handle,
+                    2.0,
+                    if active { accent } else { egui::Color32::WHITE },
+                );
                 painter.rect_stroke(handle, 2.0, selection_stroke, egui::StrokeKind::Middle);
             }
         }
@@ -3202,6 +3246,10 @@ impl eframe::App for E6App {
         #[cfg(target_arch = "wasm32")]
         api::drain_browser(&mut self.api);
         self.api.board_ui(ui, &self.renderer);
+        if let Err(err) = self.api.persist_defaults() {
+            self.api
+                .fail(format!("Could not save drawing defaults: {err}"));
+        }
     }
 }
 impl BoardApi {
@@ -3573,13 +3621,14 @@ impl BoardApi {
         if draft != controls {
             self.send(BoardCommand::Settings {
                 form: Some(draft.form),
-                pen: Some(draft.pen),
-                pattern: Some(draft.pattern),
-                route: Some(draft.route),
-                sticky: draft.sticky,
+                defaults: Some(draft.drawing),
+                pen: None,
+                pattern: None,
+                route: None,
+                sticky: None,
                 repeat: Some(draft.repeat),
                 minimap: Some(draft.minimap),
-                fill: Some(draft.fill),
+                fill: None,
                 grid: None,
                 reduced_motion: Some(draft.reduced_motion),
             });
@@ -3642,7 +3691,7 @@ impl BoardApi {
             elements
         };
         self.paint(renderer, ui, viewport, &elements, response.hover_pos());
-        if self.chrome.minimap && self.chrome.panel.is_none() {
+        if self.chrome.minimap {
             self.draw_minimap(ui, viewport, &elements);
         } else {
             self.map_drag = None;

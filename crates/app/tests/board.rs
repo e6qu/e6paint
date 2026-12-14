@@ -277,3 +277,148 @@ fn templates_are_editable_connected_and_presentable() -> TestResult<()> {
     }
     Ok(())
 }
+
+#[test]
+fn resize_scales_each_label_without_changing_the_tool_or_undo_history() -> TestResult<()> {
+    for kind in ["Text", "Sticky", "Rect", "Ellipse", "Frame", "Comment"] {
+        let mut api = BoardApi::empty();
+        let id = make(&mut api, kind, 0)?;
+        run(&mut api, json!({"op":"label","id":id,"text":"Next"}))?;
+        run(&mut api, json!({"op":"style","id":id,"font_size":21}))?;
+        run(
+            &mut api,
+            json!({"op":"geometry","id":id,"bounds":{"min":{"x":80,"y":0},"max":{"x":360,"y":180}}}),
+        )?;
+        let e = &snapshot(&mut api)?.elements()[0];
+        assert_eq!(e.font_size, 42., "{kind}");
+        let state = run(&mut api, json!({"op":"read"}))?;
+        assert_eq!(state["settings"]["defaults"]["font_size"], 21.);
+        run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+        let restored = &snapshot(&mut api)?.elements()[0];
+        assert_eq!(restored.font_size, 21.);
+        assert_eq!(restored.bounds.min, Point::new(0., 50.));
+        run(&mut api, json!({"op":"toolbar","command":"Redo"}))?;
+        assert_eq!(snapshot(&mut api)?.elements()[0].font_size, 42.);
+    }
+    Ok(())
+}
+
+#[test]
+fn group_resize_uses_press_time_sizes_even_after_hitting_font_limit() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Sticky", 0)?;
+    let b = make(&mut api, "Text", 200)?;
+    for (id, size) in [(&a, 16), (&b, 32)] {
+        run(&mut api, json!({"op":"label","id":id,"text":"Title"}))?;
+        run(&mut api, json!({"op":"style","id":id,"font_size":size}))?;
+    }
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[
+            {"Press":{"at":{"x":340,"y":140}}},
+            {"Move":{"at":{"x":34000,"y":9050}}},
+            {"Move":{"at":{"x":680,"y":230}}},
+            {"Release":{"at":{"x":680,"y":230}}}
+        ]}),
+    )?;
+    let es = snapshot(&mut api)?.elements();
+    assert_eq!((es[0].font_size, es[1].font_size), (32., 64.));
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    let es = snapshot(&mut api)?.elements();
+    assert_eq!((es[0].font_size, es[1].font_size), (16., 32.));
+    Ok(())
+}
+
+#[test]
+fn connector_label_uses_length_even_for_horizontal_and_vertical_lines() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let id = run(
+        &mut api,
+        json!({"op":"create","kind":"Connector","font_size":18,"text":"Yes",
+        "bounds":{"min":{"x":0,"y":0},"max":{"x":120,"y":1}},
+        "points":[{"x":0,"y":0},{"x":120,"y":0}] }),
+    )?;
+    run(
+        &mut api,
+        json!({"op":"reconnect","id":id["id"],"points":[{"x":0,"y":0},{"x":0,"y":240}],"anchors":[null,null]}),
+    )?;
+    assert_eq!(snapshot(&mut api)?.elements()[0].font_size, 36.);
+    Ok(())
+}
+
+#[test]
+fn explicit_style_becomes_personal_defaults_but_creation_overrides_stay_local() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 0)?;
+    run(
+        &mut api,
+        json!({"op":"style","id":a,"fill":123,"fill_style":"Hatch","pattern":"Dashed","label_color":456}),
+    )?;
+    for cmd in [
+        json!({"Outline":{"width":7,"color":789}}),
+        json!({"Format":{"Italic":true}}),
+        json!({"FontSize":27}),
+    ] {
+        run(&mut api, json!({"op":"toolbar","command":cmd}))?;
+    }
+    let b = make(&mut api, "Ellipse", 200)?;
+    run(&mut api, json!({"op":"select","ids":[b]}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Format":{"Bold":true}}}),
+    )?;
+    let note = make(&mut api, "Sticky", 400)?;
+    run(&mut api, json!({"op":"style","id":note,"fill":888}))?;
+    let c = make(&mut api, "Rect", 600)?;
+    run(
+        &mut api,
+        json!({"op":"style","id":c,"stroke":{"color":333,"width":0}}),
+    )?;
+    make(&mut api, "Rect", 800)?;
+    make(&mut api, "Sticky", 1000)?;
+    let es = snapshot(&mut api)?.elements();
+    assert_eq!(
+        (es[1].stroke_width, es[1].stroke_color, es[1].color),
+        (7., 789, 123)
+    );
+    assert_eq!(es[1].diagram.fill_style, e6_scene::FillStyle::Hatch);
+    assert_eq!(es[1].diagram.pattern, e6_scene::Pattern::Dashed);
+    assert_ne!(es[2].color, es[1].color);
+    assert_eq!(es[4].color, 123);
+    assert_eq!(es[4].stroke_width, 0.);
+    assert_eq!(es[5].color, 888);
+    assert_eq!(es[5].diagram.label_color, Some(456));
+    assert_eq!(es[5].font_size, 27.);
+    assert!(!es[5].diagram.typography.auto_fit);
+    assert!(es[5].diagram.typography.italic && es[5].diagram.typography.bold);
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["settings"]["pen"]["width"], 7.);
+    run(&mut api, json!({"op":"settings","defaults":{}}))?;
+    make(&mut api, "Sticky", 1200)?;
+    let fresh = &snapshot(&mut api)?.elements()[6];
+    assert!(fresh.diagram.typography.auto_fit && !fresh.diagram.typography.bold);
+    assert_ne!(fresh.color, 888);
+    Ok(())
+}
+
+#[test]
+fn pins_roundtrip_as_named_tools_and_reject_duplicates() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let mut tools: Vec<Value> = e6_scene::Form::ALL
+        .iter()
+        .map(|(f, _)| json!({"Shape":f}))
+        .collect();
+    tools.extend(["Line", "Arrow", "Elbow", "Curve"].map(Value::from));
+    run(&mut api, json!({"op":"settings","defaults":{"pins":tools}}))?;
+    assert!(
+        run(
+            &mut api,
+            json!({"op":"settings","defaults":{"pins":["Arrow","Arrow"]}})
+        )
+        .is_err()
+    );
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["settings"]["defaults"]["pins"], json!(tools));
+    Ok(())
+}

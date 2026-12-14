@@ -4,7 +4,7 @@ use egui::{Align2, Color32, Context, Frame, Rect, Response, Sense, Stroke, Ui, V
 use icons::Icon;
 
 pub(super) const INK: Color32 = Color32::from_rgb(35, 37, 58);
-pub(super) const ACCENT: Color32 = Color32::from_rgb(83, 70, 215);
+pub const ACCENT: Color32 = Color32::from_rgb(83, 70, 215);
 pub(super) const TINT: Color32 = Color32::from_rgb(236, 234, 255);
 const BORDER: Color32 = Color32::from_rgb(227, 229, 237);
 
@@ -16,7 +16,13 @@ pub(super) fn rgb(c: u32) -> Color32 {
 pub fn configure(ctx: &Context) {
     ctx.set_theme(egui::Theme::Light);
     ctx.global_style_mut(|s| {
-        s.spacing.interact_size.y = 30.;
+        s.spacing.interact_size.y = 32.;
+        for style in [egui::TextStyle::Button, egui::TextStyle::Body] {
+            s.text_styles.insert(style, egui::FontId::proportional(14.));
+        }
+        s.visuals.widgets.inactive.corner_radius = 7.into();
+        s.visuals.widgets.hovered.corner_radius = 7.into();
+        s.visuals.widgets.active.corner_radius = 7.into();
         s.spacing.button_padding = vec2(9., 5.);
         s.visuals.override_text_color = Some(INK);
         s.visuals.panel_fill = Color32::WHITE;
@@ -43,6 +49,28 @@ pub(super) fn surface(padding: i8) -> Frame {
         })
 }
 
+/// This paints in the canvas layer so the drag keeps pointer capture.
+pub fn size_badge(painter: &egui::Painter, viewport: Rect, handle: egui::Pos2, label: &str) {
+    let galley = painter.layout_no_wrap(
+        label.to_owned(),
+        egui::FontId::monospace(12.),
+        Color32::WHITE,
+    );
+    let extent = galley.size() + vec2(20., 12.);
+    let mut origin = handle + vec2(18., 18.);
+    if origin.x + extent.x > viewport.right() - 8. {
+        origin.x = handle.x - extent.x - 18.;
+    }
+    if origin.y + extent.y > viewport.bottom() - 8. {
+        origin.y = handle.y - extent.y - 18.;
+    }
+    let pos = origin
+        .max(viewport.min + vec2(8., 8.))
+        .min(viewport.max - extent - vec2(8., 8.));
+    painter.rect_filled(Rect::from_min_size(pos, extent), 7., INK);
+    painter.galley(pos + vec2(10., 6.), galley, Color32::WHITE);
+}
+
 fn bar(
     ctx: &Context,
     id: &'static str,
@@ -59,7 +87,7 @@ fn bar(
         });
 }
 
-fn glyph(ui: &mut Ui, icon: Icon, label: &str, active: bool, side: f32) -> Response {
+pub(super) fn glyph(ui: &mut Ui, icon: Icon, label: &str, active: bool, side: f32) -> Response {
     glyph_with_sense(ui, icon, label, active, side, Sense::click())
 }
 
@@ -74,17 +102,25 @@ fn glyph_with_sense(
     let (r, response) = ui.allocate_exact_size(Vec2::splat(side), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     if active || response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(
-            r,
-            7.,
-            if active {
-                TINT
-            } else {
-                Color32::from_rgb(241, 243, 248)
-            },
+        ui.painter()
+            .rect_filled(r, 7., if active { ACCENT } else { TINT });
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            r.expand(1.),
+            8.,
+            Stroke::new(1.5, ACCENT),
+            egui::StrokeKind::Outside,
         );
     }
-    icons::paint(ui.painter(), r, icon, if active { ACCENT } else { INK });
+    let ink = if !ui.is_enabled() {
+        INK.gamma_multiply(0.38)
+    } else if active {
+        Color32::WHITE
+    } else {
+        INK
+    };
+    icons::paint(ui.painter(), r, icon, ink);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label)
@@ -104,37 +140,84 @@ fn item(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> bool {
     response.clicked()
 }
 
-fn action(ui: &mut Ui, label: &str, primary: bool) -> Response {
-    ui.add(
-        egui::Button::new(
-            egui::RichText::new(label)
-                .size(14.)
-                .strong()
-                .color(if primary { Color32::WHITE } else { INK }),
-        )
-        .min_size(vec2(68., 34.))
-        .fill(if primary {
-            ACCENT
-        } else {
-            Color32::from_rgb(243, 244, 249)
-        })
-        .corner_radius(7.),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
+pub fn minimap_controls(ui: &mut Ui) -> HudCommand {
+    let mut command = HudCommand::None;
+    ui.horizontal(|ui| {
+        ui.strong("Minimap");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if glyph(ui, Icon::Close, "Close minimap", false, 26.).clicked() {
+                command = HudCommand::ToggleMinimap;
+            }
+            if glyph(ui, Icon::Fit, "Show entire board", false, 26.).clicked() {
+                command = HudCommand::Fit;
+            }
+        });
+    });
+    command
+}
+
+pub fn minimap_height(height: f32) -> f32 {
+    (height * 0.22).clamp(70., 136.)
+}
+
+/// Personal drawing choices. Selection, camera and document identity never
+/// enter this value, so restoring it cannot reattach a new connector.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DrawingDefaults {
+    pub pins: Pins,
+    pub pen: PenSettings,
+    pub fill: u32,
+    pub sticky: u32,
+    pub comment: u32,
+    pub frame: u32,
+    pub frame_stroke: Option<PenSettings>,
+    pub borderless: bool,
+    pub pattern: e6_scene::Pattern,
+    pub fill_style: e6_scene::FillStyle,
+    pub route: e6_scene::Route,
+    pub tips: [e6_scene::Tip; 2],
+    pub label_position: e6_scene::LabelPosition,
+    pub label_color: Option<u32>,
+    pub typography: e6_scene::Typography,
+    pub font_size: Option<f32>,
+}
+
+impl Default for DrawingDefaults {
+    fn default() -> Self {
+        Self {
+            pins: Pins::default(),
+            pen: PenSettings::default(),
+            fill: 0,
+            sticky: STICKY_COLORS[0],
+            comment: 0xFFFF_FFFF,
+            frame: 0,
+            frame_stroke: None,
+            borderless: false,
+            pattern: e6_scene::Pattern::default(),
+            fill_style: e6_scene::FillStyle::default(),
+            route: e6_scene::Route::default(),
+            tips: [e6_scene::Tip::None, e6_scene::Tip::Arrow],
+            label_position: e6_scene::LabelPosition::Middle,
+            label_color: None,
+            typography: e6_scene::Typography {
+                auto_fit: true,
+                ..Default::default()
+            },
+            font_size: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Controls {
     pub panel: Option<DrawerTab>,
-    pub pen: PenSettings,
-    pub fill: u32,
+    pub drawing: DrawingDefaults,
     pub form: e6_scene::Form,
-    pub pattern: e6_scene::Pattern,
-    pub route: e6_scene::Route,
     pub repeat: bool,
     pub minimap: bool,
     pub reduced_motion: bool,
-    pub sticky: Option<u32>,
     pub timer: Option<web_time::Instant>,
 }
 
@@ -190,7 +273,7 @@ impl Chrome {
     }
 
     pub fn note_color(&self) -> u32 {
-        self.sticky.unwrap_or(STICKY_COLORS[0])
+        self.drawing.sticky
     }
 
     fn toggle(&mut self, tab: DrawerTab) {
@@ -219,10 +302,11 @@ impl Chrome {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(35.), Sense::hover());
                     icons::paint(ui.painter(), r, Icon::Logo, ACCENT);
                     ui.label(egui::RichText::new("e6paint").size(18.).strong().color(INK));
+                    ui.add_space(4.);
                     ui.separator();
                 }
                 let width = if compact {
-                    (size.x - 225.).clamp(54., 135.)
+                    (size.x - 270.).clamp(42., 135.)
                 } else {
                     (size.x - 520.).clamp(96., 228.)
                 };
@@ -299,10 +383,39 @@ impl Chrome {
                             }
                         }
                     });
+                    if !view.read_only && ui.button("Reset drawing defaults").clicked() {
+                        self.drawing = DrawingDefaults {
+                            pins: self.drawing.pins,
+                            ..Default::default()
+                        };
+                    }
                     if ui.button("Keyboard shortcuts").clicked() {
                         self.panel = Some(DrawerTab::Help);
                     }
                 });
+                if !view.read_only {
+                    ui.separator();
+                    let diagrams = glyph(ui, Icon::Diagram, "Diagrams", false, 34.);
+                    egui::Popup::menu(&diagrams)
+                        .frame(surface(10))
+                        .gap(10.)
+                        .show(|ui| {
+                            ui.set_width(228.);
+                            ui.strong("Start a diagram");
+                            if let Some(template) = crate::diagram::starters(ui) {
+                                self.panel = None;
+                                cmd = HudCommand::Panel(PanelAction::Insert(
+                                    LibraryEntry::Diagram(template),
+                                ));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if item(ui, Icon::Code, "Diagram code", false) {
+                                self.panel = Some(DrawerTab::Code);
+                                ui.close();
+                            }
+                        });
+                }
             });
         });
         bar(
@@ -354,18 +467,6 @@ impl Chrome {
                             self.toggle(DrawerTab::Comments);
                         }
                         let people = glyph(ui, Icon::People, "People on this board", false, 34.);
-                        ui.painter().circle_filled(
-                            people.rect.center(),
-                            15.,
-                            Color32::from_rgb(255, 221, 159),
-                        );
-                        ui.painter().text(
-                            people.rect.center(),
-                            Align2::CENTER_CENTER,
-                            "You",
-                            egui::FontId::proportional(12.),
-                            INK,
-                        );
                         egui::Popup::menu(&people).show(|ui| {
                             ui.strong(if view.read_only {
                                 "You · View only"
@@ -379,11 +480,7 @@ impl Chrome {
                         ui.separator();
                     }
                     ui.add_enabled_ui(a.can_present, |ui| {
-                        let present = if compact {
-                            glyph(ui, Icon::Play, "Present", false, 32.)
-                        } else {
-                            action(ui, "Present", false)
-                        };
+                        let present = glyph(ui, Icon::Play, "Present", false, 34.);
                         if present
                             .on_disabled_hover_text("Create a frame to present")
                             .clicked()
@@ -391,15 +488,21 @@ impl Chrome {
                             cmd = HudCommand::Present;
                         }
                     });
-                    let share = action(ui, "Share", true);
+                    let share = glyph(ui, Icon::Share, "Share", true, 34.);
                     egui::Popup::menu(&share).show(|ui| {
                         ui.set_min_width(164.);
                         if cfg!(target_arch = "wasm32") {
-                            if !view.read_only && ui.button("Share edit link").clicked() {
+                            if !view.read_only
+                                && ui
+                                    .button("Share edit link")
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                            {
                                 cmd = HudCommand::ShareEdit;
                             }
                             if ui
                                 .add_enabled(a.can_share_view, egui::Button::new("Share view link"))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
                             {
                                 cmd = HudCommand::ShareView;
@@ -423,13 +526,52 @@ impl Chrome {
         self.navigation(ctx, view, &mut cmd);
         if self.panel.is_some() {
             self.inspector(ctx, view, &mut cmd);
-        } else if let Some(rect) = view.selection_rect
-            && !view.read_only
-        {
-            self.selection_bar(ctx, view, rect, &mut cmd);
+        } else if !view.read_only && size.y >= 260. {
+            if view.selection_rect.is_some() {
+                self.selection_bar(ctx, view, &mut cmd);
+            } else if matches!(
+                view.active,
+                Tool::Sticky
+                    | Tool::Rect
+                    | Tool::Ellipse
+                    | Tool::Line
+                    | Tool::Connector
+                    | Tool::Pen
+                    | Tool::Eraser
+            ) {
+                bar(
+                    ctx,
+                    "drawing",
+                    Align2::CENTER_TOP,
+                    vec2(if size.x < 540. { 30. } else { 0. }, 68.),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            if view.active == Tool::Sticky {
+                                if size.x >= 480. {
+                                    let (r, _) =
+                                        ui.allocate_exact_size(Vec2::splat(32.), Sense::hover());
+                                    icons::paint(ui.painter(), r, Icon::Tool(Tool::Sticky), INK);
+                                    ui.separator();
+                                }
+                                ui.allocate_ui(vec2(182., 34.), |ui| {
+                                    if let Some(c) =
+                                        swatches(ui, "Sticky", self.note_color(), &STICKY_COLORS)
+                                    {
+                                        self.drawing.sticky = c;
+                                    }
+                                });
+                            } else if matches!(view.active, Tool::Pen | Tool::Eraser) {
+                                freehand(ui, &mut self.drawing.pen, view, &mut cmd);
+                            } else {
+                                crate::diagram::ribbon(ui, self, view.active, &mut cmd, a.sketch);
+                            }
+                        });
+                    },
+                );
+            }
         }
         if let Some(notice) = &hud.notice {
-            bar(ctx, "notice", Align2::CENTER_TOP, vec2(0., 74.), |ui| {
+            bar(ctx, "notice", Align2::CENTER_BOTTOM, vec2(0., -74.), |ui| {
                 ui.set_max_width((size.x - 96.).clamp(96., 440.));
                 ui.label(notice);
             });
@@ -487,44 +629,35 @@ impl Chrome {
     fn rail(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
         use DrawerTab as D;
         let height = ctx.content_rect().height();
-        let side = ((height - 168.) / 12.).clamp(30., 39.);
+        let side =
+            ((height - 195.) / (12. + self.drawing.pins.tools().count() as f32)).clamp(30., 39.);
         let active = view.active;
-        let pointer = if active == Tool::Pan {
-            Tool::Pan
-        } else {
-            Tool::Select
-        };
         let tools = [
             (
-                Icon::Tool(pointer),
-                "Select / Hand   V / H",
+                Icon::Tool(Tool::Select),
+                "Select   V",
                 None,
-                Some(if active == Tool::Select {
-                    Tool::Pan
-                } else {
-                    Tool::Select
-                }),
+                Some(Tool::Select),
             ),
             (Icon::Templates, "Templates", Some(D::Library), None),
             (
                 Icon::Tool(Tool::Sticky),
                 "Sticky note   N",
-                Some(D::Notes),
+                None,
                 Some(Tool::Sticky),
             ),
             (Icon::Tool(Tool::Text), "Text   T", None, Some(Tool::Text)),
             (
                 Icon::Shapes,
                 "Shapes and lines   S",
-                Some(D::Shapes),
-                Some(Tool::Rect),
+                None,
+                Some(if self.form == e6_scene::Form::Ellipse {
+                    Tool::Ellipse
+                } else {
+                    Tool::Rect
+                }),
             ),
-            (
-                Icon::Tool(Tool::Pen),
-                "Pen — 3",
-                Some(D::Pen),
-                Some(Tool::Pen),
-            ),
+            (Icon::Tool(Tool::Pen), "Pen — 3", None, Some(Tool::Pen)),
             (
                 Icon::Tool(Tool::Frame),
                 "Frame — 9",
@@ -568,6 +701,7 @@ impl Chrome {
                                         Tool::Sticky
                                             | Tool::Text
                                             | Tool::Rect
+                                            | Tool::Ellipse
                                             | Tool::Frame
                                             | Tool::Comment
                                     )
@@ -577,6 +711,36 @@ impl Chrome {
                                     Sense::click()
                                 };
                                 let button = glyph_with_sense(ui, icon, label, on, side, sense);
+                                // The rail doubles as a preview of the next mark.
+                                let sample = match tool {
+                                    Some(Tool::Sticky) => Some(self.note_color()),
+                                    Some(Tool::Text) => self.drawing.label_color,
+                                    Some(Tool::Rect | Tool::Ellipse)
+                                        if self.drawing.fill >> 24 != 0 =>
+                                    {
+                                        Some(self.drawing.fill)
+                                    }
+                                    Some(Tool::Pen) => Some(self.drawing.pen.color),
+                                    _ => None,
+                                };
+                                if let Some(color) = sample {
+                                    let center = button.rect.center_bottom() - vec2(0., 3.5);
+                                    let swatch = Rect::from_center_size(center, vec2(18., 3.5));
+                                    ui.painter().rect_filled(swatch, 2., rgb(color));
+                                    ui.painter().rect_stroke(
+                                        swatch,
+                                        2.,
+                                        Stroke::new(
+                                            0.7,
+                                            if on {
+                                                Color32::WHITE
+                                            } else {
+                                                Color32::from_black_alpha(42)
+                                            },
+                                        ),
+                                        egui::StrokeKind::Outside,
+                                    );
+                                }
                                 if button.dragged()
                                     && let Some(pos) = button.interact_pointer_pos()
                                 {
@@ -609,6 +773,11 @@ impl Chrome {
                                     }
                                     if let Some(t) = tool {
                                         *cmd = HudCommand::Tool(t);
+                                    }
+                                }
+                                if icon == Icon::Shapes {
+                                    for pin in self.drawing.pins.tools() {
+                                        pin.button(ui, self, active, cmd, side, true);
                                     }
                                 }
                             }
@@ -653,6 +822,23 @@ impl Chrome {
             vec2(-12., -12.),
             |ui| {
                 ui.horizontal(|ui| {
+                    if !view.read_only
+                        && glyph(
+                            ui,
+                            Icon::Tool(Tool::Pan),
+                            "Hand   H",
+                            view.active == Tool::Pan,
+                            side,
+                        )
+                        .clicked()
+                    {
+                        *cmd = HudCommand::Tool(if view.active == Tool::Pan {
+                            Tool::Select
+                        } else {
+                            Tool::Pan
+                        });
+                        self.panel = None;
+                    }
                     if glyph(ui, Icon::Map, "Minimap", self.minimap, side).clicked() {
                         *cmd = HudCommand::ToggleMinimap;
                     }
@@ -676,6 +862,7 @@ impl Chrome {
                             .min_size(vec2(50., side))
                             .frame(false),
                     );
+                    let zoom = zoom.on_hover_text("Zoom and view options");
                     egui::Popup::menu(&zoom).show(|ui| self.view_options(ui, view.available, cmd));
                     if glyph(ui, Icon::Plus, "Zoom in", false, side).clicked() {
                         *cmd = HudCommand::Zoom(1.2);
@@ -707,19 +894,33 @@ impl Chrome {
             Help => ("Keyboard shortcuts", true),
         };
         let size = ctx.content_rect().size();
-        let align = if right {
-            Align2::RIGHT_CENTER
+        // Leave the map reachable even while a panel is open.
+        let above_map = self.minimap && (right || size.x < 640.);
+        let reserve = if above_map {
+            minimap_height(size.y) + 62.
         } else {
-            Align2::LEFT_CENTER
+            0.
+        };
+        let align = match (right, above_map) {
+            (true, true) => Align2::RIGHT_TOP,
+            (false, true) => Align2::LEFT_TOP,
+            (true, false) => Align2::RIGHT_CENTER,
+            (false, false) => Align2::LEFT_CENTER,
         };
         let width = (size.x - 120.).clamp(185., if tab == Code { 340. } else { 244. });
         egui::Area::new(egui::Id::unique(("inspector", title)))
-            .anchor(align, vec2(if right { -12. } else { 76. }, 0.))
+            .anchor(
+                align,
+                vec2(
+                    if right { -12. } else { 76. },
+                    if above_map { 68. } else { 0. },
+                ),
+            )
             .default_width(width + 28.)
             .show(ctx, |ui| {
                 surface(12).show(ui, |ui| {
                     ui.set_width(width);
-                    ui.set_max_height((size.y - 154.).max(112.));
+                    ui.set_max_height((size.y - reserve - 154.).max(112.));
                     ui.horizontal(|ui| {
                         ui.strong(egui::RichText::new(title).size(16.));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -731,7 +932,7 @@ impl Chrome {
                     ui.separator();
                     egui::ScrollArea::vertical()
                         .id_salt(title)
-                        .max_height((size.y - 220.).max(60.))
+                        .max_height((size.y - reserve - 220.).max(60.))
                         .show(ui, |ui| match tab {
                             Library => {
                                 if let Some(action) = draw_library_content(ui) {
@@ -743,7 +944,7 @@ impl Chrome {
                                 if let Some(c) =
                                     swatches(ui, "Sticky", self.note_color(), &STICKY_COLORS)
                                 {
-                                    self.sticky = Some(c);
+                                    self.drawing.sticky = c;
                                     *cmd = HudCommand::Tool(Tool::Sticky);
                                     self.panel = None;
                                 }
@@ -760,7 +961,7 @@ impl Chrome {
                                         }
                                     }
                                     ui.separator();
-                                    pen_settings(ui, &mut self.pen);
+                                    pen_settings(ui, &mut self.drawing.pen);
                                 }
                                 if ui
                                     .selectable_label(view.available.sketch, "Sketch outlines")
@@ -969,88 +1170,133 @@ impl Chrome {
             });
     }
 
-    fn selection_bar(&self, ctx: &Context, view: &BoardView<'_>, rect: Rect, cmd: &mut HudCommand) {
+    fn selection_bar(&self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
         let size = ctx.content_rect().size();
-        if !rect.intersects(ctx.content_rect()) || size.y < 260. {
-            return;
-        }
-        let y = if rect.top() > 136. {
-            rect.top() - 68.
-        } else {
-            (rect.bottom() + 30.).min(size.y - 112.)
-        };
-        let single = view
+        let compact = size.x < 760.;
+        let selected = view
             .elements
             .iter()
-            .find(|e| view.selection.contains(e.id))
-            .filter(|_| view.selection.len() == 1);
-        let x = rect.center().x.clamp(80., size.x.max(80.));
-        let mut safe = ctx.content_rect().shrink(8.);
-        if size.x >= 540. {
-            safe.min.x += 64.;
-        }
-        egui::Area::new(egui::Id::unique("selection"))
-            .constrain_to(safe)
-            .pivot(Align2::CENTER_TOP)
-            .fixed_pos(egui::pos2(x, y))
-            .default_size(Vec2::ZERO)
-            .show(ctx, |ui| {
-                surface(5).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 3.;
-                        if let Some(e) = single
-                            && !e.locked
-                        {
-                            crate::diagram::toolbar(ui, e, cmd, size.x < 760.);
-                            ui.separator();
-                        } else if !view.available.any_selected_locked && view.selection.len() > 1 {
-                            let mut selected = view
-                                .elements
-                                .iter()
-                                .filter(|e| view.selection.contains(e.id));
-                            if let Some(first) = selected.next()
-                                && first.can_label()
-                                && selected.all(|e| e.kind == first.kind && e.can_label())
-                            {
-                                if first.kind == ElementKind::Sticky {
-                                    crate::diagram::fill_button(ui, first, cmd);
-                                }
-                                crate::diagram::typography(ui, first, cmd, size.x < 760.);
+            .filter(|e| view.selection.contains(e.id));
+        bar(
+            ctx,
+            "selection",
+            Align2::CENTER_TOP,
+            vec2(if size.x < 540. { 30. } else { 0. }, 68.),
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = if size.x < 540. { 1. } else { 3. };
+                    if let Some(first) = selected.clone().next()
+                        && !view.available.any_selected_locked
+                    {
+                        if view.selection.len() == 1 {
+                            crate::diagram::toolbar(ui, first, cmd, compact);
+                        } else {
+                            if !compact {
+                                ui.add_space(6.);
+                                ui.strong(format!("{} selected", view.selection.len()));
                                 ui.separator();
                             }
-                        }
-                        if size.x < 760. {
-                            let more = glyph(ui, Icon::More, "More actions", false, 30.);
-                            egui::Popup::menu(&more).show(|ui| {
-                                if !view.available.any_selected_locked {
-                                    if ui.button("Duplicate").clicked() {
-                                        *cmd = HudCommand::Duplicate;
-                                    }
-                                    if ui.button("Delete").clicked() {
-                                        *cmd = HudCommand::Delete;
-                                    }
-                                }
-                                arrange(ui, view, cmd);
-                            });
-                            return;
-                        }
-                        ui.menu_button("Arrange", |ui| arrange(ui, view, cmd));
-                        if !view.available.any_selected_locked {
-                            if size.x >= 540. && ui.button("Duplicate").clicked() {
-                                *cmd = HudCommand::Duplicate;
+                            if selected.clone().all(|e| {
+                                matches!(
+                                    e.kind,
+                                    ElementKind::Rect
+                                        | ElementKind::Ellipse
+                                        | ElementKind::Sticky
+                                        | ElementKind::Frame
+                                        | ElementKind::Comment
+                                )
+                            }) {
+                                crate::diagram::fill_button(ui, first, cmd, false);
                             }
-                            if ui.button("Delete").clicked() {
+                            if selected.clone().all(|e| e.can_label()) {
+                                let sample = selected
+                                    .clone()
+                                    .find(|e| e.kind != ElementKind::Sticky)
+                                    .unwrap_or(first);
+                                crate::diagram::typography(ui, sample, cmd, compact);
+                            }
+                            if view.available.can_group {
+                                ui.separator();
+                                let grouped = first.group.is_some()
+                                    && selected.clone().all(|e| e.group == first.group);
+                                let (icon, label) = if grouped {
+                                    (Icon::Ungroup, "Ungroup")
+                                } else {
+                                    (Icon::Group, "Group")
+                                };
+                                if glyph(ui, icon, label, false, 32.).clicked() {
+                                    *cmd = if grouped {
+                                        HudCommand::Ungroup
+                                    } else {
+                                        HudCommand::Group
+                                    };
+                                }
+                                if size.x >= 480. {
+                                    let align =
+                                        glyph(ui, Icon::Align, "Align and distribute", false, 32.);
+                                    egui::Popup::menu(&align).show(|ui| align_menu(ui, view, cmd));
+                                }
+                            }
+                        }
+                        ui.separator();
+                    }
+                    if !compact
+                        && !view.available.any_selected_locked
+                        && glyph(ui, Icon::Duplicate, "Duplicate", false, 32.).clicked()
+                    {
+                        *cmd = HudCommand::Duplicate;
+                    }
+                    let more = glyph(ui, Icon::Options, "Arrange", false, 32.)
+                        .on_hover_text("Arrange and more actions");
+                    egui::Popup::menu(&more).frame(surface(8)).show(|ui| {
+                        if compact
+                            && !view.available.any_selected_locked
+                            && ui.button("Duplicate").clicked()
+                        {
+                            *cmd = HudCommand::Duplicate;
+                        }
+                        arrange(ui, view, cmd);
+                        if !view.available.any_selected_locked {
+                            ui.separator();
+                            if ui
+                                .button(
+                                    egui::RichText::new("Delete")
+                                        .color(Color32::from_rgb(180, 36, 64)),
+                                )
+                                .clicked()
+                            {
                                 *cmd = HudCommand::Delete;
                             }
                         }
                     });
                 });
-            });
+            },
+        );
+    }
+}
+
+fn align_menu(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
+    use e6_editor::align::AlignMode::*;
+    for (name, mode, n) in [
+        ("Left", Left, 2),
+        ("Center", CenterH, 2),
+        ("Right", Right, 2),
+        ("Top", Top, 2),
+        ("Middle", CenterV, 2),
+        ("Bottom", Bottom, 2),
+        ("Distribute horizontally", DistributeH, 3),
+        ("Distribute vertically", DistributeV, 3),
+    ] {
+        if ui
+            .add_enabled(view.hud.selected_elements >= n, egui::Button::new(name))
+            .clicked()
+        {
+            *cmd = HudCommand::Align(mode);
+        }
     }
 }
 
 fn arrange(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
-    use e6_editor::align::AlignMode::*;
     let a = view.available;
     ui.set_min_width(188.);
     if ui
@@ -1070,25 +1316,7 @@ fn arrange(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
         if ui.button("Group").clicked() {
             *cmd = HudCommand::Group;
         }
-        ui.menu_button("Align and distribute", |ui| {
-            for (name, mode, n) in [
-                ("Left", Left, 2),
-                ("Center", CenterH, 2),
-                ("Right", Right, 2),
-                ("Top", Top, 2),
-                ("Middle", CenterV, 2),
-                ("Bottom", Bottom, 2),
-                ("Distribute horizontally", DistributeH, 3),
-                ("Distribute vertically", DistributeV, 3),
-            ] {
-                if ui
-                    .add_enabled(view.hud.selected_elements >= n, egui::Button::new(name))
-                    .clicked()
-                {
-                    *cmd = HudCommand::Align(mode);
-                }
-            }
-        });
+        ui.menu_button("Align and distribute", |ui| align_menu(ui, view, cmd));
     }
     for (name, c) in [
         ("Ungroup", HudCommand::Ungroup),
@@ -1123,11 +1351,27 @@ pub fn swatches(ui: &mut Ui, name: &str, current: u32, palette: &[u32]) -> Optio
                 )
             });
             ui.painter().circle_filled(r.center(), 10., rgb(color));
+            if current == color {
+                let ink = if rgb(color).intensity() > 0.55 {
+                    INK
+                } else {
+                    Color32::WHITE
+                };
+                let c = r.center();
+                ui.painter().add(egui::Shape::line(
+                    vec![c + vec2(-4., 0.), c + vec2(-1., 3.), c + vec2(5., -4.)],
+                    Stroke::new(1.8, ink),
+                ));
+            }
             if current == color || response.hovered() || response.has_focus() {
                 ui.painter()
                     .circle_stroke(r.center(), 12., Stroke::new(1.7, ACCENT));
             }
-            if response.clicked() {
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("{name} · #{:06X}", color & 0xFFFFFF))
+                .clicked()
+            {
                 picked = Some(color);
             }
         }
@@ -1135,16 +1379,98 @@ pub fn swatches(ui: &mut Ui, name: &str, current: u32, palette: &[u32]) -> Optio
     picked
 }
 
-pub fn pen_settings(ui: &mut Ui, pen: &mut PenSettings) {
-    ui.label("Stroke");
+fn pen_width(ui: &mut Ui, pen: &mut PenSettings) {
+    ui.add(
+        egui::DragValue::new(&mut pen.width)
+            .range(0.5..=1024.)
+            .clamp_existing_to_range(false)
+            .speed(0.25)
+            .suffix(" px"),
+    )
+    .on_hover_text("Drag to adjust or click to enter a width");
+}
+
+fn pen_colors(ui: &mut Ui, pen: &mut PenSettings) {
     if let Some(c) = swatches(ui, "Pen", pen.color, &PEN_COLORS) {
         pen.color = c;
     }
-    ui.horizontal(|ui| {
-        for (name, width) in PEN_WIDTHS {
-            ui.selectable_value(&mut pen.width, width, name);
+}
+
+fn width_samples(ui: &mut Ui, pen: &mut PenSettings, side: f32) {
+    for (name, width) in PEN_WIDTHS {
+        let b = ui.add_sized(
+            [side, 32.],
+            egui::Button::selectable(pen.width == width, "").frame_when_inactive(true),
+        );
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        let c = b.rect.center();
+        let delta = vec2(side * 0.28, 0.);
+        let ink = if rgb(pen.color).intensity() > 0.8 {
+            INK
+        } else {
+            rgb(pen.color)
+        };
+        ui.painter()
+            .line_segment([c - delta, c + delta], Stroke::new(width, ink));
+        if b.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("{name} · {width} px"))
+            .clicked()
+        {
+            pen.width = width;
         }
+    }
+}
+
+pub fn pen_settings(ui: &mut Ui, pen: &mut PenSettings) {
+    ui.horizontal(|ui| {
+        ui.strong("Stroke");
+        pen_width(ui, pen);
     });
+    pen_colors(ui, pen);
+    ui.horizontal(|ui| {
+        let side = ((ui.available_width() - ui.spacing().item_spacing.x * 2.) / 3.).clamp(42., 72.);
+        width_samples(ui, pen, side);
+    });
+}
+
+fn freehand(ui: &mut Ui, pen: &mut PenSettings, view: &BoardView<'_>, cmd: &mut HudCommand) {
+    for (tool, name) in [(Tool::Pen, "Draw   P"), (Tool::Eraser, "Eraser   E")] {
+        if glyph(ui, Icon::Tool(tool), name, tool == view.active, 32.).clicked() {
+            *cmd = HudCommand::Tool(tool);
+        }
+    }
+    ui.separator();
+    let wide = ui.ctx().content_rect().width() >= 610.;
+    if wide {
+        ui.allocate_ui(vec2(182., 34.), |ui| pen_colors(ui, pen));
+        ui.separator();
+    }
+    width_samples(ui, pen, if wide { 44. } else { 30. });
+    if wide {
+        pen_width(ui, pen);
+    }
+    ui.separator();
+    let options = glyph(ui, Icon::Options, "Pen options", false, 32.);
+    egui::Popup::from_toggle_button_response(&options)
+        .gap(10.)
+        .frame(surface(10))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_width(218.);
+            if !wide {
+                pen_colors(ui, pen);
+                pen_width(ui, pen);
+            }
+            if let Some(c) = crate::diagram::custom_color(ui, pen.color, true) {
+                pen.color = c;
+            }
+            if ui
+                .selectable_label(view.available.sketch, "Sketch outlines")
+                .clicked()
+            {
+                *cmd = HudCommand::ToggleSketch;
+            }
+        });
 }
 
 pub fn presentation(
@@ -1228,8 +1554,12 @@ pub fn presentation(
                     cmd = HudCommand::BeginPresentation((index + 1).min(count.saturating_sub(1)));
                 }
                 ui.separator();
-                if ui
-                    .button(if playing { "Pause" } else { "Play" })
+                let (icon, label) = if playing {
+                    (Icon::Pause, "Pause")
+                } else {
+                    (Icon::Play, "Play")
+                };
+                if glyph(ui, icon, label, false, 32.)
                     .on_hover_text(format!("Advance every {seconds} seconds"))
                     .clicked()
                 {
@@ -1252,7 +1582,7 @@ pub fn presentation(
                         };
                     }
                 });
-                if ui.button("Exit").clicked() {
+                if glyph(ui, Icon::Close, "Exit presentation", false, 32.).clicked() {
                     cmd = HudCommand::ExitPresentation;
                 }
             });

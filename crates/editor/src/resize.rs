@@ -18,6 +18,8 @@ pub struct ResizeFrame {
     pub bounds: Aabb,
     pub rotation: f32,
     pub multiple: bool,
+    /// Nonuniform scaling of tilted group members would require shear.
+    pub uniform: bool,
 }
 
 impl ResizeFrame {
@@ -26,12 +28,14 @@ impl ResizeFrame {
         let first = members.next()?;
         let mut bounds = first.bounds;
         let mut multiple = false;
+        let mut tilted = first.rotation != 0.;
         let mut has_unlocked = !first.locked;
         for element in members {
-            if first.rotation != 0.0 || element.rotation != 0.0 {
-                return None;
+            if !multiple && tilted {
+                bounds = Aabb::from_points(&first.rotated_corners())?;
             }
-            bounds = bounds.union(element.bounds);
+            tilted |= element.rotation != 0.;
+            bounds = bounds.union(Aabb::from_points(&element.rotated_corners())?);
             multiple = true;
             has_unlocked |= !element.locked;
         }
@@ -41,7 +45,8 @@ impl ResizeFrame {
         let size = bounds.size();
         (has_unlocked && size.width > 0.0 && size.height > 0.0).then_some(Self {
             bounds,
-            rotation: first.rotation,
+            rotation: if multiple { 0. } else { first.rotation },
+            uniform: multiple && tilted,
             multiple,
         })
     }

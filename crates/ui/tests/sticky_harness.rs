@@ -24,6 +24,8 @@ fn sticky_palette_dispatches_recolor() -> Result<(), Box<dyn std::error::Error>>
 fn sticky_typography_dispatches_individual_properties() -> Result<(), Box<dyn std::error::Error>> {
     use e6_ui::TextChange;
     for (path, expected) in [
+        (vec!["Increase font size"], HudCommand::FontSize(26.)),
+        (vec!["Decrease font size"], HudCommand::FontSize(22.)),
         (vec!["Bold"], HudCommand::Format(TextChange::Bold(true))),
         (
             vec!["Aa  24", "Mono"],

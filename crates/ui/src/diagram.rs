@@ -1,5 +1,6 @@
 //! Shape picker and context-sensitive drawing controls.
-use super::chrome::{ACCENT, INK, TINT, rgb, swatches};
+use super::chrome::{ACCENT, INK, TINT, glyph, rgb, swatches};
+use super::icons::Icon;
 use crate::{HudCommand, PEN_COLORS, PanelAction, PenSettings, STICKY_COLORS, TextChange, Tool};
 use e6_scene::{
     Aabb, Diagram, Element, ElementKind, Form, LabelPosition, Pattern, Point, Route, Size, Tip,
@@ -39,6 +40,18 @@ fn dropped(ui: &Ui, button: &Response) -> Option<egui::Pos2> {
     .then_some(pos)
 }
 
+fn preview(ui: &Ui, b: &Response, form: Form) {
+    if b.dragged()
+        && let Some(pos) = b.interact_pointer_pos()
+    {
+        let p = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::unique("diagram_preview"),
+        ));
+        symbol(&p, Rect::from_min_size(pos, vec2(80., 50.)), form, ACCENT);
+    }
+}
+
 fn grid(ui: &mut Ui, current: Option<Form>, drop: &mut Option<egui::Pos2>) -> Option<Form> {
     let mut picked = None;
     let side = ((ui.available_width() - ui.spacing().item_spacing.x * 4.) / 5.).clamp(28., 45.);
@@ -49,15 +62,7 @@ fn grid(ui: &mut Ui, current: Option<Form>, drop: &mut Option<egui::Pos2>) -> Op
                 let b = tile(ui, name, active, side);
                 let r = b.rect.shrink2(vec2(side * 0.21, side * 0.26));
                 symbol(ui.painter(), r, form, if active { ACCENT } else { INK });
-                if b.dragged()
-                    && let Some(pos) = b.interact_pointer_pos()
-                {
-                    let p = ui.ctx().layer_painter(egui::LayerId::new(
-                        egui::Order::Tooltip,
-                        egui::Id::unique("diagram_preview"),
-                    ));
-                    symbol(&p, Rect::from_min_size(pos, vec2(80., 50.)), form, ACCENT);
-                }
+                preview(ui, &b, form);
                 let destination = dropped(ui, &b);
                 if b.clicked() || destination.is_some() {
                     picked = Some(form);
@@ -125,12 +130,12 @@ fn pattern_options(ui: &mut Ui, pattern: &mut Pattern) {
 fn style_popup(button: &Response) -> egui::Popup<'_> {
     egui::Popup::from_toggle_button_response(button)
         .frame(super::chrome::surface(10))
-        .align(egui::RectAlign::TOP_START)
         .gap(10.)
+        .align(egui::RectAlign::BOTTOM_START)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
 }
 
-fn custom_color(ui: &mut Ui, color: u32, opacity: bool) -> Option<u32> {
+pub(super) fn custom_color(ui: &mut Ui, color: u32, opacity: bool) -> Option<u32> {
     let [a, r, g, b] = color.to_be_bytes();
     let mut rgb = [r, g, b];
     let mut alpha = f32::from(a) * 100. / 255.;
@@ -216,16 +221,53 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
     use e6_scene::{Family, TextAlign};
     let t = e.diagram.typography;
     let auto = t.auto_fit && e.kind == ElementKind::Sticky;
-    let size = if auto {
-        "Auto".to_owned()
-    } else {
-        format!("{}", e.font_size.round())
+    let current = match super::cached_label(ui.ctx(), e) {
+        Ok(layout) => layout.size.round().clamp(1., 1024.),
+        Err(message) => {
+            ui.colored_label(Color32::RED, message);
+            return;
+        }
     };
+    let step = |ui: &mut Ui, cmd: &mut HudCommand, delta: f32| {
+        let (icon, label) = if delta > 0. {
+            (Icon::Plus, "Increase font size")
+        } else {
+            (Icon::Minus, "Decrease font size")
+        };
+        if glyph(ui, icon, label, false, 30.).clicked() {
+            *cmd = HudCommand::FontSize((current + delta).clamp(1., 1024.));
+        }
+    };
+    if !compact {
+        step(ui, cmd, -2.);
+    }
+    let prefix = if auto { "Auto" } else { "Aa" };
     let button = ui
-        .add_sized([68., 30.], egui::Button::new(format!("Aa  {size}")))
-        .on_hover_text("Text formatting");
+        .add_sized(
+            [52., 32.],
+            egui::Button::new(
+                egui::RichText::new(format!("{current:.0}"))
+                    .size(14.)
+                    .color(if auto { ACCENT } else { INK }),
+            )
+            .fill(if auto {
+                TINT
+            } else {
+                Color32::from_rgb(244, 245, 249)
+            })
+            .corner_radius(7.),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if auto {
+            "Auto fit · Font, size, alignment and text color"
+        } else {
+            "Font, size, alignment and text color"
+        });
+    button.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{prefix}  {current}"))
+    });
     style_popup(&button).show(|ui| {
-        ui.set_width(228.);
+        ui.set_width(244.);
         ui.spacing_mut().item_spacing = vec2(4., 5.);
         ui.spacing_mut().button_padding = vec2(8., 4.);
         ui.horizontal(|ui| {
@@ -243,17 +285,14 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
                     .on_hover_text("Fit text to this note as you type or resize")
                     .clicked()
             {
-                *cmd = HudCommand::Format(TextChange::AutoFit(!auto));
+                *cmd = if auto {
+                    HudCommand::FontSize(current)
+                } else {
+                    HudCommand::Format(TextChange::AutoFit(true))
+                };
             }
         });
         ui.horizontal(|ui| {
-            let current = match super::cached_label(ui.ctx(), e) {
-                Ok(layout) => layout.size.round().clamp(1., 1024.),
-                Err(message) => {
-                    ui.colored_label(Color32::RED, message);
-                    return;
-                }
-            };
             let mut size = current;
             ui.label("Size");
             if ui.button("−").clicked() {
@@ -302,7 +341,7 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
             });
         }
         ui.separator();
-        ui.label("Text color");
+        ui.strong("Text color");
         if let Some(color) = swatches(ui, "Text", e.label_ink(), &PEN_COLORS) {
             *cmd = HudCommand::Format(TextChange::Color(Some(color)));
         }
@@ -322,6 +361,8 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
         });
     });
     if !compact {
+        step(ui, cmd, 2.);
+        ui.separator();
         emphasis(ui, e, cmd);
     }
 }
@@ -338,40 +379,160 @@ fn routes(ui: &mut Ui, d: &mut Diagram) {
     });
 }
 
-pub fn picker(ui: &mut Ui, chrome: &mut crate::Chrome, active: Tool, cmd: &mut HudCommand) {
-    ui.label("Basic shapes");
-    if let Some(form) = grid(
-        ui,
-        matches!(active, Tool::Rect | Tool::Ellipse).then_some(chrome.form),
-        &mut chrome.dropped_at,
-    ) {
-        chrome.form = form;
-        *cmd = HudCommand::Tool(if form == Form::Ellipse {
-            Tool::Ellipse
-        } else {
-            Tool::Rect
-        });
-        chrome.panel = None;
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Shortcut {
+    Shape(Form),
+    Line,
+    Arrow,
+    Elbow,
+    Curve,
+}
+
+const LINES: [Shortcut; 4] = [
+    Shortcut::Line,
+    Shortcut::Arrow,
+    Shortcut::Elbow,
+    Shortcut::Curve,
+];
+
+/// The wire format names each tool. The bit mask only exists for the frame-local
+/// copy of the controls, and is never persisted as a numeric tool ID.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "Vec<Shortcut>", into = "Vec<Shortcut>")]
+pub struct Pins(u16);
+
+impl Pins {
+    pub(super) fn tools(self) -> impl Iterator<Item = Shortcut> {
+        Form::ALL
+            .into_iter()
+            .map(|(f, _)| Shortcut::Shape(f))
+            .chain(LINES)
+            .filter(move |t| self.contains(*t))
     }
-    ui.separator();
-    ui.label("Lines & connectors");
-    ui.horizontal(|ui| {
-        for (label, tool, route) in [
-            ("Line", Tool::Line, Route::Straight),
-            ("Arrow", Tool::Connector, Route::Straight),
-            ("Elbow connector", Tool::Connector, Route::Elbow),
-            ("Curved connector", Tool::Connector, Route::Curve),
-        ] {
-            let on = active == tool && chrome.route == route;
-            let b = tile(
-                ui,
-                label,
-                on,
-                (ui.available_height().min(42.)).clamp(32., 42.),
+    fn contains(self, tool: Shortcut) -> bool {
+        self.0 & tool.bit() != 0
+    }
+}
+
+impl TryFrom<Vec<Shortcut>> for Pins {
+    type Error = &'static str;
+    fn try_from(tools: Vec<Shortcut>) -> Result<Self, Self::Error> {
+        let mut pins = Self::default();
+        for t in tools {
+            if pins.contains(t) {
+                return Err("Duplicate pinned tool");
+            }
+            pins.0 |= t.bit();
+        }
+        Ok(pins)
+    }
+}
+
+impl From<Pins> for Vec<Shortcut> {
+    fn from(pins: Pins) -> Self {
+        pins.tools().collect()
+    }
+}
+
+impl Shortcut {
+    fn bit(self) -> u16 {
+        1 << match self {
+            Self::Shape(f) => f as u32,
+            Self::Line => 10,
+            Self::Arrow => 11,
+            Self::Elbow => 12,
+            Self::Curve => 13,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Shape(f) => Form::ALL[f as usize].1,
+            Self::Line => "Line",
+            Self::Arrow => "Arrow",
+            Self::Elbow => "Elbow connector",
+            Self::Curve => "Curved connector",
+        }
+    }
+
+    fn route(self) -> Route {
+        match self {
+            Self::Elbow => Route::Elbow,
+            Self::Curve => Route::Curve,
+            _ => Route::Straight,
+        }
+    }
+
+    fn current(chrome: &crate::Chrome, active: Tool) -> Option<Self> {
+        match active {
+            Tool::Rect | Tool::Ellipse => Some(Self::Shape(chrome.form)),
+            Tool::Line => Some(Self::Line),
+            Tool::Connector => Some(match chrome.drawing.route {
+                Route::Straight => Self::Arrow,
+                Route::Elbow => Self::Elbow,
+                Route::Curve => Self::Curve,
+            }),
+            _ => None,
+        }
+    }
+
+    fn choose(self, chrome: &mut crate::Chrome, cmd: &mut HudCommand) {
+        chrome.panel = None;
+        *cmd = HudCommand::Tool(match self {
+            Self::Shape(form) => {
+                chrome.form = form;
+                if form == Form::Ellipse {
+                    Tool::Ellipse
+                } else {
+                    Tool::Rect
+                }
+            }
+            _ => {
+                chrome.drawing.route = self.route();
+                if self == Self::Line {
+                    Tool::Line
+                } else {
+                    if self == Self::Arrow && chrome.drawing.tips == [Tip::None; 2] {
+                        chrome.drawing.tips[1] = Tip::Arrow;
+                    }
+                    Tool::Connector
+                }
+            }
+        });
+    }
+
+    pub(super) fn button(
+        self,
+        ui: &mut Ui,
+        chrome: &mut crate::Chrome,
+        active: Tool,
+        cmd: &mut HudCommand,
+        side: f32,
+        rail: bool,
+    ) {
+        let on = Self::current(chrome, active) == Some(self);
+        let label = if rail {
+            format!("Pinned · {}", self.name())
+        } else {
+            self.name().to_owned()
+        };
+        let b = tile(ui, &label, on, side);
+        let color = if on { ACCENT } else { INK };
+        if let Self::Shape(form) = self {
+            symbol(
+                ui.painter(),
+                b.rect.shrink2(vec2(side * 0.21, side * 0.26)),
+                form,
+                color,
             );
+            preview(ui, &b, form);
+        } else {
+            let route = self.route();
             let c = b.rect.center();
             let pt = |x, y| c + vec2(x, y);
-            let ink = Stroke::new(1.6, if on { ACCENT } else { INK });
+            let ink = Stroke::new(1.6, color);
             let path = match route {
                 Route::Straight => vec![pt(-11., 8.), pt(11., -8.)],
                 Route::Elbow => vec![pt(-11., 8.), pt(0., 8.), pt(0., -8.), pt(11., -8.)],
@@ -385,7 +546,7 @@ pub fn picker(ui: &mut Ui, chrome: &mut crate::Chrome, active: Tool, cmd: &mut H
                 ],
             };
             ui.painter().add(egui::Shape::line(path, ink));
-            if tool == Tool::Connector {
+            if self != Self::Line {
                 let (a, b) = if route == Route::Straight {
                     (pt(4., -8.), pt(9., -1.))
                 } else {
@@ -394,26 +555,151 @@ pub fn picker(ui: &mut Ui, chrome: &mut crate::Chrome, active: Tool, cmd: &mut H
                 ui.painter()
                     .add(egui::Shape::line(vec![a, pt(11., -8.), b], ink));
             }
-            let drop = dropped(ui, &b);
-            if b.clicked() || drop.is_some() {
-                chrome.dropped_at = drop;
-                chrome.route = route;
-                chrome.panel = None;
-                *cmd = HudCommand::Tool(tool);
+        }
+        if rail || chrome.drawing.pins.contains(self) {
+            ui.painter()
+                .circle_filled(b.rect.right_top() + vec2(-4., 4.), 2.3, ACCENT);
+        }
+        let drop = dropped(ui, &b);
+        if b.clicked() || drop.is_some() {
+            chrome.dropped_at = drop;
+            self.choose(chrome, cmd);
+        }
+        b.context_menu(|ui| {
+            if ui.button(self.pin_label(chrome)).clicked() {
+                chrome.drawing.pins.0 ^= self.bit();
+                ui.close();
             }
+        });
+    }
+
+    fn pin_label(self, chrome: &crate::Chrome) -> String {
+        if chrome.drawing.pins.contains(self) {
+            format!("Unpin {}", self.name())
+        } else {
+            format!("Pin {} to toolbar", self.name())
+        }
+    }
+}
+
+fn options(ui: &mut Ui, chrome: &mut crate::Chrome) {
+    let previous = chrome.drawing.pen;
+    crate::pen_settings(ui, &mut chrome.drawing.pen);
+    if previous != chrome.drawing.pen {
+        chrome.drawing.borderless = false;
+    }
+    pattern_options(ui, &mut chrome.drawing.pattern);
+    ui.label("Fill");
+    if let Some(color) = swatches(ui, "Fill", chrome.drawing.fill, &STICKY_COLORS) {
+        chrome.drawing.fill = color;
+    }
+    if ui
+        .selectable_label(chrome.drawing.fill == 0, "No fill")
+        .clicked()
+    {
+        chrome.drawing.fill = 0;
+    }
+}
+
+pub fn picker(ui: &mut Ui, chrome: &mut crate::Chrome, active: Tool, cmd: &mut HudCommand) {
+    ui.label("Basic shapes");
+    if let Some(form) = grid(
+        ui,
+        matches!(active, Tool::Rect | Tool::Ellipse).then_some(chrome.form),
+        &mut chrome.dropped_at,
+    ) {
+        Shortcut::Shape(form).choose(chrome, cmd);
+    }
+    ui.separator();
+    ui.label("Lines & connectors");
+    ui.horizontal(|ui| {
+        for t in LINES {
+            t.button(ui, chrome, active, cmd, 38., false);
         }
     });
     ui.separator();
-    ui.checkbox(&mut chrome.repeat, "Keep drawing")
-        .on_hover_text("Keep the tool active until Escape");
-    crate::pen_settings(ui, &mut chrome.pen);
-    pattern_options(ui, &mut chrome.pattern);
-    ui.label("Fill");
-    if let Some(color) = swatches(ui, "Fill", chrome.fill, &STICKY_COLORS) {
-        chrome.fill = color;
+    ui.checkbox(&mut chrome.repeat, "Keep drawing");
+    options(ui, chrome);
+}
+
+pub(super) fn ribbon(
+    ui: &mut Ui,
+    chrome: &mut crate::Chrome,
+    active: Tool,
+    cmd: &mut HudCommand,
+    sketch: bool,
+) {
+    let width = ui.ctx().content_rect().width();
+    let Some(current) = Shortcut::current(chrome, active) else {
+        return;
+    };
+    let count = if width >= 820. {
+        10
+    } else if width >= 600. {
+        5
+    } else if width >= 440. {
+        3
+    } else {
+        1
+    };
+    for (form, _) in Form::ALL.into_iter().take(count) {
+        Shortcut::Shape(form).button(ui, chrome, active, cmd, 34., false);
     }
-    if ui.selectable_label(chrome.fill == 0, "No fill").clicked() {
-        chrome.fill = 0;
+    if count < Form::ALL.len() {
+        let more = glyph(ui, Icon::Shapes, "All shapes", false, 32.);
+        egui::Popup::menu(&more).show(|ui| {
+            ui.set_width(215.);
+            if let Some(form) = grid(ui, Some(chrome.form), &mut chrome.dropped_at) {
+                Shortcut::Shape(form).choose(chrome, cmd);
+            }
+        });
+    }
+    ui.separator();
+    for t in LINES {
+        if width >= 440. || matches!(t, Shortcut::Arrow | Shortcut::Line) {
+            t.button(ui, chrome, active, cmd, 34., false);
+        }
+    }
+    ui.separator();
+    let style = tile(ui, "Drawing style", false, 34.);
+    stroke_preview(
+        ui,
+        style.rect.shrink(5.),
+        chrome.drawing.pattern,
+        Stroke::new(
+            chrome.drawing.pen.width.clamp(1.5, 4.),
+            rgb(chrome.drawing.pen.color),
+        ),
+    );
+    style_popup(&style).show(|ui| {
+        ui.set_width(230.);
+        options(ui, chrome);
+        if ui.selectable_label(sketch, "Sketch outlines").clicked() {
+            *cmd = HudCommand::ToggleSketch;
+        }
+        if width < 440. {
+            ui.horizontal(|ui| {
+                for t in [Shortcut::Elbow, Shortcut::Curve] {
+                    t.button(ui, chrome, active, cmd, 34., false);
+                }
+            });
+        }
+    });
+    if glyph(
+        ui,
+        Icon::Repeat,
+        "Keep drawing until Escape",
+        chrome.repeat,
+        32.,
+    )
+    .clicked()
+    {
+        chrome.repeat = !chrome.repeat;
+    }
+    ui.separator();
+    let pinned = chrome.drawing.pins.contains(current);
+    if glyph(ui, Icon::Pin, &current.pin_label(chrome), pinned, 32.).clicked() {
+        chrome.drawing.pins.0 ^= current.bit();
     }
 }
 
@@ -458,7 +744,7 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
             ElementKind::Sticky | ElementKind::Frame | ElementKind::Comment
         )
     {
-        fill_button(ui, e, cmd);
+        fill_button(ui, e, cmd, true);
     }
     if shape
         || matches!(
@@ -504,58 +790,58 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
         });
     }
     if e.is_line() {
-        ui.menu_button(
-            if compact {
-                "Line"
-            } else {
-                match diagram.route {
-                    Route::Straight => "Straight",
-                    Route::Elbow => "Elbow",
-                    Route::Curve => "Curve",
+        let line = glyph(
+            ui,
+            Icon::Route,
+            "Routing, arrowheads and label position",
+            false,
+            32.,
+        );
+        style_popup(&line).show(|ui| {
+            routes(ui, &mut diagram);
+            ui.label("Label position");
+            ui.horizontal(|ui| {
+                for (pos, name) in [
+                    (LabelPosition::Start, "Start"),
+                    (LabelPosition::Middle, "Middle"),
+                    (LabelPosition::End, "End"),
+                ] {
+                    ui.selectable_value(&mut diagram.label_position, pos, name);
                 }
-            },
-            |ui| {
-                routes(ui, &mut diagram);
-                ui.label("Label position");
+            });
+            for (i, label) in ["Start", "End"].into_iter().enumerate() {
+                ui.label(label);
                 ui.horizontal(|ui| {
-                    for (pos, name) in [
-                        (LabelPosition::Start, "Start"),
-                        (LabelPosition::Middle, "Middle"),
-                        (LabelPosition::End, "End"),
+                    for (tip, name) in [
+                        (Tip::None, "None"),
+                        (Tip::Arrow, "Arrow"),
+                        (Tip::Open, "Open"),
+                        (Tip::Circle, "Dot"),
+                        (Tip::Diamond, "Diamond"),
                     ] {
-                        ui.selectable_value(&mut diagram.label_position, pos, name);
+                        ui.selectable_value(&mut diagram.tips[i], tip, name);
                     }
                 });
-                for (i, label) in ["Start", "End"].into_iter().enumerate() {
-                    ui.label(label);
-                    ui.horizontal(|ui| {
-                        for (tip, name) in [
-                            (Tip::None, "None"),
-                            (Tip::Arrow, "Arrow"),
-                            (Tip::Open, "Open"),
-                            (Tip::Circle, "Dot"),
-                            (Tip::Diamond, "Diamond"),
-                        ] {
-                            ui.selectable_value(&mut diagram.tips[i], tip, name);
-                        }
-                    });
-                }
-                if ui.button("Reverse arrowheads").clicked() {
-                    diagram.tips.swap(0, 1);
-                }
-            },
-        );
+            }
+            if ui.button("Reverse arrowheads").clicked() {
+                diagram.tips.swap(0, 1);
+            }
+        });
     }
     if e.can_label() {
-        if ui
-            .button(if compact {
-                "T"
-            } else if e.text.is_empty() {
-                "+ Label"
-            } else {
-                "Edit text"
-            })
-            .on_hover_text("Edit label · Enter")
+        if (!compact || e.text.is_empty())
+            && glyph(
+                ui,
+                Icon::Tool(Tool::Text),
+                if e.text.is_empty() {
+                    "Add label"
+                } else {
+                    "Edit text"
+                },
+                false,
+                32.,
+            )
+            .on_hover_text("Enter")
             .clicked()
         {
             *cmd = HudCommand::EditLabel(e.id);
@@ -567,13 +853,13 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
     }
 }
 
-pub fn fill_button(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
+pub fn fill_button(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, single: bool) {
     let shape = matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse);
     let b = color_button(ui, "Fill color", e.color);
     style_popup(&b).show(|ui| {
         ui.set_width(230.);
-        ui.label("Fill");
-        if shape {
+        ui.strong("Fill");
+        if shape && single {
             use e6_scene::FillStyle;
             ui.horizontal(|ui| {
                 for (style, name) in [

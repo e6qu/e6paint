@@ -10,7 +10,7 @@ fn pen_options_dispatch_width_and_color() -> Result<(), Box<dyn std::error::Erro
         h.get_by_label(label).click();
         h.run();
     }
-    assert_eq!(h.state().chrome.pen.width, 6.);
-    assert_eq!(h.state().chrome.pen.color, 0xFF2E_5E8E);
+    assert_eq!(h.state().chrome.drawing.pen.width, 6.);
+    assert_eq!(h.state().chrome.drawing.pen.color, 0xFF2E_5E8E);
     Ok(())
 }

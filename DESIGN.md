@@ -135,6 +135,12 @@ values to an in-process dispatcher. The editor reduces pointer events into docum
 operations. The native and web hosts own rendering, storage, platform dialogs and
 external transport. This keeps pointer input local even when no network is available.
 
+Each resize captures the original bounds and type size per member. The document
+applies geometry and scaled text in one transaction. Uniform scaling preserves
+rotation for mixed-angle selections. Auto-fit labels are still measured in world
+space by the renderer. Personal drawing defaults belong to the controller and
+are persisted by the host separately from snapshots and collaboration updates.
+
 The CLI, HTTP and MCP adapters deserialize the same commands. Native JSON Schema
 comes from the Rust types. A bounded queue serializes remote calls on the board
 owner's thread. Headless mode runs the controller without eframe or a GPU. The
