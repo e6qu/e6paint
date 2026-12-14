@@ -33,6 +33,9 @@ Use `--api` to edit the same live desktop board from multiple clients.
 ```sh
 export PATH="$PWD/target/debug:$PATH"
 e6-app read
+e6-app tools
+e6-app settings '{"dark":true}'
+e6-app search '{"query":"Review","open":true}'
 e6-app call '{"op":"rename","title":"Review flow"}'
 echo '{"op":"toolbar","command":"Fit"}' | e6-app call -
 curl --fail-with-body http://127.0.0.1:7456/api/v1/command \
@@ -45,6 +48,40 @@ browser exposes `await window.e6paint.command({op:"read"})` after startup.
 The Rust equivalent is `BoardApi::execute(BoardCommand)`. Validation failures
 return HTTP 422 with an error message, a nonzero CLI exit, a rejected browser
 promise or an MCP tool error.
+
+Every operation is also a CLI subcommand. Use `e6-app <op> '<fields>'`
+without the `op` key, or pass `-` for JSON on stdin. The screenshot command
+uses `-` for binary output. Use `e6-app call -` for JSON input in that case.
+Run `e6-app --help` for the operation list and `e6-app tools` for JSON schemas.
+
+## See the current board
+
+```sh
+e6-app screenshot board.png
+e6-app screenshot --viewport - > view.png
+e6-app hit_test '{"screen":true,"at":{"x":380,"y":240}}'
+```
+
+On desktop and in an attached browser tab, `{"op":"screenshot"}` captures the
+application surface, including the toolbar, overlays and active presentation.
+It excludes other windows and browser chrome. Live hosts wait for camera
+transitions before submitting that frame. The headless server defaults to
+`viewport` and rejects an explicit `editor` request.
+
+Use `{"op":"screenshot","scope":"viewport"}` for a clean rendering at the
+current camera on any host. It uses the SVG rasterizer, including the paper
+color and the current slide, without the grid, selection or editor controls.
+Text metrics and sketch strokes can differ from the GPU view. Whole-board
+exports keep document colors regardless of the local theme.
+
+HTTP and browser results include `base64`, `mimeType`, physical `width` and
+`height`, `scope`, `selection`, `world`, `zoom` and `pixels_per_point`.
+For an agent, call `board_screenshot` with `{}`, then `board_hit_test` with
+`{"screen":true,"at":{"x":380,"y":240}}`. This identifies the topmost
+selectable board object under those pixels. It ignores locked and hidden
+objects. Supply its ID to `board_label` and take another screenshot to verify.
+`board_pointer` also accepts `screen: true` for canvas gestures. Use the named
+operations for controls drawn over the canvas. Recapture after a camera change.
 
 ## Draw and present
 
@@ -75,11 +112,14 @@ await send({op: "toolbar", command: "Fit"})
 | Goal | Command or result |
 | --- | --- |
 | Inspect the board | `{"op":"read"}` includes elements, selection, settings, view, presentation and room status |
+| Find layers and comments | `{"op":"search","query":"Review","comments":true,"open":true}` filters comments and opens the panel. Omit both flags to query all layers without changing the UI. |
+| Pick or pin a tool | `{"op":"pick","tool":{"Shape":"Diamond"}}` or `{"op":"pin","tool":"Arrow","pinned":true}` |
 | Edit selection | `{"op":"select","ids":[1,2]}` then `{"op":"toolbar","command":"Group"}` |
 | Draw with the editor | `{"op":"toolbar","command":{"Tool":"Rect"}}` then `{"op":"pointer","events":[{"Press":{"at":{"x":10,"y":10}}},{"Move":{"at":{"x":190,"y":90}}},{"Release":{"at":{"x":190,"y":90}}}]}` |
 | Place at a point | `{"op":"place","tool":"Sticky","at":{"x":200,"y":100}}` opens the editor. Set the label and send `{"op":"finish_editing"}`. Use `paste_at` with `at` for the board clipboard. |
 | Use a keyboard action | `{"op":"shortcut","action":"SelectAll"}` |
 | Move the camera | `{"op":"view","center":{"x":100,"y":100},"zoom":2}` |
+| Step through a presentation | `{"op":"navigate","direction":"next"}` also accepts `previous`, `first` and `last` |
 | Reorder a frame | `{"op":"toolbar","command":{"OrderFrame":[7,-1]}}` moves frame ID 7 one step earlier |
 | Present | Create elements of kind `Frame`. Use `{"op":"toolbar","command":{"BeginPresentation":0}}` with a zero-based path index. String commands include `Overview`, `AutoPlay` and `ExitPresentation`. |
 | Import | Send `image` with `base64` PNG or JPEG bytes, or `code` with `source`, `mermaid` and `expand` |
@@ -149,6 +189,17 @@ or set visibility explicitly.
 {"op":"toolbar","command":"ToggleMinimap"}
 ```
 
+The six `settings.widths` presets are 1, 2, 3, 4, 6 and 10 px. The third is
+the initial pen width. Explicit widths, including custom values, persist.
+Use `{"op":"settings","dark":true}` to set the theme, or `ToggleTheme` on
+the toolbar to switch. `{"op":"reset_defaults"}` keeps the theme and pins.
+
+**Clearing local data is irreversible.** Only `{"op":"reset_local","confirm":true}`
+performs the top-right trash action. This replaces the local board with a
+blank snapshot and resets undo history, the board clipboard, pins, drawing
+styles and theme. It leaves exported files alone. Shared rooms reject this
+operation and the separate `Reset` toolbar action that restores the starter board.
+
 Preferences live in browser local storage or in `drawing.json` beside the
 native snapshot. Headless servers keep preferences in memory unless
 `E6PAINT_BOARD_DIR` is set. Collaborators keep their own preferences.
@@ -177,9 +228,14 @@ Use [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/b
 at `http://127.0.0.1:7456/mcp`. Each POST carries one JSON-RPC message with
 its protocol version and client metadata. There is no initialization handshake
 or MCP session ID. The server supports `server/discover`, `ping`, `tools/list`
-and `tools/call`. The single tool `board_command` accepts the command schema.
-The HTTP response contains JSON. Tool results include both structured content
-and text.
+and `tools/call`. Each command has a named tool, such as `board_select`,
+`board_settings` or `board_screenshot`. Supply just its fields as arguments.
+The compatible `board_command` accepts the full command including `op`.
+Keep the `Mcp-Name` header equal to the requested tool name.
+
+Screenshot and PNG export tools return an MCP image content block with
+`mimeType: "image/png"` and base64 pixels in `data`. Camera metadata is in
+`structuredContent`. Other results include structured content and text.
 
 ```sh
 curl --fail-with-body http://127.0.0.1:7456/mcp \

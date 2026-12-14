@@ -1,4 +1,4 @@
-//! Personal drawing defaults live outside the replicated board. Only explicit
+//! Personal drawing defaults and the theme live outside the replicated board. Only explicit
 //! formatting changes teach the tools, never selection, transforms or undo.
 use super::*;
 use e6_scene::{Diagram, Typography};
@@ -28,7 +28,16 @@ fn local() -> Result<web_sys::Storage, String> {
 #[cfg(target_arch = "wasm32")]
 const KEY: &str = "e6paint.drawing.v1";
 
-fn load() -> Result<Option<DrawingDefaults>, String> {
+// Keep the original flat drawing keys readable across upgrades.
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Preferences {
+    #[serde(default)]
+    dark: bool,
+    #[serde(flatten)]
+    drawing: DrawingDefaults,
+}
+
+fn load() -> Result<Option<Preferences>, String> {
     #[cfg(target_arch = "wasm32")]
     let bytes = local()?
         .get_item(KEY)
@@ -39,14 +48,14 @@ fn load() -> Result<Option<DrawingDefaults>, String> {
         storage::native::load(&storage::native::board_path().with_file_name("drawing.json"))?;
     bytes
         .map(|b| {
-            let d = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
-            validate(d)?;
+            let d: Preferences = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+            validate(d.drawing)?;
             Ok(d)
         })
         .transpose()
 }
 
-fn save(d: DrawingDefaults) -> Result<(), String> {
+fn save(d: Preferences) -> Result<(), String> {
     let json = serde_json::to_string(&d).map_err(|e| e.to_string())?;
     #[cfg(target_arch = "wasm32")]
     return local()?.set_item(KEY, &json).map_err(|e| format!("{e:?}"));
@@ -106,17 +115,22 @@ fn remember_diagram(d: &mut DrawingDefaults, old: Diagram, new: Diagram) {
 impl BoardApi {
     pub(super) fn restore_defaults(&mut self) -> Result<(), String> {
         if let Some(d) = load()? {
-            self.chrome.drawing = d;
-            self.last_defaults = d;
+            self.chrome.drawing = d.drawing;
+            self.chrome.dark = d.dark;
+            self.last_preferences = Some(d);
         }
         Ok(())
     }
 
     pub(super) fn persist_defaults(&mut self) -> Result<(), String> {
-        if self.last_defaults != self.chrome.drawing {
+        let prefs = Preferences {
+            dark: self.chrome.dark,
+            drawing: self.chrome.drawing,
+        };
+        if self.last_preferences != Some(prefs) {
             // Report storage failure once per change, not on every repaint.
-            self.last_defaults = self.chrome.drawing;
-            save(self.last_defaults)?;
+            self.last_preferences = Some(prefs);
+            save(prefs)?;
         }
         Ok(())
     }

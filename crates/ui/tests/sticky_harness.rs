@@ -36,6 +36,18 @@ fn sticky_typography_dispatches_individual_properties() -> Result<(), Box<dyn st
             HudCommand::Format(TextChange::AutoFit(true)),
         ),
         (vec!["Aa  24", "32"], HudCommand::FontSize(32.)),
+        (
+            vec!["Align text left"],
+            HudCommand::Format(TextChange::Align(e6_scene::TextAlign::Left)),
+        ),
+        (
+            vec!["Center text"],
+            HudCommand::Format(TextChange::Align(e6_scene::TextAlign::Center)),
+        ),
+        (
+            vec!["Align text right"],
+            HudCommand::Format(TextChange::Align(e6_scene::TextAlign::Right)),
+        ),
     ] {
         let mut h = board(Board {
             selected: true,

@@ -428,3 +428,106 @@ fn pins_roundtrip_as_named_tools_and_reject_duplicates() -> TestResult<()> {
     assert_eq!(state["settings"]["defaults"]["pins"], json!(tools));
     Ok(())
 }
+
+#[test]
+fn screenshots_and_pointer_share_camera_pixels_and_theme_is_local() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let id = make(&mut api, "Rect", 60)?;
+    run(
+        &mut api,
+        json!({"op":"style","id":id,"fill":0xffff0000_u32}),
+    )?;
+    let svg = json!({"op":"export","format":"svg"});
+    let original = run(&mut api, svg.clone())?;
+    run(&mut api, json!({"op":"settings","dark":true}))?;
+    run(
+        &mut api,
+        json!({"op":"view","center":{"x":200,"y":100},"zoom":2}),
+    )?;
+    run(&mut api, json!({"op":"toolbar","command":{"Tool":"Pan"}}))?;
+    run(
+        &mut api,
+        json!({"op":"pointer","screen":true,"events":[
+            {"Press":{"at":{"x":40,"y":30}}},{"Move":{"at":{"x":70,"y":30}}},{"Release":{"at":{"x":140,"y":30}}}
+        ]}),
+    )?;
+    let shot = run(&mut api, json!({"op":"screenshot"}))?;
+    let bytes = STANDARD.decode(shot["base64"].as_str().ok_or("missing pixels")?)?;
+    let pixels = image::load_from_memory(&bytes)?.to_rgba8();
+    assert_eq!(pixels.get_pixel(445, 400).0, [24, 26, 37, 255]);
+    assert_eq!(pixels.get_pixel(700, 400).0, [255, 0, 0, 255]);
+    let hit = json!({"op":"hit_test","screen":true,"at":{"x":700,"y":400}});
+    let target = run(&mut api, hit.clone())?;
+    assert_eq!(target["id"], id);
+    assert_eq!(target["at"]["x"], 180.);
+    assert_eq!(run(&mut api, svg)?, original);
+    run(&mut api, json!({"op":"select","ids":[id]}))?;
+    run(&mut api, json!({"op":"toolbar","command":"ToggleLock"}))?;
+    assert!(run(&mut api, hit)?["id"].is_null());
+    Ok(())
+}
+
+#[test]
+fn local_reset_requires_confirmation_and_preserves_a_blank_snapshot() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let read = json!({"op":"read"});
+    let before = run(&mut api, read.clone())?;
+    assert_eq!(
+        before["settings"]["pen"]["width"],
+        before["settings"]["widths"][2]
+    );
+    make(&mut api, "Sticky", 0)?;
+    run(
+        &mut api,
+        json!({"op":"settings","dark":true,"minimap":true,"pen":{"width":10,"color":0xffabcdef_u32}}),
+    )?;
+    run(&mut api, json!({"op":"pin","tool":"Arrow","pinned":true}))?;
+    run(&mut api, json!({"op":"reset_defaults"}))?;
+    run(&mut api, json!({"op":"pick","tool":{"Shape":"Diamond"}}))?;
+    let state = run(&mut api, read.clone())?;
+    assert_eq!(state["tool"], "Rect");
+    assert_eq!(state["settings"]["form"], "Diamond");
+    assert_eq!(state["settings"]["pen"]["width"], 3.);
+    assert_eq!(state["settings"]["defaults"]["pins"], json!(["Arrow"]));
+    assert_eq!(state["settings"]["dark"], true);
+    for cmd in [
+        json!({"op":"reset_local"}),
+        json!({"op":"reset_local","confirm":false}),
+        json!({"op":"toolbar","command":"ClearLocal"}),
+    ] {
+        assert!(run(&mut api, cmd).is_err());
+    }
+    assert_eq!(run(&mut api, read.clone())?, state);
+    run(&mut api, json!({"op":"reset_local","confirm":true}))?;
+    let cleared = run(&mut api, read)?;
+    assert_eq!(cleared["settings"], before["settings"]);
+    assert_eq!(cleared["elements"], json!([]));
+    assert_eq!(cleared["can_undo"], false);
+    assert!(snapshot(&mut api)?.seeded());
+    Ok(())
+}
+
+#[test]
+fn navigate_and_search_match_the_presentation_path() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    make(&mut api, "Frame", 0)?;
+    let id = make(&mut api, "Frame", 500)?;
+    run(
+        &mut api,
+        json!({"op":"label","id":id,"text":"Closing remarks"}),
+    )?;
+    let matches = run(
+        &mut api,
+        json!({"op":"search","query":"closing","open":true}),
+    )?;
+    assert_eq!(matches["matches"][0]["id"], id);
+    assert_eq!(run(&mut api, json!({"op":"read"}))?["panel"], "Layers");
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Present"}))?;
+    for (direction, index) in [("last", 1), ("first", 0), ("next", 1), ("previous", 0)] {
+        run(&mut api, json!({"op":"navigate","direction":direction}))?;
+        let state = run(&mut api, json!({"op":"read"}))?;
+        assert_eq!(state["presentation"]["index"], index);
+    }
+    Ok(())
+}

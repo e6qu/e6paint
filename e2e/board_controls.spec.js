@@ -114,6 +114,8 @@ test("Share creates a live room from a local board and copies working links", as
 
   expect(await page.evaluate(async () =>
     (await window.e6paint.command({ op: "room_link", view: true })).url)).toBe(view.href);
+  await expect(page.evaluate(() => window.e6paint.command({ op: "reset_local", confirm: true })))
+    .rejects.toThrow("Cannot reset local data");
   const guest = await context.newPage();
   const guestLines = collector(guest);
   await guest.goto(view.href);
@@ -124,6 +126,9 @@ test("Share creates a live room from a local board and copies working links", as
   await expect.poll(() => guestLines.some(line => line.includes("view-only session"))).toBe(true);
   await expect(guest.evaluate(() => window.e6paint.command({ op: "rename", title: "Denied" })))
     .rejects.toThrow("Read-only board");
+  await guest.evaluate(() => window.e6paint.command({ op: "settings", dark: true }));
+  expect(await guest.evaluate(async () => (await window.e6paint.command({ op: "read" })).settings.dark)).toBe(true);
+  expect(await page.evaluate(async () => (await window.e6paint.command({ op: "read" })).settings.dark)).toBe(false);
 });
 
 test("an unreadable local snapshot survives edits in the recovery session", async ({ page }) => {
@@ -256,6 +261,59 @@ test("the opt-in bridge targets the active browser board", async ({ page }) => {
     expect(png).toMatch(/^iVBORw0KGgo/);
     await page.mouse.click(1068, 806);
     await expect.poll(async () => (await call({ op: "read" })).settings.minimap).toBe(true);
+    const mcp = async (name, args) => {
+      const response = await page.request.post(`http://127.0.0.1:${port}/mcp`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "tools/call",
+          "Mcp-Name": name,
+        },
+        data: {
+          jsonrpc: "2.0", id: 1, method: "tools/call",
+          params: {
+            name, arguments: args,
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+              "io.modelcontextprotocol/clientCapabilities": {},
+            },
+          },
+        },
+      });
+      const { result } = await response.json();
+      expect(result.isError).toBe(false);
+      return result;
+    };
+    const { structuredContent: state } = await mcp("board_read", {});
+    const sticky = state.elements.find(e => e.kind === "Sticky");
+    await mcp("board_select", { ids: [sticky.id] });
+    const shot = await mcp("board_screenshot", {});
+    const [image] = shot.content;
+    expect(image.type).toBe("image");
+    expect(image.mimeType).toBe("image/png");
+    expect(shot.structuredContent).toMatchObject({
+      scope: "editor", width: 1360, height: 840, selection: [sticky.id],
+    });
+    const bytes = Buffer.from(image.data, "base64");
+    expect(bytes.readUInt32BE(16)).toBe(1360);
+    expect(bytes.readUInt32BE(20)).toBe(840);
+    const { world, zoom } = shot.structuredContent;
+    const at = Object.fromEntries(["x", "y"].map(axis => [
+      axis, ((sticky.bounds.min[axis] + sticky.bounds.max[axis]) / 2 - world.min[axis]) * zoom,
+    ]));
+    const hit = await mcp("board_hit_test", { screen: true, at });
+    expect(hit.structuredContent.id).toBe(sticky.id);
+    await mcp("board_label", { id: hit.structuredContent.id, text: "Captured from MCP" });
+    const clean = await mcp("board_screenshot", { scope: "viewport" });
+    expect(clean.structuredContent.scope).toBe("viewport");
+    expect(clean.content[0].data !== image.data).toBe(true);
+    const saved = await promisify(execFile)(bin, ["screenshot", "--viewport", "-"], {
+      env, encoding: "buffer", maxBuffer: 8 * 1024 * 1024,
+    });
+    expect(saved.stdout.equals(Buffer.from(clean.content[0].data, "base64"))).toBe(true);
+    expect((await call({ op: "search", query: "captured" })).matches[0].id).toBe(sticky.id);
     await page.evaluate(() => window.disconnectBoard());
   } finally {
     if (bridge.kill()) await once(bridge, "exit");
@@ -288,7 +346,7 @@ test("format a note while editing and present an editable diagram", async ({ pag
   await expect.poll(async () => (await getNote()).text).toBe("Release\nplan");
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read()).editing).toBeNull();
-  await page.mouse.click(604, 90);
+  await page.mouse.click(552, 90);
   await page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   ));
@@ -297,9 +355,10 @@ test("format a note while editing and present an editable diagram", async ({ pag
   await call({ op: "toolbar", command: { FontSize: 22 } });
   expect((await getNote()).diagram.typography.auto_fit).toBe(false);
   await page.mouse.click(342, 35);
-  await page.mouse.move(420, 120);
+  await waitForFrame(page);
+  await page.mouse.move(379, 120, { steps: 4 });
   await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(420, 120);
+  await page.mouse.click(379, 120);
   await expect.poll(async () => (await read()).presentation.path.length).toBe(4);
   const diagram = await read();
   const edges = diagram.elements.filter(e => e.kind === "Connector");
@@ -449,4 +508,70 @@ test("minimap toggles, coexists with panels and captures navigation while drawin
   await page.mouse.move(1219, 690);
   await expect(canvas).toHaveCSS("cursor", "crosshair");
   expect((await read()).elements.length).toBe(initial.elements.length);
+});
+
+test("align text from the toolbar, preserve preferences and confirm a local reset", async ({ page }) => {
+  const lines = collector(page);
+  await page.goto("/");
+  await waitPainted(page, lines);
+  const call = cmd => page.evaluate(cmd => window.e6paint.command(cmd), cmd);
+  const read = () => call({ op: "read" });
+  const canvas = page.locator("#e6paint_canvas");
+  const click = async (x, y) => {
+    await page.mouse.move(x, y);
+    await expect(canvas).toHaveCSS("cursor", "pointer");
+    await page.mouse.click(x, y);
+  };
+  const count = async n => expect(page.locator("#e6-live-region")).toHaveText(new RegExp("^" + n + " elements?\\b"));
+  await count(25);
+  await call({ op: "reset_local", confirm: true });
+  const { id } = await call({
+    op: "create", kind: "Sticky", text: "Align me",
+    bounds: { min: { x: 400, y: 220 }, max: { x: 860, y: 470 } },
+  });
+  await call({ op: "toolbar", command: { FontSize: 36 } });
+  const alignment = async () => (await read()).elements.find(e => e.id === id).diagram.typography.align;
+  // Measure the first dark glyph on the note, excluding handles and the border.
+  const firstInk = () => page.evaluate(async () => {
+    const { base64 } = await window.e6paint.command({ op: "screenshot", scope: "editor" });
+    const data = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([data], { type: "image/png" }));
+    const ctx = new OffscreenCanvas(420, 160).getContext("2d");
+    ctx.drawImage(image, -420, -260);
+    image.close();
+    const pixels = ctx.getImageData(0, 0, 420, 160).data;
+    for (let x = 0; x < 420; x++) {
+      for (let y = 0; y < 160; y++) {
+        if (pixels[4 * (y * 420 + x)] < 100) return x;
+      }
+    }
+    throw new Error("Missing note text");
+  });
+  let last = -120;
+  for (const [x, align] of [[778, "Left"], [811, "Center"], [844, "Right"]]) {
+    await click(x, 90);
+    await expect.poll(alignment).toBe(align);
+    const ink = await firstInk();
+    expect(ink).toBeGreaterThan(last + 100);
+    last = ink;
+  }
+  expect((await call({ op: "export", format: "svg" })).svg).toContain('text-anchor="end"');
+  await click(1131, 35);
+  await expect.poll(async () => (await read()).settings.dark).toBe(true);
+  await call({ op: "settings", pen: { width: 10, color: 0xff123456 } });
+  await page.reload();
+  await count(1);
+  expect(await alignment()).toBe("Right");
+  expect((await read()).settings).toMatchObject({ dark: true, pen: { width: 10 } });
+  await click(1094, 35);
+  await page.keyboard.press("Escape");
+  await count(1);
+  await click(1094, 35);
+  await waitForFrame(page);
+  await page.mouse.click(631, 462);
+  await count(0);
+  expect((await read()).settings).toMatchObject({ dark: false, pen: { width: 3 } });
+  await page.reload();
+  await count(0);
+  expect((await read()).can_undo).toBe(false);
 });

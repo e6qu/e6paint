@@ -1,0 +1,127 @@
+//! Live hosts capture only the application's composited surface. Headless
+//! clients use the same camera and board data with the CPU viewport renderer.
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use image::ImageEncoder;
+use serde_json::{Value, json};
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenshotScope {
+    Editor,
+    Viewport,
+}
+
+impl BoardCommand {
+    pub(crate) fn captures_editor(&self) -> bool {
+        matches!(
+            self,
+            Self::Screenshot {
+                scope: None | Some(ScreenshotScope::Editor)
+            }
+        )
+    }
+}
+
+pub(super) struct Pending {
+    ready: Instant,
+    reply: Box<dyn FnOnce(Result<Value, String>) + Send>,
+}
+
+impl BoardApi {
+    fn capture_metadata(&self, scope: ScreenshotScope) -> Value {
+        json!({
+            "scope": scope, "mimeType": "image/png",
+            "width": self.last_viewport.width.round() as u32,
+            "height": self.last_viewport.height.round() as u32,
+            "world": self.camera.viewport_aabb(self.last_viewport),
+            "zoom": self.camera.zoom, "pixels_per_point": self.pixels_per_point,
+            "selection": self.selection.iter().collect::<Vec<_>>()
+        })
+    }
+
+    pub(super) fn capture_viewport(&self) -> Result<Value, String> {
+        let mut result = self.capture_metadata(ScreenshotScope::Viewport);
+        let mut elements = self.doc.elements();
+        self.filter_slide(&mut elements);
+        if self.chrome.dark {
+            e6_render::dark_palette(&mut elements);
+        }
+        let svg = e6_render::themed_viewport_svg(
+            &elements,
+            &self.camera,
+            self.last_viewport,
+            self.chrome.dark,
+        )?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            result["base64"] =
+                Value::String(STANDARD.encode(e6_render::rasterize_svg_png(&svg, 1)?));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            result["rasterizeSvg"] = Value::String(svg);
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn capture_editor(
+        &mut self,
+        ctx: &egui::Context,
+        reply: impl FnOnce(Result<Value, String>) + Send + 'static,
+    ) {
+        #[cfg(target_arch = "wasm32")]
+        if self.restoring || (self.room_first && self.collab.is_none()) {
+            return reply(Err("Board is loading".into()));
+        }
+        // Areas measure themselves on their first frame, then fade in. Hold
+        // subsequent remote edits until the requested frame has been submitted.
+        self.pending_capture = Some(Pending {
+            ready: Instant::now() + Duration::from_secs_f32(ctx.global_style().animation_time),
+            reply: Box::new(reply),
+        });
+    }
+
+    pub(super) fn submit_capture(&mut self, ctx: &egui::Context) {
+        if self.camera_tween.is_some()
+            || self
+                .pending_capture
+                .as_ref()
+                .is_none_or(|p| Instant::now() < p.ready)
+        {
+            return;
+        }
+        let Some(Pending { reply, .. }) = self.pending_capture.take() else {
+            return;
+        };
+        let mut result = self.capture_metadata(ScreenshotScope::Editor);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+            egui::ScreenshotCallback::new(move |image| {
+                let [w, h] = image.size;
+                result["width"] = json!(w);
+                result["height"] = json!(h);
+                let mut png = Vec::new();
+                let rgba: Vec<u8> = image
+                    .pixels
+                    .iter()
+                    .flat_map(|p| p.to_srgba_unmultiplied())
+                    .collect();
+                let encoded = image::codecs::png::PngEncoder::new(&mut png).write_image(
+                    &rgba,
+                    w as u32,
+                    h as u32,
+                    image::ExtendedColorType::Rgba8,
+                );
+                reply(
+                    encoded
+                        .map(|()| {
+                            result["base64"] = Value::String(STANDARD.encode(png));
+                            result
+                        })
+                        .map_err(|e| format!("Screenshot encoding failed: {e}")),
+                );
+            }),
+        ));
+    }
+}

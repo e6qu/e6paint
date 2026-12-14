@@ -119,12 +119,16 @@ control that board.
 ```sh
 target/debug/e6-app call '{"op":"create","kind":"Rect","bounds":{"min":{"x":80,"y":40},"max":{"x":240,"y":140}},"text":"Review","diagram":{"form":"Diamond"}}'
 target/debug/e6-app read
+target/debug/e6-app screenshot board.png
+target/debug/e6-app tools
 target/debug/e6-app schema
 ```
 
 The HTTP API at `http://127.0.0.1:7456/api/v1/command`, the browser's
 `window.e6paint.command` and the MCP tool `board_command` at `/mcp` accept the
-same command objects. [API.md](API.md) covers configuration, browser attachment,
+same command objects. Each operation also has a CLI subcommand and a named
+MCP tool. Agents can use `board_screenshot` to see the editor, then
+`board_hit_test` to resolve a pixel to an object. [API.md](API.md) covers configuration, browser attachment,
 access control, stateless MCP requests and examples.
 
 ## Shortcuts and gestures

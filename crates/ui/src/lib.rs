@@ -1,7 +1,9 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
 //!
 //! Canvas text is drawn above the Vello scene in egui points. The overlay and canvas
-//! input share the same pixel-aligned viewport as the GPU callback.
+//! input share the same pixel-aligned viewport as the GPU callback. The selection strip
+//! and compact type menu dispatch the same alignment changes. Theme and stroke
+//! preferences are local to the editor.
 
 pub use e6_editor::Tool;
 use e6_scene::{Camera, Element, ElementId, ElementKind};
@@ -50,6 +52,14 @@ pub fn kind_label(kind: ElementKind) -> &'static str {
         ElementKind::Sector => "Sector",
         ElementKind::Connector => "Arrow",
         ElementKind::Comment => "Comment",
+    }
+}
+
+pub fn layer_name(e: &Element) -> String {
+    if e.text.is_empty() {
+        kind_label(e.kind).to_owned()
+    } else {
+        e.text.replace('\n', " ")
     }
 }
 
@@ -173,6 +183,9 @@ pub enum HudCommand {
     Duplicate,
     BeginPresentation(usize),
     ToggleGrid,
+    ToggleTheme,
+    #[serde(skip)]
+    ClearLocal,
     Undo,
     Redo,
     Reset,
@@ -238,13 +251,20 @@ pub struct PenSettings {
 impl Default for PenSettings {
     fn default() -> Self {
         Self {
-            width: 2.5,
+            width: PEN_WIDTHS[2].1,
             color: 0xFF1A_1A2E,
         }
     }
 }
 
-const PEN_WIDTHS: [(&str, f32); 3] = [("Thin", 1.5), ("Normal", 3.0), ("Thick", 6.0)];
+pub const PEN_WIDTHS: [(&str, f32); 6] = [
+    ("Hairline", 1.),
+    ("Thin", 2.),
+    ("Normal", 3.),
+    ("Medium", 4.),
+    ("Thick", 6.),
+    ("Extra thick", 10.),
+];
 /// Miro-style sticky palette.
 const STICKY_COLORS: [u32; 6] = [
     0xFFF7_E97B, // yellow (default)
@@ -395,7 +415,11 @@ pub fn draw_canvas_text(
         let align = label_align(element);
         job.halign = align;
         let galley = painter.layout_job(job);
-        let width = layout.width * scale;
+        let width = if element.is_line() {
+            galley.size().x * factor
+        } else {
+            layout.width * scale
+        };
         let height = galley.size().y * factor;
         let x = match align {
             egui::Align::Min => 0.,

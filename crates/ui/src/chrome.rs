@@ -14,7 +14,15 @@ pub(super) fn rgb(c: u32) -> Color32 {
 }
 
 pub fn configure(ctx: &Context) {
-    ctx.set_theme(egui::Theme::Light);
+    configure_theme(ctx, false);
+}
+
+pub fn configure_theme(ctx: &Context, dark: bool) {
+    ctx.set_theme(if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
     ctx.global_style_mut(|s| {
         s.spacing.interact_size.y = 32.;
         for style in [egui::TextStyle::Button, egui::TextStyle::Body] {
@@ -24,22 +32,59 @@ pub fn configure(ctx: &Context) {
         s.visuals.widgets.hovered.corner_radius = 7.into();
         s.visuals.widgets.active.corner_radius = 7.into();
         s.spacing.button_padding = vec2(9., 5.);
-        s.visuals.override_text_color = Some(INK);
-        s.visuals.panel_fill = Color32::WHITE;
-        s.visuals.window_fill = Color32::WHITE;
-        s.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(245, 246, 250);
-        s.visuals.widgets.hovered.weak_bg_fill = TINT;
+        let v = &mut s.visuals;
+        v.override_text_color = Some(if dark {
+            Color32::from_rgb(233, 235, 247)
+        } else {
+            INK
+        });
+        v.window_fill = if dark {
+            Color32::from_rgb(38, 41, 57)
+        } else {
+            Color32::WHITE
+        };
+        v.panel_fill = v.window_fill;
+        v.window_stroke = Stroke::new(
+            1.,
+            if dark {
+                Color32::from_rgb(66, 70, 91)
+            } else {
+                BORDER
+            },
+        );
+        v.widgets.inactive.weak_bg_fill = if dark {
+            Color32::from_rgb(50, 54, 74)
+        } else {
+            Color32::from_rgb(245, 246, 250)
+        };
+        v.widgets.hovered.weak_bg_fill = if dark {
+            Color32::from_rgb(64, 59, 103)
+        } else {
+            TINT
+        };
         s.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-        s.visuals.selection.bg_fill = Color32::from_rgb(204, 201, 255);
-        s.visuals.selection.stroke = Stroke::new(1., ACCENT);
+        s.visuals.selection.bg_fill = if dark {
+            Color32::from_rgb(74, 65, 136)
+        } else {
+            Color32::from_rgb(204, 201, 255)
+        };
+        s.visuals.selection.stroke = Stroke::new(
+            1.,
+            if dark {
+                Color32::from_rgb(178, 168, 255)
+            } else {
+                ACCENT
+            },
+        );
     });
 }
 
-pub(super) fn surface(padding: i8) -> Frame {
+pub(super) fn surface(ctx: &Context, padding: i8) -> Frame {
+    let v = &ctx.global_style().visuals;
     Frame::new()
-        .fill(Color32::WHITE)
+        .fill(v.window_fill)
         .inner_margin(padding)
-        .stroke(Stroke::new(1., BORDER))
+        .stroke(v.window_stroke)
         .corner_radius(12.)
         .shadow(egui::epaint::Shadow {
             offset: [0, 3],
@@ -83,7 +128,7 @@ fn bar(
         .default_size(Vec2::ZERO)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = vec2(3., 3.);
-            surface(5).show(ui, contents);
+            surface(ui.ctx(), 5).show(ui, contents);
         });
 }
 
@@ -102,8 +147,15 @@ fn glyph_with_sense(
     let (r, response) = ui.allocate_exact_size(Vec2::splat(side), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     if active || response.hovered() || response.has_focus() {
-        ui.painter()
-            .rect_filled(r, 7., if active { ACCENT } else { TINT });
+        ui.painter().rect_filled(
+            r,
+            7.,
+            if active {
+                ACCENT
+            } else {
+                ui.visuals().widgets.hovered.weak_bg_fill
+            },
+        );
     }
     if response.has_focus() {
         ui.painter().rect_stroke(
@@ -114,11 +166,11 @@ fn glyph_with_sense(
         );
     }
     let ink = if !ui.is_enabled() {
-        INK.gamma_multiply(0.38)
+        ui.visuals().text_color().gamma_multiply(0.38)
     } else if active {
         Color32::WHITE
     } else {
-        INK
+        ui.visuals().text_color()
     };
     icons::paint(ui.painter(), r, icon, ink);
     response
@@ -135,7 +187,11 @@ fn item(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> bool {
         ui.painter(),
         Rect::from_min_size(response.rect.min + vec2(4., 2.), Vec2::splat(30.)),
         icon,
-        if active { ACCENT } else { INK },
+        if active {
+            ACCENT
+        } else {
+            ui.visuals().text_color()
+        },
     );
     response.clicked()
 }
@@ -223,13 +279,14 @@ pub struct Controls {
 
 #[derive(Default)]
 pub struct Chrome {
+    pub dark: bool,
     pub controls: Controls,
     pub dropped_at: Option<egui::Pos2>,
     pub new_title: String,
     pub code: CodePanelState,
     renaming: bool,
-    confirm_reset: bool,
-    search: String,
+    confirm_reset: Option<HudCommand>,
+    pub search: String,
     minutes: u32,
 }
 
@@ -258,6 +315,13 @@ pub struct BoardView<'a> {
 }
 
 impl Chrome {
+    pub fn reset_defaults(&mut self) {
+        self.drawing = DrawingDefaults {
+            pins: self.drawing.pins,
+            ..Default::default()
+        };
+    }
+
     pub fn form_for(&self, kind: ElementKind) -> e6_scene::Form {
         if kind == ElementKind::Ellipse {
             e6_scene::Form::Ellipse
@@ -269,7 +333,7 @@ impl Chrome {
     }
 
     pub fn keyboard_busy(&self) -> bool {
-        self.renaming || self.confirm_reset
+        self.renaming || self.confirm_reset.is_some()
     }
 
     pub fn note_color(&self) -> u32 {
@@ -287,11 +351,11 @@ impl Chrome {
     pub fn draw(&mut self, ctx: &Context, view: &BoardView<'_>) -> HudCommand {
         let mut cmd = HudCommand::None;
         let size = ctx.content_rect().size();
-        let compact = size.x < 640.;
+        let compact = size.x < 740.;
         let hud = view.hud;
         let a = view.available;
-        if self.confirm_reset && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.confirm_reset = false;
+        if self.confirm_reset.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.confirm_reset = None;
         }
         if self.renaming && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.renaming = false;
@@ -301,14 +365,19 @@ impl Chrome {
                 if !compact {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(35.), Sense::hover());
                     icons::paint(ui.painter(), r, Icon::Logo, ACCENT);
-                    ui.label(egui::RichText::new("e6paint").size(18.).strong().color(INK));
+                    ui.label(
+                        egui::RichText::new("e6paint")
+                            .size(18.)
+                            .strong()
+                            .color(ui.visuals().text_color()),
+                    );
                     ui.add_space(4.);
                     ui.separator();
                 }
                 let width = if compact {
-                    (size.x - 270.).clamp(42., 135.)
+                    (size.x - 302.).clamp(32., 135.)
                 } else {
-                    (size.x - 520.).clamp(96., 228.)
+                    (size.x - 650.).clamp(64., 228.)
                 };
                 if self.renaming {
                     let response = ui.add(
@@ -329,7 +398,11 @@ impl Chrome {
                         let title = egui::RichText::new(&hud.title).size(14.).strong();
                         let text_width = ui
                             .painter()
-                            .layout_no_wrap(hud.title.clone(), egui::FontId::proportional(14.), INK)
+                            .layout_no_wrap(
+                                hud.title.clone(),
+                                egui::FontId::proportional(14.),
+                                ui.visuals().text_color(),
+                            )
                             .size()
                             .x;
                         ui.add_sized(
@@ -379,15 +452,13 @@ impl Chrome {
                         if !view.in_room {
                             ui.separator();
                             if ui.button("Reset board…").clicked() {
-                                self.confirm_reset = true;
+                                self.confirm_reset = Some(HudCommand::Reset);
+                                ui.close();
                             }
                         }
                     });
                     if !view.read_only && ui.button("Reset drawing defaults").clicked() {
-                        self.drawing = DrawingDefaults {
-                            pins: self.drawing.pins,
-                            ..Default::default()
-                        };
+                        self.reset_defaults();
                     }
                     if ui.button("Keyboard shortcuts").clicked() {
                         self.panel = Some(DrawerTab::Help);
@@ -397,7 +468,7 @@ impl Chrome {
                     ui.separator();
                     let diagrams = glyph(ui, Icon::Diagram, "Diagrams", false, 34.);
                     egui::Popup::menu(&diagrams)
-                        .frame(surface(10))
+                        .frame(surface(ui.ctx(), 10))
                         .gap(10.)
                         .show(|ui| {
                             ui.set_width(228.);
@@ -425,6 +496,21 @@ impl Chrome {
             vec2(-12., 12.),
             |ui| {
                 ui.horizontal(|ui| {
+                    let side = if compact { 28. } else { 34. };
+                    if !view.in_room
+                        && !view.read_only
+                        && glyph(ui, Icon::Trash, "Clear local data…", false, side).clicked()
+                    {
+                        self.confirm_reset = Some(HudCommand::ClearLocal);
+                    }
+                    let (icon, label) = if self.dark {
+                        (Icon::Sun, "Switch to light mode")
+                    } else {
+                        (Icon::Moon, "Switch to dark mode")
+                    };
+                    if glyph(ui, icon, label, false, side).clicked() {
+                        cmd = HudCommand::ToggleTheme;
+                    }
                     if !compact {
                         let timer = glyph(ui, Icon::Clock, "Timer", self.timer.is_some(), 34.);
                         let now = web_time::Instant::now();
@@ -550,7 +636,12 @@ impl Chrome {
                                 if size.x >= 480. {
                                     let (r, _) =
                                         ui.allocate_exact_size(Vec2::splat(32.), Sense::hover());
-                                    icons::paint(ui.painter(), r, Icon::Tool(Tool::Sticky), INK);
+                                    icons::paint(
+                                        ui.painter(),
+                                        r,
+                                        Icon::Tool(Tool::Sticky),
+                                        ui.visuals().text_color(),
+                                    );
                                     ui.separator();
                                 }
                                 ui.allocate_ui(vec2(182., 34.), |ui| {
@@ -576,17 +667,28 @@ impl Chrome {
                 ui.label(notice);
             });
         }
-        if self.confirm_reset {
+        if let Some(action) = self.confirm_reset {
+            let clear = action == HudCommand::ClearLocal;
             egui::Modal::new(egui::Id::unique("reset")).show(ctx, |ui| {
-                ui.heading("Reset this board?");
-                ui.label("The starter board will replace all your work. This cannot be undone.");
+                ui.set_width((size.x - 64.).clamp(200., 340.));
+                let (heading, warning, label) = if clear {
+                    ("Clear local data?", concat!("This removes the board, undo history, pins and preferences on this device. ",
+                        "You’ll start with a blank board. This cannot be undone."), "Clear local data")
+                } else {
+                    ("Reset this board?", "The starter board will replace all your work. This cannot be undone.", "Reset")
+                };
+                ui.heading(heading);
+                ui.label(warning);
+                ui.add_space(8.);
                 ui.horizontal(|ui| {
                     if ui.button("Cancel").clicked() {
-                        self.confirm_reset = false;
+                        self.confirm_reset = None;
                     }
-                    if ui.button("Reset").clicked() {
-                        cmd = HudCommand::Reset;
-                        self.confirm_reset = false;
+                    let button = egui::Button::new(egui::RichText::new(label).color(Color32::WHITE))
+                        .fill(Color32::from_rgb(189, 44, 66));
+                    if ui.add(button).clicked() {
+                        cmd = action;
+                        self.confirm_reset = None;
                     }
                 });
             });
@@ -683,7 +785,7 @@ impl Chrome {
                     .max_height((height - 140.).max(80.))
                     .auto_shrink([true, true])
                     .show(ui, |ui| {
-                        surface(5).show(ui, |ui| {
+                        surface(ui.ctx(), 5).show(ui, |ui| {
                             for (icon, label, panel, tool) in tools {
                                 let on = match icon {
                                     Icon::Tool(t) => {
@@ -750,7 +852,11 @@ impl Chrome {
                                         egui::Id::unique("placement_preview"),
                                     ));
                                     let rect = Rect::from_min_size(pos, Vec2::splat(side));
-                                    painter.rect_filled(rect, 7., TINT);
+                                    painter.rect_filled(
+                                        rect,
+                                        7.,
+                                        ui.visuals().widgets.hovered.weak_bg_fill,
+                                    );
                                     icons::paint(&painter, rect, icon, ACCENT);
                                 }
                                 if button.drag_stopped_by(egui::PointerButton::Primary)
@@ -783,7 +889,7 @@ impl Chrome {
                             }
                         });
                         ui.add_space(6.);
-                        surface(5).show(ui, |ui| {
+                        surface(ui.ctx(), 5).show(ui, |ui| {
                             for (icon, name, enabled, command) in [
                                 (
                                     Icon::Undo,
@@ -895,7 +1001,7 @@ impl Chrome {
         };
         let size = ctx.content_rect().size();
         // Leave the map reachable even while a panel is open.
-        let above_map = self.minimap && (right || size.x < 640.);
+        let above_map = self.minimap && (right || size.x < 740.);
         let reserve = if above_map {
             minimap_height(size.y) + 62.
         } else {
@@ -918,7 +1024,7 @@ impl Chrome {
             )
             .default_width(width + 28.)
             .show(ctx, |ui| {
-                surface(12).show(ui, |ui| {
+                surface(ui.ctx(), 12).show(ui, |ui| {
                     ui.set_width(width);
                     ui.set_max_height((size.y - reserve - 154.).max(112.));
                     ui.horizontal(|ui| {
@@ -1117,11 +1223,7 @@ impl Chrome {
                                         tab != Comments || e.kind == ElementKind::Comment
                                     })
                                 {
-                                    let name = if e.text.is_empty() {
-                                        kind_label(e.kind).to_owned()
-                                    } else {
-                                        e.text.replace('\n', " ")
-                                    };
+                                    let name = layer_name(e);
                                     if !name.to_lowercase().contains(&query) {
                                         continue;
                                     }
@@ -1271,27 +1373,29 @@ impl Chrome {
                     }
                     let more = glyph(ui, Icon::Options, "Arrange", false, 32.)
                         .on_hover_text("Arrange and more actions");
-                    egui::Popup::menu(&more).frame(surface(8)).show(|ui| {
-                        if compact
-                            && !view.available.any_selected_locked
-                            && ui.button("Duplicate").clicked()
-                        {
-                            *cmd = HudCommand::Duplicate;
-                        }
-                        arrange(ui, view, cmd);
-                        if !view.available.any_selected_locked {
-                            ui.separator();
-                            if ui
-                                .button(
-                                    egui::RichText::new("Delete")
-                                        .color(Color32::from_rgb(180, 36, 64)),
-                                )
-                                .clicked()
+                    egui::Popup::menu(&more)
+                        .frame(surface(ui.ctx(), 8))
+                        .show(|ui| {
+                            if compact
+                                && !view.available.any_selected_locked
+                                && ui.button("Duplicate").clicked()
                             {
-                                *cmd = HudCommand::Delete;
+                                *cmd = HudCommand::Duplicate;
                             }
-                        }
-                    });
+                            arrange(ui, view, cmd);
+                            if !view.available.any_selected_locked {
+                                ui.separator();
+                                if ui
+                                    .button(
+                                        egui::RichText::new("Delete")
+                                            .color(Color32::from_rgb(180, 36, 64)),
+                                    )
+                                    .clicked()
+                                {
+                                    *cmd = HudCommand::Delete;
+                                }
+                            }
+                        });
                 });
             },
         );
@@ -1419,6 +1523,15 @@ fn pen_colors(ui: &mut Ui, pen: &mut PenSettings) {
     }
 }
 
+pub(super) fn preview_ink(ui: &Ui, color: u32) -> Color32 {
+    let sample = rgb(color);
+    if (sample.intensity() - ui.visuals().window_fill.intensity()).abs() < 0.22 {
+        ui.visuals().text_color()
+    } else {
+        sample
+    }
+}
+
 fn width_samples(ui: &mut Ui, pen: &mut PenSettings, side: f32) {
     for (name, width) in PEN_WIDTHS {
         let b = ui.add_sized(
@@ -1428,11 +1541,7 @@ fn width_samples(ui: &mut Ui, pen: &mut PenSettings, side: f32) {
         b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
         let c = b.rect.center();
         let delta = vec2(side * 0.28, 0.);
-        let ink = if rgb(pen.color).intensity() > 0.8 {
-            INK
-        } else {
-            rgb(pen.color)
-        };
+        let ink = preview_ink(ui, pen.color);
         ui.painter()
             .line_segment([c - delta, c + delta], Stroke::new(width, ink));
         if b.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1451,7 +1560,10 @@ pub fn pen_settings(ui: &mut Ui, pen: &mut PenSettings) {
     });
     pen_colors(ui, pen);
     ui.horizontal(|ui| {
-        let side = ((ui.available_width() - ui.spacing().item_spacing.x * 2.) / 3.).clamp(42., 72.);
+        ui.spacing_mut().item_spacing.x = 3.;
+        let n = PEN_WIDTHS.len() as f32;
+        let side =
+            ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.)) / n).clamp(24., 44.);
         width_samples(ui, pen, side);
     });
 }
@@ -1468,7 +1580,8 @@ fn freehand(ui: &mut Ui, pen: &mut PenSettings, view: &BoardView<'_>, cmd: &mut 
         ui.allocate_ui(vec2(182., 34.), |ui| pen_colors(ui, pen));
         ui.separator();
     }
-    width_samples(ui, pen, if wide { 44. } else { 30. });
+    let room = (ui.ctx().content_rect().width() - 172.) / PEN_WIDTHS.len() as f32;
+    width_samples(ui, pen, room.clamp(20., 36.));
     if wide {
         pen_width(ui, pen);
     }
@@ -1476,7 +1589,7 @@ fn freehand(ui: &mut Ui, pen: &mut PenSettings, view: &BoardView<'_>, cmd: &mut 
     let options = glyph(ui, Icon::Options, "Pen options", false, 32.);
     egui::Popup::from_toggle_button_response(&options)
         .gap(10.)
-        .frame(surface(10))
+        .frame(surface(ui.ctx(), 10))
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_width(218.);

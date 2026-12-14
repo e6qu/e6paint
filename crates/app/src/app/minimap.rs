@@ -27,9 +27,9 @@ impl BoardApi {
             .show(ui.ctx(), |ui| {
                 egui::Frame::new()
                     .inner_margin(8)
-                    .fill(Color32::WHITE)
+                    .fill(ui.visuals().window_fill)
                     .corner_radius(12.)
-                    .stroke(Stroke::new(1., Color32::from_gray(216)))
+                    .stroke(ui.visuals().window_stroke)
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 3],
                         blur: 14,
@@ -44,13 +44,13 @@ impl BoardApi {
                             egui::Sense::click_and_drag(),
                         );
                         let painter = ui.painter_at(rect);
-                        painter.rect_filled(rect, 6., Color32::from_rgb(246, 247, 250));
+                        painter.rect_filled(rect, 6., ui.visuals().widgets.inactive.weak_bg_fill);
                         let scale = ((width - 16.) / bounds.size().width.max(1.))
                             .min((height - 16.) / bounds.size().height.max(1.));
                         let center = bounds.center();
                         let project =
                             |p: Point| rect.center() + vec2(p.x - center.x, p.y - center.y) * scale;
-                        let highlight = e6_ui::ACCENT;
+                        let highlight = ui.visuals().selection.stroke.color;
                         for e in visible {
                             let color = if self.selection.contains(e.id) {
                                 highlight
@@ -77,7 +77,7 @@ impl BoardApi {
                                 ));
                             } else {
                                 let fill = if e.color >> 24 == 0 {
-                                    Color32::WHITE
+                                    ui.visuals().window_fill
                                 } else {
                                     Color32::from_rgb(
                                         (e.color >> 16) as u8,

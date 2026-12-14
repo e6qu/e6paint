@@ -2,6 +2,7 @@
 //!
 //! The shell owns GPU resources and the interactive label overlay. SVG carries
 //! text and uploaded images so the export worker needs no access to the board.
+//! Clean viewport captures retain physical dimensions and world-space camera bounds.
 
 use std::sync::Arc;
 
@@ -64,7 +65,7 @@ const SKETCH_JITTER_PX: f64 = 2.4;
 /// Miro-style dotted background: world-anchored dots that pan and zoom with the
 /// board. Spacing doubles whenever dots would crowd below ~28 screen px, so
 /// zooming out thins the grid instead of dense-cluttering it.
-fn draw_dot_grid(scene: &mut Scene, camera: &Camera, visible_region: &Aabb) {
+fn draw_dot_grid(scene: &mut Scene, camera: &Camera, visible_region: &Aabb, dark: bool) {
     let mut spacing = 24.0_f32;
     while spacing * camera.zoom > 40.0 {
         spacing *= 0.5;
@@ -74,7 +75,7 @@ fn draw_dot_grid(scene: &mut Scene, camera: &Camera, visible_region: &Aabb) {
     }
     // Screen-constant dot size.
     let radius = 1.0;
-    let brush = brush_for(0xFFCF_D2DD);
+    let brush = brush_for(if dark { 0xFF35_394C } else { 0xFFCF_D2DD });
 
     let start_x = (visible_region.min.x / spacing).floor() * spacing;
     let start_y = (visible_region.min.y / spacing).floor() * spacing;
@@ -109,9 +110,52 @@ pub fn build_display_list(
     sketch: bool,
     show_grid: bool,
 ) -> DisplayStats {
+    build_display_list_themed(scene, camera, viewport, elements, sketch, show_grid, false)
+}
+
+pub const fn paper(dark: bool) -> [u8; 3] {
+    if dark {
+        [0x18, 0x1a, 0x25]
+    } else {
+        [0xf7, 0xf8, 0xfb]
+    }
+}
+
+/// Adapt neutral ink on a display copy only. A light note still needs dark text.
+pub fn dark_palette(elements: &mut [Element]) {
+    const LIGHT: u32 = 0xFFE9_EBF7;
+    let neutral = |color: u32| {
+        let [a, r, g, b] = color.to_be_bytes();
+        a > 0 && r.max(g).max(b) < 120 && r.max(g).max(b) - r.min(g).min(b) < 40
+    };
+    for e in elements {
+        if e.kind == ElementKind::Frame && e.color == 0xFFFF_FFFF {
+            e.color = 0xFF28_2B3C;
+        }
+        if neutral(e.stroke_color) {
+            e.stroke_color = LIGHT;
+        }
+        if !e.is_line()
+            && (matches!(e.kind, ElementKind::Frame | ElementKind::Text) || e.color >> 24 < 128)
+            && neutral(e.label_ink())
+        {
+            e.diagram.label_color = Some(LIGHT);
+        }
+    }
+}
+
+pub fn build_display_list_themed(
+    scene: &mut Scene,
+    camera: &Camera,
+    viewport: Size,
+    elements: &[Element],
+    sketch: bool,
+    show_grid: bool,
+    dark: bool,
+) -> DisplayStats {
     let visible_region = camera.viewport_aabb(viewport);
     if show_grid {
-        draw_dot_grid(scene, camera, &visible_region);
+        draw_dot_grid(scene, camera, &visible_region, dark);
     }
     let mut stats = DisplayStats {
         total: elements.len(),
@@ -584,7 +628,7 @@ fn svg_text_lines(e: &Element) -> Result<Vec<String>, String> {
             } else {
                 "white"
             };
-            let w = (line.chars().count() as f32 * 0.6 + 0.65) * size;
+            let w = layout.width + 0.65 * size;
             lines.push(format!(
                 r#"<rect x="{}" y="{}" width="{w}" height="{}" rx="3" fill="{bg}"/>"#,
                 center.x - w * 0.5,
@@ -624,11 +668,32 @@ pub fn export_svg(elements: &[Element], title: &str) -> Result<String, String> {
             bounds.size().height + pad * 2.0,
         ),
     );
-    svg_document(elements, title, view)
+    svg_document(elements, title, view, None, false)
 }
 
-/// Emit the board inside an explicit world-space viewBox (crop window for the
-/// software renderer).
+/// ViewBox units are world coordinates. Output dimensions are physical pixels,
+/// even when the camera is zoomed or the board is empty.
+pub fn viewport_svg(
+    elements: &[Element],
+    camera: &Camera,
+    viewport: Size,
+) -> Result<String, String> {
+    themed_viewport_svg(elements, camera, viewport, false)
+}
+
+pub fn themed_viewport_svg(
+    elements: &[Element],
+    camera: &Camera,
+    viewport: Size,
+    dark: bool,
+) -> Result<String, String> {
+    let view = camera.viewport_aabb(viewport);
+    if !view.size().is_positive() || !viewport.is_positive() {
+        return Err("The viewport is too small to represent at this position".into());
+    }
+    svg_document(elements, "e6paint view", view, Some(viewport), dark)
+}
+
 /// `M x y L x y …` for a point list; `None` when fewer than two points can form
 /// a path. The single builder for every SVG polyline (strokes, connectors, sectors).
 fn svg_polyline_path(points: &[Point]) -> Option<String> {
@@ -647,17 +712,34 @@ fn svg_polyline_path(points: &[Point]) -> Option<String> {
     Some(path)
 }
 
-fn svg_document(elements: &[Element], title: &str, view: Aabb) -> Result<String, String> {
+fn svg_document(
+    elements: &[Element],
+    title: &str,
+    view: Aabb,
+    viewport: Option<Size>,
+    dark: bool,
+) -> Result<String, String> {
+    let size = viewport.unwrap_or_else(|| view.size());
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n<title>{}</title>\n",
-        f64::from(view.size().width),
-        f64::from(view.size().height),
+        f64::from(size.width),
+        f64::from(size.height),
         f64::from(view.min.x),
         f64::from(view.min.y),
         f64::from(view.size().width),
         f64::from(view.size().height),
         xml_escape(title),
     );
+    if viewport.is_some() {
+        let [r, g, b] = paper(dark);
+        out.push_str(&format!(
+            r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#{r:02X}{g:02X}{b:02X}"/>"##,
+            view.min.x,
+            view.min.y,
+            view.size().width,
+            view.size().height
+        ));
+    }
 
     for element in elements {
         if element.hidden {
@@ -858,8 +940,7 @@ pub fn rasterize_view(
     viewport: Size,
     _title: &str,
 ) -> Result<Raster, String> {
-    // The view overlay carries no title; the SVG title element is omitted here.
-    let view = svg_document(elements, "e6paint view", camera.viewport_aabb(viewport))?;
+    let view = viewport_svg(elements, camera, viewport)?;
     let tree = raster_tree(&view)?;
     let width = (viewport.width.max(1.0)) as u32;
     let height = (viewport.height.max(1.0)) as u32;
@@ -952,6 +1033,52 @@ mod svg_tests {
             Aabb::from_min_size(Point::new(10.0, 10.0), Size::new(50.0, 40.0)),
             0xFF22_4488,
         )
+    }
+
+    #[test]
+    fn aligned_labels_keep_their_box_and_route_anchor() -> Result<(), String> {
+        use e6_scene::TextAlign;
+        for kind in [
+            ElementKind::Rect,
+            ElementKind::Text,
+            ElementKind::Sticky,
+            ElementKind::Connector,
+        ] {
+            let mut e = element(1, kind).with_text("Hi\nA".into(), 12.);
+            if kind == ElementKind::Connector {
+                e.points = vec![e.bounds.min, e.bounds.max];
+            }
+            let center = e.label_center();
+            let width = label::layout(&e)?.width;
+            if e.is_line() {
+                assert!(width < 30.);
+            }
+            for (align, anchor) in [
+                (TextAlign::Left, ""),
+                (TextAlign::Center, "middle"),
+                (TextAlign::Right, "end"),
+            ] {
+                e.diagram.typography.align = align;
+                let layout = label::layout(&e)?;
+                assert_eq!(layout.width, width);
+                assert_eq!(layout.align, align);
+                assert_eq!(center, e.label_center());
+                let lines = svg_text_lines(&e)?;
+                let rows = lines
+                    .iter()
+                    .filter(|l| l.starts_with("<text"))
+                    .collect::<Vec<_>>();
+                assert_eq!(rows.len(), 2);
+                for row in rows {
+                    if anchor.is_empty() {
+                        assert!(!row.contains("text-anchor"));
+                    } else {
+                        assert!(row.contains(&format!("text-anchor=\"{anchor}\"")));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]
