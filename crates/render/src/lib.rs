@@ -817,26 +817,30 @@ fn raster_buffer(width: u32, height: u32) -> Result<resvg::tiny_skia::Pixmap, St
     resvg::tiny_skia::Pixmap::new(width, height).ok_or_else(|| "pixmap allocation failed".into())
 }
 
-/// Use the same embedded font on the desktop and in the web worker, which
+/// Use the same embedded fonts on the desktop and in the web worker, which
 /// has no access to the operating system font database.
-fn raster_options() -> Result<resvg::usvg::Options<'static>, String> {
-    let mut options = resvg::usvg::Options::default();
-    options
-        .fontdb_mut()
-        .load_font_data(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
-    let family = options
-        .fontdb
+fn raster_tree(svg: &str) -> Result<resvg::usvg::Tree, String> {
+    use resvg::usvg;
+    let mut fonts = usvg::fontdb::Database::new();
+    fonts.load_font_data(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
+    let font_family = fonts
         .faces()
         .next()
         .and_then(|face| face.families.first())
         .ok_or("Board font has no family")?
         .0
         .clone();
-    options.font_family = family;
-    options
-        .fontdb_mut()
-        .load_font_data(epaint_default_fonts::HACK_REGULAR.to_vec());
-    Ok(options)
+    fonts.load_font_data(epaint_default_fonts::HACK_REGULAR.to_vec());
+    let options = usvg::Options {
+        font_family,
+        ..usvg::Options::default()
+    };
+    let font = usvg::FontdbResolver::new(move || fonts);
+    let resolvers = usvg::Resolvers {
+        font: &font,
+        ..usvg::Resolvers::default()
+    };
+    usvg::Tree::from_str(svg, &options, &resolvers).map_err(|err| err.to_string())
 }
 
 /// Rasterized RGBA pixels (straight alpha) of a rendered view.
@@ -856,8 +860,7 @@ pub fn rasterize_view(
 ) -> Result<Raster, String> {
     // The view overlay carries no title; the SVG title element is omitted here.
     let view = svg_document(elements, "e6paint view", camera.viewport_aabb(viewport))?;
-    let options = raster_options()?;
-    let tree = resvg::usvg::Tree::from_str(&view, &options).map_err(|err| err.to_string())?;
+    let tree = raster_tree(&view)?;
     let width = (viewport.width.max(1.0)) as u32;
     let height = (viewport.height.max(1.0)) as u32;
     let mut pixmap = raster_buffer(width, height)?;
@@ -890,16 +893,28 @@ mod raster_tests {
     use e6_scene::{ElementId, ElementKind, Point, Size};
 
     #[test]
-    fn rasterized_text_produces_ink() -> Result<(), Box<dyn std::error::Error>> {
-        let text = Element::new(
+    fn both_embedded_fonts_render_in_view_and_png() -> Result<(), Box<dyn std::error::Error>> {
+        let mut text = Element::new(
             ElementId::from_raw(1),
             ElementKind::Text,
             Aabb::from_min_size(Point::ZERO, Size::new(150., 50.)),
             0xFF00_0000,
         )
-        .with_text("Text".into(), 24.);
-        let raster = rasterize_view(&[text], &Camera::default(), Size::new(150., 50.), "t")?;
-        assert!(raster.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+        .with_text("WiWi".into(), 24.);
+        let render = |element: &Element| -> Result<_, String> {
+            let elements = std::slice::from_ref(element);
+            let raster = rasterize_view(elements, &Camera::default(), Size::new(150., 50.), "t")?;
+            let png = resvg::tiny_skia::Pixmap::decode_png(&export_png(elements, "t", 1)?)
+                .map_err(|err| err.to_string())?;
+            assert!(raster.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+            assert!(png.pixels().iter().any(|p| p.alpha() > 0));
+            Ok((raster.rgba, png.take()))
+        };
+        let (sans_view, sans_png) = render(&text)?;
+        text.diagram.typography.family = e6_scene::Family::Mono;
+        let (mono_view, mono_png) = render(&text)?;
+        assert!(sans_view != mono_view);
+        assert!(sans_png != mono_png);
         Ok(())
     }
 
@@ -1211,8 +1226,7 @@ pub fn export_png(elements: &[Element], title: &str, scale: u32) -> Result<Vec<u
 /// wasm shell runs this inside a dedicated worker so dense boards never
 /// freeze the page.
 pub fn rasterize_svg_png(svg: &str, scale: u32) -> Result<Vec<u8>, String> {
-    let options = raster_options()?;
-    let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(|err| err.to_string())?;
+    let tree = raster_tree(svg)?;
     let size = tree.size();
     let scale_f = scale as f32;
     let width = ((size.width() * scale_f) as u32).max(1);
