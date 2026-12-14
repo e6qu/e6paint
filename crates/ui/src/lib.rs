@@ -8,13 +8,15 @@ use e6_scene::{Camera, Element, ElementId, ElementKind};
 
 mod canvas;
 mod chrome;
+mod diagram;
 mod icons;
 pub use chrome::*;
 
 pub use canvas::CanvasViewport;
 
 /// Commands from library, layer and style controls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelAction {
     SetColor(u32),
     ToggleHidden(ElementId),
@@ -22,14 +24,16 @@ pub enum PanelAction {
 }
 
 /// Reusable presets the library panel can stamp onto the board.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryEntry {
     Sticky,
     Card,
     Heading,
     Frame16x9,
     FlowTrio,
-    Stamp(&'static str, u32),
+    Diagram(e6_editor::templates::Template),
+    Stamp(char, u32),
 }
 
 /// Kind display names for the layers list.
@@ -51,6 +55,12 @@ pub fn kind_label(kind: ElementKind) -> &'static str {
 /// The library content: preset stamps to insert. Returns the picked entry, if any.
 pub fn draw_library_content(ui: &mut egui::Ui) -> Option<PanelAction> {
     let mut picked = None;
+    ui.strong("Diagrams");
+    if let Some(template) = diagram::starters(ui) {
+        picked = Some(PanelAction::Insert(LibraryEntry::Diagram(template)));
+    }
+    ui.separator();
+    ui.strong("Objects");
     const ENTRIES: [(LibraryEntry, &str); 5] = [
         (LibraryEntry::Sticky, "Sticky note"),
         (LibraryEntry::Card, "Card"),
@@ -102,8 +112,38 @@ pub struct HudAvailability {
     pub show_grid: bool,
 }
 
+/// A single formatting change, safe across differently styled selections.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextChange {
+    Bold(bool),
+    Italic(bool),
+    Underline(bool),
+    Strike(bool),
+    Align(e6_scene::TextAlign),
+    Family(e6_scene::Family),
+    AutoFit(bool),
+    Color(Option<u32>),
+}
+impl TextChange {
+    pub fn apply(self, d: &mut e6_scene::Diagram) {
+        let t = &mut d.typography;
+        match self {
+            Self::Bold(b) => t.bold = b,
+            Self::Italic(b) => t.italic = b,
+            Self::Underline(b) => t.underline = b,
+            Self::Strike(b) => t.strike = b,
+            Self::Align(a) => t.align = a,
+            Self::Family(f) => t.family = f,
+            Self::AutoFit(b) => t.auto_fit = b,
+            Self::Color(c) => d.label_color = c,
+        }
+    }
+}
+
 /// A command the user pressed in the action bar.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum HudCommand {
     None,
     Tool(Tool),
@@ -111,6 +151,18 @@ pub enum HudCommand {
     Code(CodeAction),
     Rename,
     ExitPresentation,
+    Overview,
+    AutoPlay,
+    Playback {
+        seconds: u32,
+        repeat: bool,
+    },
+    Format(TextChange),
+    ToggleMinimap,
+    EditLabel(ElementId),
+    FontSize(f32),
+    Diagram(e6_scene::Diagram),
+    OrderFrame(ElementId, i32),
     Outline(PenSettings),
     Zoom(f32),
     ActualSize,
@@ -175,7 +227,8 @@ pub fn tool_for_digit(digit: u8) -> Option<Tool> {
 }
 
 /// Stroke settings for the Pen tool, owned by the app.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct PenSettings {
     pub width: f32,
     pub color: u32,
@@ -210,7 +263,8 @@ const PEN_COLORS: [u32; 6] = [
 ];
 
 /// Content of the floating inspector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrawerTab {
     Library,
     Shapes,
@@ -224,6 +278,80 @@ pub enum DrawerTab {
     Code,
 }
 
+pub fn label_font(e: &Element, size: f32) -> egui::FontId {
+    match e.diagram.typography.family {
+        e6_scene::Family::Mono => egui::FontId::monospace(size),
+        e6_scene::Family::Sans => egui::FontId::proportional(size),
+    }
+}
+
+pub fn label_align(e: &Element) -> egui::Align {
+    match e.text_align() {
+        e6_scene::TextAlign::Center => egui::Align::Center,
+        e6_scene::TextAlign::Right => egui::Align::Max,
+        _ => egui::Align::Min,
+    }
+}
+
+pub fn label_job(e: &Element, text: String, size: f32, width: f32) -> egui::text::LayoutJob {
+    let t = e.diagram.typography;
+    let color = rgb(e.label_ink());
+    let mut job = egui::text::LayoutJob::simple(text, label_font(e, size), color, width);
+    let stroke = egui::Stroke::new(size / 18., color);
+    for section in &mut job.sections {
+        let f = &mut section.format;
+        f.line_height = Some(size * e6_render::label::LEADING);
+        f.italics = t.italic;
+        if t.underline {
+            f.underline = stroke;
+        }
+        if t.strike {
+            f.strikethrough = stroke;
+        }
+    }
+    job
+}
+
+// Only content and world dimensions affect wrapping. Panning, recoloring or
+// zooming must not invalidate text metrics for every visible card.
+#[derive(Clone, Copy)]
+struct LabelKey<'a>(&'a Element);
+impl std::hash::Hash for LabelKey<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let e = self.0;
+        let size = e.bounds.size();
+        (
+            e.text.as_str(),
+            e.kind as u8,
+            e.is_line(),
+            size.width.to_bits(),
+            size.height.to_bits(),
+            e.font_size.to_bits(),
+            e.diagram.form as u8,
+            e.diagram.typography.family as u8,
+            e.diagram.typography.auto_fit,
+            e.text_align() as u8,
+        )
+            .hash(state);
+    }
+}
+#[derive(Default)]
+struct Typesetter;
+type LabelResult = Result<e6_render::label::Label, String>;
+impl egui::cache::ComputerMut<LabelKey<'_>, LabelResult> for Typesetter {
+    fn compute(&mut self, key: LabelKey<'_>) -> LabelResult {
+        e6_render::label::layout(key.0)
+    }
+}
+fn cached_label(ctx: &egui::Context, e: &Element) -> LabelResult {
+    ctx.memory_mut(|mem| {
+        mem.caches
+            .cache::<egui::cache::FrameCache<LabelResult, Typesetter>>()
+            .get(LabelKey(e))
+            .clone()
+    })
+}
+
 /// Draws text payloads of text/sticky elements as an egui overlay over the canvas.
 ///
 /// egui painter coordinates are in points while the camera works in physical pixels, so
@@ -235,16 +363,13 @@ pub fn draw_canvas_text(
     elements: &[Element],
     viewport: CanvasViewport,
     editing: Option<ElementId>,
-) {
+) -> Result<(), String> {
     for element in elements {
         if element.hidden || element.text.is_empty() || editing == Some(element.id) {
             continue;
         }
         let scale = camera.zoom / viewport.pixels_per_point;
         let size = element.font_size * scale;
-        if size < 4.0 {
-            continue;
-        }
         let rect = egui::Rect::from_two_pos(
             viewport.project(camera, element.bounds.min),
             viewport.project(camera, element.bounds.max),
@@ -255,38 +380,48 @@ pub fn draw_canvas_text(
         {
             continue;
         }
-        let centered = matches!(
-            element.kind,
-            ElementKind::Sticky | ElementKind::Comment | ElementKind::Rect | ElementKind::Ellipse
-        );
-        let color = match element.kind {
-            ElementKind::Frame => egui::Color32::from_rgb(83, 87, 107),
-            ElementKind::Text => rgb(element.color),
-            _ => egui::Color32::from_rgb(35, 37, 58),
-        };
-        // Limit glyph raster dimensions at deep zoom. Scale the mesh, not the atlas.
-        let font_size = size.min(128.0 / viewport.pixels_per_point);
-        let factor = size / font_size;
-        let mut job = egui::text::LayoutJob::simple(
-            element.text.clone(),
-            egui::FontId::proportional(font_size),
-            color,
-            if centered {
-                (rect.width() * 0.92 / factor).max(1.0)
-            } else {
-                f32::INFINITY
-            },
-        );
-        if centered {
-            job.halign = egui::Align::Center;
+        let layout = cached_label(painter.ctx(), element)?;
+        let size = layout.size * scale;
+        if size < 4. {
+            continue;
         }
+        let center = viewport.project(camera, element.label_center());
+        let color = rgb(element.label_ink());
+        // Limit glyph raster dimensions at deep zoom. Scale the mesh, not the atlas.
+        let font_size = size.min(128. / viewport.pixels_per_point);
+        let factor = size / font_size;
+        let mut job = label_job(element, layout.text, font_size, f32::INFINITY);
+        let align = label_align(element);
+        job.halign = align;
         let galley = painter.layout_job(job);
-        let pos = if centered {
-            rect.center() - egui::vec2(0., galley.size().y * factor * 0.5)
-        } else if element.kind == ElementKind::Frame {
-            rect.left_top() - egui::vec2(0., 6. * scale + galley.size().y * factor)
-        } else {
-            rect.left_top() + egui::vec2(6., 4.) * scale
+        let width = layout.width * scale;
+        let height = galley.size().y * factor;
+        let x = match align {
+            egui::Align::Min => 0.,
+            egui::Align::Center => 0.5,
+            egui::Align::Max => 1.,
+        };
+        let pos = match element.kind {
+            ElementKind::Frame => rect.left_top() + egui::vec2(x * width, -6. * scale - height),
+            ElementKind::Text => rect.left_top() + egui::vec2(6. * scale + x * width, 4. * scale),
+            _ => {
+                if element.is_line() {
+                    let bg = if element.label_ink() == 0xFFFF_FFFF {
+                        chrome::INK
+                    } else {
+                        egui::Color32::WHITE
+                    };
+                    painter.rect_filled(
+                        egui::Rect::from_center_size(
+                            center,
+                            galley.size() * factor + egui::vec2(10., 4.),
+                        ),
+                        4.,
+                        bg,
+                    );
+                }
+                center + egui::vec2((x - 0.5) * width, -height * 0.5)
+            }
         };
         let rotated =
             rect.center() + egui::emath::Rot2::from_angle(element.rotation) * (pos - rect.center());
@@ -296,8 +431,17 @@ pub fn draw_canvas_text(
             rotated.to_vec2() * (1. - factor),
             factor,
         ));
+        // The bundled faces have one weight. Thicken the same glyph outlines
+        // without changing advances or line breaks.
+        if element.diagram.typography.bold {
+            let mut weight = shape.clone();
+            weight.pos +=
+                egui::emath::Rot2::from_angle(element.rotation) * egui::vec2(size * 0.038, 0.);
+            painter.add(weight);
+        }
         painter.add(shape);
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -342,7 +486,8 @@ pub struct CodePanelState {
 }
 
 /// Buttons pressed in the code panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeAction {
     None,
     Expand,

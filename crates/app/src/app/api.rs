@@ -1,0 +1,1049 @@
+//! Typed board operations shared by the canvas, native and browser hosts and remote clients.
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use e6_editor::shortcut::ShortcutAction;
+use e6_scene::{Diagram, Pattern};
+use e6_ui::PenSettings;
+use serde_json::{Value, json};
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Json,
+    Svg,
+    Png,
+    Snapshot,
+}
+
+/// Geometry uses world coordinates. Pan deltas and zoom pivots use viewport pixels.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BoardCommand {
+    Read {},
+    FinishEditing {},
+    PasteAt {
+        at: Point,
+    },
+    Place {
+        tool: Tool,
+        at: Point,
+    },
+    RoomLink {
+        view: bool,
+    },
+    Toolbar {
+        command: HudCommand,
+    },
+    Shortcut {
+        action: ShortcutAction,
+    },
+    Pointer {
+        events: Vec<gesture::PointerEvent>,
+        #[serde(default)]
+        shift: bool,
+        #[serde(default)]
+        free: bool,
+        #[serde(default)]
+        centered: bool,
+    },
+    Label {
+        id: ElementId,
+        text: String,
+    },
+    Rename {
+        title: String,
+    },
+    Create {
+        kind: ElementKind,
+        bounds: Aabb,
+        text: Option<String>,
+        fill: Option<u32>,
+        stroke: Option<PenSettings>,
+        diagram: Option<Diagram>,
+        points: Option<Vec<Point>>,
+        font_size: Option<f32>,
+    },
+    Connect {
+        start: Anchor,
+        end: Anchor,
+        text: Option<String>,
+        diagram: Option<Diagram>,
+        stroke: Option<PenSettings>,
+    },
+    /// Change individual style properties while preserving bindings and frame order.
+    Style {
+        id: ElementId,
+        form: Option<Form>,
+        fill_style: Option<e6_scene::FillStyle>,
+        fill: Option<u32>,
+        stroke: Option<PenSettings>,
+        pattern: Option<Pattern>,
+        route: Option<Route>,
+        tips: Option<[Tip; 2]>,
+        font_size: Option<f32>,
+        typography: Option<e6_scene::Typography>,
+        label_color: Option<u32>,
+        label_position: Option<e6_scene::LabelPosition>,
+    },
+    Geometry {
+        id: ElementId,
+        bounds: Aabb,
+    },
+    Select {
+        ids: Vec<ElementId>,
+    },
+    Grow {
+        anchor: Anchor,
+    },
+    Reconnect {
+        id: ElementId,
+        points: [Point; 2],
+        anchors: [Option<Anchor>; 2],
+    },
+    Settings {
+        form: Option<Form>,
+        route: Option<Route>,
+        pattern: Option<Pattern>,
+        pen: Option<PenSettings>,
+        fill: Option<u32>,
+        sticky: Option<u32>,
+        repeat: Option<bool>,
+        minimap: Option<bool>,
+        reduced_motion: Option<bool>,
+        grid: Option<bool>,
+    },
+    Panel {
+        tab: Option<DrawerTab>,
+    },
+    View {
+        center: Point,
+        zoom: f32,
+    },
+    Pan {
+        delta: Point,
+    },
+    Zoom {
+        at: Point,
+        factor: f32,
+    },
+    Timer {
+        seconds: u32,
+    },
+    Image {
+        base64: String,
+    },
+    Code {
+        source: String,
+        #[serde(default)]
+        mermaid: bool,
+        #[serde(default)]
+        expand: bool,
+    },
+    Export {
+        format: ExportFormat,
+    },
+}
+
+fn check_point(p: Point) -> Result<(), String> {
+    if p.x.abs() <= 1.0e12 && p.y.abs() <= 1.0e12 {
+        Ok(())
+    } else {
+        Err("Invalid coordinates".into())
+    }
+}
+fn check_bounds(bounds: Aabb) -> Result<(), String> {
+    check_point(bounds.min)?;
+    check_point(bounds.max)?;
+    if !bounds.size().is_positive() {
+        return Err("Expected positive width and height".into());
+    }
+    Ok(())
+}
+fn check_pen(p: PenSettings) -> Result<(), String> {
+    if !(0.0..=1024.).contains(&p.width) {
+        return Err("Invalid pen width".into());
+    }
+    Ok(())
+}
+fn check_zoom(zoom: f32) -> Result<(), String> {
+    if !zoom.is_finite() || zoom <= 0. {
+        return Err("Expected a positive zoom".into());
+    }
+    Ok(())
+}
+fn error(e: e6_doc::DocError) -> String {
+    e.to_string()
+}
+
+impl BoardApi {
+    fn state(&self) -> Value {
+        let elements = self.doc.with_elements(|es| {
+            es.iter()
+                .map(|e| {
+                    json!({
+                        "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
+                        "stroke": {"color": e.stroke_color, "width": e.stroke_width},
+                        "diagram": e.diagram, "text": e.text, "font_size": e.font_size,
+                        "points": e.points, "locked": e.locked, "hidden": e.hidden,
+                        "rotation": e.rotation, "frame": e.frame, "group": e.group
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        #[cfg(target_arch = "wasm32")]
+        let room = self.collab.as_ref().map(|s| {
+            json!({
+                "id": s.room.room_id, "read_only": s.read_only,
+                "can_share_view": s.room.read_token.is_some(),
+                "people": s.remote_cursors.iter().map(|peer|&peer.name).collect::<Vec<_>>()
+            })
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let room = Value::Null;
+        let chrome = &self.chrome;
+        json!({
+            "room": room, "title": self.doc.title(), "elements": elements,
+            "selection": self.selection.iter().collect::<Vec<_>>(),
+            "tool": self.gesture.tool, "editing": self.editing,
+            "panel": chrome.panel, "sketch": self.doc.sketch(),
+            "view": {
+                "center": self.viewport_center_world(), "zoom": self.camera.zoom,
+                "viewport": self.last_viewport, "pixels_per_point": self.pixels_per_point
+            },
+            "presentation": {
+                "path": self.presentation_frames().iter().map(|e|e.id).collect::<Vec<_>>(),
+                "seconds": self.playback_seconds, "repeat":self.playback_repeat,
+                "index": self.present, "overview": self.overview, "playing": self.auto_play.is_some()
+            },
+            "settings": {
+                "grid": self.show_grid, "minimap": chrome.minimap,
+                "reduced_motion": chrome.reduced_motion, "pen": chrome.pen,
+                "fill": chrome.fill, "sticky": chrome.note_color(), "form": chrome.form,
+                "route": chrome.route, "pattern": chrome.pattern, "repeat": chrome.repeat
+            },
+            "timer": chrome.timer.map(|t|t.saturating_duration_since(Instant::now()).as_secs_f32()),
+            "code": chrome.code.text, "can_undo": self.doc.can_undo(), "can_redo": self.doc.can_redo()
+        })
+    }
+
+    pub(super) fn fail(&mut self, err: impl std::fmt::Display) {
+        let message = err.to_string();
+        log::error!("{message}");
+        self.notify(message.clone());
+        self.command_error = Some(message);
+    }
+
+    pub(super) fn send(&mut self, command: BoardCommand) {
+        if let Err(message) = self.dispatch(command) {
+            self.fail(message);
+        }
+    }
+
+    /// The external boundary returns data for exports and never opens a host dialog.
+    pub fn execute(&mut self, command: BoardCommand) -> Result<Value, String> {
+        use BoardCommand::*;
+        use HudCommand as H;
+        #[cfg(target_arch = "wasm32")]
+        if self.restoring || (self.room_first && self.collab.is_none()) {
+            return Err("Board is loading".into());
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.collab.as_ref().is_some_and(|s| s.read_only)
+            && !matches!(
+                command,
+                Read {}
+                    | Export { .. }
+                    | View { .. }
+                    | Pan { .. }
+                    | Zoom { .. }
+                    | Toolbar {
+                        command: H::Fit
+                            | H::Present
+                            | H::BeginPresentation(_)
+                            | H::Overview
+                            | H::ExitPresentation
+                            | H::Playback { .. }
+                            | H::AutoPlay
+                            | H::ActualSize
+                            | H::Zoom(_)
+                            | H::ToggleMinimap
+                            | H::Focus(_)
+                    }
+            )
+        {
+            return Err("Read-only board".into());
+        }
+        let command = match command {
+            Toolbar {
+                command: H::InsertImage,
+            } => return Err("Use image with base64 encoded bytes".into()),
+            Toolbar {
+                command: H::ExportJson,
+            } => Export {
+                format: ExportFormat::Json,
+            },
+            Toolbar {
+                command: H::ExportSvg,
+            }
+            | Shortcut {
+                action: ShortcutAction::ExportSvg,
+            } => Export {
+                format: ExportFormat::Svg,
+            },
+            Toolbar {
+                command: H::ExportPng,
+            }
+            | Shortcut {
+                action: ShortcutAction::ExportPng,
+            } => Export {
+                format: ExportFormat::Png,
+            },
+            Toolbar { command: H::Rename } => return Err("Use rename with a title".into()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Toolbar {
+                command: H::ShareView | H::ShareEdit,
+            } => return Err("Sharing requires a web room".into()),
+            other => other,
+        };
+        self.command_error = None;
+        let result = self.dispatch(command)?;
+        if let Some(err) = self.command_error.take() {
+            return Err(err);
+        }
+        if result.is_null() {
+            Ok(json!({"selection":self.selection.iter().collect::<Vec<_>>() }))
+        } else {
+            Ok(result)
+        }
+    }
+
+    fn element(&self, id: ElementId) -> Result<Element, String> {
+        self.doc
+            .with_elements(|es| es.iter().find(|e| e.id == id).cloned())
+            .ok_or_else(|| format!("Unknown element {}", id.raw()))
+    }
+    fn editable(&self, id: ElementId) -> Result<Element, String> {
+        let e = self.element(id)?;
+        if e.locked || e.hidden {
+            return Err("Element is locked or hidden".into());
+        }
+        Ok(e)
+    }
+    fn port(&self, anchor: Anchor) -> Result<Point, String> {
+        let e = self.element(anchor.id)?;
+        if e.hidden || !e.is_node() {
+            return Err("Expected a visible node".into());
+        }
+        Ok(e.port(anchor.side))
+    }
+    fn dispatch(&mut self, command: BoardCommand) -> Result<Value, String> {
+        use BoardCommand::*;
+        match command {
+            Read {} => return Ok(self.state()),
+            FinishEditing {} => self.end_editing(),
+            PasteAt { at } => {
+                check_point(at)?;
+                let center = self
+                    .clipboard
+                    .iter()
+                    .map(|e| e.bounds)
+                    .reduce(Aabb::union)
+                    .ok_or("Board clipboard is empty")?
+                    .center();
+                self.apply_tool(Tool::Select);
+                self.duplicate_elements(
+                    self.clipboard.clone(),
+                    Point::new(at.x - center.x, at.y - center.y),
+                );
+            }
+            Place { tool, at } => {
+                if matches!(
+                    tool,
+                    Tool::Select | Tool::Pan | Tool::Image | Tool::Pen | Tool::Eraser
+                ) {
+                    return Err("Expected a click-to-place tool".into());
+                }
+                check_point(at)?;
+                self.apply_tool(tool);
+                return self.dispatch(Pointer {
+                    events: vec![gesture::PointerEvent::Release { at }],
+                    shift: false,
+                    free: false,
+                    centered: false,
+                });
+            }
+            #[cfg(target_arch = "wasm32")]
+            RoomLink { view } => return Ok(json!({"url":self.room_link(view)?})),
+            #[cfg(not(target_arch = "wasm32"))]
+            RoomLink { .. } => {
+                return Err("Room links require a browser connected to a room".into());
+            }
+            Export { format } => {
+                return Ok(match format {
+                    ExportFormat::Json => {
+                        serde_json::from_str(&self.doc.json_dump().map_err(error)?)
+                            .map_err(|e| e.to_string())?
+                    }
+                    ExportFormat::Svg => {
+                        json!({"svg":e6_render::export_svg(&self.doc.elements(),&self.doc.title())?})
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    ExportFormat::Png => {
+                        json!({"rasterizeSvg":e6_render::export_svg(&self.doc.elements(),&self.doc.title())?})
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    ExportFormat::Png => {
+                        json!({"base64":STANDARD.encode(e6_render::export_png(&self.doc.elements(),&self.doc.title(),2)?)})
+                    }
+                    ExportFormat::Snapshot => {
+                        json!({"base64":STANDARD.encode(self.doc.snapshot().map_err(error)?)})
+                    }
+                });
+            }
+            Toolbar { command } => {
+                use HudCommand as H;
+                match command {
+                    H::Zoom(f) => check_zoom(f)?,
+                    H::EditLabel(id) => {
+                        if !self.editable(id)?.can_label() {
+                            return Err("Element cannot be labeled".into());
+                        }
+                    }
+                    H::Focus(id) | H::Panel(e6_ui::PanelAction::ToggleHidden(id)) => {
+                        self.element(id)?;
+                    }
+                    H::BeginPresentation(i) if i >= self.presentation_frames().len() => {
+                        return Err("Unknown presentation frame".into());
+                    }
+                    H::Present | H::Overview | H::AutoPlay
+                        if self.presentation_frames().is_empty() =>
+                    {
+                        return Err("Create a frame to present".into());
+                    }
+                    H::FontSize(size) if !(1.0..=1024.).contains(&size) => {
+                        return Err("Invalid font size".into());
+                    }
+                    H::Playback { seconds, .. } if !(1..=600).contains(&seconds) => {
+                        return Err("Playback interval must be 1–600 seconds".into());
+                    }
+                    H::Format(_) | H::FontSize(_) => {
+                        for id in self.selection.iter() {
+                            let e = self.editable(id)?;
+                            if !e.can_label() {
+                                return Err("Selection includes a non-text object".into());
+                            }
+                            if matches!(command, H::Format(e6_ui::TextChange::AutoFit(_)))
+                                && e.kind != ElementKind::Sticky
+                            {
+                                return Err("Auto fit requires sticky notes".into());
+                            }
+                        }
+                    }
+                    H::Outline(p) => check_pen(p)?,
+                    H::Diagram(style) => {
+                        for anchor in style.anchors.into_iter().flatten() {
+                            self.port(anchor)?;
+                        }
+                    }
+                    _ => {}
+                }
+                if matches!(
+                    command,
+                    H::Delete
+                        | H::Rotate(_)
+                        | H::Outline(_)
+                        | H::Diagram(_)
+                        | H::Align(_)
+                        | H::Group
+                        | H::Ungroup
+                        | H::Panel(e6_ui::PanelAction::SetColor(_))
+                        | H::BringToFront
+                        | H::SendToBack
+                ) {
+                    for id in self.selection.iter() {
+                        self.editable(id)?;
+                    }
+                }
+                self.perform_toolbar(command);
+                if matches!(command, H::Code(_)) && !self.chrome.code.errors.is_empty() {
+                    return Err(self.chrome.code.errors.join("\n"));
+                }
+            }
+            Shortcut { action } => {
+                if let ShortcutAction::NudgeSelection { dx, dy } = action {
+                    check_point(Point::new(dx, dy))?;
+                }
+                self.perform_shortcut(action);
+                if action == ShortcutAction::ExpandMol && !self.chrome.code.errors.is_empty() {
+                    return Err(self.chrome.code.errors.join("\n"));
+                }
+            }
+            Pointer {
+                events,
+                shift,
+                free,
+                centered,
+            } => {
+                use gesture::PointerEvent::*;
+                for event in &events {
+                    let (Press { at } | Move { at } | Release { at } | DoubleClick { at }) = event;
+                    check_point(*at)?;
+                }
+                self.last_inserted = None;
+                let view = gesture::View {
+                    zoom: self.camera.zoom / self.pixels_per_point,
+                    fill: self.chrome.fill,
+                    sticky: self.chrome.note_color(),
+                    pen_color: self.chrome.pen.color,
+                    pen_width: self.chrome.pen.width,
+                    shift,
+                    free,
+                    centered,
+                };
+                let tool = self.gesture.tool;
+                for event in events {
+                    if centered
+                        && tool == Tool::Select
+                        && let Press { at } = event
+                    {
+                        self.duplicate_at(at);
+                    }
+                    let commands = self.doc.with_elements(|es| {
+                        gesture::step(&mut self.gesture, es, &self.selection, view, event)
+                    });
+                    for cmd in commands {
+                        self.apply_command(cmd);
+                    }
+                }
+                if self.chrome.repeat
+                    && self.last_inserted.is_some()
+                    && matches!(
+                        tool,
+                        Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Connector
+                    )
+                {
+                    self.apply_tool(tool)
+                }
+            }
+            Label { id, text } => {
+                if !self.editable(id)?.can_label() {
+                    return Err("Element cannot be labeled".into());
+                }
+                self.doc.set_text(id, &text).map_err(error)?;
+                if self.editing != Some(id) {
+                    self.doc.commit();
+                }
+                self.dirty = true;
+            }
+            Rename { title } => {
+                if title.trim().is_empty() {
+                    return Err("Expected a board title".into());
+                }
+                self.chrome.new_title = title;
+                self.perform_toolbar(HudCommand::Rename);
+            }
+            Style {
+                id,
+                form,
+                fill_style,
+                fill,
+                stroke,
+                pattern,
+                route,
+                tips,
+                font_size,
+                typography,
+                label_color,
+                label_position,
+            } => {
+                let e = self.editable(id)?;
+                let mut style = e.diagram;
+                if let Some(value) = fill_style {
+                    if !matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse) {
+                        return Err("Only shapes have fill patterns".into());
+                    }
+                    style.fill_style = value;
+                }
+                if let Some(value) = form {
+                    if !matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse) {
+                        return Err("Only shapes have a form".into());
+                    }
+                    style.form = value;
+                }
+                if (tips.is_some() || route.is_some() || label_position.is_some()) && !e.is_line() {
+                    return Err("Expected a line".into());
+                }
+                if let Some(p) = stroke {
+                    check_pen(p)?;
+                }
+                if font_size.is_some_and(|s| !(1.0..=1024.).contains(&s)) {
+                    return Err("Invalid font size".into());
+                }
+                if let Some(value) = pattern {
+                    style.pattern = value;
+                }
+                if let Some(value) = route {
+                    style.route = value;
+                }
+                if let Some(value) = tips {
+                    style.tips = value;
+                }
+                if let Some(value) = label_position {
+                    style.label_position = value;
+                }
+                if let Some(t) = typography {
+                    if !e.can_label() || (t.auto_fit && e.kind != ElementKind::Sticky) {
+                        return Err(
+                            "Auto fit requires a sticky note and typography requires a label"
+                                .into(),
+                        );
+                    }
+                    style.typography = t;
+                } else if font_size.is_some() {
+                    style.typography.auto_fit = false;
+                }
+                if label_color.is_some() {
+                    style.label_color = label_color;
+                }
+                if let Some(value) = fill {
+                    self.doc.set_color(id, value).map_err(error)?;
+                }
+                if let Some(p) = stroke {
+                    self.doc.set_outline(id, p.color, p.width).map_err(error)?;
+                }
+                if let Some(value) = font_size {
+                    self.doc.set_font_size(id, value).map_err(error)?;
+                }
+                if style != e.diagram || (font_size.is_some() && style.typography.auto_fit) {
+                    self.doc.set_diagram(id, style).map_err(error)?;
+                }
+                self.commit_edit();
+            }
+            Geometry { id, bounds } => {
+                self.editable(id)?;
+                check_bounds(bounds)?;
+                self.doc.set_geometry(id, bounds).map_err(error)?;
+                self.doc.reattach_to_frame(id).map_err(error)?;
+                self.commit_edit();
+            }
+            Select { ids } => {
+                for &id in &ids {
+                    if self.element(id)?.hidden {
+                        return Err("Element is hidden".into());
+                    }
+                }
+                self.apply_tool(Tool::Select);
+                self.selection.set(ids);
+            }
+            Grow { anchor } => self.grow(anchor)?,
+            Reconnect {
+                id,
+                mut points,
+                anchors,
+            } => {
+                if !self.editable(id)?.is_line() {
+                    return Err("Expected a line".into());
+                }
+                for (i, p) in points.iter_mut().enumerate() {
+                    check_point(*p)?;
+                    if let Some(a) = anchors[i] {
+                        *p = self.port(a)?;
+                    }
+                }
+                self.apply_command(gesture::Command::Reconnect {
+                    id,
+                    points,
+                    anchors,
+                });
+                self.commit_edit();
+            }
+            Connect {
+                start,
+                end,
+                text,
+                diagram,
+                stroke,
+            } => {
+                let mut spec = self.line_spec(
+                    self.port(start)?,
+                    self.port(end)?,
+                    [Some(start), Some(end)],
+                    true,
+                );
+                if let Some(mut style) = diagram {
+                    style.anchors = spec.diagram.anchors;
+                    spec.diagram = style;
+                }
+                if let Some(p) = stroke {
+                    check_pen(p)?;
+                    spec = spec.outlined(p.color, p.width);
+                    spec.color = p.color;
+                }
+                spec.text = text.unwrap_or_default();
+                return self.place(spec);
+            }
+            Create {
+                kind,
+                bounds,
+                text,
+                fill,
+                stroke,
+                diagram,
+                points,
+                font_size,
+            } => {
+                check_bounds(bounds)?;
+                if kind == ElementKind::Image {
+                    return Err("Use the image command".into());
+                }
+                let mut spec = ElementSpec::simple(
+                    kind,
+                    bounds,
+                    fill.unwrap_or(match kind {
+                        ElementKind::Sticky => self.chrome.note_color(),
+                        ElementKind::Rect | ElementKind::Ellipse | ElementKind::Frame => {
+                            self.chrome.fill
+                        }
+                        _ => INK,
+                    }),
+                );
+                if let Some(style) = diagram {
+                    spec.diagram = style;
+                } else if matches!(kind, ElementKind::Rect | ElementKind::Ellipse) {
+                    spec.diagram.form = self.chrome.form_for(kind);
+                    spec.diagram.pattern = self.chrome.pattern;
+                }
+                if matches!(kind, ElementKind::Rect | ElementKind::Ellipse) {
+                    spec.kind = spec.diagram.form.kind();
+                }
+                if let Some(p) = stroke.or_else(|| {
+                    matches!(
+                        kind,
+                        ElementKind::Rect
+                            | ElementKind::Ellipse
+                            | ElementKind::Frame
+                            | ElementKind::Connector
+                            | ElementKind::Stroke
+                    )
+                    .then_some(self.chrome.pen)
+                }) {
+                    check_pen(p)?;
+                    spec = spec.outlined(p.color, p.width);
+                }
+                if font_size.is_some() && diagram.is_none() {
+                    spec.diagram.typography.auto_fit = false;
+                }
+                if spec.diagram.typography.auto_fit && kind != ElementKind::Sticky {
+                    return Err("Auto fit requires a sticky note".into());
+                }
+                spec.font_size = font_size.unwrap_or(18.);
+                if !(1.0..=1024.).contains(&spec.font_size) {
+                    return Err("Invalid font size".into());
+                }
+                spec.text = text.unwrap_or_default();
+                spec.points = points.unwrap_or_default();
+                for &p in &spec.points {
+                    check_point(p)?;
+                }
+                match kind {
+                    ElementKind::Connector if spec.points.len() != 2 => {
+                        return Err("Connector needs two endpoints".into());
+                    }
+                    ElementKind::Stroke if spec.points.len() < 2 => {
+                        return Err("Stroke needs at least two points".into());
+                    }
+                    ElementKind::Sector if spec.points.len() < 3 => {
+                        return Err("Polygon needs at least three points".into());
+                    }
+                    _ => {}
+                }
+                for (i, anchor) in spec.diagram.anchors.iter().enumerate() {
+                    if let Some(a) = anchor {
+                        if kind != ElementKind::Connector {
+                            return Err("Only connectors support anchors".into());
+                        }
+                        spec.points[i] = self.port(*a)?;
+                    }
+                }
+                if !spec.points.is_empty()
+                    && !matches!(
+                        kind,
+                        ElementKind::Connector | ElementKind::Stroke | ElementKind::Sector
+                    )
+                {
+                    return Err("Only paths accept points".into());
+                }
+                if let Some(extent) = Aabb::from_points(&spec.points) {
+                    spec.bounds = extent;
+                }
+                return self.place(spec);
+            }
+            Image { base64 } => {
+                self.insert_image_bytes(STANDARD.decode(base64).map_err(|err| err.to_string())?)
+            }
+            Code {
+                source,
+                mermaid,
+                expand,
+            } => {
+                self.chrome.code.text = source;
+                self.chrome.code.errors.clear();
+                if mermaid {
+                    self.import_mermaid();
+                }
+                if expand && self.chrome.code.errors.is_empty() {
+                    self.expand_mol();
+                }
+                if !self.chrome.code.errors.is_empty() {
+                    return Err(self.chrome.code.errors.join("\n"));
+                }
+                return Ok(json!({"source":self.chrome.code.text}));
+            }
+            Settings {
+                form,
+                route,
+                pattern,
+                pen,
+                fill,
+                sticky,
+                repeat,
+                minimap,
+                reduced_motion,
+                grid,
+            } => {
+                if let Some(p) = pen {
+                    check_pen(p)?;
+                    self.chrome.pen = p;
+                }
+                if let Some(v) = form {
+                    self.chrome.form = v;
+                }
+                if let Some(v) = route {
+                    self.chrome.route = v;
+                }
+                if let Some(v) = pattern {
+                    self.chrome.pattern = v;
+                }
+                if let Some(v) = fill {
+                    self.chrome.fill = v;
+                }
+                if sticky.is_some() {
+                    self.chrome.sticky = sticky;
+                }
+                if let Some(v) = repeat {
+                    self.chrome.repeat = v;
+                }
+                if let Some(v) = minimap {
+                    self.chrome.minimap = v;
+                }
+                if let Some(v) = reduced_motion {
+                    self.chrome.reduced_motion = v;
+                }
+                if let Some(v) = grid {
+                    self.show_grid = v;
+                }
+            }
+            Panel { tab } => self.chrome.panel = tab,
+            Timer { seconds } => {
+                self.chrome.timer =
+                    (seconds > 0).then(|| Instant::now() + Duration::from_secs(u64::from(seconds)))
+            }
+            View { center, zoom } => {
+                check_point(center)?;
+                check_zoom(zoom)?;
+                self.camera_tween = None;
+                self.camera.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+                self.camera.origin = Point::new(
+                    center.x - self.last_viewport.width * 0.5 / self.camera.zoom,
+                    center.y - self.last_viewport.height * 0.5 / self.camera.zoom,
+                );
+                self.fitted = true;
+            }
+            Pan { delta } => {
+                check_point(delta)?;
+                self.camera_tween = None;
+                self.camera.pan_by(delta);
+            }
+            Zoom { at, factor } => {
+                check_point(at)?;
+                check_zoom(factor)?;
+                self.camera_tween = None;
+                self.camera.zoom_at(at, factor);
+            }
+        }
+        Ok(Value::Null)
+    }
+
+    fn place(&mut self, spec: ElementSpec) -> Result<Value, String> {
+        self.apply_tool(Tool::Select);
+        let id = if spec.kind == ElementKind::Frame {
+            self.doc.insert_frame(&spec)
+        } else {
+            self.doc.insert_element(&spec)
+        }
+        .map_err(error)?;
+        self.selection.set([id]);
+        self.commit_edit();
+        Ok(json!({"id":id,"selection":[id]}))
+    }
+    fn commit_edit(&mut self) {
+        self.doc.commit();
+        self.dirty = true;
+    }
+    pub(super) fn line_spec(
+        &self,
+        start: Point,
+        end: Point,
+        anchors: [Option<Anchor>; 2],
+        arrow: bool,
+    ) -> ElementSpec {
+        let p = self.chrome.pen;
+        let mut spec = ElementSpec::simple(
+            ElementKind::Connector,
+            Aabb::from_two_points(start, end),
+            p.color,
+        )
+        .outlined(p.color, p.width)
+        .with_points(vec![start, end]);
+        spec.font_size = 16.;
+        spec.diagram.anchors = anchors;
+        spec.diagram.pattern = self.chrome.pattern;
+        spec.diagram.route = self.chrome.route;
+        if !arrow {
+            spec.diagram.tips[1] = Tip::None;
+        }
+        spec
+    }
+    pub(super) fn grow(&mut self, anchor: Anchor) -> Result<(), String> {
+        let mut source = self.editable(anchor.id)?;
+        let start = self.port(anchor)?;
+        let d = anchor.side.direction();
+        let size = source.bounds.size();
+        let gap = 96. * self.pixels_per_point / self.camera.zoom;
+        let (dx, dy) = e6_scene::geom::rotate_vec(
+            d.x * (size.width + gap),
+            d.y * (size.height + gap),
+            source.rotation,
+        );
+        source.bounds = Aabb::from_min_size(
+            Point::new(source.bounds.min.x + dx, source.bounds.min.y + dy),
+            size,
+        );
+        source.text.clear();
+        let id = self
+            .doc
+            .insert_element(&ElementSpec::of(&source))
+            .map_err(error)?;
+        let target = Anchor {
+            id,
+            side: anchor.side.opposite(),
+        };
+        let spec = self.line_spec(
+            start,
+            source.port(target.side),
+            [Some(anchor), Some(target)],
+            true,
+        );
+        self.doc.insert_element(&spec).map_err(error)?;
+        self.selection.set([id]);
+        self.commit_edit();
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+const queue = [];
+function attach(port, token) {
+    return new Promise((resolve,reject) => {
+        if (!Number.isInteger(port) || port < 1 || port > 65535 || !token)
+            throw new Error("Provide a loopback port and API token");
+        const ws = new WebSocket("ws://127.0.0.1:"+port+"/api/v1/browser");
+        ws.onopen = () => ws.send("Bearer "+token);
+        ws.onclose = () => reject(new Error("Bridge connection closed"));
+        ws.onerror = () => reject(new Error("Cannot reach e6paint bridge"));
+        ws.onmessage = async ({data}) => {
+            if (data === "ready") { resolve(() => ws.close()); return; }
+            let reply;
+            try { reply = {Ok:await window.e6paint.command(JSON.parse(data))}; }
+            catch(err) { reply = {Err:String(err)}; }
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(reply));
+        };
+    });
+}
+export function nextCommand() {
+    if (!window.e6paint) window.e6paint = {attach,command(body) {
+        return new Promise((resolve,reject) => queue.push({body:JSON.stringify(body) ?? "null",resolve,reject}));
+    }};
+    return queue[0]?.body;
+}
+let rasterJobs = Promise.resolve();
+async function rasterize(svg) {
+    const worker = new Worker("worker/render_worker_entry.js");
+    try {
+        const png = await new Promise((resolve,reject) => {
+            worker.onerror = event => reject(new Error(event.message));
+            worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.png);
+            worker.postMessage({svg,scale:2});
+        });
+        return await new Promise((resolve,reject) => {
+            const reader = new FileReader();
+            reader.onerror = () => reject(reader.error);
+            reader.onload = () => resolve({base64:reader.result.split(",")[1]});
+            reader.readAsDataURL(new Blob([png],{type:"image/png"}));
+        });
+    } finally { worker.terminate(); }
+}
+export function finishCommand(output,ok) {
+    const item = queue.shift();
+    if (!ok) { item.reject(new Error(output)); return; }
+    const result = JSON.parse(output);
+    if (result.rasterizeSvg) {
+        rasterJobs = rasterJobs.then(() => rasterize(result.rasterizeSvg)).then(item.resolve,item.reject);
+    } else item.resolve(result);
+}
+"#)]
+extern "C" {
+    fn nextCommand() -> Option<String>;
+    fn finishCommand(output: &str, ok: bool);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn drain_browser(api: &mut BoardApi) {
+    for _ in 0..32 {
+        let Some(input) = nextCommand() else { break };
+        match serde_json::from_str(&input)
+            .map_err(|err| err.to_string())
+            .and_then(|cmd| api.execute(cmd))
+        {
+            Ok(data) => finishCommand(&data.to_string(), true),
+            Err(err) => finishCommand(&err, false),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl BoardApi {
+    pub(crate) fn headless() -> Result<Self, String> {
+        let mut api = Self::empty();
+        if std::env::var_os("E6PAINT_BOARD_DIR").is_some()
+            && let Some(data) = storage::native::load(&storage::native::board_path())?
+        {
+            api.doc = BoardDoc::from_snapshot(&data).map_err(error)?;
+        }
+        api.fit_camera(api.last_viewport);
+        Ok(api)
+    }
+    pub(crate) fn persist_headless(&mut self) -> Result<(), String> {
+        if self.dirty && std::env::var_os("E6PAINT_BOARD_DIR").is_some() {
+            storage::native::save(
+                &storage::native::board_path(),
+                &self.doc.snapshot().map_err(error)?,
+            )?;
+        }
+        self.dirty = false;
+        Ok(())
+    }
+}

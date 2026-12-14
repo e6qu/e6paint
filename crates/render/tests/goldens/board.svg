@@ -2,6 +2,5 @@
 <title>Golden board</title>
 <rect x="10" y="10" width="50" height="40" fill="#224488" stroke="#224488" stroke-width="0"/>
 <text x="16" y="34" font-size="24" fill="#224488">hello &lt;board&gt;</text>
-<path d="M 0 0L 80 60" fill="none" stroke="#224488" stroke-width="2"/>
-<path transform="translate(80 60) rotate(36.869896)" d="M0 0 L-14 -5.6 L-14 5.6 Z" fill="#224488"/>
+<path d="M 0 0L 80 60" fill="none" stroke="#224488" stroke-width="2"/><path d="M 72.16000366210938 47.119998931884766L 80 60L 65.44000244140625 56.08000183105469 Z" fill="#224488"/>
 </svg>

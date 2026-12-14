@@ -3,13 +3,14 @@ use super::*;
 use egui::{Align2, Color32, Context, Frame, Rect, Response, Sense, Stroke, Ui, Vec2, vec2};
 use icons::Icon;
 
-const INK: Color32 = Color32::from_rgb(35, 37, 58);
-const ACCENT: Color32 = Color32::from_rgb(83, 70, 215);
-const TINT: Color32 = Color32::from_rgb(236, 234, 255);
+pub(super) const INK: Color32 = Color32::from_rgb(35, 37, 58);
+pub(super) const ACCENT: Color32 = Color32::from_rgb(83, 70, 215);
+pub(super) const TINT: Color32 = Color32::from_rgb(236, 234, 255);
 const BORDER: Color32 = Color32::from_rgb(227, 229, 237);
 
 pub(super) fn rgb(c: u32) -> Color32 {
-    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    let [a, r, g, b] = c.to_be_bytes();
+    Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
 pub fn configure(ctx: &Context) {
@@ -28,7 +29,7 @@ pub fn configure(ctx: &Context) {
     });
 }
 
-fn surface(padding: i8) -> Frame {
+pub(super) fn surface(padding: i8) -> Frame {
     Frame::new()
         .fill(Color32::WHITE)
         .inner_margin(padding)
@@ -122,22 +123,43 @@ fn action(ui: &mut Ui, label: &str, primary: bool) -> Response {
     .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-#[derive(Default)]
-pub struct Chrome {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Controls {
     pub panel: Option<DrawerTab>,
-    pub dropped_at: Option<egui::Pos2>,
     pub pen: PenSettings,
     pub fill: u32,
+    pub form: e6_scene::Form,
+    pub pattern: e6_scene::Pattern,
+    pub route: e6_scene::Route,
+    pub repeat: bool,
     pub minimap: bool,
+    pub reduced_motion: bool,
+    pub sticky: Option<u32>,
+    pub timer: Option<web_time::Instant>,
+}
+
+#[derive(Default)]
+pub struct Chrome {
+    pub controls: Controls,
+    pub dropped_at: Option<egui::Pos2>,
     pub new_title: String,
     pub code: CodePanelState,
-    pub reduced_motion: bool,
-    sticky: Option<u32>,
     renaming: bool,
     confirm_reset: bool,
     search: String,
-    timer: Option<web_time::Instant>,
     minutes: u32,
+}
+
+impl std::ops::Deref for Chrome {
+    type Target = Controls;
+    fn deref(&self) -> &Controls {
+        &self.controls
+    }
+}
+impl std::ops::DerefMut for Chrome {
+    fn deref_mut(&mut self) -> &mut Controls {
+        &mut self.controls
+    }
 }
 
 pub struct BoardView<'a> {
@@ -153,6 +175,16 @@ pub struct BoardView<'a> {
 }
 
 impl Chrome {
+    pub fn form_for(&self, kind: ElementKind) -> e6_scene::Form {
+        if kind == ElementKind::Ellipse {
+            e6_scene::Form::Ellipse
+        } else if self.form == e6_scene::Form::Ellipse {
+            e6_scene::Form::Rectangle
+        } else {
+            self.form
+        }
+    }
+
     pub fn keyboard_busy(&self) -> bool {
         self.renaming || self.confirm_reset
     }
@@ -446,7 +478,9 @@ impl Chrome {
         {
             *cmd = HudCommand::ToggleGrid;
         }
-        ui.checkbox(&mut self.minimap, "Minimap");
+        if ui.selectable_label(self.minimap, "Minimap").clicked() {
+            *cmd = HudCommand::ToggleMinimap;
+        }
         ui.checkbox(&mut self.reduced_motion, "Reduce motion");
     }
 
@@ -619,6 +653,9 @@ impl Chrome {
             vec2(-12., -12.),
             |ui| {
                 ui.horizontal(|ui| {
+                    if glyph(ui, Icon::Map, "Minimap", self.minimap, side).clicked() {
+                        *cmd = HudCommand::ToggleMinimap;
+                    }
                     if glyph(
                         ui,
                         Icon::Layers,
@@ -675,7 +712,7 @@ impl Chrome {
         } else {
             Align2::LEFT_CENTER
         };
-        let width = (size.x - 120.).clamp(160., if tab == Code { 340. } else { 244. });
+        let width = (size.x - 120.).clamp(185., if tab == Code { 340. } else { 244. });
         egui::Area::new(egui::Id::unique(("inspector", title)))
             .anchor(align, vec2(if right { -12. } else { 76. }, 0.))
             .default_width(width + 28.)
@@ -699,6 +736,7 @@ impl Chrome {
                             Library => {
                                 if let Some(action) = draw_library_content(ui) {
                                     *cmd = HudCommand::Panel(action);
+                                    self.panel = None;
                                 }
                             }
                             Notes => {
@@ -711,33 +749,18 @@ impl Chrome {
                                 }
                             }
                             Shapes | Pen => {
-                                let tools: &[(Tool, &str)] = if tab == Shapes {
-                                    &[
-                                        (Tool::Rect, "Rectangle   4"),
-                                        (Tool::Ellipse, "Ellipse   5"),
-                                        (Tool::Connector, "Arrow   6"),
-                                        (Tool::Line, "Line   L"),
-                                    ]
-                                } else {
-                                    &[(Tool::Pen, "Pen   P"), (Tool::Eraser, "Eraser   E")]
-                                };
-                                for &(tool, label) in tools {
-                                    if item(ui, Icon::Tool(tool), label, view.active == tool) {
-                                        *cmd = HudCommand::Tool(tool);
-                                    }
-                                }
-                                ui.separator();
-                                pen_settings(ui, &mut self.pen);
                                 if tab == Shapes {
-                                    ui.label("Fill");
-                                    if let Some(color) =
-                                        swatches(ui, "Fill", self.fill, &STICKY_COLORS)
+                                    crate::diagram::picker(ui, self, view.active, cmd);
+                                } else {
+                                    for (tool, name) in
+                                        [(Tool::Pen, "Pen   P"), (Tool::Eraser, "Eraser   E")]
                                     {
-                                        self.fill = color;
+                                        if item(ui, Icon::Tool(tool), name, view.active == tool) {
+                                            *cmd = HudCommand::Tool(tool);
+                                        }
                                     }
-                                    if ui.selectable_label(self.fill == 0, "No fill").clicked() {
-                                        self.fill = 0;
-                                    }
+                                    ui.separator();
+                                    pen_settings(ui, &mut self.pen);
                                 }
                                 if ui
                                     .selectable_label(view.available.sketch, "Sketch outlines")
@@ -749,15 +772,15 @@ impl Chrome {
                             Stickers => {
                                 ui.horizontal_wrapped(|ui| {
                                     for (stamp, col) in [
-                                        ("★", 0xFFEE_9800),
-                                        ("♥", 0xFFE0_446A),
-                                        ("✓", 0xFF20_9170),
-                                        ("!", 0xFF58_4DDD),
-                                        ("?", 0xFF38_6BDC),
+                                        ('★', 0xFFEE_9800),
+                                        ('♥', 0xFFE0_446A),
+                                        ('✓', 0xFF20_9170),
+                                        ('!', 0xFF58_4DDD),
+                                        ('?', 0xFF38_6BDC),
                                     ] {
                                         if ui
                                             .button(
-                                                egui::RichText::new(stamp)
+                                                egui::RichText::new(stamp.to_string())
                                                     .size(24.)
                                                     .color(rgb(col)),
                                             )
@@ -803,12 +826,21 @@ impl Chrome {
                                 );
                                 let query = self.search.to_lowercase();
                                 if tab == Layers {
-                                    for (index, e) in view
+                                    let mut frames: Vec<_> = view
                                         .elements
                                         .iter()
                                         .filter(|e| e.kind == ElementKind::Frame && !e.hidden)
-                                        .enumerate()
-                                    {
+                                        .collect();
+                                    frames.sort_by_key(|e| e.diagram.order.unwrap_or(u32::MAX));
+                                    if !frames.is_empty() {
+                                        ui.horizontal(|ui| {
+                                            ui.strong("Presentation path");
+                                            if ui.button("Overview").clicked() {
+                                                *cmd = HudCommand::Overview;
+                                            }
+                                        });
+                                    }
+                                    for (index, e) in frames.iter().enumerate() {
                                         ui.horizontal(|ui| {
                                             if glyph(
                                                 ui,
@@ -821,7 +853,36 @@ impl Chrome {
                                             {
                                                 *cmd = HudCommand::BeginPresentation(index);
                                             }
-                                            if ui.button(&e.text).clicked() {
+                                            if !view.read_only {
+                                                for (dir, label, enabled) in [
+                                                    (-1, "↑", index > 0),
+                                                    (1, "↓", index + 1 < frames.len()),
+                                                ] {
+                                                    if ui
+                                                        .add_enabled(
+                                                            enabled,
+                                                            egui::Button::new(label),
+                                                        )
+                                                        .on_hover_text("Move in path")
+                                                        .clicked()
+                                                    {
+                                                        *cmd = HudCommand::OrderFrame(e.id, dir);
+                                                    }
+                                                }
+                                            }
+                                            let name =
+                                                if e.text.is_empty() { "Frame" } else { &e.text };
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(format!(
+                                                        "{}. {}",
+                                                        index + 1,
+                                                        name
+                                                    ))
+                                                    .truncate(),
+                                                )
+                                                .clicked()
+                                            {
                                                 *cmd = HudCommand::Focus(e.id);
                                             }
                                         });
@@ -914,9 +975,9 @@ impl Chrome {
             return;
         }
         let y = if rect.top() > 136. {
-            rect.top() - 58.
+            rect.top() - 68.
         } else {
-            (rect.bottom() + 15.).min(size.y - 112.)
+            (rect.bottom() + 30.).min(size.y - 112.)
         };
         let single = view
             .elements
@@ -924,68 +985,58 @@ impl Chrome {
             .find(|e| view.selection.contains(e.id))
             .filter(|_| view.selection.len() == 1);
         let x = rect.center().x.clamp(80., size.x.max(80.));
+        let mut safe = ctx.content_rect().shrink(8.);
+        if size.x >= 540. {
+            safe.min.x += 64.;
+        }
         egui::Area::new(egui::Id::unique("selection"))
+            .constrain_to(safe)
             .pivot(Align2::CENTER_TOP)
             .fixed_pos(egui::pos2(x, y))
             .default_size(Vec2::ZERO)
             .show(ctx, |ui| {
                 surface(5).show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.;
                         if let Some(e) = single
                             && !e.locked
-                            && matches!(
-                                e.kind,
-                                ElementKind::Sticky
-                                    | ElementKind::Rect
-                                    | ElementKind::Ellipse
-                                    | ElementKind::Stroke
-                                    | ElementKind::Connector
-                                    | ElementKind::Text
-                            )
                         {
-                            let response = ui.button("Style");
-                            egui::Popup::menu(&response).show(|ui| {
-                                if matches!(
-                                    e.kind,
-                                    ElementKind::Rect | ElementKind::Ellipse | ElementKind::Sticky
-                                ) {
-                                    ui.label("Fill");
-                                    if let Some(color) =
-                                        swatches(ui, "Sticky", e.color, &STICKY_COLORS)
-                                    {
-                                        *cmd = HudCommand::Panel(PanelAction::SetColor(color));
+                            crate::diagram::toolbar(ui, e, cmd, size.x < 760.);
+                            ui.separator();
+                        } else if !view.available.any_selected_locked && view.selection.len() > 1 {
+                            let mut selected = view
+                                .elements
+                                .iter()
+                                .filter(|e| view.selection.contains(e.id));
+                            if let Some(first) = selected.next()
+                                && first.can_label()
+                                && selected.all(|e| e.kind == first.kind && e.can_label())
+                            {
+                                if first.kind == ElementKind::Sticky {
+                                    crate::diagram::fill_button(ui, first, cmd);
+                                }
+                                crate::diagram::typography(ui, first, cmd, size.x < 760.);
+                                ui.separator();
+                            }
+                        }
+                        if size.x < 760. {
+                            let more = glyph(ui, Icon::More, "More actions", false, 30.);
+                            egui::Popup::menu(&more).show(|ui| {
+                                if !view.available.any_selected_locked {
+                                    if ui.button("Duplicate").clicked() {
+                                        *cmd = HudCommand::Duplicate;
                                     }
-                                    if e.kind != ElementKind::Sticky
-                                        && ui.button("No fill").clicked()
-                                    {
-                                        *cmd = HudCommand::Panel(PanelAction::SetColor(0));
+                                    if ui.button("Delete").clicked() {
+                                        *cmd = HudCommand::Delete;
                                     }
                                 }
-                                if e.kind == ElementKind::Text {
-                                    if let Some(color) = swatches(ui, "Text", e.color, &PEN_COLORS)
-                                    {
-                                        *cmd = HudCommand::Panel(PanelAction::SetColor(color));
-                                    }
-                                } else if e.kind != ElementKind::Sticky {
-                                    let mut pen = PenSettings {
-                                        color: if e.stroke_color == 0 {
-                                            PEN_COLORS[0]
-                                        } else {
-                                            e.stroke_color
-                                        },
-                                        width: e.stroke_width.max(1.),
-                                    };
-                                    let before = pen;
-                                    pen_settings(ui, &mut pen);
-                                    if pen != before {
-                                        *cmd = HudCommand::Outline(pen);
-                                    }
-                                }
+                                arrange(ui, view, cmd);
                             });
+                            return;
                         }
                         ui.menu_button("Arrange", |ui| arrange(ui, view, cmd));
                         if !view.available.any_selected_locked {
-                            if size.x >= 460. && ui.button("Duplicate").clicked() {
+                            if size.x >= 540. && ui.button("Duplicate").clicked() {
                                 *cmd = HudCommand::Duplicate;
                             }
                             if ui.button("Delete").clicked() {
@@ -1096,8 +1147,18 @@ pub fn pen_settings(ui: &mut Ui, pen: &mut PenSettings) {
     });
 }
 
-pub fn presentation(ctx: &Context, index: usize, count: usize) -> HudCommand {
+pub fn presentation(
+    ctx: &Context,
+    index: usize,
+    frames: &[Element],
+    seconds: u32,
+    repeat: bool,
+    overview: bool,
+    playing: bool,
+) -> HudCommand {
     let mut cmd = HudCommand::None;
+    let count = frames.len();
+    let title = frames.get(index).map_or("", |e| e.text.as_str());
     bar(
         ctx,
         "presentation",
@@ -1105,14 +1166,92 @@ pub fn presentation(ctx: &Context, index: usize, count: usize) -> HudCommand {
         vec2(0., -16.),
         |ui| {
             ui.horizontal(|ui| {
+                if ctx.content_rect().width() < 400. {
+                    ui.spacing_mut().button_padding.x = 4.;
+                    ui.spacing_mut().item_spacing.x = 1.;
+                }
+                if glyph(ui, Icon::Map, "Overview   Home", overview, 32.).clicked() {
+                    cmd = if overview {
+                        HudCommand::BeginPresentation(index)
+                    } else {
+                        HudCommand::Overview
+                    };
+                }
+                if ctx.content_rect().width() > 560. {
+                    let name = if overview {
+                        "Overview"
+                    } else if title.is_empty() {
+                        "Frame"
+                    } else {
+                        title
+                    };
+                    ui.add_sized(
+                        [144., 28.],
+                        egui::Label::new(egui::RichText::new(name).strong()).truncate(),
+                    );
+                }
+                ui.separator();
                 if glyph(ui, Icon::Back, "Previous frame", false, 32.).clicked() {
                     cmd = HudCommand::BeginPresentation(index.saturating_sub(1));
                 }
-                ui.label(format!("{} / {}", index + 1, count));
+                ui.menu_button(format!("{} / {}", index + 1, count), |ui| {
+                    ui.strong("Jump to frame");
+                    ui.set_width(206.);
+                    egui::ScrollArea::vertical()
+                        .max_height(240.)
+                        .show(ui, |ui| {
+                            for (i, f) in frames.iter().enumerate() {
+                                let title = if f.text.trim().is_empty() {
+                                    "Frame"
+                                } else {
+                                    &f.text
+                                };
+                                if ui
+                                    .add(
+                                        egui::Button::selectable(
+                                            index == i,
+                                            format!("{}   {title}", i + 1),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .clicked()
+                                {
+                                    cmd = HudCommand::BeginPresentation(i);
+                                    ui.close();
+                                }
+                            }
+                        });
+                })
+                .response
+                .on_hover_text("Jump to frame");
                 if glyph(ui, Icon::Next, "Next frame", false, 32.).clicked() {
                     cmd = HudCommand::BeginPresentation((index + 1).min(count.saturating_sub(1)));
                 }
                 ui.separator();
+                if ui
+                    .button(if playing { "Pause" } else { "Play" })
+                    .on_hover_text(format!("Advance every {seconds} seconds"))
+                    .clicked()
+                {
+                    cmd = HudCommand::AutoPlay;
+                }
+                let settings = glyph(ui, Icon::Clock, "Playback settings", repeat, 28.);
+                egui::Popup::menu(&settings).show(|ui| {
+                    ui.strong("Time per frame");
+                    ui.horizontal(|ui| {
+                        for n in [3, 5, 10, 20] {
+                            if ui.selectable_label(seconds == n, format!("{n}s")).clicked() {
+                                cmd = HudCommand::Playback { seconds: n, repeat };
+                            }
+                        }
+                    });
+                    if ui.selectable_label(repeat, "Loop presentation").clicked() {
+                        cmd = HudCommand::Playback {
+                            seconds,
+                            repeat: !repeat,
+                        };
+                    }
+                });
                 if ui.button("Exit").clicked() {
                     cmd = HudCommand::ExitPresentation;
                 }

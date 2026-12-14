@@ -9,4 +9,6 @@ pub mod collab_ws;
 pub mod gfx;
 pub mod storage;
 
-pub use app::E6App;
+pub use app::{BoardApi, BoardCommand, E6App, ExportFormat};
+#[cfg(not(target_arch = "wasm32"))]
+pub mod server;

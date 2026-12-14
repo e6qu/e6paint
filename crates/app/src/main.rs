@@ -1,11 +1,17 @@
 //! e6paint entry points: a native window, and the web canvas built by trunk.
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 #[cfg(not(target_arch = "wasm32"))]
-fn main() -> eframe::Result<()> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let inbox = if args.is_empty() {
+        None
+    } else if args == ["--api"] {
+        Some(e6_app::server::listen()?)
+    } else {
+        return Ok(e6_app::server::cli(&args)?);
+    };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
@@ -15,11 +21,15 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "e6paint",
         options,
-        Box::new(|cc| {
-            let app = e6_app::E6App::new(cc)?;
+        Box::new(move |cc| {
+            let mut app = e6_app::E6App::new(cc)?;
+            if let Some(inbox) = inbox {
+                app.listen(inbox);
+            }
             Ok(Box::new(app))
         }),
-    )
+    )?;
+    Ok(())
 }
 
 #[cfg(target_arch = "wasm32")]

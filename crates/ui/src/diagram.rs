@@ -1,0 +1,655 @@
+//! Shape picker and context-sensitive drawing controls.
+use super::chrome::{ACCENT, INK, TINT, rgb, swatches};
+use crate::{HudCommand, PEN_COLORS, PanelAction, PenSettings, STICKY_COLORS, TextChange, Tool};
+use e6_scene::{
+    Aabb, Diagram, Element, ElementKind, Form, LabelPosition, Pattern, Point, Route, Size, Tip,
+};
+use egui::{Color32, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
+
+fn tile(ui: &mut Ui, name: &str, active: bool, side: f32) -> Response {
+    let (r, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    if active || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(r, 6., TINT);
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(name)
+}
+
+fn symbol(p: &egui::Painter, r: Rect, form: Form, color: Color32) {
+    let points = form.polygon(Aabb::from_min_size(
+        Point::new(r.left(), r.top()),
+        Size::new(r.width(), r.height()),
+    ));
+    p.add(egui::Shape::closed_line(
+        points.into_iter().map(|q| pos2(q.x, q.y)).collect(),
+        Stroke::new(1.65, color),
+    ));
+}
+
+fn dropped(ui: &Ui, button: &Response) -> Option<egui::Pos2> {
+    let pos = button.interact_pointer_pos()?;
+    (button.drag_stopped()
+        && ui.ctx().content_rect().contains(pos)
+        && ui
+            .ctx()
+            .layer_id_at(pos)
+            .is_none_or(|l| l.order == egui::Order::Background))
+    .then_some(pos)
+}
+
+fn grid(ui: &mut Ui, current: Option<Form>, drop: &mut Option<egui::Pos2>) -> Option<Form> {
+    let mut picked = None;
+    let side = ((ui.available_width() - ui.spacing().item_spacing.x * 4.) / 5.).clamp(28., 45.);
+    for row in Form::ALL.chunks(5) {
+        ui.horizontal(|ui| {
+            for &(form, name) in row {
+                let active = Some(form) == current;
+                let b = tile(ui, name, active, side);
+                let r = b.rect.shrink2(vec2(side * 0.21, side * 0.26));
+                symbol(ui.painter(), r, form, if active { ACCENT } else { INK });
+                if b.dragged()
+                    && let Some(pos) = b.interact_pointer_pos()
+                {
+                    let p = ui.ctx().layer_painter(egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        egui::Id::unique("diagram_preview"),
+                    ));
+                    symbol(&p, Rect::from_min_size(pos, vec2(80., 50.)), form, ACCENT);
+                }
+                let destination = dropped(ui, &b);
+                if b.clicked() || destination.is_some() {
+                    picked = Some(form);
+                    *drop = destination;
+                }
+            }
+        });
+    }
+    picked
+}
+
+fn stroke_preview(ui: &Ui, r: Rect, pattern: Pattern, stroke: Stroke) {
+    let y = r.center().y;
+    let (dash, gap) = match pattern {
+        Pattern::Solid => (r.width(), 0.),
+        Pattern::Dashed => (6., 3.),
+        Pattern::Dotted => (1., 3.5),
+        Pattern::DashDot => (7., 7.),
+    };
+    let mut x = r.left();
+    while x < r.right() {
+        if pattern == Pattern::Dotted {
+            ui.painter()
+                .circle_filled(pos2(x, y), stroke.width * 0.5, stroke.color);
+        } else {
+            ui.painter()
+                .line_segment([pos2(x, y), pos2((x + dash).min(r.right()), y)], stroke);
+            if pattern == Pattern::DashDot && x + 10. < r.right() {
+                ui.painter()
+                    .circle_filled(pos2(x + 10., y), stroke.width * 0.5, stroke.color);
+            }
+        }
+        x += dash + gap;
+    }
+}
+
+fn pattern_options(ui: &mut Ui, pattern: &mut Pattern) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        for (value, label) in [
+            (Pattern::Solid, "Solid"),
+            (Pattern::Dashed, "Dashed"),
+            (Pattern::Dotted, "Dotted"),
+            (Pattern::DashDot, "Dash-dot"),
+        ] {
+            let active = *pattern == value;
+            let (r, response) = ui.allocate_exact_size(vec2(42., 30.), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            if active || response.hovered() || response.has_focus() {
+                ui.painter().rect_filled(r, 6., TINT);
+            }
+            stroke_preview(
+                ui,
+                r.shrink(5.),
+                value,
+                Stroke::new(2., if active { ACCENT } else { INK }),
+            );
+            if response.on_hover_text(label).clicked() {
+                *pattern = value;
+            }
+        }
+    });
+}
+
+fn style_popup(button: &Response) -> egui::Popup<'_> {
+    egui::Popup::from_toggle_button_response(button)
+        .frame(super::chrome::surface(10))
+        .align(egui::RectAlign::TOP_START)
+        .gap(10.)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+}
+
+fn custom_color(ui: &mut Ui, color: u32, opacity: bool) -> Option<u32> {
+    let [a, r, g, b] = color.to_be_bytes();
+    let mut rgb = [r, g, b];
+    let mut alpha = f32::from(a) * 100. / 255.;
+    let changed = ui
+        .horizontal(|ui| {
+            let picked = ui
+                .color_edit_button_srgb(&mut rgb)
+                .on_hover_text("Custom color")
+                .changed();
+            ui.monospace(format!("#{:06X}", color & 0xFF_FFFF));
+            picked
+        })
+        .inner;
+    let adjusted = opacity
+        && ui
+            .add(
+                egui::Slider::new(&mut alpha, 1.0..=100.)
+                    .integer()
+                    .suffix("%")
+                    .text("Opacity"),
+            )
+            .changed();
+    if changed || adjusted {
+        let [r, g, b] = rgb;
+        Some(u32::from_be_bytes([
+            if adjusted {
+                (alpha * 2.55).round() as u8
+            } else if a == 0 {
+                255
+            } else {
+                a
+            },
+            r,
+            g,
+            b,
+        ]))
+    } else {
+        None
+    }
+}
+
+fn emphasis(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
+    let t = e.diagram.typography;
+    use egui::RichText;
+    for (name, letter, active, change) in [
+        (
+            "Bold",
+            RichText::new("B").strong(),
+            t.bold,
+            TextChange::Bold(!t.bold),
+        ),
+        (
+            "Italic",
+            RichText::new("I").italics(),
+            t.italic,
+            TextChange::Italic(!t.italic),
+        ),
+        (
+            "Underline",
+            RichText::new("U").underline(),
+            t.underline,
+            TextChange::Underline(!t.underline),
+        ),
+        (
+            "Strikethrough",
+            RichText::new("S").strikethrough(),
+            t.strike,
+            TextChange::Strike(!t.strike),
+        ),
+    ] {
+        let b = ui.add_sized(
+            [30., 30.],
+            egui::Button::selectable(active, letter.size(16.)).frame_when_inactive(active),
+        );
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        if b.on_hover_text(name).clicked() {
+            *cmd = HudCommand::Format(change);
+        }
+    }
+}
+
+pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
+    use e6_scene::{Family, TextAlign};
+    let t = e.diagram.typography;
+    let auto = t.auto_fit && e.kind == ElementKind::Sticky;
+    let size = if auto {
+        "Auto".to_owned()
+    } else {
+        format!("{}", e.font_size.round())
+    };
+    let button = ui
+        .add_sized([68., 30.], egui::Button::new(format!("Aa  {size}")))
+        .on_hover_text("Text formatting");
+    style_popup(&button).show(|ui| {
+        ui.set_width(228.);
+        ui.spacing_mut().item_spacing = vec2(4., 5.);
+        ui.spacing_mut().button_padding = vec2(8., 4.);
+        ui.horizontal(|ui| {
+            for (value, name) in [
+                (Family::Sans, egui::RichText::new("Sans")),
+                (Family::Mono, egui::RichText::new("Mono").monospace()),
+            ] {
+                if ui.selectable_label(t.family == value, name).clicked() {
+                    *cmd = HudCommand::Format(TextChange::Family(value));
+                }
+            }
+            if e.kind == ElementKind::Sticky
+                && ui
+                    .selectable_label(auto, "Auto fit")
+                    .on_hover_text("Fit text to this note as you type or resize")
+                    .clicked()
+            {
+                *cmd = HudCommand::Format(TextChange::AutoFit(!auto));
+            }
+        });
+        ui.horizontal(|ui| {
+            let current = match super::cached_label(ui.ctx(), e) {
+                Ok(layout) => layout.size.round().clamp(1., 1024.),
+                Err(message) => {
+                    ui.colored_label(Color32::RED, message);
+                    return;
+                }
+            };
+            let mut size = current;
+            ui.label("Size");
+            if ui.button("−").clicked() {
+                size = (size - 2.).max(1.);
+            }
+            let edited = ui
+                .add(
+                    egui::DragValue::new(&mut size)
+                        .range(1.0..=1024.)
+                        .speed(0.5)
+                        .suffix(" px"),
+                )
+                .changed();
+            if ui.button("+").clicked() {
+                size = (size + 2.).min(1024.);
+            }
+            if edited || size != current {
+                *cmd = HudCommand::FontSize(size);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding.x = 4.;
+            for n in [12, 16, 20, 24, 32, 48, 64] {
+                if ui
+                    .selectable_label(!auto && e.font_size == n as f32, n.to_string())
+                    .clicked()
+                {
+                    *cmd = HudCommand::FontSize(n as f32);
+                }
+            }
+        });
+        if compact {
+            ui.horizontal(|ui| emphasis(ui, e, cmd));
+        }
+        if !e.is_line() {
+            ui.horizontal(|ui| {
+                for (value, name) in [
+                    (TextAlign::Left, "Left"),
+                    (TextAlign::Center, "Center"),
+                    (TextAlign::Right, "Right"),
+                ] {
+                    if ui.selectable_label(e.text_align() == value, name).clicked() {
+                        *cmd = HudCommand::Format(TextChange::Align(value));
+                    }
+                }
+            });
+        }
+        ui.separator();
+        ui.label("Text color");
+        if let Some(color) = swatches(ui, "Text", e.label_ink(), &PEN_COLORS) {
+            *cmd = HudCommand::Format(TextChange::Color(Some(color)));
+        }
+        if let Some(c) = custom_color(ui, e.label_ink(), false) {
+            *cmd = HudCommand::Format(TextChange::Color(Some(c)));
+        }
+        ui.horizontal(|ui| {
+            if ui.button("White").clicked() {
+                *cmd = HudCommand::Format(TextChange::Color(Some(0xFFFF_FFFF)));
+            }
+            if ui
+                .selectable_label(e.diagram.label_color.is_none(), "Automatic")
+                .clicked()
+            {
+                *cmd = HudCommand::Format(TextChange::Color(None));
+            }
+        });
+    });
+    if !compact {
+        emphasis(ui, e, cmd);
+    }
+}
+
+fn routes(ui: &mut Ui, d: &mut Diagram) {
+    ui.horizontal(|ui| {
+        for (value, label) in [
+            (Route::Straight, "Straight"),
+            (Route::Elbow, "Elbow"),
+            (Route::Curve, "Curve"),
+        ] {
+            ui.selectable_value(&mut d.route, value, label);
+        }
+    });
+}
+
+pub fn picker(ui: &mut Ui, chrome: &mut crate::Chrome, active: Tool, cmd: &mut HudCommand) {
+    ui.label("Basic shapes");
+    if let Some(form) = grid(
+        ui,
+        matches!(active, Tool::Rect | Tool::Ellipse).then_some(chrome.form),
+        &mut chrome.dropped_at,
+    ) {
+        chrome.form = form;
+        *cmd = HudCommand::Tool(if form == Form::Ellipse {
+            Tool::Ellipse
+        } else {
+            Tool::Rect
+        });
+        chrome.panel = None;
+    }
+    ui.separator();
+    ui.label("Lines & connectors");
+    ui.horizontal(|ui| {
+        for (label, tool, route) in [
+            ("Line", Tool::Line, Route::Straight),
+            ("Arrow", Tool::Connector, Route::Straight),
+            ("Elbow connector", Tool::Connector, Route::Elbow),
+            ("Curved connector", Tool::Connector, Route::Curve),
+        ] {
+            let on = active == tool && chrome.route == route;
+            let b = tile(
+                ui,
+                label,
+                on,
+                (ui.available_height().min(42.)).clamp(32., 42.),
+            );
+            let c = b.rect.center();
+            let pt = |x, y| c + vec2(x, y);
+            let ink = Stroke::new(1.6, if on { ACCENT } else { INK });
+            let path = match route {
+                Route::Straight => vec![pt(-11., 8.), pt(11., -8.)],
+                Route::Elbow => vec![pt(-11., 8.), pt(0., 8.), pt(0., -8.), pt(11., -8.)],
+                Route::Curve => vec![
+                    pt(-11., 8.),
+                    pt(-6., 7.),
+                    pt(-3., 4.),
+                    pt(1., -4.),
+                    pt(5., -7.),
+                    pt(11., -8.),
+                ],
+            };
+            ui.painter().add(egui::Shape::line(path, ink));
+            if tool == Tool::Connector {
+                let (a, b) = if route == Route::Straight {
+                    (pt(4., -8.), pt(9., -1.))
+                } else {
+                    (pt(6., -13.), pt(6., -3.))
+                };
+                ui.painter()
+                    .add(egui::Shape::line(vec![a, pt(11., -8.), b], ink));
+            }
+            let drop = dropped(ui, &b);
+            if b.clicked() || drop.is_some() {
+                chrome.dropped_at = drop;
+                chrome.route = route;
+                chrome.panel = None;
+                *cmd = HudCommand::Tool(tool);
+            }
+        }
+    });
+    ui.separator();
+    ui.checkbox(&mut chrome.repeat, "Keep drawing")
+        .on_hover_text("Keep the tool active until Escape");
+    crate::pen_settings(ui, &mut chrome.pen);
+    pattern_options(ui, &mut chrome.pattern);
+    ui.label("Fill");
+    if let Some(color) = swatches(ui, "Fill", chrome.fill, &STICKY_COLORS) {
+        chrome.fill = color;
+    }
+    if ui.selectable_label(chrome.fill == 0, "No fill").clicked() {
+        chrome.fill = 0;
+    }
+}
+
+fn color_button(ui: &mut Ui, label: &str, color: u32) -> Response {
+    let b = tile(ui, label, false, 32.);
+    let c = b.rect.center();
+    if color >> 24 != 0 {
+        ui.painter().circle_filled(c, 9., rgb(color));
+    } else {
+        ui.painter().line_segment(
+            [c + vec2(-6., 6.), c + vec2(6., -6.)],
+            Stroke::new(1.5, Color32::RED),
+        );
+    }
+    ui.painter()
+        .circle_stroke(c, 9., Stroke::new(1., Color32::from_black_alpha(90)));
+    b
+}
+
+pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
+    let mut diagram = e.diagram;
+    let before = diagram;
+    let shape = matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse);
+    if shape {
+        let b = tile(ui, "Change shape", false, 32.);
+        symbol(
+            ui.painter(),
+            b.rect.shrink2(vec2(6., 8.)),
+            diagram.form,
+            INK,
+        );
+        egui::Popup::menu(&b).show(|ui| {
+            ui.set_width(218.);
+            if let Some(form) = grid(ui, Some(diagram.form), &mut None) {
+                diagram.form = form;
+            }
+        });
+    }
+    if shape
+        || matches!(
+            e.kind,
+            ElementKind::Sticky | ElementKind::Frame | ElementKind::Comment
+        )
+    {
+        fill_button(ui, e, cmd);
+    }
+    if shape
+        || matches!(
+            e.kind,
+            ElementKind::Stroke | ElementKind::Connector | ElementKind::Frame
+        )
+    {
+        let b = tile(ui, "Line style", false, 34.);
+        stroke_preview(
+            ui,
+            b.rect.shrink(5.),
+            diagram.pattern,
+            Stroke::new(e.stroke_width.clamp(1.5, 4.), rgb(e.stroke_color)),
+        );
+        style_popup(&b).show(|ui| {
+            ui.set_width(230.);
+            let mut pen = PenSettings {
+                color: e.stroke_color,
+                width: e.stroke_width,
+            };
+            let original = pen;
+            crate::pen_settings(ui, &mut pen);
+            if let Some(c) = custom_color(ui, pen.color, true) {
+                pen.color = c;
+            }
+            ui.add(
+                egui::Slider::new(&mut pen.width, 0.5..=24.)
+                    .clamping(egui::SliderClamping::Edits)
+                    .step_by(0.5)
+                    .suffix(" px")
+                    .text("Width"),
+            );
+            if pen != original {
+                *cmd = HudCommand::Outline(PenSettings {
+                    width: if pen.width == 0. { 2. } else { pen.width },
+                    ..pen
+                });
+            }
+            pattern_options(ui, &mut diagram.pattern);
+            if shape && ui.button("No border").clicked() {
+                *cmd = HudCommand::Outline(PenSettings { width: 0., ..pen });
+            }
+        });
+    }
+    if e.is_line() {
+        ui.menu_button(
+            if compact {
+                "Line"
+            } else {
+                match diagram.route {
+                    Route::Straight => "Straight",
+                    Route::Elbow => "Elbow",
+                    Route::Curve => "Curve",
+                }
+            },
+            |ui| {
+                routes(ui, &mut diagram);
+                ui.label("Label position");
+                ui.horizontal(|ui| {
+                    for (pos, name) in [
+                        (LabelPosition::Start, "Start"),
+                        (LabelPosition::Middle, "Middle"),
+                        (LabelPosition::End, "End"),
+                    ] {
+                        ui.selectable_value(&mut diagram.label_position, pos, name);
+                    }
+                });
+                for (i, label) in ["Start", "End"].into_iter().enumerate() {
+                    ui.label(label);
+                    ui.horizontal(|ui| {
+                        for (tip, name) in [
+                            (Tip::None, "None"),
+                            (Tip::Arrow, "Arrow"),
+                            (Tip::Open, "Open"),
+                            (Tip::Circle, "Dot"),
+                            (Tip::Diamond, "Diamond"),
+                        ] {
+                            ui.selectable_value(&mut diagram.tips[i], tip, name);
+                        }
+                    });
+                }
+                if ui.button("Reverse arrowheads").clicked() {
+                    diagram.tips.swap(0, 1);
+                }
+            },
+        );
+    }
+    if e.can_label() {
+        if ui
+            .button(if compact {
+                "T"
+            } else if e.text.is_empty() {
+                "+ Label"
+            } else {
+                "Edit text"
+            })
+            .on_hover_text("Edit label · Enter")
+            .clicked()
+        {
+            *cmd = HudCommand::EditLabel(e.id);
+        }
+        typography(ui, e, cmd, compact);
+    }
+    if diagram != before {
+        *cmd = HudCommand::Diagram(diagram);
+    }
+}
+
+pub fn fill_button(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
+    let shape = matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse);
+    let b = color_button(ui, "Fill color", e.color);
+    style_popup(&b).show(|ui| {
+        ui.set_width(230.);
+        ui.label("Fill");
+        if shape {
+            use e6_scene::FillStyle;
+            ui.horizontal(|ui| {
+                for (style, name) in [
+                    (FillStyle::Solid, "Solid"),
+                    (FillStyle::Hatch, "Hatch"),
+                    (FillStyle::Crosshatch, "Crosshatch"),
+                ] {
+                    if ui
+                        .selectable_label(e.diagram.fill_style == style, name)
+                        .clicked()
+                    {
+                        *cmd = HudCommand::Diagram(Diagram {
+                            fill_style: style,
+                            ..e.diagram
+                        });
+                    }
+                }
+            });
+        }
+        for (name, palette) in [("Sticky", &STICKY_COLORS), ("Ink", &PEN_COLORS)] {
+            if let Some(c) = swatches(ui, name, e.color, palette) {
+                *cmd = HudCommand::Panel(PanelAction::SetColor(c));
+            }
+        }
+        if let Some(c) = custom_color(ui, e.color, true) {
+            *cmd = HudCommand::Panel(PanelAction::SetColor(c));
+        }
+        if ui.button("White").clicked() {
+            *cmd = HudCommand::Panel(PanelAction::SetColor(0xFFFF_FFFF));
+        }
+        if (shape || e.kind == ElementKind::Frame) && ui.button("No fill").clicked() {
+            *cmd = HudCommand::Panel(PanelAction::SetColor(0));
+        }
+    });
+}
+
+pub fn starters(ui: &mut Ui) -> Option<e6_editor::templates::Template> {
+    use e6_editor::templates::{SIZE, Template};
+    let mut choice = None;
+    for kind in [Template::Flowchart, Template::MindMap, Template::OrgChart] {
+        let d = kind.build();
+        let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), 58.), Sense::click());
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, d.title));
+        let p = ui.painter();
+        if b.hovered() || b.has_focus() {
+            p.rect_filled(r, 6., TINT);
+        }
+        let map =
+            |a: Point| r.left_center() + vec2(4. + a.x * 0.106, (a.y - SIZE.height * 0.5) * 0.106);
+        let ink = Stroke::new(1., INK);
+        for edge in d.edges {
+            p.line_segment(
+                [
+                    map(d.nodes[edge.from].bounds.center()),
+                    map(d.nodes[edge.to].bounds.center()),
+                ],
+                ink,
+            );
+        }
+        for n in d.nodes {
+            p.add(egui::Shape::convex_polygon(
+                n.form.polygon(n.bounds).into_iter().map(map).collect(),
+                rgb(n.color),
+                ink,
+            ));
+        }
+        p.text(
+            r.left_center() + vec2(96., 0.),
+            egui::Align2::LEFT_CENTER,
+            d.title,
+            egui::FontId::proportional(14.),
+            INK,
+        );
+        if b.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            choice = Some(kind);
+        }
+    }
+    choice
+}

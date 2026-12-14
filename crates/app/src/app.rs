@@ -16,11 +16,15 @@ use e6_render::build_display_list;
 use e6_scene::{
     Aabb, Camera, Element, ElementId, ElementKind, MAX_ZOOM, MIN_ZOOM, Point, Size, welcome_board,
 };
+use e6_scene::{Anchor, Form, Route, Side, Tip};
 use e6_ui::{
     BoardView, CanvasViewport, Chrome, DrawerTab, HudAvailability, HudCommand, HudState,
     draw_canvas_text,
 };
 use vello::Scene;
+mod api;
+mod templates;
+pub use api::{BoardCommand, ExportFormat};
 
 use crate::gfx::{FrameJob, Gfx, VelloCallback};
 use crate::storage;
@@ -32,9 +36,8 @@ const FRAME_EMA_WEIGHT: f32 = 0.1;
 const INK: u32 = 0xFF1D_1D2B;
 /// Sticky note fill.
 const STICKY_FILL: u32 = 0xFFF7_E97B;
-/// New frame size in world units.
 /// Camera tween duration for present-mode transitions.
-const PRESENT_TWEEN: Duration = Duration::from_millis(380);
+const PRESENT_TWEEN: Duration = Duration::from_millis(760);
 
 /// Relay HTTP base when the page carries no `?relay=` override (local dev).
 #[cfg(target_arch = "wasm32")]
@@ -80,17 +83,26 @@ struct CameraTween {
 }
 
 impl CameraTween {
-    fn camera_now(&self) -> Camera {
+    fn camera_now(&self, viewport: Size) -> Camera {
         let t = (Instant::now().duration_since(self.started).as_secs_f32()
             / PRESENT_TWEEN.as_secs_f32())
         .clamp(0.0, 1.0);
         let ease = t * t * (3.0 - 2.0 * t);
+        let pivot = Point::new(viewport.width * 0.5, viewport.height * 0.5);
+        let a = self.from.screen_to_world(pivot);
+        let b = self.to.screen_to_world(pivot);
+        let distance = (b.x - a.x).hypot(b.y - a.y);
+        let natural =
+            (self.from.zoom.ln() + (self.to.zoom.ln() - self.from.zoom.ln()) * ease).exp();
+        let travel = distance * self.from.zoom.min(self.to.zoom) / viewport.width.max(1.);
+        let arc = 4. * ease * (1. - ease) * (travel * 0.8).ln_1p();
+        let zoom = (natural * (-arc).exp()).clamp(MIN_ZOOM, MAX_ZOOM);
         Camera {
             origin: Point::new(
-                self.from.origin.x + (self.to.origin.x - self.from.origin.x) * ease,
-                self.from.origin.y + (self.to.origin.y - self.from.origin.y) * ease,
+                a.x + (b.x - a.x) * ease - pivot.x / zoom,
+                a.y + (b.y - a.y) * ease - pivot.y / zoom,
             ),
-            zoom: (self.from.zoom.ln() + (self.to.zoom.ln() - self.from.zoom.ln()) * ease).exp(),
+            zoom,
         }
     }
 
@@ -108,6 +120,27 @@ enum RestoreOutcome {
 }
 
 pub struct E6App {
+    api: BoardApi,
+    renderer: Renderer,
+    #[cfg(not(target_arch = "wasm32"))]
+    inbox: Option<crate::server::Inbox>,
+}
+
+struct Renderer {
+    gfx: Arc<Mutex<Gfx>>,
+    frame_job: Arc<Mutex<Option<FrameJob>>>,
+}
+
+/// One board controller shared by native, browser and headless hosts.
+pub struct BoardApi {
+    overview: bool,
+    auto_play: Option<Instant>,
+    playback_seconds: u32,
+    playback_repeat: bool,
+    map_drag: Option<(Aabb, Point)>,
+    context_at: Option<Point>,
+    command_error: Option<String>,
+
     doc: BoardDoc,
     selection: Selection,
     gesture: e6_editor::gesture::GestureState,
@@ -133,8 +166,6 @@ pub struct E6App {
     /// Animated camera transition (present mode and future fit animations).
     camera_tween: Option<CameraTween>,
     camera: Camera,
-    gfx: Arc<Mutex<Gfx>>,
-    frame_job: Arc<Mutex<Option<FrameJob>>>,
     hud: HudState,
     last_frame: Option<Instant>,
     /// Set once the first egui frame has run; announces readiness for e2e.
@@ -207,7 +238,56 @@ impl E6App {
             render_state.target_format,
         )));
         e6_ui::configure(&cc.egui_ctx);
-        let mut app = Self {
+        let mut app = BoardApi::empty();
+        #[cfg(target_arch = "wasm32")]
+        let room_first = app.join_from_query_if_present();
+        #[cfg(not(target_arch = "wasm32"))]
+        let room_first = false;
+        app.room_first = room_first;
+        if room_first {
+            app.doc = BoardDoc::room_replica();
+        } else {
+            // A room-first session takes its content from the room: no demo seed
+            // and no local board restore may interfere with it. Local web sessions
+            // seed from the restore verdict (Empty) so a saved board never flashes
+            // the demo first.
+            #[cfg(not(target_arch = "wasm32"))]
+            app.restore_native();
+            #[cfg(target_arch = "wasm32")]
+            {
+                app.restoring = true;
+                app.restore_web();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        app.setup_file_picker();
+        Ok(Self {
+            api: app,
+            renderer: Renderer {
+                gfx,
+                frame_job: Arc::new(Mutex::new(None)),
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            inbox: None,
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn listen(&mut self, inbox: crate::server::Inbox) {
+        self.inbox = Some(inbox);
+    }
+}
+
+impl BoardApi {
+    pub fn empty() -> Self {
+        Self {
+            command_error: None,
+            overview: false,
+            auto_play: None,
+            playback_seconds: 5,
+            playback_repeat: false,
+            map_drag: None,
+            context_at: None,
             doc: BoardDoc::new(),
             selection: Selection::new(),
             gesture: e6_editor::gesture::GestureState::default(),
@@ -226,8 +306,7 @@ impl E6App {
             present: None,
             camera_tween: None,
             camera: Camera::default(),
-            gfx,
-            frame_job: Arc::new(Mutex::new(None)),
+
             hud: HudState {
                 title: "Untitled board".to_owned(),
                 zoom: 1.0,
@@ -246,7 +325,7 @@ impl E6App {
             fitted: false,
             chrome: Chrome::default(),
             previous_view: None,
-            last_viewport: Size::new(1.0, 1.0),
+            last_viewport: Size::new(1280., 800.),
             pixels_per_point: 1.,
             pan_drag: false,
             wheel_on_canvas: false,
@@ -276,30 +355,7 @@ impl E6App {
             file_input: None,
             #[cfg(target_arch = "wasm32")]
             file_closure: None,
-        };
-        #[cfg(target_arch = "wasm32")]
-        let room_first = app.join_from_query_if_present();
-        #[cfg(not(target_arch = "wasm32"))]
-        let room_first = false;
-        app.room_first = room_first;
-        if room_first {
-            app.doc = BoardDoc::room_replica();
-        } else {
-            // A room-first session takes its content from the room: no demo seed
-            // and no local board restore may interfere with it. Local web sessions
-            // seed from the restore verdict (Empty) so a saved board never flashes
-            // the demo first.
-            #[cfg(not(target_arch = "wasm32"))]
-            app.restore_native();
-            #[cfg(target_arch = "wasm32")]
-            {
-                app.restoring = true;
-                app.restore_web();
-            }
         }
-        #[cfg(target_arch = "wasm32")]
-        app.setup_file_picker();
-        Ok(app)
     }
 
     /// Returns true when the page was opened via a share link: the session is then
@@ -485,7 +541,7 @@ impl E6App {
                         )
                         .and_then(|_| self.doc.reattach_to_frame(id))
                     {
-                        log::error!("image placement failed: {err}");
+                        self.fail(format!("image placement failed: {err}"));
                     }
                 }
                 self.doc.commit();
@@ -496,7 +552,7 @@ impl E6App {
                 #[cfg(target_arch = "wasm32")]
                 self.refocus_canvas();
             }
-            Err(err) => log::error!("image insert failed: {err}"),
+            Err(err) => self.fail(format!("image insert failed: {err}")),
         }
     }
 
@@ -655,11 +711,61 @@ impl E6App {
     }
 
     fn presentation_frames(&self) -> Vec<Element> {
-        self.doc
-            .frames()
-            .into_iter()
-            .filter(|e| !e.hidden)
-            .collect()
+        let mut frames = self.doc.frames();
+        frames.retain(|e| !e.hidden);
+        frames.sort_by_key(|e| e.diagram.order.unwrap_or(u32::MAX));
+        frames
+    }
+
+    fn order_frame(&mut self, id: ElementId, direction: i32) {
+        let mut frames = self.presentation_frames();
+        let Some(i) = frames.iter().position(|f| f.id == id) else {
+            return self.fail("Unknown frame");
+        };
+        let j = i
+            .saturating_add_signed(direction as isize)
+            .min(frames.len() - 1);
+        if i == j {
+            return;
+        }
+        let current = self.present.and_then(|k| frames.get(k)).map(|e| e.id);
+        let moved = frames.remove(i);
+        frames.insert(j, moved);
+        for (i, e) in frames.iter_mut().enumerate() {
+            e.diagram.order = Some(i as u32);
+            if let Err(err) = self.doc.set_diagram(e.id, e.diagram) {
+                return self.fail(err);
+            }
+        }
+        self.present = frames.iter().position(|f| Some(f.id) == current);
+        self.doc.commit();
+        self.dirty = true;
+    }
+
+    fn show_overview(&mut self) {
+        let Some(bounds) = self
+            .presentation_frames()
+            .iter()
+            .map(|e| e.bounds)
+            .reduce(Aabb::union)
+        else {
+            return;
+        };
+        self.end_editing();
+        self.previous_view.get_or_insert(self.camera);
+        self.present.get_or_insert(0);
+        self.auto_play = None;
+        self.overview = true;
+        let v = self.last_viewport;
+        let mut to = Self::camera_fit(
+            bounds,
+            Size::new(
+                v.width,
+                (v.height - 130. * self.pixels_per_point).max(v.height * 0.5),
+            ),
+        );
+        to.origin.y = bounds.center().y - (v.height * 0.5 - 16. * self.pixels_per_point) / to.zoom;
+        self.fly_to(to);
     }
 
     fn present_at(&mut self, index: usize, viewport: Size) {
@@ -670,6 +776,11 @@ impl E6App {
         let index = index.min(frames.len() - 1);
         self.previous_view.get_or_insert(self.camera);
         self.present = Some(index);
+        self.context_at = None;
+        self.overview = false;
+        if self.auto_play.is_some() {
+            self.auto_play = Some(Instant::now())
+        }
         let mut to = Self::camera_fit(
             frames[index].bounds,
             Size::new(
@@ -679,6 +790,10 @@ impl E6App {
         );
         to.origin.y = frames[index].bounds.center().y
             - (viewport.height * 0.5 - 8. * self.pixels_per_point) / to.zoom;
+        self.fly_to(to);
+    }
+
+    fn fly_to(&mut self, to: Camera) {
         if self.chrome.reduced_motion {
             self.camera = to;
             self.camera_tween = None;
@@ -692,6 +807,8 @@ impl E6App {
     }
 
     fn exit_present(&mut self) {
+        self.auto_play = None;
+        self.overview = false;
         self.present = None;
         self.camera_tween = None;
         if let Some(camera) = self.previous_view.take() {
@@ -710,35 +827,85 @@ impl E6App {
             return false;
         }
         if index >= count || viewport != self.last_viewport {
-            self.present_at(index, viewport);
             self.last_viewport = viewport;
+            if self.overview {
+                self.present = Some(index.min(count - 1));
+                self.show_overview();
+            } else {
+                self.present_at(index, viewport);
+            }
         }
-        if let Some(tween) = self.camera_tween.as_mut() {
-            self.camera = tween.camera_now();
+        if egui::Popup::is_any_open(ctx) {
+            return true;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Home)) {
+            self.run_hud_command(HudCommand::Overview);
+        } else if ctx.input(|i| i.key_pressed(egui::Key::End)) {
+            self.run_hud_command(HudCommand::BeginPresentation(count - 1));
+        }
+        let (next, prev, exit) = ctx.input(|input| {
+            (
+                input.key_pressed(egui::Key::ArrowRight)
+                    || input.key_pressed(egui::Key::PageDown)
+                    || input.key_pressed(egui::Key::Space)
+                    || input.key_pressed(egui::Key::Enter),
+                input.key_pressed(egui::Key::ArrowLeft)
+                    || input.key_pressed(egui::Key::PageUp)
+                    || input.key_pressed(egui::Key::Backspace),
+                input.key_pressed(egui::Key::Escape),
+            )
+        });
+        if exit {
+            self.run_hud_command(HudCommand::ExitPresentation);
+            return true;
+        }
+        if next && (self.overview || index + 1 < count) {
+            self.run_hud_command(HudCommand::BeginPresentation(if self.overview {
+                index
+            } else {
+                index + 1
+            }));
+        } else if prev && index > 0 {
+            self.run_hud_command(HudCommand::BeginPresentation(index - 1));
+        }
+        true
+    }
+
+    pub(crate) fn tick(&mut self) {
+        let now = Instant::now();
+        if self.hud.notice_until.is_some_and(|until| now >= until) {
+            self.hud.notice = None;
+            self.hud.notice_until = None;
+        }
+        // Arrow-nudge bursts commit as one undo step once the keys settle.
+        if self.nudge_burst
+            && self
+                .last_nudge
+                .is_some_and(|at| now.duration_since(at) >= Duration::from_millis(400))
+        {
+            self.doc.commit();
+            self.dirty = true;
+            self.nudge_burst = false;
+        }
+
+        if let Some(tween) = &self.camera_tween {
+            self.camera = tween.camera_now(self.last_viewport);
             if tween.finished() {
                 self.camera = tween.to;
                 self.camera_tween = None;
             }
         }
-        let (next, prev, exit) = ctx.input(|input| {
-            (
-                input.key_pressed(egui::Key::ArrowRight)
-                    || input.key_pressed(egui::Key::Space)
-                    || input.key_pressed(egui::Key::Enter),
-                input.key_pressed(egui::Key::ArrowLeft) || input.key_pressed(egui::Key::Backspace),
-                input.key_pressed(egui::Key::Escape),
-            )
-        });
-        if exit {
-            self.exit_present();
-            return true;
+        if let (Some(i), Some(start)) = (self.present, self.auto_play)
+            && start.elapsed() >= Duration::from_secs(u64::from(self.playback_seconds))
+        {
+            if i + 1 < self.presentation_frames().len() {
+                self.present_at(i + 1, self.last_viewport);
+            } else if self.playback_repeat {
+                self.present_at(0, self.last_viewport);
+            } else {
+                self.auto_play = None;
+            }
         }
-        if next && index + 1 < count {
-            self.present_at(index + 1, viewport);
-        } else if prev && index > 0 {
-            self.present_at(index.saturating_sub(1), viewport);
-        }
-        true
     }
 
     fn end_editing(&mut self) {
@@ -772,6 +939,15 @@ impl E6App {
     }
 
     fn run_hud_command(&mut self, command: HudCommand) {
+        if command == HudCommand::Rename {
+            self.send(BoardCommand::Rename {
+                title: self.chrome.new_title.clone(),
+            });
+        } else if command != HudCommand::None {
+            self.send(BoardCommand::Toolbar { command });
+        }
+    }
+    fn perform_toolbar(&mut self, command: HudCommand) {
         let viewport = self.last_viewport;
         if matches!(
             command,
@@ -785,6 +961,50 @@ impl E6App {
         }
         match command {
             HudCommand::None => {}
+            HudCommand::ToggleMinimap => self.chrome.minimap = !self.chrome.minimap,
+            HudCommand::EditLabel(id) => {
+                self.apply_tool(Tool::Select);
+                self.selection.set([id]);
+                self.apply_command(gesture::Command::BeginEditing(id));
+            }
+            HudCommand::FontSize(size) => self.for_selected(|doc, id| doc.set_font_size(id, size)),
+            HudCommand::Diagram(style) => self.for_selected(|doc, id| doc.set_diagram(id, style)),
+            HudCommand::OrderFrame(id, direction) => self.order_frame(id, direction),
+            HudCommand::Overview => self.show_overview(),
+            HudCommand::Playback { seconds, repeat } => {
+                self.playback_seconds = seconds;
+                self.playback_repeat = repeat;
+                if self.auto_play.is_some() {
+                    self.auto_play = Some(Instant::now());
+                }
+            }
+            HudCommand::Format(change) => {
+                let elements = self.doc.elements();
+                for e in elements.iter().filter(|e| self.selection.contains(e.id)) {
+                    let mut style = e.diagram;
+                    change.apply(&mut style);
+                    if let Err(err) = self.doc.set_diagram(e.id, style) {
+                        return self.fail(err);
+                    }
+                }
+                self.doc.commit();
+                self.dirty = true;
+            }
+            HudCommand::AutoPlay => {
+                self.end_editing();
+                if self.auto_play.take().is_none() {
+                    let i = self.present.unwrap_or(0);
+                    self.present_at(
+                        if i + 1 == self.presentation_frames().len() {
+                            0
+                        } else {
+                            i
+                        },
+                        viewport,
+                    );
+                    self.auto_play = Some(Instant::now());
+                }
+            }
             HudCommand::Tool(tool) => self.apply_tool(tool),
             HudCommand::ExitPresentation => self.exit_present(),
             HudCommand::BeginPresentation(i) => {
@@ -806,7 +1026,7 @@ impl E6App {
                     self.doc.commit();
                     self.dirty = true;
                 }
-                Err(err) => log::error!("rename failed: {err}"),
+                Err(err) => self.fail(format!("rename failed: {err}")),
             },
             HudCommand::Panel(action) => self.handle_panel_action(action, &self.doc.elements()),
             HudCommand::Code(action) => match action {
@@ -836,14 +1056,14 @@ impl E6App {
             }
             HudCommand::Undo => {
                 if let Err(err) = self.doc.undo() {
-                    log::error!("undo failed: {err}");
+                    self.fail(format!("undo failed: {err}"));
                 }
                 self.selection.clear();
                 self.dirty = true;
             }
             HudCommand::Redo => {
                 if let Err(err) = self.doc.redo() {
-                    log::error!("redo failed: {err}");
+                    self.fail(format!("redo failed: {err}"));
                 }
                 self.selection.clear();
                 self.dirty = true;
@@ -869,7 +1089,7 @@ impl E6App {
                 let ids: Vec<ElementId> = self.selection.iter().collect();
                 if ids.len() >= 2 {
                     if let Err(err) = self.doc.group(&ids) {
-                        log::error!("group failed: {err}");
+                        self.fail(format!("group failed: {err}"));
                     }
                     self.doc.commit();
                     self.dirty = true;
@@ -881,7 +1101,7 @@ impl E6App {
                     return;
                 }
                 if let Err(err) = self.doc.ungroup(&ids) {
-                    log::error!("ungroup failed: {err}");
+                    self.fail(format!("ungroup failed: {err}"));
                 }
                 self.doc.commit();
                 self.dirty = true;
@@ -892,9 +1112,9 @@ impl E6App {
                     .elements()
                     .iter()
                     .any(|e| self.selection.contains(e.id) && !e.locked);
-                for id in self.selection.iter() {
+                for id in self.selection.iter().collect::<Vec<_>>() {
                     if let Err(err) = self.doc.set_locked(id, any_unlocked) {
-                        log::error!("lock failed: {err}");
+                        self.fail(format!("lock failed: {err}"));
                     }
                 }
                 self.doc.commit();
@@ -912,7 +1132,7 @@ impl E6App {
             HudCommand::ToggleSketch => {
                 let next = !self.doc.sketch();
                 if let Err(err) = self.doc.set_sketch(next) {
-                    log::error!("sketch toggle failed: {err}");
+                    self.fail(format!("sketch toggle failed: {err}"));
                 }
                 self.doc.commit();
                 self.dirty = true;
@@ -942,9 +1162,9 @@ impl E6App {
     fn handle_panel_action(&mut self, action: e6_ui::PanelAction, elements: &[Element]) {
         match action {
             e6_ui::PanelAction::SetColor(color) => {
-                for id in self.selection.iter() {
+                for id in self.selection.iter().collect::<Vec<_>>() {
                     if let Err(err) = self.doc.set_color(id, color) {
-                        log::error!("sticky recolor failed: {err}");
+                        self.fail(format!("sticky recolor failed: {err}"));
                     }
                 }
                 self.doc.commit();
@@ -954,7 +1174,7 @@ impl E6App {
                 let current = elements.iter().find(|e| e.id == id).map(|e| e.hidden);
                 if let Some(hidden) = current {
                     if let Err(err) = self.doc.set_hidden(id, !hidden) {
-                        log::error!("visibility toggle failed: {err}");
+                        self.fail(format!("visibility toggle failed: {err}"));
                     } else if !hidden && self.selection.contains(id) {
                         self.selection.toggle(id);
                     }
@@ -1014,6 +1234,12 @@ impl E6App {
                 .outlined(0xFF7C_7CE8, 2.0)
                 .with_text(format!("Section {}", self.doc.frames().len() + 1), 20.0),
             ),
+            LibraryEntry::Diagram(template) => {
+                if let Err(err) = self.insert_diagram(template, center) {
+                    self.fail(err);
+                }
+                return;
+            }
             LibraryEntry::FlowTrio => {
                 let inserted: Result<Vec<ElementId>, e6_doc::DocError> = (|| {
                     let a = self.doc.insert_element(
@@ -1034,22 +1260,26 @@ impl E6App {
                         .outlined(INK, 2.0)
                         .with_text("B".into(), 28.0),
                     )?;
-                    let connector = self.doc.insert_element(
-                        &ElementSpec::simple(
-                            ElementKind::Connector,
-                            Aabb::from_points(&[
-                                Point::new(center.x - 120.0, center.y),
-                                Point::new(center.x + 120.0, center.y),
-                            ])
-                            .ok_or(e6_doc::DocError::Corrupt("flow trio points".into()))?,
-                            INK,
-                        )
-                        .outlined(INK, 2.0)
-                        .with_points(vec![
-                            Point::new(center.x - 120.0, center.y),
-                            Point::new(center.x + 120.0, center.y),
-                        ]),
-                    )?;
+                    let start = Point::new(center.x - 120., center.y);
+                    let end = Point::new(center.x + 120., center.y);
+                    let mut line = ElementSpec::simple(
+                        ElementKind::Connector,
+                        Aabb::from_two_points(start, end),
+                        INK,
+                    )
+                    .outlined(INK, 2.)
+                    .with_points(vec![start, end]);
+                    line.diagram.anchors = [
+                        Some(Anchor {
+                            id: a,
+                            side: Side::East,
+                        }),
+                        Some(Anchor {
+                            id: b,
+                            side: Side::West,
+                        }),
+                    ];
+                    let connector = self.doc.insert_element(&line)?;
                     Ok(vec![a, b, connector])
                 })();
                 match inserted {
@@ -1062,7 +1292,7 @@ impl E6App {
                         self.selection.set(ids);
                         self.gesture.tool = Tool::Select;
                     }
-                    Err(err) => log::error!("library insert failed: {err}"),
+                    Err(err) => self.fail(format!("library insert failed: {err}")),
                 }
                 return;
             }
@@ -1074,7 +1304,7 @@ impl E6App {
                 self.selection.set([id]);
                 self.gesture.tool = Tool::Select;
             }
-            Err(err) => log::error!("library insert failed: {err}"),
+            Err(err) => self.fail(format!("library insert failed: {err}")),
         }
     }
 
@@ -1177,6 +1407,7 @@ impl E6App {
                 0xFF4C_BCD4,
             ];
             let mut block_ids: Vec<ElementId> = Vec::new();
+            let mut ports = std::collections::HashMap::new();
             for (node_index, node) in block.nodes.iter().enumerate() {
                 let node_bounds = Aabb::from_min_size(
                     Point::new(node.position.x + offset.x, node.position.y + offset.y),
@@ -1206,7 +1437,13 @@ impl E6App {
                     spec = spec.with_points(std::mem::take(&mut points));
                 }
                 match self.doc.insert_element(&spec) {
-                    Ok(id) => block_ids.push(id),
+                    Ok(id) => {
+                        let element = Element::new(id, kind, node_bounds, fill);
+                        if element.is_node() {
+                            ports.insert(node.id.as_str(), element);
+                        }
+                        block_ids.push(id);
+                    }
                     Err(err) => self
                         .chrome
                         .code
@@ -1219,40 +1456,31 @@ impl E6App {
                     Point::new(edge.points[0].x + offset.x, edge.points[0].y + offset.y),
                     Point::new(edge.points[1].x + offset.x, edge.points[1].y + offset.y),
                 ];
-                let Some(edge_bounds) = Aabb::from_points(&points) else {
-                    continue;
+                // Sequence messages and Git lane edges have their own layout.
+                // Bind only endpoints emitted on actual node ports.
+                let anchor = |key: &str, point: Point| {
+                    let node = ports.get(key)?;
+                    let side = Side::ALL.into_iter().find(|&side| {
+                        let p = node.port(side);
+                        (p.x - point.x).hypot(p.y - point.y) < 0.01
+                    })?;
+                    Some(Anchor { id: node.id, side })
                 };
-                let provenance = format!("{block_prefix}edge:{edge_index}");
-                match self.doc.insert_element(
-                    &ElementSpec::simple(ElementKind::Connector, edge_bounds, INK)
-                        .outlined(INK, 2.0)
-                        .with_points(points.to_vec())
-                        .with_provenance(provenance),
-                ) {
-                    Ok(_) => {}
-                    Err(err) => self
-                        .chrome
+                let mut spec = ElementSpec::simple(
+                    ElementKind::Connector,
+                    Aabb::from_two_points(points[0], points[1]),
+                    INK,
+                )
+                .outlined(INK, 2.)
+                .with_points(points.to_vec())
+                .with_text(edge.label.clone().unwrap_or_default(), 16.)
+                .with_provenance(format!("{block_prefix}edge:{edge_index}"));
+                spec.diagram.anchors = [anchor(&edge.from, points[0]), anchor(&edge.to, points[1])];
+                if let Err(err) = self.doc.insert_element(&spec) {
+                    self.chrome
                         .code
                         .errors
-                        .push(format!("edge insert failed: {err}")),
-                }
-                if let Some(label) = &edge.label {
-                    let mid = Point::new(
-                        (points[0].x + points[1].x) * 0.5 - 40.0,
-                        (points[0].y + points[1].y) * 0.5 - 24.0,
-                    );
-                    let label_prov = format!("{block_prefix}edge-label:{edge_index}");
-                    if let Err(err) = self.doc.insert_element(
-                        &ElementSpec::simple(
-                            ElementKind::Text,
-                            Aabb::from_min_size(mid, Size::new(120.0, 24.0)),
-                            INK,
-                        )
-                        .with_text(label.clone(), 16.0)
-                        .with_provenance(label_prov),
-                    ) {
-                        log::error!("edge label insert failed: {err}");
-                    }
+                        .push(format!("edge insert failed: {err}"));
                 }
             }
             placed_any = true;
@@ -1300,34 +1528,39 @@ impl E6App {
 
     /// Web-only: kick off room creation + socket join.
     #[cfg(target_arch = "wasm32")]
-    fn copy_link(&mut self, view: bool) {
-        let Some(s) = self.collab.as_ref() else {
-            self.notify("No room connected");
-            return;
-        };
+    fn room_link(&self, view: bool) -> Result<String, String> {
+        let s = self.collab.as_ref().ok_or("No room connected")?;
+        if s.read_only {
+            return Err("Read-only room".into());
+        }
         let token = if view {
-            s.room.read_token.as_ref()
+            s.room
+                .read_token
+                .as_ref()
+                .ok_or("Only the room creator can copy a view link")?
         } else {
-            Some(&s.room.token)
+            &s.room.token
         };
-        let Some(token) = token else {
-            self.notify("Only the room creator can copy a view link");
-            return;
-        };
-        let Some(window) = web_sys::window() else {
-            self.notify("Cannot read the board address");
-            return;
-        };
-        let Ok(url) = window.location().href() else {
-            self.notify("Cannot read the board address");
-            return;
-        };
+        let url = web_sys::window()
+            .ok_or("Cannot read the board address")?
+            .location()
+            .href()
+            .map_err(|err| format!("Cannot read the board address — {err:?}"))?;
         let base = url.split(['?', '#']).next().unwrap_or(&url);
         let mut link = format!("{base}?room={}&token={token}", s.room.room_id);
         if self.relay_http_base != RELAY_HTTP_BASE {
             link.push_str("&relay=");
             link.push_str(&self.relay_http_base);
         }
+        Ok(link)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn copy_link(&mut self, view: bool) {
+        let link = match self.room_link(view) {
+            Ok(link) => link,
+            Err(err) => return self.fail(err),
+        };
         let inbox = self.clipboard_result.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let result = storage::web::copy_to_clipboard(&link).await;
@@ -1443,7 +1676,6 @@ impl E6App {
 
     /// Surface a transient message in the HUD (the console is not enough — a user
     /// clicking Share must not watch a silent button).
-    #[cfg(target_arch = "wasm32")]
     fn notify(&mut self, message: impl Into<String>) {
         self.hud.notice = Some(message.into());
         self.hud.notice_until = Some(Instant::now() + Duration::from_secs(8));
@@ -1570,7 +1802,10 @@ impl E6App {
     /// Render the board to SVG and hand it to the platform (download / file).
     fn export_svg(&mut self) {
         let elements = self.doc.elements();
-        let svg = e6_render::export_svg(&elements, &self.doc.title());
+        let svg = match e6_render::export_svg(&elements, &self.doc.title()) {
+            Ok(svg) => svg,
+            Err(err) => return self.fail(err),
+        };
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path = storage::native::svg_path();
@@ -1622,7 +1857,10 @@ impl E6App {
         #[cfg(target_arch = "wasm32")]
         {
             let elements = self.doc.elements();
-            let svg = e6_render::export_svg(&elements, &self.doc.title());
+            let svg = match e6_render::export_svg(&elements, &self.doc.title()) {
+                Ok(svg) => svg,
+                Err(err) => return self.fail(err),
+            };
             log::info!(
                 "png export: {} elements queued in the raster worker",
                 elements.len()
@@ -1683,7 +1921,7 @@ impl E6App {
         }
         for (id, delta) in deltas {
             if let Err(err) = self.doc.translate(id, delta.x, delta.y) {
-                log::error!("align failed: {err}");
+                self.fail(format!("align failed: {err}"));
             }
         }
         self.doc.commit();
@@ -1697,7 +1935,7 @@ impl E6App {
         }
         for id in &ids {
             if let Err(err) = op(&self.doc, *id) {
-                log::error!("z-order op failed: {err}");
+                self.fail(format!("z-order op failed: {err}"));
             }
         }
         self.doc.commit();
@@ -1727,11 +1965,70 @@ impl E6App {
         // global queue is cleared by text-agent focus churn on room-first
         // pages, so shortcuts poll each key individually.
         use egui::Key;
+        if (self.editing.is_some() || !ctx.text_edit_focused())
+            && !self.selection.is_empty()
+            && let Some(e) = self.doc.with_elements(|es| {
+                es.iter()
+                    .find(|e| self.selection.contains(e.id) && e.can_label())
+                    .cloned()
+            })
+        {
+            let t = e.diagram.typography;
+            for (key, change) in [
+                (Key::B, e6_ui::TextChange::Bold(!t.bold)),
+                (Key::I, e6_ui::TextChange::Italic(!t.italic)),
+                (Key::U, e6_ui::TextChange::Underline(!t.underline)),
+            ] {
+                if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, key)) {
+                    self.run_hud_command(HudCommand::Format(change));
+                    return;
+                }
+            }
+        }
         if self.editing.is_none() && !ctx.text_edit_focused() {
+            if self.selection.len() == 1
+                && self.gesture.tool == Tool::Select
+                && let Some(id) = self.doc.with_elements(|elements| {
+                    elements
+                        .iter()
+                        .find(|e| {
+                            self.selection.contains(e.id) && e.can_label() && !e.locked && !e.hidden
+                        })
+                        .map(|e| e.id)
+                })
+            {
+                let enter = Self::key_pressed_with_modifiers(ctx, Key::Enter)
+                    .is_some_and(|m| !m.ctrl && !m.command);
+                let typed = ctx.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|event| match event {
+                            egui::Event::Text(s)
+                                if !s.trim().is_empty()
+                                    && !s.chars().all(|c| c.is_ascii_digit()) =>
+                            {
+                                Some(s.as_str())
+                            }
+                            _ => None,
+                        })
+                        .collect::<String>()
+                });
+                if enter || ctx.input(|i| i.key_pressed(Key::F2)) || !typed.is_empty() {
+                    self.send(BoardCommand::Toolbar {
+                        command: HudCommand::EditLabel(id),
+                    });
+                    if !typed.is_empty() {
+                        self.send(BoardCommand::Label { id, text: typed });
+                    }
+                    return;
+                }
+            }
             if let Some(mods) = Self::key_pressed_with_modifiers(ctx, Key::F)
                 && (mods.ctrl || mods.command)
             {
-                self.chrome.panel = Some(DrawerTab::Layers);
+                self.send(BoardCommand::Panel {
+                    tab: Some(DrawerTab::Layers),
+                });
                 return;
             }
             for (key, t) in [
@@ -1751,13 +2048,14 @@ impl E6App {
                 if Self::key_pressed_with_modifiers(ctx, key)
                     .is_some_and(|m| !m.ctrl && !m.command && !m.alt)
                 {
-                    self.chrome.panel = match t {
+                    let tab = match t {
                         Tool::Pen => Some(DrawerTab::Pen),
                         Tool::Rect => Some(DrawerTab::Shapes),
                         Tool::Sticky => Some(DrawerTab::Notes),
                         _ => None,
                     };
-                    self.apply_tool(t);
+                    self.send(BoardCommand::Panel { tab });
+                    self.run_hud_command(HudCommand::Tool(t));
                     return;
                 }
             }
@@ -1861,6 +2159,9 @@ impl E6App {
 
     /// Execute a keyboard action resolved by the pure shortcut mapping.
     fn run_shortcut_action(&mut self, action: e6_editor::shortcut::ShortcutAction) {
+        self.send(BoardCommand::Shortcut { action });
+    }
+    fn perform_shortcut(&mut self, action: e6_editor::shortcut::ShortcutAction) {
         use e6_editor::shortcut::ShortcutAction;
         if matches!(
             action,
@@ -1876,7 +2177,7 @@ impl E6App {
             es.iter()
                 .any(|e| self.selection.contains(e.id) && (e.hidden || e.locked))
         }) {
-            return;
+            return self.fail("Selection contains a locked or hidden object");
         }
         match action {
             ShortcutAction::ExpandMol => self.expand_mol(),
@@ -1898,9 +2199,9 @@ impl E6App {
                 // undo step after the arrows settle.
                 let wx = dx * self.pixels_per_point / self.camera.zoom;
                 let wy = dy * self.pixels_per_point / self.camera.zoom;
-                for id in self.selection.iter() {
+                for id in self.selection.iter().collect::<Vec<_>>() {
                     if let Err(err) = self.doc.translate(id, wx, wy) {
-                        log::error!("nudge failed: {err}");
+                        self.fail(format!("nudge failed: {err}"));
                     }
                 }
                 self.dirty = true;
@@ -1916,20 +2217,8 @@ impl E6App {
             ShortcutAction::Paste => self.paste_clipboard(),
             ShortcutAction::ExportSvg => self.run_hud_command(HudCommand::ExportSvg),
             ShortcutAction::ExportPng => self.run_hud_command(HudCommand::ExportPng),
-            ShortcutAction::Undo => {
-                if let Err(err) = self.doc.undo() {
-                    log::error!("undo failed: {err}");
-                }
-                self.selection.clear();
-                self.dirty = true;
-            }
-            ShortcutAction::Redo => {
-                if let Err(err) = self.doc.redo() {
-                    log::error!("redo failed: {err}");
-                }
-                self.selection.clear();
-                self.dirty = true;
-            }
+            ShortcutAction::Undo => self.run_hud_command(HudCommand::Undo),
+            ShortcutAction::Redo => self.run_hud_command(HudCommand::Redo),
             ShortcutAction::ApplyTool(tool) => self.apply_tool(tool),
             ShortcutAction::SelectAll => {
                 let ids: Vec<ElementId> = self
@@ -1955,6 +2244,12 @@ impl E6App {
         }
         if tool != Tool::Select {
             self.selection.clear();
+        }
+        if tool == Tool::Ellipse {
+            self.chrome.form = Form::Ellipse;
+        }
+        if tool == Tool::Rect && self.chrome.form == Form::Ellipse {
+            self.chrome.form = Form::Rectangle;
         }
         self.gesture = gesture::GestureState {
             tool,
@@ -1989,11 +2284,17 @@ impl E6App {
             )
         });
         match e6_scene::camera::wheel_zoom_factor(zoom_delta, scroll.y, zoom_modifier) {
-            Some(factor) => self.camera.zoom_at(pointer, factor),
-            None => self.camera.pan_by(Point::new(
-                scroll.x * viewport.pixels_per_point,
-                scroll.y * viewport.pixels_per_point,
-            )),
+            Some(factor) => self.send(BoardCommand::Zoom {
+                at: pointer,
+                factor,
+            }),
+            None if scroll != egui::Vec2::ZERO => self.send(BoardCommand::Pan {
+                delta: Point::new(
+                    scroll.x * viewport.pixels_per_point,
+                    scroll.y * viewport.pixels_per_point,
+                ),
+            }),
+            None => {}
         }
         #[cfg(target_arch = "wasm32")]
         if self.collab.is_some() {
@@ -2106,11 +2407,11 @@ impl E6App {
     /// Rotate every selected element by `delta` radians (counter-clockwise).
     fn rotate_selection(&mut self, delta: f32) {
         let elements = self.doc.elements();
-        for id in self.selection.iter() {
+        for id in self.selection.iter().collect::<Vec<_>>() {
             if let Some(element) = elements.iter().find(|e| e.id == id)
                 && let Err(err) = self.doc.set_rotation(id, element.rotation + delta)
             {
-                log::error!("rotate failed: {err}");
+                self.fail(format!("rotate failed: {err}"));
             }
         }
         self.doc.commit();
@@ -2119,30 +2420,63 @@ impl E6App {
 
     /// Duplicate every selected element, offset by 24 pt, and select the copies.
     fn duplicate_selection(&mut self) {
-        let elements = self.doc.elements();
-        let mut new_ids = Vec::new();
-        for id in self.selection.iter() {
-            let Some(element) = elements.iter().find(|e| e.id == id) else {
-                continue;
-            };
-            let mut clone = element.clone();
-            clone.bounds = Aabb::from_min_size(
-                Point::new(clone.bounds.min.x + 24.0, clone.bounds.min.y + 24.0),
-                clone.bounds.size(),
+        let elements = self
+            .doc
+            .elements()
+            .into_iter()
+            .filter(|e| self.selection.contains(e.id))
+            .collect();
+        self.duplicate_elements(elements, Point::new(24., 24.));
+    }
+
+    fn duplicate_elements(&mut self, mut elements: Vec<Element>, offset: Point) {
+        let mut ids = std::collections::HashMap::new();
+        // Allocate all new handles before rebinding edges, independent of z order.
+        for e in &mut elements {
+            e.bounds = Aabb::from_min_size(
+                Point::new(e.bounds.min.x + offset.x, e.bounds.min.y + offset.y),
+                e.bounds.size(),
             );
-            for point in &mut clone.points {
-                point.x += 24.0;
-                point.y += 24.0;
+            for p in &mut e.points {
+                p.x += offset.x;
+                p.y += offset.y;
             }
-            match self.doc.insert_element(&ElementSpec::of(&clone)) {
-                Ok(new_id) => new_ids.push(new_id),
-                Err(err) => log::error!("duplicate failed: {err}"),
+            let mut spec = ElementSpec::of(e);
+            spec.diagram.anchors = [None; 2];
+            spec.diagram.order = None;
+            match self.doc.insert_element(&spec) {
+                Ok(id) => {
+                    ids.insert(e.id, id);
+                }
+                Err(err) => return self.fail(err),
             }
         }
-        if !new_ids.is_empty() {
+        for e in &mut elements {
+            if e.is_line() {
+                for anchor in &mut e.diagram.anchors {
+                    *anchor = anchor.and_then(|a| {
+                        ids.get(&a.id).map(|id| Anchor {
+                            id: *id,
+                            side: a.side,
+                        })
+                    });
+                }
+                if let Some(&id) = ids.get(&e.id)
+                    && let Err(err) = self.doc.set_diagram(id, e.diagram)
+                {
+                    return self.fail(err);
+                }
+            }
+        }
+        if !ids.is_empty() {
             self.doc.commit();
             self.dirty = true;
-            self.selection.set(new_ids);
+            self.selection.set(
+                elements
+                    .iter()
+                    .filter_map(|e| ids.get(&e.id).copied())
+                    .collect::<Vec<_>>(),
+            );
         }
     }
 
@@ -2151,7 +2485,7 @@ impl E6App {
         let ids: Vec<ElementId> = self.selection.iter().collect();
         for id in &ids {
             if let Err(err) = self.doc.remove_element(*id) {
-                log::error!("delete failed: {err}");
+                self.fail(format!("delete failed: {err}"));
             }
         }
         self.doc.commit();
@@ -2176,29 +2510,7 @@ impl E6App {
         if self.clipboard.is_empty() {
             return;
         }
-        let mut new_ids = Vec::new();
-        for element in &self.clipboard {
-            let mut clone = element.clone();
-            clone.id = ElementId::from_raw(0); // insert mints a fresh id
-            clone.bounds = Aabb::from_min_size(
-                Point::new(clone.bounds.min.x + 24.0, clone.bounds.min.y + 24.0),
-                clone.bounds.size(),
-            );
-            for point in &mut clone.points {
-                point.x += 24.0;
-                point.y += 24.0;
-            }
-            match self.doc.insert_element(&ElementSpec::of(&clone)) {
-                Ok(new_id) => new_ids.push(new_id),
-                Err(err) => log::error!("paste failed: {err}"),
-            }
-        }
-        if new_ids.is_empty() {
-            return;
-        }
-        self.doc.commit();
-        self.dirty = true;
-        self.selection.set(new_ids);
+        self.duplicate_elements(self.clipboard.clone(), Point::new(24., 24.));
         // Cascade: the next paste offsets from this one.
         for element in &mut self.clipboard {
             element.bounds = Aabb::from_min_size(
@@ -2223,7 +2535,10 @@ impl E6App {
         else {
             return false;
         };
-        match self.doc.insert_element(&ElementSpec::of(element)) {
+        let mut spec = ElementSpec::of(element);
+        spec.diagram.anchors = [None; 2];
+        spec.diagram.order = None;
+        match self.doc.insert_element(&spec) {
             Ok(new_id) => {
                 self.doc.commit();
                 self.dirty = true;
@@ -2231,7 +2546,7 @@ impl E6App {
                 true
             }
             Err(err) => {
-                log::error!("alt-duplicate failed: {err}");
+                self.fail(format!("alt-duplicate failed: {err}"));
                 false
             }
         }
@@ -2268,10 +2583,12 @@ impl E6App {
                 Some(response.ctx.input(|input| input.pointer.delta()))
             };
             if let Some(delta) = delta {
-                self.camera.pan_by(Point::new(
-                    delta.x * viewport.pixels_per_point,
-                    delta.y * viewport.pixels_per_point,
-                ));
+                self.send(BoardCommand::Pan {
+                    delta: Point::new(
+                        delta.x * viewport.pixels_per_point,
+                        delta.y * viewport.pixels_per_point,
+                    ),
+                });
             }
             self.pan_drag = response.dragged();
             response.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -2288,7 +2605,10 @@ impl E6App {
         if let Some(pos) = self.chrome.dropped_at.take() {
             let at = self.camera.screen_to_world(viewport.local_pixels(pos));
             events.push(gesture::PointerEvent::Release { at });
-        } else if response.double_clicked_by(primary) && !wants_pan {
+        } else if response.double_clicked_by(primary)
+            && !wants_pan
+            && self.gesture.tool == Tool::Select
+        {
             if let Some(at) = at {
                 events.push(gesture::PointerEvent::DoubleClick { at });
             }
@@ -2296,11 +2616,6 @@ impl E6App {
             if response.drag_started_by(primary)
                 && let Some(at) = self.world_at_press(response, viewport)
             {
-                if self.gesture.tool == Tool::Select
-                    && response.ctx.input(|input| input.modifiers.alt)
-                {
-                    self.duplicate_at(at);
-                }
                 events.push(gesture::PointerEvent::Press { at });
             }
             if let Some(at) = at {
@@ -2316,23 +2631,13 @@ impl E6App {
         if events.is_empty() {
             return;
         }
-        self.last_inserted = None;
-        let elements = self.doc.elements();
-        let view = e6_editor::gesture::View {
-            zoom: self.camera.zoom / viewport.pixels_per_point,
-            fill: self.chrome.fill,
-            sticky: self.chrome.note_color(),
-            shift: response.ctx.input(|input| input.modifiers.shift),
-            pen_color: self.chrome.pen.color,
-            pen_width: self.chrome.pen.width,
-        };
-        for event in events {
-            for command in
-                e6_editor::gesture::step(&mut self.gesture, &elements, &self.selection, view, event)
-            {
-                self.apply_command(command);
-            }
-        }
+        let mods = response.ctx.input(|i| i.modifiers);
+        self.send(BoardCommand::Pointer {
+            events,
+            shift: mods.shift,
+            free: mods.ctrl || mods.command,
+            centered: mods.alt,
+        });
     }
 
     /// Apply one reducer command to the document. The gesture reducer decides;
@@ -2341,19 +2646,19 @@ impl E6App {
         match command {
             gesture::Command::Remove(id) => {
                 if let Err(err) = self.doc.remove_element(id) {
-                    log::error!("erase failed: {err}");
+                    self.fail(format!("erase failed: {err}"));
                 }
                 self.dirty = true;
             }
             e6_editor::gesture::Command::Translate { id, dx, dy } => {
                 if let Err(err) = self.doc.translate(id, dx, dy) {
-                    log::error!("move failed: {err}");
+                    self.fail(format!("move failed: {err}"));
                 }
                 self.dirty = true;
             }
             e6_editor::gesture::Command::SetGeometry { id, bounds } => {
                 if let Err(err) = self.doc.set_geometry(id, bounds) {
-                    log::error!("resize failed: {err}");
+                    self.fail(format!("resize failed: {err}"));
                 }
                 self.dirty = true;
             }
@@ -2364,23 +2669,44 @@ impl E6App {
                 stroke,
                 stroke_width,
             } => {
-                let spec = ElementSpec::simple(kind, bounds, fill).outlined(stroke, stroke_width);
+                let mut spec =
+                    ElementSpec::simple(kind, bounds, fill).outlined(stroke, stroke_width);
+                spec.diagram.form = self.chrome.form_for(kind);
+                spec.diagram.pattern = self.chrome.pattern;
+                spec.font_size = 18.;
                 match self.doc.insert_element(&spec) {
                     Ok(id) => self.last_inserted = Some(id),
-                    Err(err) => log::error!("insert failed: {err}"),
+                    Err(err) => self.fail(format!("insert failed: {err}")),
                 }
             }
-            gesture::Command::InsertConnector { start, end } => {
-                let spec = ElementSpec::simple(
-                    ElementKind::Connector,
-                    Aabb::from_two_points(start, end),
-                    0x0000_0000,
-                )
-                .outlined(self.chrome.pen.color, self.chrome.pen.width)
-                .with_points(vec![start, end]);
+            gesture::Command::InsertConnector {
+                start,
+                end,
+                arrow,
+                anchors,
+            } => {
+                let spec = self.line_spec(start, end, anchors, arrow);
                 match self.doc.insert_element(&spec) {
                     Ok(id) => self.last_inserted = Some(id),
-                    Err(err) => log::error!("connector insert failed: {err}"),
+                    Err(err) => self.fail(err),
+                }
+            }
+            gesture::Command::Reconnect {
+                id,
+                points,
+                anchors,
+            } => {
+                if let Some(line) = self.doc.elements().iter().find(|e| e.id == id) {
+                    let mut style = line.diagram;
+                    style.anchors = anchors;
+                    if let Err(err) = self.doc.set_line(id, points, style) {
+                        self.fail(err);
+                    }
+                }
+            }
+            gesture::Command::Grow(anchor) => {
+                if let Err(err) = self.grow(anchor) {
+                    self.fail(err);
                 }
             }
             e6_editor::gesture::Command::InsertStroke {
@@ -2394,7 +2720,7 @@ impl E6App {
                     .with_points(points);
                 match self.doc.insert_element(&spec) {
                     Ok(id) => self.last_inserted = Some(id),
-                    Err(err) => log::error!("stroke insert failed: {err}"),
+                    Err(err) => self.fail(format!("stroke insert failed: {err}")),
                 }
             }
             e6_editor::gesture::Command::InsertPlaced {
@@ -2416,7 +2742,7 @@ impl E6App {
                 };
                 match placed {
                     Ok(id) => self.last_inserted = Some(id),
-                    Err(err) => log::error!("placement failed: {err}"),
+                    Err(err) => self.fail(format!("placement failed: {err}")),
                 }
             }
             e6_editor::gesture::Command::Select(ids) => self.selection.set(ids),
@@ -2438,7 +2764,7 @@ impl E6App {
                 }
             }
             e6_editor::gesture::Command::ReattachSelectionToFrames => {
-                for id in self.selection.iter() {
+                for id in self.selection.iter().collect::<Vec<_>>() {
                     if let Err(err) = self.doc.reattach_to_frame(id) {
                         log::error!("frame reattach failed for {id:?}: {err}");
                     }
@@ -2459,49 +2785,94 @@ impl E6App {
             self.end_editing();
             return;
         };
-        let position = viewport.project(&self.camera, element.bounds.min);
+        let mut position = viewport.project(&self.camera, element.bounds.min);
         let zoom = self.camera.zoom;
         let mut text = element.text.clone();
-        let width = element.bounds.size().width * zoom / viewport.pixels_per_point;
-        let font_px = (element.font_size * zoom / viewport.pixels_per_point).clamp(10.0, 64.0);
-        drop(elements);
+        let layout = match e6_render::label::layout(element) {
+            Ok(l) => l,
+            Err(err) => return self.fail(err),
+        };
+        let mut width = layout.width * zoom / viewport.pixels_per_point;
+        let font_px = (layout.size * zoom / viewport.pixels_per_point).clamp(10.0, 96.0);
+        let rows = layout.text.split('\n').count() as f32;
+        if element.is_line() || (element.is_node() && element.kind != ElementKind::Text) {
+            if element.is_line() {
+                width = 220.;
+            }
+            width = (width + 10.).clamp(112., viewport.rect.width().max(112.));
+            position = viewport.project(&self.camera, element.label_center())
+                - egui::vec2(
+                    width * 0.5,
+                    font_px * rows * e6_render::label::LEADING * 0.5 + 4.,
+                );
+        } else if element.kind == ElementKind::Frame {
+            position.y -= font_px * rows * e6_render::label::LEADING + 8.;
+        }
+        let label = element.kind != ElementKind::Text;
+        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, w: f32| {
+            let mut job = e6_ui::label_job(element, buf.as_str().to_owned(), font_px, w);
+            job.halign = e6_ui::label_align(element);
+            ui.painter().layout_job(job)
+        };
         let mut changed = false;
         let mut submitted = false;
         egui::Area::new(egui::Id::unique(("e6_text_editor", id.raw())))
             .fixed_pos(position)
-            .constrain(false)
+            .constrain_to(viewport.rect)
             .show(ctx, |ui| {
                 ui.shrink_clip_rect(viewport.rect);
+                submitted = label
+                    && !egui::Popup::is_any_open(ctx)
+                    && self.editing_focused
+                    && Self::key_pressed_with_modifiers(ctx, egui::Key::Enter)
+                        .is_some_and(|mods| !mods.shift)
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                 let response = egui::TextEdit::multiline(&mut text)
-                    .desired_rows(2)
+                    .desired_rows(1)
                     .desired_width(width.clamp(80., viewport.rect.width().max(80.)))
-                    .font(egui::FontId::proportional(font_px))
+                    .font(e6_ui::label_font(element, font_px))
+                    .frame(
+                        egui::Frame::new()
+                            .inner_margin(3.)
+                            .corner_radius(4.)
+                            .fill(if element.label_ink() == 0xFFFF_FFFF {
+                                egui::Color32::from_rgb(35, 37, 58)
+                            } else {
+                                egui::Color32::WHITE
+                            })
+                            .stroke(egui::Stroke::new(1., egui::Color32::from_rgb(83, 70, 215))),
+                    )
+                    .align(egui::Align2([
+                        e6_ui::label_align(element),
+                        egui::Align::Min,
+                    ]))
+                    .layouter(&mut layouter)
                     .show(ui);
                 changed = response.response.changed();
-                submitted =
+                submitted |=
                     response.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if !self.editing_focused {
+                if !self.editing_focused
+                    || (!ctx.text_edit_focused() && !egui::Popup::is_any_open(ctx))
+                {
                     response.response.request_focus();
                     self.editing_focused = true;
                 }
             });
         if changed {
-            if let Err(err) = self.doc.set_text(id, &text) {
-                log::error!("text edit apply failed: {err}");
-            }
-            self.dirty = true;
+            self.send(BoardCommand::Label { id, text });
         }
         // The editor owns Escape: applying the buffer before closing, so no
         // keystroke queued in the same frame is lost (handle_shortcuts defers
         // Escape to here while editing is open).
         let escape_now = ctx.input(|input| input.key_pressed(egui::Key::Escape));
         if submitted || escape_now {
-            self.end_editing();
+            self.send(BoardCommand::FinishEditing {});
         }
     }
 
     fn paint(
         &mut self,
+        renderer: &Renderer,
         ui: &mut egui::Ui,
         viewport: CanvasViewport,
         elements: &[Element],
@@ -2527,34 +2898,57 @@ impl E6App {
                     element
                 }
                 e6_editor::gesture::Draft::Shape { kind, start, end } => {
+                    let corner = if *kind != ElementKind::Frame && ui.input(|i| i.modifiers.alt) {
+                        Point::new(2. * start.x - end.x, 2. * start.y - end.y)
+                    } else {
+                        *start
+                    };
                     let mut element = Element::new(
                         ElementId::from_raw(0),
                         *kind,
-                        Aabb::from_two_points(*start, *end),
+                        Aabb::from_two_points(corner, *end),
                         0x0000_0000,
                     );
                     if *kind == ElementKind::Frame {
                         element.stroke_color = 0xFF7C_7CE8;
                         element.stroke_width = 2.;
                     } else {
+                        element.diagram.form = self.chrome.form_for(*kind);
+                        element.diagram.pattern = self.chrome.pattern;
                         element.color = self.chrome.fill;
                         element.stroke_color = self.chrome.pen.color;
                         element.stroke_width = self.chrome.pen.width;
                     }
                     element
                 }
-                e6_editor::gesture::Draft::Connector { start, end } => {
+                e6_editor::gesture::Draft::Connector {
+                    start,
+                    end,
+                    anchors,
+                    editing,
+                } => {
                     let mut element = Element::new(
                         ElementId::from_raw(0),
                         ElementKind::Connector,
                         Aabb::from_two_points(*start, *end),
-                        0x0000_0000,
+                        0,
                     );
-                    if self.gesture.tool == Tool::Line {
-                        element.kind = ElementKind::Stroke;
+                    let spec =
+                        self.line_spec(*start, *end, *anchors, self.gesture.tool != Tool::Line);
+                    element.stroke_color = spec.stroke_color;
+                    element.stroke_width = spec.stroke_width;
+                    element.diagram = spec.diagram;
+                    if let Some((id, reverse)) = editing
+                        && let Some(old) = elements.to_mut().iter_mut().find(|e| e.id == *id)
+                    {
+                        element = old.clone();
+                        old.hidden = true;
+                        element.bounds = Aabb::from_two_points(*start, *end);
+                        element.diagram.anchors = *anchors;
+                        if *reverse {
+                            element.diagram.tips.swap(0, 1);
+                        }
                     }
-                    element.stroke_color = self.chrome.pen.color;
-                    element.stroke_width = self.chrome.pen.width;
                     element.points = vec![*start, *end];
                     element
                 }
@@ -2584,7 +2978,7 @@ impl E6App {
             width: size.width as u32,
             height: size.height as u32,
         };
-        match self.frame_job.lock() {
+        match renderer.frame_job.lock() {
             Ok(mut slot) => *slot = Some(job),
             Err(poisoned) => log::error!("frame job mutex poisoned: {poisoned}"),
         }
@@ -2592,12 +2986,16 @@ impl E6App {
         let callback = eframe::egui_wgpu::Callback::new_paint_callback(
             viewport.rect,
             VelloCallback {
-                gfx: self.gfx.clone(),
-                job: self.frame_job.clone(),
+                gfx: renderer.gfx.clone(),
+                job: renderer.frame_job.clone(),
             },
         );
         painter.add(callback);
-        draw_canvas_text(&painter, &self.camera, &elements, viewport, self.editing);
+        if let Err(err) =
+            draw_canvas_text(&painter, &self.camera, &elements, viewport, self.editing)
+        {
+            return self.fail(err);
+        }
         if self.present.is_some() {
             return;
         }
@@ -2691,8 +3089,76 @@ impl E6App {
             );
         }
 
+        if let Some(gesture::Draft::Connector {
+            anchors: [_, Some(anchor)],
+            end,
+            ..
+        }) = self.gesture.draft
+            && let Some(node) = elements.iter().find(|e| e.id == anchor.id)
+        {
+            painter.add(viewport.outline(&self.camera, node, selection_stroke));
+            painter.circle(
+                project(end),
+                5.,
+                accent,
+                egui::Stroke::new(1.5, egui::Color32::WHITE),
+            );
+        }
         for element in selected {
-            painter.add(viewport.outline(&self.camera, element, selection_stroke));
+            if !element.is_line() {
+                painter.add(viewport.outline(&self.camera, element, selection_stroke));
+            }
+            if self.selection.len() == 1
+                && !element.locked
+                && self.editing.is_none()
+                && self.gesture.tool == Tool::Select
+                && self.gesture.drag.is_none()
+                && self.gesture.resize.is_none()
+                && self.gesture.draft.is_none()
+            {
+                let paint_handle = |point, plus: bool| {
+                    let pos = project(point);
+                    let active = hover.is_some_and(|p| p.distance(pos) < 9.);
+                    if active {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    }
+                    let white = egui::Color32::WHITE;
+                    if plus {
+                        painter.circle(
+                            pos,
+                            if active { 9. } else { 5. },
+                            accent,
+                            egui::Stroke::new(1.5, white),
+                        );
+                        if active {
+                            for delta in [egui::vec2(4., 0.), egui::vec2(0., 4.)] {
+                                painter.line_segment(
+                                    [pos - delta, pos + delta],
+                                    egui::Stroke::new(1.5, white),
+                                );
+                            }
+                        }
+                    } else {
+                        painter.circle(pos, if active { 7. } else { 5. }, white, selection_stroke);
+                    }
+                };
+                if element.is_node() {
+                    for side in Side::ALL {
+                        paint_handle(
+                            e6_editor::connection::handle(
+                                element,
+                                side,
+                                self.camera.zoom / self.pixels_per_point,
+                            ),
+                            true,
+                        );
+                    }
+                } else if element.is_line() && element.rotation == 0. {
+                    for &p in &element.points {
+                        paint_handle(p, false);
+                    }
+                }
+            }
         }
         if let Some(frame) = frame {
             if frame.multiple {
@@ -2724,94 +3190,22 @@ fn resize_cursor(handle: resize::ResizeHandle) -> egui::CursorIcon {
     }
 }
 
-impl E6App {
-    /// Minimap: element bounds scaled into a fixed box, viewport outlined, click/drag
-    /// to move the camera. Dense boards draw a capped sample.
-    fn draw_minimap(&mut self, ui: &mut egui::Ui, viewport: CanvasViewport, elements: &[Element]) {
-        let visible = elements.iter().filter(|element| !element.hidden);
-        let Some(bounds) = visible
-            .clone()
-            .map(|element| element.bounds)
-            .reduce(Aabb::union)
-        else {
-            return;
-        };
-        let available = viewport.rect;
-        let (box_w, box_h) = (170.0_f32, 120.0_f32);
-        if available.width() < 360.0 || available.height() < 140.0 {
-            return;
-        }
-        let map_rect = egui::Rect::from_min_size(
-            egui::Pos2::new(
-                available.right() - box_w - 10.0,
-                available.bottom() - box_h - 72.0,
-            ),
-            egui::Vec2::new(box_w, box_h),
-        );
-
-        let scale =
-            (box_w / bounds.size().width.max(1.0)).min(box_h / bounds.size().height.max(1.0));
-        // Center the fitted content inside the box, Miro-style.
-        let offset = egui::Vec2::new(
-            (box_w - bounds.size().width * scale) / 2.0,
-            (box_h - bounds.size().height * scale) / 2.0,
-        );
-        let to_map = |point: Point| {
-            egui::Pos2::new(
-                map_rect.left() + offset.x + (point.x - bounds.min.x) * scale,
-                map_rect.top() + offset.y + (point.y - bounds.min.y) * scale,
-            )
-        };
-
-        let painter = ui.painter_at(map_rect);
-        painter.rect_filled(
-            map_rect,
-            4.0,
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235),
-        );
-        let step = visible.clone().count().div_ceil(2000);
-        for element in visible.step_by(step) {
-            let a = to_map(element.bounds.min);
-            let b = to_map(element.bounds.max);
-            painter.rect_filled(
-                egui::Rect::from_two_pos(a, b),
-                0.0,
-                egui::Color32::from_rgba_unmultiplied(120, 120, 150, 150),
-            );
-        }
-        let viewport_size = viewport.size();
-        let viewport_world = self.camera.viewport_aabb(viewport_size);
-        let viewport_rect =
-            egui::Rect::from_two_pos(to_map(viewport_world.min), to_map(viewport_world.max));
-        painter.rect_stroke(
-            viewport_rect,
-            0.0,
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(13, 135, 231)),
-            egui::StrokeKind::Middle,
-        );
-
-        let response = ui.interact(
-            map_rect,
-            egui::Id::unique("e6_minimap"),
-            egui::Sense::click_and_drag(),
-        );
-        if (response.clicked() || response.dragged())
-            && let Some(pos) = response.interact_pointer_pos()
-        {
-            let world = Point::new(
-                bounds.min.x + (pos.x - map_rect.left() - offset.x) / scale,
-                bounds.min.y + (pos.y - map_rect.top() - offset.y) / scale,
-            );
-            self.camera.origin = Point::new(
-                world.x - viewport_size.width / (2.0 * self.camera.zoom),
-                world.y - viewport_size.height / (2.0 * self.camera.zoom),
-            );
-        }
-    }
-}
+mod context;
+mod minimap;
 
 impl eframe::App for E6App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(inbox) = &self.inbox {
+            inbox.drain(&mut self.api);
+        }
+        #[cfg(target_arch = "wasm32")]
+        api::drain_browser(&mut self.api);
+        self.api.board_ui(ui, &self.renderer);
+    }
+}
+impl BoardApi {
+    fn board_ui(&mut self, ui: &mut egui::Ui, renderer: &Renderer) {
         ui.ctx().request_repaint();
         let now = Instant::now();
         if let Some(last) = self.last_frame {
@@ -2836,17 +3230,7 @@ impl eframe::App for E6App {
         #[cfg(target_arch = "wasm32")]
         self.update_screen_reader_announcement();
 
-        // Arrow-nudge bursts commit as one undo step once the keys settle.
-        if self.nudge_burst
-            && self
-                .last_nudge
-                .is_some_and(|at| now.duration_since(at) >= Duration::from_millis(400))
-        {
-            self.doc.commit();
-            self.dirty = true;
-            self.nudge_burst = false;
-        }
-
+        self.tick();
         // Drain the async web restore, the picked image, then flush a pending autosave.
         #[cfg(target_arch = "wasm32")]
         {
@@ -2971,12 +3355,6 @@ impl eframe::App for E6App {
             // Persist + sync local changes: autosave (local sessions only -
             // room-first content belongs to the room), then the room batch.
             // `dirty` clears only after both succeeded; flush failures re-flag.
-            if let Some(until) = self.hud.notice_until
-                && Instant::now() >= until
-            {
-                self.hud.notice = None;
-                self.hud.notice_until = None;
-            }
             if self.dirty
                 && (self.room_first || !self.save_inflight.load(Ordering::SeqCst))
                 && self.gesture.drag.is_none()
@@ -3017,10 +3395,36 @@ impl eframe::App for E6App {
         }
         let elements = self.doc.elements();
         if self.present_step(ui.ctx(), viewport.size()) {
+            let response = ui.interact(
+                viewport.rect,
+                egui::Id::unique("presentation_canvas"),
+                egui::Sense::click_and_drag(),
+            );
+            self.handle_camera_input(&response, viewport);
+            if response.dragged() {
+                let d = response.drag_delta() * viewport.pixels_per_point;
+                self.send(BoardCommand::Pan {
+                    delta: Point::new(d.x, d.y),
+                });
+            }
+            if self.overview
+                && response.clicked()
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                let p = self.camera.screen_to_world(viewport.local_pixels(pos));
+                if let Some(index) = self
+                    .presentation_frames()
+                    .iter()
+                    .rposition(|e| e.bounds.contains(p))
+                {
+                    self.run_hud_command(HudCommand::BeginPresentation(index));
+                }
+            }
             let frame = self
                 .present
                 .and_then(|i| self.presentation_frames().get(i).cloned());
-            if let Some(frame) = frame
+            if let Some(frame) = &frame
+                && !self.overview
                 && self.camera_tween.is_none()
             {
                 let slide: Vec<_> = elements
@@ -3031,12 +3435,36 @@ impl eframe::App for E6App {
                                 && frame.bounds.contains(e.bounds.center()))
                     })
                     .collect();
-                self.paint(ui, viewport, &slide, None);
+                self.paint(renderer, ui, viewport, &slide, None);
             } else {
-                self.paint(ui, viewport, &elements, None);
+                self.paint(renderer, ui, viewport, &elements, None);
             }
             if let Some(index) = self.present {
-                let c = e6_ui::presentation(ui.ctx(), index, self.presentation_frames().len());
+                let frames = self.presentation_frames();
+                if self.overview {
+                    for (n, item) in frames.iter().enumerate() {
+                        let pos =
+                            viewport.project(&self.camera, item.bounds.min) + egui::vec2(12., 12.);
+                        ui.painter()
+                            .circle_filled(pos, 11., egui::Color32::from_rgb(50, 90, 220));
+                        ui.painter().text(
+                            pos,
+                            egui::Align2::CENTER_CENTER,
+                            (n + 1).to_string(),
+                            egui::FontId::proportional(12.),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                }
+                let c = e6_ui::presentation(
+                    ui.ctx(),
+                    index,
+                    &frames,
+                    self.playback_seconds,
+                    self.playback_repeat,
+                    self.overview,
+                    self.auto_play.is_some(),
+                );
                 self.run_hud_command(c);
             }
             return;
@@ -3086,10 +3514,10 @@ impl eframe::App for E6App {
                 .any(|e| e.kind == ElementKind::Frame && !e.hidden),
             show_grid: self.show_grid,
         };
-        let selection_rect = if self.editing.is_none()
-            && self.gesture.tool == Tool::Select
+        let selection_rect = if self.gesture.tool == Tool::Select
             && self.gesture.drag.is_none()
             && self.gesture.resize.is_none()
+            && self.gesture.draft.is_none()
         {
             elements
                 .iter()
@@ -3109,6 +3537,9 @@ impl eframe::App for E6App {
                 "Could not open your saved board. Autosave is paused to protect it. {err}"
             ));
         }
+        // Widgets edit a draft for the duration of a frame. Only the API applies it.
+        let popup_open = egui::Popup::is_any_open(ui.ctx());
+        let controls = self.chrome.controls;
         let command = self.chrome.draw(
             ui.ctx(),
             &BoardView {
@@ -3123,6 +3554,36 @@ impl eframe::App for E6App {
                 in_room,
             },
         );
+        // Escape dismisses the active menu before it cancels a canvas gesture or edit.
+        if popup_open {
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
+        let draft = std::mem::replace(&mut self.chrome.controls, controls);
+        if draft.panel != controls.panel {
+            self.send(BoardCommand::Panel { tab: draft.panel });
+        }
+        if draft.timer != controls.timer {
+            let seconds = draft.timer.map_or(0, |t| {
+                t.saturating_duration_since(Instant::now())
+                    .as_secs_f32()
+                    .ceil() as u32
+            });
+            self.send(BoardCommand::Timer { seconds });
+        }
+        if draft != controls {
+            self.send(BoardCommand::Settings {
+                form: Some(draft.form),
+                pen: Some(draft.pen),
+                pattern: Some(draft.pattern),
+                route: Some(draft.route),
+                sticky: draft.sticky,
+                repeat: Some(draft.repeat),
+                minimap: Some(draft.minimap),
+                fill: Some(draft.fill),
+                grid: None,
+                reduced_motion: Some(draft.reduced_motion),
+            });
+        }
         self.run_hud_command(command);
         if !read_only {
             if !self.chrome.keyboard_busy() {
@@ -3160,11 +3621,14 @@ impl eframe::App for E6App {
         }
         if response.drag_started() || response.clicked() {
             if !matches!(self.chrome.panel, Some(DrawerTab::Code | DrawerTab::Layers)) {
-                self.chrome.panel = None;
+                self.send(BoardCommand::Panel { tab: None });
             }
             if self.editing.is_some() {
-                self.end_editing();
+                self.send(BoardCommand::FinishEditing {});
             }
+        }
+        if !read_only {
+            self.context_menu(&response, viewport, &elements);
         }
         self.handle_camera_input(&response, viewport);
         self.handle_canvas_gesture(&response, viewport);
@@ -3177,9 +3641,11 @@ impl eframe::App for E6App {
         } else {
             elements
         };
-        self.paint(ui, viewport, &elements, response.hover_pos());
+        self.paint(renderer, ui, viewport, &elements, response.hover_pos());
         if self.chrome.minimap && self.chrome.panel.is_none() {
             self.draw_minimap(ui, viewport, &elements);
+        } else {
+            self.map_drag = None;
         }
         self.draw_text_editor(ui.ctx(), viewport);
     }
@@ -3192,19 +3658,19 @@ mod announcement_tests {
     #[test]
     fn announcements_cover_selected_and_empty_states() {
         assert_eq!(
-            E6App::board_announcement(0, 0),
+            BoardApi::board_announcement(0, 0),
             "0 elements on the board, nothing selected"
         );
         assert_eq!(
-            E6App::board_announcement(11, 0),
+            BoardApi::board_announcement(11, 0),
             "11 elements on the board, nothing selected"
         );
         assert_eq!(
-            E6App::board_announcement(11, 1),
+            BoardApi::board_announcement(11, 1),
             "11 elements on the board, 1 element selected"
         );
         assert_eq!(
-            E6App::board_announcement(11, 3),
+            BoardApi::board_announcement(11, 3),
             "11 elements on the board, 3 elements selected"
         );
     }
@@ -3214,8 +3680,8 @@ mod announcement_tests {
         // The updater announces only on change; identical states must produce
         // identical summaries so the region is not re-read every frame.
         assert_eq!(
-            E6App::board_announcement(5, 2),
-            E6App::board_announcement(5, 2)
+            BoardApi::board_announcement(5, 2),
+            BoardApi::board_announcement(5, 2)
         );
     }
 }

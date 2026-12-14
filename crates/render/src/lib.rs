@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+mod hatch;
+pub mod label;
 pub mod lcg;
 
 use vello::Scene;
@@ -14,7 +16,7 @@ use vello::kurbo::{
 };
 use vello::peniko::{self, Brush, Color, Fill};
 
-use e6_scene::{Aabb, Camera, Element, ElementKind, Point, Size};
+use e6_scene::{Aabb, Camera, Element, ElementKind, Form, Pattern, Point, Size, Tip};
 
 use lcg::Lcg;
 
@@ -133,8 +135,9 @@ pub fn build_display_list(
         }
         let transform = element_transform(camera, element);
         match element.kind {
-            ElementKind::Stroke => draw_stroke(scene, camera, element, transform),
-            ElementKind::Connector => draw_connector(scene, camera, element, transform),
+            ElementKind::Stroke | ElementKind::Connector => {
+                draw_line(scene, camera, element, transform)
+            }
             ElementKind::Sector => {
                 // Slice geometry arrives as a polygon in element points; fill it closed.
                 let mut polygon: Vec<Point> = element.points.clone();
@@ -166,35 +169,21 @@ pub fn build_display_list(
                 let card = RoundedRect::from_rect(rect, radius);
                 scene.fill(Fill::NonZero, transform, &brush, None, &card);
             }
-            ElementKind::Ellipse => {
-                let polygon = ellipse_polygon(camera, element.bounds);
+            ElementKind::Text => {}
+            ElementKind::Rect | ElementKind::Ellipse | ElementKind::Frame => {
+                let polygon = element
+                    .diagram
+                    .form
+                    .polygon(element.bounds)
+                    .into_iter()
+                    .map(|p| camera.world_to_screen(p))
+                    .collect();
                 paint_sketchable(
                     scene,
                     camera,
                     element,
                     &brush,
                     polygon,
-                    sketch,
-                    element.id.raw(),
-                );
-            }
-            // Text paints in the app's egui overlay, not the vello scene.
-            ElementKind::Text => {}
-            // Rect is also the placeholder shape for every kind without refined geometry yet.
-            _ => {
-                let rect = screen_rect(camera, element.bounds);
-                let corners = vec![
-                    Point::new(rect.x0 as f32, rect.y0 as f32),
-                    Point::new(rect.x1 as f32, rect.y0 as f32),
-                    Point::new(rect.x1 as f32, rect.y1 as f32),
-                    Point::new(rect.x0 as f32, rect.y1 as f32),
-                ];
-                paint_sketchable(
-                    scene,
-                    camera,
-                    element,
-                    &brush,
-                    corners,
                     sketch,
                     element.id.raw(),
                 );
@@ -249,25 +238,6 @@ fn draw_image(scene: &mut Scene, camera: &Camera, element: &Element, transform: 
             rect.height() / f64::from(asset.height),
         );
     scene.draw_image(&brush, transform * local);
-}
-
-/// Polygon sampled around the ellipse inscribed in `bounds` (screen space).
-fn ellipse_polygon(camera: &Camera, bounds: Aabb) -> Vec<Point> {
-    let rect = screen_rect(camera, bounds);
-    let cx = (rect.x0 + rect.x1) * 0.5;
-    let cy = (rect.y0 + rect.y1) * 0.5;
-    let rx = rect.width() * 0.5;
-    let ry = rect.height() * 0.5;
-    const STEPS: usize = 20;
-    (0..STEPS)
-        .map(|step| {
-            let angle = core::f64::consts::TAU * (step as f64) / (STEPS as f64);
-            Point::new(
-                (cx + rx * angle.cos()) as f32,
-                (cy + ry * angle.sin()) as f32,
-            )
-        })
-        .collect()
 }
 
 /// Closed [`BezPath`] through `points`.
@@ -327,72 +297,129 @@ fn paint_outline_or_fill(
 ) {
     if element.color >> 24 != 0 {
         scene.fill(Fill::NonZero, transform, brush, None, shape);
+        let segments = hatch::segments(element);
+        if !segments.is_empty() {
+            let mut path = BezPath::new();
+            for [a, b] in segments {
+                path.move_to(screen_pos(camera, a));
+                path.line_to(screen_pos(camera, b));
+            }
+            scene.stroke(
+                &Stroke::new(screen_width(camera, 1.3)),
+                transform,
+                &brush_for(hatch::ink(element)),
+                None,
+                &path,
+            );
+        }
     }
     if element.stroke_width > 0.0 {
-        let style = Stroke::new(screen_width(camera, element.stroke_width));
+        let style = line_stroke(
+            element.diagram.pattern,
+            screen_width(camera, element.stroke_width),
+        );
         let outline = brush_for(element.stroke_color);
         scene.stroke(&style, transform, &outline, None, shape);
     }
 }
 
-fn draw_stroke(scene: &mut Scene, camera: &Camera, element: &Element, transform: Affine) {
-    let mut path = BezPath::new();
-    for (index, point) in element.points.iter().enumerate() {
-        let screen = camera.world_to_screen(*point);
-        let kurbo = KurboPoint::new(f64::from(screen.x), f64::from(screen.y));
-        if index == 0 {
-            path.move_to(kurbo);
-        } else {
-            path.line_to(kurbo);
-        }
+fn line_stroke(pattern: Pattern, width: f64) -> Stroke {
+    let stroke = Stroke::new(width).with_join(vello::kurbo::Join::Round);
+    match pattern {
+        Pattern::Solid => stroke,
+        Pattern::DashDot => stroke.with_dashes(0., [4. * width, 2. * width, width, 2. * width]),
+        Pattern::Dashed => stroke.with_dashes(0., [4. * width, 2.5 * width]),
+        Pattern::Dotted => stroke
+            .with_caps(vello::kurbo::Cap::Round)
+            .with_dashes(0., [0.05 * width, 2.5 * width]),
     }
-    let width = if element.stroke_width > 0.0 {
-        element.stroke_width
-    } else {
-        2.0
-    };
-    let style = Stroke::new(screen_width(camera, width).max(MIN_STROKE_PX));
-    let outline = brush_for(element.stroke_color);
-    scene.stroke(&style, transform, &outline, None, &path);
 }
 
-fn draw_connector(scene: &mut Scene, camera: &Camera, element: &Element, transform: Affine) {
-    let (Some(start), Some(end)) = (element.points.first(), element.points.get(1)) else {
-        return;
-    };
-    let a = camera.world_to_screen(*start);
-    let b = camera.world_to_screen(*end);
-    let mut path = BezPath::new();
-    path.move_to(KurboPoint::new(f64::from(a.x), f64::from(a.y)));
-    path.line_to(KurboPoint::new(f64::from(b.x), f64::from(b.y)));
-    let width = if element.stroke_width > 0.0 {
-        element.stroke_width
-    } else {
-        2.0
-    };
-    let style = Stroke::new(screen_width(camera, width).max(MIN_STROKE_PX));
-    let outline = brush_for(element.stroke_color);
-    scene.stroke(&style, transform, &outline, None, &path);
+fn markers(element: &Element, path: &[Point]) -> Vec<(Tip, Vec<Point>)> {
+    let mut shapes = Vec::new();
+    if path.len() < 2 {
+        return shapes;
+    }
+    let last = path.len() - 1;
+    let length = (path[last].x - path[0].x).hypot(path[last].y - path[0].y);
+    let head = (element.stroke_width * 5. + 4.).min(length * 0.42);
+    for (tip, a, b) in [
+        (element.diagram.tips[0], path[1], path[0]),
+        (element.diagram.tips[1], path[last - 1], path[last]),
+    ] {
+        if tip == Tip::None {
+            continue;
+        }
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let len = dx.hypot(dy);
+        if len < f32::EPSILON {
+            continue;
+        }
+        let pt = |x: f32, y: f32| {
+            Point::new(
+                b.x + head * (x * dx - y * dy) / len,
+                b.y + head * (x * dy + y * dx) / len,
+            )
+        };
+        let points = match tip {
+            Tip::Open | Tip::Arrow => vec![pt(-1., -0.4), b, pt(-1., 0.4)],
+            Tip::Circle => (0..24)
+                .map(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / 24.;
+                    pt(0.35 * (a.cos() - 1.), 0.35 * a.sin())
+                })
+                .collect(),
+            Tip::Diamond => vec![b, pt(-0.5, -0.38), pt(-1., 0.), pt(-0.5, 0.38)],
+            Tip::None => continue,
+        };
+        shapes.push((tip, points));
+    }
+    shapes
+}
 
-    // Arrowhead at the end: a filled triangle aligned with the line direction.
-    let (dx, dy) = (f64::from(b.x - a.x), f64::from(b.y - a.y));
-    let length = (dx * dx + dy * dy).sqrt();
-    if length < 1.0 {
+fn draw_line(scene: &mut Scene, camera: &Camera, element: &Element, transform: Affine) {
+    let points = element.path();
+    if points.len() < 2 {
         return;
     }
-    let (ux, uy) = (dx / length, dy / length);
-    let head = screen_width(camera, width * 5.0 + 4.0)
-        .max(6.0)
-        .min(length * 0.55);
-    let half = head * 0.4;
-    let tip = KurboPoint::new(f64::from(b.x), f64::from(b.y));
-    let base = KurboPoint::new(f64::from(b.x) - ux * head, f64::from(b.y) - uy * head);
-    let mut head_path = BezPath::new();
-    head_path.move_to(tip);
-    head_path.line_to(KurboPoint::new(base.x - uy * half, base.y + ux * half));
-    head_path.line_to(KurboPoint::new(base.x + uy * half, base.y - ux * half));
-    head_path.close_path();
-    scene.fill(Fill::NonZero, transform, &outline, None, &head_path);
+    let path_for = |points: &[Point]| {
+        let mut path = BezPath::new();
+        for (i, p) in points.iter().enumerate() {
+            let q = screen_pos(camera, *p);
+            if i == 0 {
+                path.move_to(q)
+            } else {
+                path.line_to(q)
+            }
+        }
+        path
+    };
+    let width = screen_width(
+        camera,
+        if element.stroke_width > 0. {
+            element.stroke_width
+        } else {
+            2.
+        },
+    )
+    .max(MIN_STROKE_PX);
+    let brush = brush_for(element.stroke_color);
+    scene.stroke(
+        &line_stroke(element.diagram.pattern, width),
+        transform,
+        &brush,
+        None,
+        &path_for(&points),
+    );
+    for (tip, polygon) in markers(element, &points) {
+        let mut marker = path_for(&polygon);
+        if tip == Tip::Open {
+            scene.stroke(&Stroke::new(width), transform, &brush, None, &marker);
+        } else {
+            marker.close_path();
+            scene.fill(Fill::NonZero, transform, &brush, None, &marker);
+        }
+    }
 }
 
 /// Map a world point to canvas-local screen pixels (vello draws in that space).
@@ -487,62 +514,97 @@ fn xml_escape(text: &str) -> String {
 fn svg_color(color: u32) -> String {
     if color >> 24 == 0 {
         "none".into()
+    } else if color >> 24 < 255 {
+        format!(
+            "rgba({},{},{},{:.4})",
+            (color >> 16) & 255,
+            (color >> 8) & 255,
+            color & 255,
+            (color >> 24) as f32 / 255.
+        )
     } else {
         format!("#{:06x}", color & 0xFF_FFFF)
     }
 }
 
 /// SVG text export: `<text>` elements at element positions (no glyph outlines).
-fn svg_text_lines(element: &Element) -> Vec<String> {
+fn svg_text_lines(e: &Element) -> Result<Vec<String>, String> {
+    use e6_scene::{Family, TextAlign};
+    if e.text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let layout = label::layout(e)?;
+    let t = e.diagram.typography;
+    let mut style = String::new();
+    if t.family == Family::Mono {
+        style.push_str(r#" font-family="Hack, monospace""#);
+    }
+    if t.bold {
+        style.push_str(r#" font-weight="bold""#);
+    }
+    if t.italic {
+        style.push_str(r#" font-style="italic""#);
+    }
+    match (t.underline, t.strike) {
+        (true, true) => style.push_str(r#" text-decoration="underline line-through""#),
+        (true, false) => style.push_str(r#" text-decoration="underline""#),
+        (false, true) => style.push_str(r#" text-decoration="line-through""#),
+        _ => {}
+    }
+    let size = layout.size;
     let mut lines = Vec::new();
-    let line_count = element.text.lines().count() as f32;
-    for (index, line) in element.text.lines().enumerate() {
+    let count = layout.text.split('\n').count() as f32;
+    let center = e.label_center();
+    let standalone = matches!(e.kind, ElementKind::Text | ElementKind::Frame);
+    let left = if standalone {
+        e.bounds.min.x + if e.kind == ElementKind::Frame { 0. } else { 6. }
+    } else {
+        center.x - layout.width * 0.5
+    };
+    let (x, anchor) = match layout.align {
+        TextAlign::Right => (left + layout.width, r#" text-anchor="end""#),
+        TextAlign::Center => (left + layout.width * 0.5, r#" text-anchor="middle""#),
+        _ => (left, ""),
+    };
+    let ink = svg_color(e.label_ink());
+    for (i, line) in layout.text.split('\n').enumerate() {
         if line.trim().is_empty() {
             continue;
         }
-        if matches!(
-            element.kind,
-            ElementKind::Sticky | ElementKind::Comment | ElementKind::Rect | ElementKind::Ellipse
-        ) {
-            let c = element.bounds.center();
-            let y = c.y
-                + (index as f32 - (line_count - 1.) * 0.5) * element.font_size * 1.2
-                + element.font_size * 0.35;
+        let y = match e.kind {
+            ElementKind::Text => e.bounds.min.y + size + i as f32 * size * label::LEADING,
+            ElementKind::Frame => {
+                e.bounds.min.y - 6. - (count - 1. - i as f32) * size * label::LEADING
+            }
+            _ => center.y + (i as f32 - (count - 1.) * 0.5) * size * label::LEADING + size * 0.35,
+        };
+        if e.is_line() {
+            let bg = if e.label_ink() == 0xFFFF_FFFF {
+                "#23253a"
+            } else {
+                "white"
+            };
+            let w = (line.chars().count() as f32 * 0.6 + 0.65) * size;
             lines.push(format!(
-                "<text x=\"{}\" y=\"{y}\" text-anchor=\"middle\" font-size=\"{}\" fill=\"#23253a\">{}</text>",
-                c.x, element.font_size, xml_escape(line)
+                r#"<rect x="{}" y="{}" width="{w}" height="{}" rx="3" fill="{bg}"/>"#,
+                center.x - w * 0.5,
+                y - size,
+                size * 1.3
             ));
-            continue;
         }
-        if element.kind == ElementKind::Frame {
-            lines.push(format!(
-                "<text x=\"{}\" y=\"{}\" font-size=\"{}\" fill=\"#53576b\">{}</text>",
-                element.bounds.min.x,
-                element.bounds.min.y - 6.,
-                element.font_size,
-                xml_escape(line)
-            ));
-            continue;
-        }
-        let x = f64::from(element.bounds.min.x + 6.0);
-        let y = f64::from(
-            element.bounds.min.y + element.font_size + index as f32 * element.font_size * 1.2,
-        );
         lines.push(format!(
-            "<text x=\"{x}\" y=\"{y}\" font-size=\"{}\" fill=\"{}\">{}</text>",
-            f64::from(element.font_size),
-            svg_color(element.color),
-            xml_escape(line),
+            r#"<text x="{x}" y="{y}"{anchor} font-size="{size}" fill="{ink}"{style}>{}</text>"#,
+            xml_escape(line)
         ));
     }
-    lines
+    Ok(lines)
 }
 
 /// Export the board (world-space elements, full detail) as a standalone SVG document
 /// sized to the content bounds. Vector-faithful to the display list: rects, ellipses,
 /// polylines, sectors, connectors; text as real `<text>` runs. Hidden elements skip;
 /// locked ones still export (visibility is a view concern, lock is an edit concern).
-pub fn export_svg(elements: &[Element], title: &str) -> String {
+pub fn export_svg(elements: &[Element], title: &str) -> Result<String, String> {
     let Some(bounds) = elements
         .iter()
         .filter(|e| !e.hidden)
@@ -552,7 +614,7 @@ pub fn export_svg(elements: &[Element], title: &str) -> String {
         })
         .reduce(Aabb::union)
     else {
-        return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"0\" height=\"0\"/>".into();
+        return Ok("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"0\" height=\"0\"/>".into());
     };
     let pad = 40.0;
     let view = Aabb::from_min_size(
@@ -585,7 +647,7 @@ fn svg_polyline_path(points: &[Point]) -> Option<String> {
     Some(path)
 }
 
-fn svg_document(elements: &[Element], title: &str, view: Aabb) -> String {
+fn svg_document(elements: &[Element], title: &str, view: Aabb) -> Result<String, String> {
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n<title>{}</title>\n",
         f64::from(view.size().width),
@@ -604,6 +666,26 @@ fn svg_document(elements: &[Element], title: &str, view: Aabb) -> String {
         let fill = svg_color(element.color);
         let stroke = svg_color(element.stroke_color);
         let stroke_width = f64::from(element.stroke_width);
+        let dash = match element.diagram.pattern {
+            Pattern::Solid => String::new(),
+            Pattern::DashDot => format!(
+                r#" stroke-dasharray="{} {} {} {}""#,
+                stroke_width * 4.,
+                stroke_width * 2.,
+                stroke_width,
+                stroke_width * 2.
+            ),
+            Pattern::Dashed => format!(
+                r#" stroke-dasharray="{} {}""#,
+                stroke_width * 4.,
+                stroke_width * 2.5
+            ),
+            Pattern::Dotted => format!(
+                r#" stroke-dasharray="{} {}" stroke-linecap="round""#,
+                stroke_width * 0.05,
+                stroke_width * 2.5
+            ),
+        };
         if element.rotation != 0.0 {
             let c = element.bounds.center();
             out.push_str(&format!(
@@ -614,8 +696,13 @@ fn svg_document(elements: &[Element], title: &str, view: Aabb) -> String {
             ));
         }
         match element.kind {
+            ElementKind::Rect if element.diagram.form!=Form::Rectangle => {
+                if let Some(path)=svg_polyline_path(&element.diagram.form.polygon(element.bounds)){
+                    out.push_str(&format!(r#"<path d="{path} Z" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_width}"{dash}/>"#));
+                }
+            }
             ElementKind::Rect => out.push_str(&format!(
-                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>\n",
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{dash}/>\n",
                 f64::from(element.bounds.min.x),
                 f64::from(element.bounds.min.y),
                 f64::from(element.bounds.size().width),
@@ -625,7 +712,7 @@ fn svg_document(elements: &[Element], title: &str, view: Aabb) -> String {
             ElementKind::Ellipse => {
                 let center = element.bounds.center();
                 out.push_str(&format!(
-                    "<ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>\n",
+                    "<ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{dash}/>\n",
                     f64::from(center.x),
                     f64::from(center.y),
                     f64::from(element.bounds.size().width * 0.5),
@@ -642,22 +729,19 @@ fn svg_document(elements: &[Element], title: &str, view: Aabb) -> String {
                 fill
             )),
             ElementKind::Stroke | ElementKind::Connector => {
-                if let Some(path) = svg_polyline_path(&element.points) {
-                    out.push_str(&format!(
-                        "<path d=\"{path}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{stroke_width}\"/>\n"
-                    ));
-                    if element.kind == ElementKind::Connector
-                        && let [a, b, ..] = element.points.as_slice()
-                    {
-                        let (dx, dy) = (b.x - a.x, b.y - a.y);
-                        let angle = dy.atan2(dx).to_degrees();
-                        let head = (element.stroke_width * 5. + 4.).min(dx.hypot(dy) * 0.55);
-                        let half = head * 0.4;
-                        out.push_str(&format!(
-                            "<path transform=\"translate({} {}) rotate({angle})\" d=\"M0 0 L-{head} -{half} L-{head} {half} Z\" fill=\"{stroke}\"/>\n",
-                            b.x, b.y
-                        ));
+                let points=element.path();
+                if let Some(path)=svg_polyline_path(&points) {
+                    out.push_str(&format!(r#"<path d="{path}" fill="none" stroke="{stroke}" stroke-width="{stroke_width}"{dash}/>"#));
+                    for (tip,polygon) in markers(element,&points) {
+                        if let Some(d)=svg_polyline_path(&polygon){
+                            if tip==Tip::Open {
+                                out.push_str(&format!(r#"<path d="{d}" fill="none" stroke="{stroke}" stroke-width="{stroke_width}"/>"#));
+                            } else {
+                                out.push_str(&format!(r#"<path d="{d} Z" fill="{stroke}"/>"#));
+                            }
+                        }
                     }
+                    out.push('\n');
                 }
             }
             ElementKind::Sector => {
@@ -687,7 +771,7 @@ fn svg_document(elements: &[Element], title: &str, view: Aabb) -> String {
                 }
             }
             ElementKind::Frame => out.push_str(&format!(
-                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{fill}\" stroke=\"{}\" stroke-width=\"{stroke_width}\"/>\n",
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{fill}\" stroke=\"{}\" stroke-width=\"{stroke_width}\"{dash}/>\n",
                 f64::from(element.bounds.min.x),
                 f64::from(element.bounds.min.y),
                 f64::from(element.bounds.size().width),
@@ -696,7 +780,20 @@ fn svg_document(elements: &[Element], title: &str, view: Aabb) -> String {
             )),
             ElementKind::Text => {}
         }
-        for line in svg_text_lines(element) {
+        let segments = hatch::segments(element);
+        if !segments.is_empty() {
+            use std::fmt::Write as _;
+            let color = svg_color(hatch::ink(element));
+            let mut path = String::new();
+            for [a, b] in segments {
+                write!(path, "M {} {}L {} {}", a.x, a.y, b.x, b.y)
+                    .map_err(|err| err.to_string())?;
+            }
+            out.push_str(&format!(
+                r#"<path d="{path}" fill="none" stroke="{color}" stroke-width="1.3"/>"#
+            ));
+        }
+        for line in svg_text_lines(element)? {
             out.push_str(&line);
             out.push('\n');
         }
@@ -706,7 +803,7 @@ fn svg_document(elements: &[Element], title: &str, view: Aabb) -> String {
     }
 
     out.push_str("</svg>");
-    out
+    Ok(out)
 }
 
 // A widely scattered board can require more memory than the entire wasm
@@ -720,23 +817,30 @@ fn raster_buffer(width: u32, height: u32) -> Result<resvg::tiny_skia::Pixmap, St
     resvg::tiny_skia::Pixmap::new(width, height).ok_or_else(|| "pixmap allocation failed".into())
 }
 
-/// Use the same embedded font on the desktop and in the web worker, which
+/// Use the same embedded fonts on the desktop and in the web worker, which
 /// has no access to the operating system font database.
-fn raster_options() -> Result<resvg::usvg::Options<'static>, String> {
-    let mut options = resvg::usvg::Options::default();
-    options
-        .fontdb_mut()
-        .load_font_data(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
-    let family = options
-        .fontdb
+fn raster_tree(svg: &str) -> Result<resvg::usvg::Tree, String> {
+    use resvg::usvg;
+    let mut fonts = usvg::fontdb::Database::new();
+    fonts.load_font_data(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
+    let font_family = fonts
         .faces()
         .next()
         .and_then(|face| face.families.first())
         .ok_or("Board font has no family")?
         .0
         .clone();
-    options.font_family = family;
-    Ok(options)
+    fonts.load_font_data(epaint_default_fonts::HACK_REGULAR.to_vec());
+    let options = usvg::Options {
+        font_family,
+        ..usvg::Options::default()
+    };
+    let font = usvg::FontdbResolver::new(move || fonts);
+    let resolvers = usvg::Resolvers {
+        font: &font,
+        ..usvg::Resolvers::default()
+    };
+    usvg::Tree::from_str(svg, &options, &resolvers).map_err(|err| err.to_string())
 }
 
 /// Rasterized RGBA pixels (straight alpha) of a rendered view.
@@ -755,9 +859,8 @@ pub fn rasterize_view(
     _title: &str,
 ) -> Result<Raster, String> {
     // The view overlay carries no title; the SVG title element is omitted here.
-    let view = svg_document(elements, "e6paint view", camera.viewport_aabb(viewport));
-    let options = raster_options()?;
-    let tree = resvg::usvg::Tree::from_str(&view, &options).map_err(|err| err.to_string())?;
+    let view = svg_document(elements, "e6paint view", camera.viewport_aabb(viewport))?;
+    let tree = raster_tree(&view)?;
     let width = (viewport.width.max(1.0)) as u32;
     let height = (viewport.height.max(1.0)) as u32;
     let mut pixmap = raster_buffer(width, height)?;
@@ -790,16 +893,28 @@ mod raster_tests {
     use e6_scene::{ElementId, ElementKind, Point, Size};
 
     #[test]
-    fn rasterized_text_produces_ink() -> Result<(), Box<dyn std::error::Error>> {
-        let text = Element::new(
+    fn both_embedded_fonts_render_in_view_and_png() -> Result<(), Box<dyn std::error::Error>> {
+        let mut text = Element::new(
             ElementId::from_raw(1),
             ElementKind::Text,
             Aabb::from_min_size(Point::ZERO, Size::new(150., 50.)),
             0xFF00_0000,
         )
-        .with_text("Text".into(), 24.);
-        let raster = rasterize_view(&[text], &Camera::default(), Size::new(150., 50.), "t")?;
-        assert!(raster.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+        .with_text("WiWi".into(), 24.);
+        let render = |element: &Element| -> Result<_, String> {
+            let elements = std::slice::from_ref(element);
+            let raster = rasterize_view(elements, &Camera::default(), Size::new(150., 50.), "t")?;
+            let png = resvg::tiny_skia::Pixmap::decode_png(&export_png(elements, "t", 1)?)
+                .map_err(|err| err.to_string())?;
+            assert!(raster.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+            assert!(png.pixels().iter().any(|p| p.alpha() > 0));
+            Ok((raster.rgba, png.take()))
+        };
+        let (sans_view, sans_png) = render(&text)?;
+        text.diagram.typography.family = e6_scene::Family::Mono;
+        let (mono_view, mono_png) = render(&text)?;
+        assert!(sans_view != mono_view);
+        assert!(sans_png != mono_png);
         Ok(())
     }
 
@@ -840,26 +955,44 @@ mod svg_tests {
     }
 
     #[test]
-    fn svg_export_shapes_labels_and_bounds() {
+    fn svg_export_shapes_labels_and_bounds() -> Result<(), String> {
         let elements = vec![element(1, ElementKind::Rect), {
             let mut text = element(2, ElementKind::Text);
             text.text = "hello <board>".into();
             text.font_size = 24.0;
             text
         }];
-        let svg = export_svg(&elements, "Test board");
+        let svg = export_svg(&elements, "Test board")?;
         assert!(svg.starts_with("<svg"), "svg root");
         assert!(svg.contains("<title>Test board</title>"));
         assert!(svg.contains("<rect"));
         assert!(svg.contains("hello &lt;board&gt;"), "text is XML-escaped");
+        Ok(())
     }
 
     #[test]
-    fn hidden_elements_skip_export() {
+    fn patterned_shapes_keep_color_and_alpha_in_rasters() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut shape = element(1, ElementKind::Rect);
+        shape.color = 0x8099_4433;
+        let pix = resvg::tiny_skia::Pixmap::decode_png(&export_png(&[shape.clone()], "t", 1)?)?;
+        assert_eq!(pix.pixel(50, 50).ok_or("missing pixel")?.alpha(), 128);
+        shape.diagram.fill_style = e6_scene::FillStyle::Crosshatch;
+        shape.diagram.pattern = Pattern::DashDot;
+        shape.stroke_width = 2.;
+        let svg = export_svg(&[shape], "t")?;
+        assert!(svg.contains("stroke-dasharray=\"8 4 2 4\""));
+        assert!(svg.contains("stroke-width=\"1.3\""));
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_elements_skip_export() -> Result<(), String> {
         let mut hidden = element(1, ElementKind::Rect);
         hidden.hidden = true;
-        let svg = export_svg(&[hidden], "t");
+        let svg = export_svg(&[hidden], "t")?;
         assert!(!svg.contains("<rect"), "hidden rect must not export");
+        Ok(())
     }
 
     #[test]
@@ -882,7 +1015,7 @@ mod svg_tests {
             encoded: Arc::new(pixels.encode_png()?),
             rgba: Arc::new(pixels.take()),
         });
-        let svg = export_svg(&[image], "t");
+        let svg = export_svg(&[image], "t")?;
         assert!(svg.contains("data:image/png;base64,"));
         let png = Pixmap::decode_png(&rasterize_svg_png(&svg, 1)?)?;
         assert!(png.data().as_chunks::<4>().0.contains(&[255, 0, 0, 255]));
@@ -890,12 +1023,13 @@ mod svg_tests {
     }
 
     #[test]
-    fn connectors_export_as_paths() {
+    fn connectors_export_as_paths() -> Result<(), String> {
         let mut connector = element(1, ElementKind::Connector);
         connector.points = vec![Point::new(0.0, 0.0), Point::new(80.0, 60.0)];
         connector.stroke_width = 2.0;
-        let svg = export_svg(&[connector], "t");
+        let svg = export_svg(&[connector], "t")?;
         assert!(svg.contains("<path"), "connector renders as a path");
+        Ok(())
     }
 }
 
@@ -1084,7 +1218,7 @@ mod tests {
 /// PNG export: rasterize the exported SVG at `scale` (1 = world units -> px) via
 /// `resvg`. Returns encoded PNG bytes.
 pub fn export_png(elements: &[Element], title: &str, scale: u32) -> Result<Vec<u8>, String> {
-    let svg = export_svg(elements, title);
+    let svg = export_svg(elements, title)?;
     rasterize_svg_png(&svg, scale)
 }
 
@@ -1092,8 +1226,7 @@ pub fn export_png(elements: &[Element], title: &str, scale: u32) -> Result<Vec<u
 /// wasm shell runs this inside a dedicated worker so dense boards never
 /// freeze the page.
 pub fn rasterize_svg_png(svg: &str, scale: u32) -> Result<Vec<u8>, String> {
-    let options = raster_options()?;
-    let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(|err| err.to_string())?;
+    let tree = raster_tree(svg)?;
     let size = tree.size();
     let scale_f = scale as f32;
     let width = ((size.width() * scale_f) as u32).max(1);

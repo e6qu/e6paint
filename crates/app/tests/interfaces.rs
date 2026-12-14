@@ -1,0 +1,132 @@
+//! Exercise the real network and CLI boundaries against one isolated board.
+#![cfg(not(target_arch = "wasm32"))]
+
+use serde_json::{Value, json};
+use std::{
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    process::{Child, Command},
+    time::{Duration, Instant},
+};
+
+const BIN: &str = env!("CARGO_BIN_EXE_e6-app");
+type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+struct Server(Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.kill() {
+            eprintln!("Server shutdown failed — {e}");
+        }
+        if let Err(e) = self.0.wait() {
+            eprintln!("Server wait failed — {e}");
+        }
+    }
+}
+fn http(port: u16, path: &str, headers: &str, body: &Value) -> TestResult<(u16, String)> {
+    let mut socket = TcpStream::connect(("127.0.0.1", port))?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let payload = body.to_string();
+    let method = if path.ends_with("schema") {
+        "GET"
+    } else {
+        "POST"
+    };
+    write!(
+        socket,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\n\r\n{payload}",
+        payload.len()
+    )?;
+    let mut result = String::new();
+    socket.read_to_string(&mut result)?;
+    let (head, body) = result.split_once("\r\n\r\n").ok_or("Missing response")?;
+    Ok((
+        head.split_whitespace().nth(1).ok_or("No status")?.parse()?,
+        body.into(),
+    ))
+}
+#[test]
+fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
+    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let cli = || {
+        let mut cmd = Command::new(BIN);
+        cmd.env_remove("E6PAINT_BOARD_DIR")
+            .env("E6PAINT_PORT", port.to_string())
+            .env("E6PAINT_API_TOKEN", "test-local");
+        cmd
+    };
+    let mut server = Server(cli().arg("serve").spawn()?);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        if server.0.try_wait()?.is_some() || Instant::now() > deadline {
+            return Err("Server did not start".into());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let auth = "Authorization: Bearer test-local\r\n";
+    let cmd = json!({"op":"create","kind":"Rect","bounds":{"min":{"x":0,"y":0},"max":{"x":120,"y":80}},"diagram":{"form":"Diamond"}});
+    let created = cli().arg("call").arg(cmd.to_string()).output()?;
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let created: Value = serde_json::from_slice(&created.stdout)?;
+    let api = "/api/v1/command";
+    let read = json!({"op":"read"});
+    assert_eq!(http(port, api, "", &read)?.0, 401);
+    assert_eq!(
+        http(
+            port,
+            api,
+            &format!("{auth}Origin: https://example.com\r\n"),
+            &read
+        )?
+        .0,
+        403
+    );
+    let schema: Value = serde_json::from_str(&http(port, "/api/v1/schema", auth, &Value::Null)?.1)?;
+    assert_eq!(
+        schema,
+        serde_json::from_slice::<Value>(&cli().arg("schema").output()?.stdout)?
+    );
+    let mut req = json!({"id":"abc","jsonrpc":"2.0","method":"server/discover","params":{"_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientInfo":{"name":"e6-test","version":"1"},
+        "io.modelcontextprotocol/clientCapabilities":{}}}});
+    let rpc = |req: &Value, extra: &str| -> TestResult<(u16, Value)> {
+        let method = req["method"].as_str().ok_or("Missing method")?;
+        let (status, body) = http(
+            port,
+            "/mcp",
+            &format!("{auth}MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: {method}\r\n{extra}"),
+            req,
+        )?;
+        Ok((status, serde_json::from_str(&body)?))
+    };
+    let (_, discover) = rpc(&req, "")?;
+    assert_eq!(discover["result"]["supportedVersions"][0], "2026-07-28");
+    req["method"] = json!("tools/list");
+    let (_, tools) = rpc(&req, "")?;
+    assert_eq!(tools["result"]["tools"][0]["inputSchema"], schema);
+    req["method"] = json!("tools/call");
+    req["params"]["name"] = json!("board_command");
+    req["params"]["arguments"] = json!({"op":"label","id":created["id"],"text":"Review"});
+    assert_eq!(rpc(&req, "")?.1["error"]["code"], -32020);
+    let (_, changed) = rpc(&req, "Mcp-Name: board_command\r\n")?;
+    assert_eq!(changed["result"]["resultType"], "complete");
+    assert_eq!(changed["result"]["isError"], false);
+    let state: Value = serde_json::from_str(&http(port, api, auth, &read)?.1)?;
+    assert_eq!(state["elements"][0]["text"], "Review");
+    assert_eq!(state["elements"][0]["diagram"]["form"], "Diamond");
+    assert_eq!(
+        state,
+        serde_json::from_slice::<Value>(&cli().arg("read").output()?.stdout)?
+    );
+    req["params"]["arguments"] = read;
+    assert_eq!(
+        rpc(&req, "Mcp-Name: board_command\r\n")?.1["result"]["structuredContent"],
+        state
+    );
+    Ok(())
+}

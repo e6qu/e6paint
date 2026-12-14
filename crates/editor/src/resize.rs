@@ -35,6 +35,9 @@ impl ResizeFrame {
             multiple = true;
             has_unlocked |= !element.locked;
         }
+        if !multiple && first.is_line() {
+            return None;
+        }
         let size = bounds.size();
         (has_unlocked && size.width > 0.0 && size.height > 0.0).then_some(Self {
             bounds,

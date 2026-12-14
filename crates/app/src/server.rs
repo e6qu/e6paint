@@ -1,0 +1,375 @@
+//! Loopback HTTP and stateless Streamable HTTP MCP. Only the board owner executes
+//! commands, so a client cannot race the editor's undo stack or render thread.
+use crate::{BoardApi, BoardCommand};
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use std::{
+    io::{Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+use tokio::sync::oneshot;
+
+const VERSION: &str = "2026-07-28";
+const TOOL: &str = "board_command";
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+fn port() -> Result<u16, String> {
+    match std::env::var("E6PAINT_PORT") {
+        Ok(p) => p
+            .parse::<u16>()
+            .ok()
+            .filter(|v| *v != 0)
+            .ok_or("Invalid E6PAINT_PORT".into()),
+        Err(std::env::VarError::NotPresent) => Ok(7456),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn token() -> Result<Option<String>, String> {
+    match std::env::var("E6PAINT_API_TOKEN") {
+        Ok(t) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_graphic()) => {
+            Ok(Some(format!("Bearer {t}")))
+        }
+        Ok(_) => Err("Invalid E6PAINT_API_TOKEN".into()),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn schema() -> Value {
+    let mut schema = schemars::schema_for!(BoardCommand);
+    schema.insert("type".into(), json!("object"));
+    schema.into()
+}
+struct Job {
+    command: BoardCommand,
+    reply: oneshot::Sender<Result<Value, String>>,
+}
+pub struct Inbox(mpsc::Receiver<Job>);
+impl Inbox {
+    pub(crate) fn drain(&self, api: &mut BoardApi) {
+        for job in self.0.try_iter().take(16) {
+            if !job.reply.is_closed() && job.reply.send(api.execute(job.command)).is_err() {
+                log::warn!("Command client disconnected before response");
+            }
+        }
+    }
+
+    pub fn serve(self) -> Result<(), String> {
+        let mut api = BoardApi::headless()?;
+        loop {
+            api.tick();
+            match self.0.recv_timeout(Duration::from_millis(32)) {
+                Ok(job) if !job.reply.is_closed() => {
+                    let result = api.execute(job.command);
+                    let saved = api.persist_headless();
+                    if job.reply.send(saved.and(result)).is_err() {
+                        log::warn!("Command client disconnected before response");
+                    }
+                }
+                Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("HTTP listener stopped".into());
+                }
+            }
+        }
+    }
+}
+
+mod browser;
+#[derive(Clone)]
+struct Host {
+    browser: Option<browser::Bridge>,
+    tx: mpsc::SyncSender<Job>,
+    authority: String,
+    token: Option<String>,
+    schema: Arc<Value>,
+}
+impl Host {
+    async fn run(&self, input: Value) -> Result<Value, String> {
+        let command = serde_json::from_value(input).map_err(|e| e.to_string())?;
+        let (reply, rx) = oneshot::channel();
+        let job = Job { command, reply };
+        if let Some(browser) = &self.browser {
+            browser.send(job)?;
+        } else {
+            self.tx.try_send(job).map_err(|e| e.to_string())?;
+        }
+        tokio::time::timeout(TIMEOUT, rx)
+            .await
+            .map_err(|_| "Board request timed out")?
+            .map_err(|e| e.to_string())?
+    }
+}
+
+pub fn listen() -> Result<Inbox, String> {
+    start(false)
+}
+fn start(bridge: bool) -> Result<Inbox, String> {
+    let port = port()?;
+    let token = token()?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| e.to_string())?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let (tx, rx) = mpsc::sync_channel(64);
+    if bridge && token.is_none() {
+        return Err("Set E6PAINT_API_TOKEN before connecting a browser".into());
+    }
+    let host = Host {
+        browser: bridge.then(browser::Bridge::default),
+        tx,
+        authority: format!("127.0.0.1:{port}"),
+        token,
+        schema: Arc::new(schema()),
+    };
+    let app = Router::new()
+        .route(
+            "/api/v1/schema",
+            get(|State(h): State<Host>| async move { Json((*h.schema).clone()) }),
+        )
+        .route("/api/v1/command", post(api))
+        .route("/mcp", post(mcp))
+        .route("/api/v1/browser", get(browser::upgrade))
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+        .layer(middleware::from_fn_with_state(host.clone(), authorize))
+        .with_state(host);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let socket = {
+        let _guard = rt.enter();
+        tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?
+    };
+    std::thread::Builder::new()
+        .name("e6paint-http".into())
+        .spawn(move || {
+            if let Err(e) = rt.block_on(async { axum::serve(socket, app).await }) {
+                eprintln!("HTTP server stopped — {e}");
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    eprintln!("e6paint listening on http://127.0.0.1:{port}");
+    Ok(Inbox(rx))
+}
+
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let first = values.next()?.to_str().ok()?;
+    values.next().is_none().then_some(first)
+}
+
+async fn authorize(State(h): State<Host>, req: Request, next: Next) -> Response {
+    let headers = req.headers();
+    let local = h.authority.replace("127.0.0.1", "localhost");
+    if !header(headers, "host").is_some_and(|host| host == h.authority || host == local) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if req.uri().path() == "/api/v1/browser" && h.browser.is_some() {
+        if !header(headers, "origin").is_some_and(browser::local_origin) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        return next.run(req).await;
+    }
+    if headers.contains_key("origin")
+        && !header(headers, "origin").is_some_and(|o| {
+            o == format!("http://{}", h.authority) || o == format!("http://{local}")
+        })
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if h.token.is_some() && header(headers, "authorization") != h.token.as_deref() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(req).await
+}
+
+async fn api(State(h): State<Host>, Json(input): Json<Value>) -> Response {
+    match h.run(input).await {
+        Ok(data) => Json(data).into_response(),
+        Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":e}))).into_response(),
+    }
+}
+
+fn rpc_error(id: &Value, code: i32, message: &str, data: Option<Value>) -> Response {
+    let mut err = json!({"code":code,"message":message});
+    if let Some(data) = data {
+        err["data"] = data;
+    }
+    let status = if code == -32601 {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    (status, Json(json!({"jsonrpc":"2.0","id":id,"error":err}))).into_response()
+}
+fn name_matches(headers: &HeaderMap, expected: &str) -> bool {
+    let Some(name) = header(headers, "mcp-name") else {
+        return false;
+    };
+    if let Some(encoded) = name
+        .strip_prefix("=?base64?")
+        .and_then(|n| n.strip_suffix("?="))
+    {
+        STANDARD
+            .decode(encoded)
+            .is_ok_and(|bytes| bytes == expected.as_bytes())
+    } else {
+        name == expected
+    }
+}
+
+async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response {
+    if !header(&headers, "content-type").is_some_and(|v| {
+        v.split(';')
+            .next()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
+    }) {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    let Ok(req) = serde_json::from_slice::<Value>(&body) else {
+        return rpc_error(&Value::Null, -32700, "Parse error", None);
+    };
+    let id = &req["id"];
+    let Some(method) = req["method"].as_str() else {
+        return rpc_error(&Value::Null, -32600, "Missing method", None);
+    };
+    if req["jsonrpc"] != "2.0"
+        || (req.get("id").is_some() && !(id.is_string() || id.is_i64() || id.is_u64()))
+    {
+        return rpc_error(&Value::Null, -32600, "Invalid request", None);
+    }
+    let params = &req["params"];
+    let meta = &params["_meta"];
+    let Some(version) = meta["io.modelcontextprotocol/protocolVersion"].as_str() else {
+        return rpc_error(id, -32602, "Missing protocol version", None);
+    };
+    if header(&headers, "mcp-method") != Some(method)
+        || header(&headers, "mcp-protocol-version") != Some(version)
+        || (method == "tools/call"
+            && !params["name"]
+                .as_str()
+                .is_some_and(|n| name_matches(&headers, n)))
+    {
+        return rpc_error(id, -32020, "Header mismatch", None);
+    }
+    if version != VERSION {
+        return rpc_error(
+            id,
+            -32022,
+            "Unsupported protocol version",
+            Some(json!({"requested":version,"supported":[VERSION]})),
+        );
+    }
+    let info = &meta["io.modelcontextprotocol/clientInfo"];
+    if !info["name"].is_string()
+        || !info["version"].is_string()
+        || !meta["io.modelcontextprotocol/clientCapabilities"].is_object()
+    {
+        return rpc_error(id, -32602, "Missing client metadata", None);
+    }
+    if req.get("id").is_none() {
+        return if method.starts_with("notifications/") {
+            StatusCode::ACCEPTED
+        } else {
+            StatusCode::BAD_REQUEST
+        }
+        .into_response();
+    }
+    let mut result = match method {
+        "server/discover" => {
+            json!({"supportedVersions":[VERSION],"capabilities":{"tools":{}},"instructions":"Use board_command with op read to inspect the shared board. Coordinates are in world units."})
+        }
+        "ping" => json!({}),
+        "tools/list" => {
+            json!({"tools":[{"name":TOOL,"description":"Inspect or edit the current e6paint board, draw, present and export. Use op read for current elements and IDs.","inputSchema":*h.schema}]})
+        }
+        "tools/call" => {
+            if params["name"] != TOOL {
+                return rpc_error(id, -32602, "Unknown tool", None);
+            }
+            match h.run(params["arguments"].clone()).await {
+                Ok(data) => {
+                    json!({"content":[{"type":"text","text":data.to_string()}],"structuredContent":data,"isError":false})
+                }
+                Err(err) => json!({"content":[{"type":"text","text":err}],"isError":true}),
+            }
+        }
+        _ => return rpc_error(id, -32601, "Method not found", None),
+    };
+    result["resultType"] = json!("complete");
+    result["_meta"] = json!({"io.modelcontextprotocol/serverInfo":{"name":"e6paint","version":env!("CARGO_PKG_VERSION")}});
+    Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
+}
+
+fn call(input: &str) -> Result<(), String> {
+    let command: BoardCommand = serde_json::from_str(input).map_err(|err| err.to_string())?;
+    let body = serde_json::to_string(&command).map_err(|err| err.to_string())?;
+    let port = port()?;
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+        .map_err(|e| format!("Cannot reach e6paint on port {port} — {e}"))?;
+    stream
+        .set_read_timeout(Some(TIMEOUT))
+        .map_err(|e| e.to_string())?;
+    let auth = token()?
+        .map(|t| format!("Authorization: {t}\r\n"))
+        .unwrap_or_default();
+    write!(stream,"POST /api/v1/command HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{auth}Content-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).map_err(|e|e.to_string())?;
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .map_err(|e| e.to_string())?;
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .ok_or("Invalid HTTP response")?;
+    if head.split_whitespace().nth(1) != Some("200") {
+        return Err(format!(
+            "{} {body}",
+            head.lines().next().ok_or("Missing HTTP status")?
+        ));
+    }
+    let data: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    println!("{data}");
+    Ok(())
+}
+
+pub fn cli(args: &[String]) -> Result<(), String> {
+    match args {
+        [cmd] if cmd == "bridge" => {
+            let inbox = start(true)?;
+            match inbox.0.recv() {
+                Err(_) => Err("Browser bridge stopped".into()),
+                Ok(_) => Err("Unexpected local command in bridge mode".into()),
+            }
+        }
+        [cmd] if cmd == "serve" => listen()?.serve(),
+        [cmd] if cmd == "schema" => {
+            println!("{}", schema());
+            Ok(())
+        }
+        [cmd] if cmd == "read" => call(r#"{"op":"read"}"#),
+        [cmd, input] if cmd == "call" && input == "-" => {
+            let mut body = String::new();
+            std::io::stdin()
+                .read_to_string(&mut body)
+                .map_err(|err| err.to_string())?;
+            call(&body)
+        }
+        [cmd, input] if cmd == "call" => call(input),
+        [cmd] if cmd == "--help" || cmd == "-h" => {
+            println!(
+                "e6-app [--api | serve | bridge | schema | read | call JSON | call -]\nSet E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
+            );
+            Ok(())
+        }
+        _ => Err("Unknown arguments. See e6-app --help".into()),
+    }
+}

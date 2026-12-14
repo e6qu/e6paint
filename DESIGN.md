@@ -61,12 +61,12 @@ are `Result` values), **shell crates own all impurity** (GPU, DOM, network, stor
 
 ```
                          ┌──────────────────────────── shell ────────────────────────────┐
-                         │  app (eframe/wasm)         relay (axum, native bin)           │
+                         │  app (UI, API, CLI, MCP)   relay (axum, native bin)           │
                          │  winit·wgpu·egui·Vello     rooms·tokens·snapshots             │
                          └───────▲──────────────────────────────▲───────────────────────┘
                                  │ display-list / events        │ WS: updates + presence
 ┌────────────────────────────────┴──────────────────────────────┴───────────────────────┐
-│ editor   tools state machine · hit-test · transforms · present mode · clipboard       │
+│ editor   tools state machine · hit-test · transforms · selection · connections        │
 ├───────────────────────────────────────────────────────────────────────────────────────┤
 │ ui (egui chrome)      render (Vello display list, LOD, sketch)      collab (sync glue)│
 ├───────────────────────────────────────────────────────────────────────────────────────┤
@@ -88,15 +88,15 @@ review + a CI `cargo-modules`/`cargo-deny` check where practical.
 | `dsl` | core | Native DSL lexer/parser (spanned errors, recovery), printer, Mermaid→DSL translators (family by family), DOT importer |
 | `layout` | core | Pure layout engines: layered (sugiyama), tree/radial, lane/slab (sequence, gitGraph, timeline), grid (block, gantt), chart (pie), orthogonal router; deterministic, seeded, property-tested |
 | `render` | core | Scene → cached Vello display list: styles, sketch-mode stroke roughening (seeded, cache-only — never stored), text shaping cache hooks, SVG writer, SVG→PNG rasterization (resvg), LOD tier application, viewport culling |
-| `editor` | core | Tools state machine (select/pen/eraser/shape/line/connector/text/sticky/comment/image/frame/pan), selection model, align/distribute, group ops, present-mode sequencer, clipboard model |
+| `editor` | core | Tools state machine (select/pen/eraser/shape/line/connector/text/sticky/comment/image/frame/pan), selection model, connection gestures, alignment and distribution |
 | `collab` | core+shell-traits | Sync glue: Loro update batching/throttling, presence model, reconnect/backoff policy, room token handling (transport injected via trait) |
 | `ui` | shell | egui panels: toolbar, outline, layers, inspector, library, dialogs, menus, theme (light/dark/sketch preview) |
-| `app` | shell, wasm | eframe app: shared wgpu device, Vello pass + egui pass composition, OPFS persistence, web entry |
+| `app` | shell, native and wasm | Board API, CLI, MCP, browser bridge, eframe rendering, presentation, clipboard and persistence |
 | `render-worker` | shell, wasm | dedicated PNG rasterization worker (resvg off the main thread) |
 | `relay` | shell, native | axum server: WS rooms, token auth, SQLite (rooms/snapshots/GC), rate limits, single-binary deploy + Dockerfile |
 
 Build/dev tooling: `trunk` for the web app, `wasm-pack`-compatible wasm32 target, `cargo` + a
-root `Makefile` fan-out (`make check` = fmt + clippy -D warnings + test + trunk build, the gate)
+root `Makefile` fan-out (`make check` runs fmt, Clippy and tests, `make build-web` runs Trunk)
 mirroring mermollusc's uniform-targets discipline.
 
 ## 5. Data model (the Loro mapping)
@@ -127,6 +127,21 @@ One Loro `LoroDoc` per board. Containers:
 
 ## 6. Scene & rendering pipeline
 
+### Board command boundary
+
+`app::BoardApi` owns the document, selection, gestures, camera, tool options,
+clipboard and presentation. The UI collects input and submits typed `BoardCommand`
+values to an in-process dispatcher. The editor reduces pointer events into document
+operations. The native and web hosts own rendering, storage, platform dialogs and
+external transport. This keeps pointer input local even when no network is available.
+
+The CLI, HTTP and MCP adapters deserialize the same commands. Native JSON Schema
+comes from the Rust types. A bounded queue serializes remote calls on the board
+owner's thread. Headless mode runs the controller without eframe or a GPU. The
+optional browser bridge delegates the queue to one authenticated local tab. Web
+room permissions are checked in that tab. The board remains a shared resource
+across independent MCP requests. See [API.md](API.md) for wire examples.
+
 Per frame: `doc → scene cache → culled, LOD-filtered display list → Vello pass` composed with
 the egui pass on one shared wgpu surface.
 
@@ -135,13 +150,29 @@ the egui pass on one shared wgpu surface.
   input, zoom anchors, and egui overlays. Floating controls and inspectors share a fixed
   full-window viewport. Opening them never moves the origin. Zoom readouts and handle
   hit zones are in logical points. Wheel motion belongs to the surface that received it.
-- **Presentation:** the shell saves the working camera, walks visible frames in paint
-  order and restores that camera on exit. The tween shows the spatial context. At rest
-  the active frame shows objects whose centers are within it. Reduced motion skips the
-  tween. Relay and storage processing continue while presenting.
-- **Annotations:** a comment is an editable `comment` board element. Lines use the
-  two-point stroke representation. Pen and shape styles are stored in the same Loro
-  fields as other objects. A zero-alpha fill leaves the interior transparent.
+- **Presentation** saves the working camera and follows visible frames by optional
+  diagram order with paint order as a stable tiebreaker. Center interpolation and a
+  travel-dependent zoom arc preserve spatial context. At rest the active frame shows
+  objects whose centers are within it. Overview shows all frames. Reduced motion skips
+  the tween. Relay and storage processing continue while presenting.
+- **Diagram geometry** lives in `scene`. The optional Loro element field `diagram`
+  stores the form, line pattern, route, tips, anchor references, label style and
+  frame order as JSON. Older elements derive defaults from their kind. The two
+  endpoints of a connection are resolved against node ports after moves, resizes,
+  rotations and document refresh. Deleting a target freezes the detached endpoint.
+  Routing, text placement, picking, the minimap and export share scene geometry.
+  Plain lines use connectors with both tips disabled. Two-point strokes remain editable.
+  A comment is an editable board element. Zero-alpha fill is transparent.
+- **Label layout** in `render::label` measures embedded Ubuntu and Hack advances in
+  world units. The canvas caches layout by text, dimensions, shape and typography.
+  SVG and the PNG worker use the same wrap decisions. Font parsing errors reach
+  the shell through `Result`. The document stores manual size and a separate
+  auto-fit flag. A selection change patches only the requested text property.
+  Hatch segments are clipped to convex shapes and shared with SVG.
+- **Diagram templates** in `editor::templates` supply nodes and edges for both
+  previews and insertion. The app creates a frame and resolves anchors to newly
+  minted IDs before committing the edit. Playback interval and looping belong
+  to the controller and never modify the shared document.
 - **Spatial index:** loose quadtree over element AABBs, maintained incrementally; queries are
   viewport-cull, hit-test, and marquee.
 - **LOD tiers (D7):** t0 full fidelity; t1 (element < ~12px screen) simplified strokes, text

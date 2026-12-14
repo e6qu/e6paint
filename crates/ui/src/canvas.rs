@@ -36,6 +36,37 @@ impl CanvasViewport {
 
     pub fn outline(self, camera: &Camera, element: &Element, stroke: egui::Stroke) -> egui::Shape {
         let project = |world| self.project(camera, world);
+        if element.is_line() {
+            let path = element.path();
+            return egui::Shape::line(
+                path.iter()
+                    .map(|p| {
+                        project(e6_scene::geom::rotate_about(
+                            *p,
+                            element.bounds.center(),
+                            element.rotation,
+                        ))
+                    })
+                    .collect(),
+                stroke,
+            );
+        }
+        if element.diagram.form != e6_scene::Form::Rectangle {
+            let points = element
+                .diagram
+                .form
+                .polygon(element.bounds)
+                .into_iter()
+                .map(|p| {
+                    project(e6_scene::geom::rotate_about(
+                        p,
+                        element.bounds.center(),
+                        element.rotation,
+                    ))
+                })
+                .collect();
+            return egui::Shape::closed_line(points, stroke);
+        }
         if element.rotation == 0.0 {
             let rect =
                 egui::Rect::from_two_pos(project(element.bounds.min), project(element.bounds.max));

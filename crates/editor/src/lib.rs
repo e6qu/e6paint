@@ -5,16 +5,19 @@
 //! commands to the document.
 
 pub mod align;
+pub mod connection;
 pub mod gesture;
 pub mod resize;
 pub mod shortcut;
+pub mod templates;
 
 use std::collections::BTreeSet;
 
 use e6_scene::{Aabb, ElementId};
 
 /// Board tools.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
     #[default]
     Select,

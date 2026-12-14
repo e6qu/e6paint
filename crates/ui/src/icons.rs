@@ -11,6 +11,7 @@ pub enum Icon {
     Undo,
     Redo,
     Layers,
+    Map,
     Help,
     Fit,
     Plus,
@@ -56,6 +57,21 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Map => {
+            path(&[
+                (2., 5.),
+                (9., 2.),
+                (15., 5.),
+                (22., 2.),
+                (22., 19.),
+                (15., 22.),
+                (9., 19.),
+                (2., 22.),
+                (2., 5.),
+            ]);
+            path(&[(9., 2.), (9., 19.)]);
+            path(&[(15., 5.), (15., 22.)]);
+        }
         Icon::Logo => {
             for (shift, ink) in [(6., Color32::from_rgb(179, 171, 255)), (0., color)] {
                 fill(
