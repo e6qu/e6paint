@@ -11,6 +11,7 @@ mod chrome;
 mod diagram;
 mod icons;
 pub use chrome::*;
+pub use diagram::{Pins, Shortcut};
 
 pub use canvas::CanvasViewport;
 

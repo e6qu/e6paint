@@ -20,7 +20,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use e6_scene::{Aabb, Diagram, Element, ElementId, ElementKind, ImageAsset, Point, Size};
+use e6_scene::{
+    Aabb, Diagram, Element, ElementId, ElementKind, ImageAsset, Point, ResizeOrigin, Size,
+};
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 
 /// Read model: the materialized board, elements in paint order.
@@ -601,8 +603,19 @@ impl BoardDoc {
         Ok(())
     }
 
-    /// Resize the bounds and the absolute path points together. No commit.
+    /// Resize the bounds, absolute path and label in a single undo step on commit.
     pub fn set_geometry(&self, id: ElementId, bounds: Aabb) -> Result<(), DocError> {
+        self.resize_from(id, bounds, None)
+    }
+
+    /// Pointer drags retain their press-time origin. Atomic API edits start
+    /// from the current geometry instead.
+    pub fn resize_from(
+        &self,
+        id: ElementId,
+        bounds: Aabb,
+        origin: Option<ResizeOrigin>,
+    ) -> Result<(), DocError> {
         self.update_geometry(id, |slot| {
             let old_size = slot.bounds.size();
             let new_size = bounds.size();
@@ -620,14 +633,18 @@ impl BoardDoc {
                     )
                 })
                 .collect();
-            (bounds, points)
+            (
+                bounds,
+                points,
+                Some(origin.unwrap_or_else(|| ResizeOrigin::from(slot))),
+            )
         })
     }
 
     fn update_geometry(
         &self,
         id: ElementId,
-        update: impl FnOnce(&Element) -> (Aabb, Vec<Point>),
+        update: impl FnOnce(&Element) -> (Aabb, Vec<Point>, Option<ResizeOrigin>),
     ) -> Result<(), DocError> {
         let element = self.element_container(&id_key(id))?;
         let mut state = self
@@ -639,7 +656,16 @@ impl BoardDoc {
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
-        let (bounds, points) = update(slot);
+        let (bounds, points, origin) = update(slot);
+        if let Some(origin) = origin
+            && !slot.text.is_empty()
+        {
+            let font = origin.font_at(bounds, slot.is_line());
+            if font != slot.font_size {
+                element.insert("font_size", f64::from(font))?;
+                slot.font_size = font;
+            }
+        }
         element.insert("x", f64::from(bounds.min.x))?;
         element.insert("y", f64::from(bounds.min.y))?;
         element.insert("w", f64::from(bounds.size().width))?;
@@ -688,8 +714,12 @@ impl BoardDoc {
         diagram: Diagram,
     ) -> Result<(), DocError> {
         self.set_diagram(id, diagram)?;
-        self.update_geometry(id, |_| {
-            (Aabb::from_two_points(points[0], points[1]), points.to_vec())
+        self.update_geometry(id, |slot| {
+            (
+                Aabb::from_two_points(points[0], points[1]),
+                points.to_vec(),
+                Some(ResizeOrigin::from(slot)),
+            )
         })
     }
 
@@ -779,7 +809,7 @@ impl BoardDoc {
                 .iter()
                 .map(|p| Point::new(p.x + dx, p.y + dy))
                 .collect();
-            (bounds, points)
+            (bounds, points, None)
         })
     }
 

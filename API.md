@@ -117,6 +117,42 @@ The manual `FontSize` command accepts 1–1024 world units and disables auto fit
 Playback accepts 1–600 seconds. Read `presentation.seconds` and
 `presentation.repeat` to inspect the current session.
 
+## Resize and reuse a style
+
+A `geometry` edit scales existing text with the object. A change from 100 × 60
+to 200 × 120 doubles the font. Unequal side changes use the geometric mean
+of the two scale factors. Line labels follow the distance between endpoints
+during a resize or explicit `reconnect`. Auto-fit notes continue to measure
+their contents. Translating or zooming leaves stored font sizes unchanged.
+
+`style` and toolbar formatting also update the personal defaults for the next
+object. A resize, undo, selection change or explicit override on `create` leaves
+them alone. Read `settings.defaults` to inspect the defaults. The `defaults`
+field on `settings` replaces the entire set, so send the previous object with
+the desired changes to retain the remaining choices. An empty object resets
+the tools. The existing top-level settings such as `pen` still work individually.
+
+```json
+{"op":"settings","pen":{"width":6,"color":4280189440}}
+{"op":"settings","defaults":{}}
+```
+
+The `pins` array under `settings.defaults` accepts unique shape objects such
+as `{"Shape":"Diamond"}` and the strings `Line`, `Arrow`, `Elbow` and `Curve`.
+The toolbar displays pins in palette order. The board menu’s Reset drawing
+defaults preserves pins. Passing `defaults: {}` through the API clears them.
+The minimap is a separate session setting. Toggle it through the toolbar
+or set visibility explicitly.
+
+```json
+{"op":"settings","minimap":true}
+{"op":"toolbar","command":"ToggleMinimap"}
+```
+
+Preferences live in browser local storage or in `drawing.json` beside the
+native snapshot. Headless servers keep preferences in memory unless
+`E6PAINT_BOARD_DIR` is set. Collaborators keep their own preferences.
+
 ## Connect a local web board
 
 Run the web app locally and start `e6-app bridge` with a secret token. In the

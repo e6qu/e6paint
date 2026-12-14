@@ -10,7 +10,8 @@ fn rail_picks_tools() -> Result<(), Box<dyn std::error::Error>> {
     for (label, t) in [
         ("Pen — 3", Tool::Pen),
         ("Frame — 9", Tool::Frame),
-        ("Select / Hand   V / H", Tool::Pan),
+        ("Hand   H", Tool::Pan),
+        ("Select   V", Tool::Select),
     ] {
         h.get_by_label(label).click();
         h.run();
@@ -29,5 +30,31 @@ fn viewers_keep_navigation_without_editing() -> Result<(), Box<dyn std::error::E
     h.get_by_label("Zoom in").click();
     h.run();
     assert_eq!(h.state().command, HudCommand::Zoom(1.2));
+    Ok(())
+}
+
+#[test]
+fn pin_a_shape_switch_tools_then_unpin() -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = board(Board::default());
+    for label in [
+        "Shapes and lines   S",
+        "Diamond",
+        "Pin Diamond to toolbar",
+        "Sticky note   N",
+        "Sticky color 3",
+    ] {
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(h.state().chrome.panel, None);
+    }
+    assert_eq!(h.state().active, Tool::Sticky);
+    assert_eq!(h.state().chrome.note_color(), 0xFFB3_DEDD);
+    h.get_by_label("Pinned · Diamond").click();
+    h.run();
+    assert_eq!(h.state().active, Tool::Rect);
+    assert_eq!(h.state().chrome.form, e6_scene::Form::Diamond);
+    h.get_by_label("Unpin Diamond").click();
+    h.run();
+    assert!(h.query_by_label("Pinned · Diamond").is_none());
     Ok(())
 }

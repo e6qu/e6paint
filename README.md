@@ -25,41 +25,47 @@ before closing that session. An explicit reset replaces the local board.
 
 | Location | Controls |
 | --- | --- |
-| Top left | Click the title to rename. Open the three-dot menu to find content, change the view, toggle sketch outlines, export SVG, PNG or JSON, or reset a local board after confirmation. |
-| Left | Toggle Select and Hand, insert a template, place a sticky or text, draw shapes and lines, sketch, erase, add frames, stamp symbols or leave a comment. More tools opens image upload and the mol diagram editor. Undo and redo sit below the tools. |
-| Above a selection | Change shape, fill, border, routing, arrowheads, labels and type size. Arrange, rotate, group, lock, duplicate or delete. A locked object can be selected in Layers to unlock it. |
+| Top left | Click the title to rename. The branching icon opens Diagrams. Open the three-dot menu to find content, change the view, toggle sketch outlines, export SVG, PNG or JSON, or reset a local board after confirmation. |
+| Left | Select objects, insert a template, place a sticky or text, draw shapes and lines, sketch, erase, add frames, stamp symbols or leave a comment. More tools opens image upload and the mol diagram editor. Undo and redo sit below the tools. |
+| Top center | Change shape, fill, border, routing, arrowheads, labels and type size. Arrange, rotate, group, lock, duplicate or delete. A locked object can be selected in Layers to unlock it. |
 | Top right | Start a local timer, browse comments, see participants, present frames or share the board. Compact screens keep Present and Share visible. |
-| Bottom right | Open the minimap, browse frames and layers, zoom, fit the board and open keyboard help. Click the percentage to toggle the minimap, grid and reduced motion or return to 100%. |
+| Bottom right | Switch to Hand, open the minimap, browse frames and layers, zoom, fit the board and open keyboard help. Click the percentage to toggle the minimap, grid and reduced motion or return to 100%. |
 
-Drag a sticky note, text, rectangle, frame or comment directly from the left toolbar
+Hover over a toolbar icon to see its name. Drag a note, text, shape, frame or comment directly from the left toolbar
 onto the canvas. You can also click a tool and then click the canvas. Drag with a shape
 or frame tool to set the size. Right-click a selection for editing and stacking actions.
 Right-click blank space to add content or paste at the pointer.
 
-**Drawing** opens from Shapes or S. Click or drag one of the ten shapes, choose a
-line or connector and turn on Keep drawing for repeated placements. Hold Shift to
+**Drawing** starts with Shapes (S), Sticky note (N) or Pen (P). Click the board
+to place a shape or note immediately. The horizontal toolbar offers variations.
+Choose a shape, line or connector and click the pin on the right to keep it on
+the left toolbar. Click the pin again to remove it. Right-clicking an individual
+tool also gives you the pin action. The two looping arrows keep a shape or
+connector active for repeated placements. Hold Shift to
 constrain proportions or directions and Alt/Option to draw from the center. Click
-a blue dot on a selected shape to grow the diagram. Drag the dot to another shape to
+a violet dot on a selected shape to grow the diagram. Drag the dot to another shape to
 connect them. Drag either end of a selected line to reconnect it. Ctrl/Cmd suppresses
 snapping. Double-click a shape or line, press Enter or F2, or start typing to label
 it. Select the line to change its route, stroke, end markers or label position.
 
-**Formatting** stays available as you type. Open Aa to choose Sans or Mono,
+**Formatting** stays available as you type. Click the font size to choose Sans or Mono,
 size, alignment and text color. New sticky notes fit their text automatically.
 Pick a size to switch to manual sizing, or enable Auto fit on an older note.
 Ctrl/Cmd+B, I and U toggle bold, italic and underline for the whole label.
 Use Shift+Enter for another line inside a sticky. Select multiple notes to
 format them together. The fill and stroke menus include custom colors and
 opacity. Shape fills include hatch and crosshatch. Line styles include
-solid, dashed, dotted and dash-dot previews.
+solid, dashed, dotted and dash-dot previews. New objects remember your formatting
+choices, including stroke width. Reset drawing defaults in the main menu keeps
+your pins. Resizing a selection scales its text without changing those defaults.
 
-**Templates** offers a flowchart, mind map and org chart. Each creates an
+**Diagrams** and **Templates** offer a flowchart, mind map and org chart. Each creates an
 editable frame with connected shapes. The frame joins the presentation path
 and Undo removes the whole insertion. See the [journey review](UX.md).
 
 **Navigating** works at every zoom level. Open the map next to Frames and layers.
-Click anywhere on the map to jump or drag the blue viewport to pan. Fit brings the
-whole board back into view.
+Click anywhere on the map to jump or drag the violet viewport to pan. Fit brings the
+whole board back into view. Toggle the map with the same icon or use its close button.
 
 **Presenting** starts at the first visible frame or a frame chosen in Frames and
 layers. Use the up and down buttons in the presentation path to reorder frames

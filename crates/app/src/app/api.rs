@@ -103,6 +103,7 @@ pub enum BoardCommand {
         anchors: [Option<Anchor>; 2],
     },
     Settings {
+        defaults: Option<e6_ui::DrawingDefaults>,
         form: Option<Form>,
         route: Option<Route>,
         pattern: Option<Pattern>,
@@ -218,10 +219,11 @@ impl BoardApi {
                 "index": self.present, "overview": self.overview, "playing": self.auto_play.is_some()
             },
             "settings": {
+                "defaults":chrome.drawing,
                 "grid": self.show_grid, "minimap": chrome.minimap,
-                "reduced_motion": chrome.reduced_motion, "pen": chrome.pen,
-                "fill": chrome.fill, "sticky": chrome.note_color(), "form": chrome.form,
-                "route": chrome.route, "pattern": chrome.pattern, "repeat": chrome.repeat
+                "reduced_motion": chrome.reduced_motion, "pen": chrome.drawing.pen,
+                "fill": chrome.drawing.fill, "sticky": chrome.note_color(), "form": chrome.form,
+                "route": chrome.drawing.route, "pattern": chrome.drawing.pattern, "repeat": chrome.repeat
             },
             "timer": chrome.timer.map(|t|t.saturating_duration_since(Instant::now()).as_secs_f32()),
             "code": chrome.code.text, "can_undo": self.doc.can_undo(), "can_redo": self.doc.can_redo()
@@ -466,7 +468,13 @@ impl BoardApi {
                         self.editable(id)?;
                     }
                 }
+                let defaults = self.toolbar_defaults(command);
                 self.perform_toolbar(command);
+                if self.command_error.is_none()
+                    && let Some(d) = defaults
+                {
+                    self.chrome.drawing = d;
+                }
                 if matches!(command, H::Code(_)) && !self.chrome.code.errors.is_empty() {
                     return Err(self.chrome.code.errors.join("\n"));
                 }
@@ -494,10 +502,10 @@ impl BoardApi {
                 self.last_inserted = None;
                 let view = gesture::View {
                     zoom: self.camera.zoom / self.pixels_per_point,
-                    fill: self.chrome.fill,
+                    fill: self.chrome.drawing.fill,
                     sticky: self.chrome.note_color(),
-                    pen_color: self.chrome.pen.color,
-                    pen_width: self.chrome.pen.width,
+                    pen_color: self.chrome.drawing.pen.color,
+                    pen_width: self.chrome.drawing.pen.width,
                     shift,
                     free,
                     centered,
@@ -620,6 +628,7 @@ impl BoardApi {
                     self.doc.set_diagram(id, style).map_err(error)?;
                 }
                 self.commit_edit();
+                self.remember_style(&e, style, fill, stroke, font_size, typography);
             }
             Geometry { id, bounds } => {
                 self.editable(id)?;
@@ -701,19 +710,21 @@ impl BoardApi {
                 let mut spec = ElementSpec::simple(
                     kind,
                     bounds,
-                    fill.unwrap_or(match kind {
+                    match kind {
                         ElementKind::Sticky => self.chrome.note_color(),
-                        ElementKind::Rect | ElementKind::Ellipse | ElementKind::Frame => {
-                            self.chrome.fill
-                        }
+                        ElementKind::Rect | ElementKind::Ellipse => self.chrome.drawing.fill,
                         _ => INK,
-                    }),
+                    },
                 );
+                spec.font_size = 18.;
+                self.apply_drawing_defaults(&mut spec);
+                if let Some(c) = fill {
+                    spec.color = c;
+                }
                 if let Some(style) = diagram {
                     spec.diagram = style;
                 } else if matches!(kind, ElementKind::Rect | ElementKind::Ellipse) {
                     spec.diagram.form = self.chrome.form_for(kind);
-                    spec.diagram.pattern = self.chrome.pattern;
                 }
                 if matches!(kind, ElementKind::Rect | ElementKind::Ellipse) {
                     spec.kind = spec.diagram.form.kind();
@@ -727,7 +738,7 @@ impl BoardApi {
                             | ElementKind::Connector
                             | ElementKind::Stroke
                     )
-                    .then_some(self.chrome.pen)
+                    .then(|| self.default_stroke(kind))
                 }) {
                     check_pen(p)?;
                     spec = spec.outlined(p.color, p.width);
@@ -738,7 +749,7 @@ impl BoardApi {
                 if spec.diagram.typography.auto_fit && kind != ElementKind::Sticky {
                     return Err("Auto fit requires a sticky note".into());
                 }
-                spec.font_size = font_size.unwrap_or(18.);
+                spec.font_size = font_size.unwrap_or(spec.font_size);
                 if !(1.0..=1024.).contains(&spec.font_size) {
                     return Err("Invalid font size".into());
                 }
@@ -802,6 +813,7 @@ impl BoardApi {
                 return Ok(json!({"source":self.chrome.code.text}));
             }
             Settings {
+                defaults,
                 form,
                 route,
                 pattern,
@@ -815,22 +827,29 @@ impl BoardApi {
             } => {
                 if let Some(p) = pen {
                     check_pen(p)?;
-                    self.chrome.pen = p;
+                }
+                if let Some(d) = defaults {
+                    preferences::validate(d)?;
+                    self.chrome.drawing = d;
+                }
+                if let Some(p) = pen {
+                    self.chrome.drawing.pen = p;
+                    self.chrome.drawing.borderless = false;
                 }
                 if let Some(v) = form {
                     self.chrome.form = v;
                 }
                 if let Some(v) = route {
-                    self.chrome.route = v;
+                    self.chrome.drawing.route = v;
                 }
                 if let Some(v) = pattern {
-                    self.chrome.pattern = v;
+                    self.chrome.drawing.pattern = v;
                 }
                 if let Some(v) = fill {
-                    self.chrome.fill = v;
+                    self.chrome.drawing.fill = v;
                 }
-                if sticky.is_some() {
-                    self.chrome.sticky = sticky;
+                if let Some(c) = sticky {
+                    self.chrome.drawing.sticky = c;
                 }
                 if let Some(v) = repeat {
                     self.chrome.repeat = v;
@@ -899,7 +918,7 @@ impl BoardApi {
         anchors: [Option<Anchor>; 2],
         arrow: bool,
     ) -> ElementSpec {
-        let p = self.chrome.pen;
+        let p = self.chrome.drawing.pen;
         let mut spec = ElementSpec::simple(
             ElementKind::Connector,
             Aabb::from_two_points(start, end),
@@ -908,11 +927,10 @@ impl BoardApi {
         .outlined(p.color, p.width)
         .with_points(vec![start, end]);
         spec.font_size = 16.;
+        self.apply_drawing_defaults(&mut spec);
         spec.diagram.anchors = anchors;
-        spec.diagram.pattern = self.chrome.pattern;
-        spec.diagram.route = self.chrome.route;
         if !arrow {
-            spec.diagram.tips[1] = Tip::None;
+            spec.diagram.tips = [Tip::None; 2];
         }
         spec
     }
@@ -1028,20 +1046,24 @@ pub(super) fn drain_browser(api: &mut BoardApi) {
 impl BoardApi {
     pub(crate) fn headless() -> Result<Self, String> {
         let mut api = Self::empty();
-        if std::env::var_os("E6PAINT_BOARD_DIR").is_some()
-            && let Some(data) = storage::native::load(&storage::native::board_path())?
-        {
-            api.doc = BoardDoc::from_snapshot(&data).map_err(error)?;
+        if std::env::var_os("E6PAINT_BOARD_DIR").is_some() {
+            api.restore_defaults()?;
+            if let Some(data) = storage::native::load(&storage::native::board_path())? {
+                api.doc = BoardDoc::from_snapshot(&data).map_err(error)?;
+            }
         }
         api.fit_camera(api.last_viewport);
         Ok(api)
     }
     pub(crate) fn persist_headless(&mut self) -> Result<(), String> {
-        if self.dirty && std::env::var_os("E6PAINT_BOARD_DIR").is_some() {
-            storage::native::save(
-                &storage::native::board_path(),
-                &self.doc.snapshot().map_err(error)?,
-            )?;
+        if std::env::var_os("E6PAINT_BOARD_DIR").is_some() {
+            self.persist_defaults()?;
+            if self.dirty {
+                storage::native::save(
+                    &storage::native::board_path(),
+                    &self.doc.snapshot().map_err(error)?,
+                )?;
+            }
         }
         self.dirty = false;
         Ok(())

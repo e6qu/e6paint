@@ -58,7 +58,7 @@ pub fn layout(e: &Element) -> Result<Label, String> {
     let bounds = e.bounds.size();
     let t = e.diagram.typography;
     let width = if e.is_line() {
-        280.
+        280. * (e.font_size / 16.)
     } else if e.kind == ElementKind::Text || e.kind == ElementKind::Frame {
         (bounds.width - 12.).max(1.)
     } else {

@@ -1,11 +1,5 @@
 const { test: base, expect } = require("@playwright/test");
-const { collector, waitPainted } = require("./helpers");
-
-function waitForFrame(page) {
-  return page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-}
+const { collector, waitPainted, waitForFrame } = require("./helpers");
 
 for (const deviceScaleFactor of [1, 2]) {
   const test = base.extend({

@@ -10,7 +10,7 @@
 //! Handle hit testing uses the same selection frame as the shell's overlay.
 
 use crate::{Selection, Tool, resize};
-use e6_scene::{Aabb, Anchor, Element, ElementId, ElementKind, Point, Size};
+use e6_scene::{Aabb, Anchor, Element, ElementId, ElementKind, Point, ResizeOrigin, Size};
 
 /// Screen-pixel movement below which a press-release counts as a click.
 pub const CLICK_SLOP_PX: f32 = 4.0;
@@ -87,13 +87,14 @@ pub struct Drag {
 #[derive(Debug, Clone)]
 pub struct ResizeGesture {
     pub handle: resize::ResizeHandle,
+    pub uniform: bool,
     pub original: Aabb,
     pub rotation: f32,
     pub anchor: Point,
     /// Keeps the grabbed edge at the same offset from the pointer.
     pub grab_offset: Point,
     /// Original bounds per selected element, in selection order.
-    pub members: Vec<(ElementId, Aabb)>,
+    pub members: Vec<(ElementId, ResizeOrigin)>,
 }
 
 /// A rubber-band selection in progress.
@@ -138,6 +139,7 @@ pub enum Command {
         dy: f32,
     },
     SetGeometry {
+        origin: ResizeOrigin,
         id: ElementId,
         bounds: Aabb,
     },
@@ -424,62 +426,56 @@ fn select_step(
         PointerEvent::Move { at } => {
             if let Some(resize) = state.resize.as_ref() {
                 let at = Point::new(at.x - resize.grab_offset.x, at.y - resize.grab_offset.y);
-                if resize.rotation == 0.0 {
-                    let mut new_union = resize::resize_bounds(resize.original, resize.handle, at);
-                    if view.shift {
-                        let s = resize.original.size();
-                        let t = new_union.size();
-                        let scale =
-                            if (t.width / s.width - 1.).abs() > (t.height / s.height - 1.).abs() {
-                                t.width / s.width
-                            } else {
-                                t.height / s.height
-                            };
-                        let anchor =
-                            resize::handle_point(resize::opposite(resize.handle), resize.original);
-                        let resized = |p: Point| {
-                            Point::new(
-                                anchor.x + (p.x - anchor.x) * scale,
-                                anchor.y + (p.y - anchor.y) * scale,
-                            )
-                        };
-                        new_union = Aabb::from_two_points(
-                            resized(resize.original.min),
-                            resized(resize.original.max),
-                        );
-                    }
-                    for (id, orig) in &resize.members {
-                        if !elements
-                            .iter()
-                            .any(|e| e.id == *id && !e.locked && !e.hidden)
-                        {
-                            continue;
-                        }
-                        let mapped = resize::scale_bounds_into(*orig, resize.original, new_union);
-                        commands.push(Command::SetGeometry {
-                            id: *id,
-                            bounds: mapped,
-                        });
-                    }
+                let mut target = if resize.rotation == 0. {
+                    resize::resize_bounds(resize.original, resize.handle, at)
                 } else {
-                    // A single rotated element keeps its local-frame resize.
-                    let Some((id, orig)) = resize.members.first() else {
-                        return commands;
-                    };
-                    if !elements
-                        .iter()
-                        .any(|e| e.id == *id && !e.locked && !e.hidden)
-                    {
-                        return commands;
-                    }
-                    let bounds = resize::resize_bounds_rotated(
-                        *orig,
+                    resize::resize_bounds_rotated(
+                        resize.original,
                         resize.handle,
                         resize.rotation,
                         at,
                         resize.anchor,
+                    )
+                };
+                if view.shift || resize.uniform {
+                    let s = resize.original.size();
+                    let t = target.size();
+                    let (x, y) = (t.width / s.width, t.height / s.height);
+                    let scale = if (x - 1.).abs() > (y - 1.).abs() {
+                        x
+                    } else {
+                        y
+                    };
+                    // Uniform scale commutes with rotation about the center.
+                    // Keep the painted opposite handle fixed in world space.
+                    let scaled = |p: Point| {
+                        Point::new(
+                            resize.anchor.x + (p.x - resize.anchor.x) * scale,
+                            resize.anchor.y + (p.y - resize.anchor.y) * scale,
+                        )
+                    };
+                    target = Aabb::from_two_points(
+                        scaled(resize.original.min),
+                        scaled(resize.original.max),
                     );
-                    commands.push(Command::SetGeometry { id: *id, bounds });
+                }
+                for (id, origin) in &resize.members {
+                    if !elements
+                        .iter()
+                        .any(|e| e.id == *id && !e.locked && !e.hidden)
+                    {
+                        continue;
+                    }
+                    let bounds = if resize.members.len() == 1 {
+                        target
+                    } else {
+                        resize::scale_bounds_into(origin.bounds, resize.original, target)
+                    };
+                    commands.push(Command::SetGeometry {
+                        id: *id,
+                        bounds,
+                        origin: *origin,
+                    });
                 }
                 return commands;
             }
@@ -568,10 +564,11 @@ fn select_press(
         state.resize = Some(ResizeGesture {
             handle,
             original: frame.bounds,
+            uniform: frame.uniform,
             rotation: frame.rotation,
             anchor: frame.to_world(resize::anchor_point(handle, frame.bounds)),
             grab_offset: Point::new(at.x - handle_point.x, at.y - handle_point.y),
-            members: members.map(|e| (e.id, e.bounds)).collect(),
+            members: members.map(|e| (e.id, ResizeOrigin::from(e))).collect(),
         });
         return commands;
     }
@@ -1032,7 +1029,7 @@ mod tests {
         h.feed(move_to(257.0, 238.0));
 
         match h.commands.first() {
-            Some(Command::SetGeometry { id, bounds }) => {
+            Some(Command::SetGeometry { id, bounds, .. }) => {
                 assert_eq!(*id, ElementId::from_raw(1));
                 assert_eq!(bounds.max, Point::new(260.0, 240.0));
                 assert_eq!(bounds.min, Point::new(100.0, 100.0));
@@ -1065,7 +1062,7 @@ mod tests {
             .commands
             .iter()
             .filter_map(|c| match c {
-                Command::SetGeometry { id, bounds } => Some((
+                Command::SetGeometry { id, bounds, .. } => Some((
                     id.raw(),
                     bounds.min.x as f64,
                     bounds.min.y as f64,
@@ -1111,7 +1108,7 @@ mod tests {
             .commands
             .iter()
             .filter_map(|c| match c {
-                Command::SetGeometry { id, bounds } => {
+                Command::SetGeometry { id, bounds, .. } => {
                     Some((id.raw(), bounds.size().width as f64, bounds.min.y as f64))
                 }
                 _ => None,
@@ -1123,7 +1120,36 @@ mod tests {
     }
 
     #[test]
-    fn multi_selection_with_a_rotated_member_moves_without_resizing() {
+    fn tilted_group_resizes_uniformly_around_its_painted_corner() -> Result<(), &'static str> {
+        let mut a = rect(1, 0., 0., 60., 40.).with_text("Title".into(), 18.);
+        a.rotation = std::f32::consts::FRAC_PI_2;
+        let b = rect(2, 100., 100., 50., 50.).with_text("Release".into(), 21.);
+        let mut h = Harness::new(Tool::Select, vec![a, b]);
+        h.selection
+            .set([ElementId::from_raw(1), ElementId::from_raw(2)]);
+        let frame = resize::ResizeFrame::from_members(&h.elements).ok_or("missing handles")?;
+        assert!(frame.uniform);
+        h.feed(press(150., 150.));
+        h.feed(move_to(290., 200.));
+        let sizes: Vec<_> = h
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::SetGeometry { bounds, origin, .. } => {
+                    Some((bounds.size(), origin.font_at(*bounds, false)))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sizes,
+            vec![(Size::new(120., 80.), 36.), (Size::new(100., 100.), 42.)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn drag_inside_a_tilted_group_moves_without_resizing() {
         let mut rotated = rect(1, 0.0, 0.0, 50.0, 50.0);
         rotated.rotation = 1.2;
         let mut h = Harness::new(

@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { collector, waitPainted } = require("./helpers");
+const { collector, waitPainted, waitForFrame } = require("./helpers");
 
 test.use({
   viewport: { width: 1360, height: 840 },
@@ -17,16 +17,24 @@ test("infinite panning, zoom and presentation preserve the working view", async 
   const canvas = page.locator("#e6paint_canvas");
   await expect(announcement).toHaveText(/^[1-9]\d* elements on the board/, { timeout: 45000 });
   const move = async (x, y, cursor) => {
-    await page.mouse.move(x, y);
+    await canvas.hover({ position: { x, y }, steps: 4 });
     await expect(canvas).toHaveCSS("cursor", cursor);
   };
   await page.mouse.click(760, 92);
   await page.keyboard.press("4");
   await move(520, 200, "crosshair");
   await page.mouse.down();
+  await waitForFrame(page);
   await page.mouse.move(680, 420, { steps: 12 });
+  await waitForFrame(page);
   await page.mouse.up();
   await expect(announcement).toHaveText(/1 element selected$/);
+  // Drawing to the viewport center keeps this corner fixed during zoom.
+  const { elements, selection, view } = await page.evaluate(() => window.e6paint.command({ op: "read" }));
+  const shape = elements.find(e => e.id === selection[0]);
+  expect(shape.kind).toBe("Rect");
+  expect(shape.bounds.max.x).toBeCloseTo(view.center.x, 1);
+  expect(shape.bounds.max.y).toBeCloseTo(view.center.y, 1);
   await move(678, 418, "nwse-resize");
 
   // Zoom around the centre handle, then pan away from all content.
@@ -39,7 +47,7 @@ test("infinite panning, zoom and presentation preserve the working view", async 
   await page.mouse.up();
   await page.keyboard.up("Space");
   await move(878, 518, "nwse-resize");
-  await page.mouse.click(1234, 36);
+  await page.mouse.click(1288, 36);
   await expect(announcement).toHaveText("Presenting frame 1 of 3");
   await page.keyboard.press("ArrowRight");
   await expect(announcement).toHaveText("Presenting frame 2 of 3");
@@ -77,15 +85,19 @@ test("Share creates a live room from a local board and copies working links", as
   const announcement = page.locator("#e6-live-region");
   await expect(announcement).toHaveText(/^[1-9]\d* elements on the board/);
   const count = parseInt(await announcement.textContent(), 10);
+  // The canvas is a single DOM element. Wait for each egui hit target to
+  // respond to movement, including the menu's first layout after opening.
+  const canvas = page.locator("#e6paint_canvas");
+  const activate = async (x, y) => {
+    await canvas.hover({ position: { x, y }, steps: 4 });
+    await expect(canvas).toHaveCSS("cursor", "pointer");
+    await page.mouse.click(x, y);
+  };
   const share = async (itemY) => {
-    await page.mouse.move(1307, 37);
-    await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
-    await page.mouse.click(1307, 37);
-    // egui measures the popup in one frame and places its controls on the next.
-    await page.evaluate(() => new Promise(resolve =>
-      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    ));
-    await page.mouse.click(1210, itemY);
+    await activate(1324, 37);
+    await canvas.hover({ position: { x: 1130, y: 120 } });
+    await expect(canvas).toHaveCSS("cursor", "default");
+    await activate(1210, itemY);
   };
   await share(77);
   await expect.poll(() => page.evaluate(() => window.copiedLinks.length), {
@@ -155,8 +167,11 @@ test("the browser API and canvas share diagram edits, navigation and playback", 
   await call({ op: "view", center: { x: 6000, y: 500 }, zoom: 1 });
   await call({ op: "settings", reduced_motion: true, minimap: true });
   await page.mouse.click(37, 350);
-  await expect.poll(async () => (await read()).panel).toBe("Shapes");
-  await page.mouse.click(261, 257);
+  await expect.poll(async () => (await read()).tool).toBe("Rect");
+  expect((await read()).panel).toBeNull();
+  await page.mouse.move(484, 91);
+  await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
+  await page.mouse.click(484, 91);
   await expect.poll(async () => (await read()).settings.form).toBe("Diamond");
   await page.mouse.move(400, 310);
   await page.mouse.down();
@@ -273,7 +288,7 @@ test("format a note while editing and present an editable diagram", async ({ pag
   await expect.poll(async () => (await getNote()).text).toBe("Release\nplan");
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read()).editing).toBeNull();
-  await page.mouse.click(217, 330);
+  await page.mouse.click(604, 90);
   await page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   ));
@@ -281,9 +296,10 @@ test("format a note while editing and present an editable diagram", async ({ pag
   await expect.poll(async () => (await read()).selection).toEqual([note.id]);
   await call({ op: "toolbar", command: { FontSize: 22 } });
   expect((await getNote()).diagram.typography.auto_fit).toBe(false);
-  await page.mouse.click(37, 228);
-  await expect.poll(async () => (await read()).panel).toBe("Library");
-  await page.mouse.click(202, 292);
+  await page.mouse.click(342, 35);
+  await page.mouse.move(420, 120);
+  await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
+  await page.mouse.click(420, 120);
   await expect.poll(async () => (await read()).presentation.path.length).toBe(4);
   const diagram = await read();
   const edges = diagram.elements.filter(e => e.kind === "Connector");
@@ -296,4 +312,141 @@ test("format a note while editing and present an editable diagram", async ({ pag
   await expect.poll(async () => (await read()).presentation.index).toBe(3);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read()).view).toEqual(diagram.view);
+});
+
+test("dragging scales the label while the explicitly chosen styles survive reload", async ({ page }) => {
+  const lines = collector(page);
+  await page.goto("/");
+  await waitPainted(page, lines);
+  await expect(page.locator("#e6-live-region")).toHaveText(/^[1-9]\d* elements/);
+  const call = cmd => page.evaluate(cmd => window.e6paint.command(cmd), cmd);
+  const read = () => call({ op: "read" });
+  const selected = async () => {
+    const { selection, elements } = await read();
+    return elements.find(e => e.id === selection[0]);
+  };
+  await call({ op: "view", center: { x: 6000, y: 500 }, zoom: 1 });
+  await call({ op: "create", kind: "Rect", text: "Scale me",
+    bounds: { min: { x: 5800, y: 350 }, max: { x: 6000, y: 450 } } });
+  const toolbar = command => call({ op: "toolbar", command });
+  await toolbar({ Outline: { width: 7, color: 0xff207070 } });
+  await toolbar({ FontSize: 24 });
+  await toolbar({ Format: { Bold: true } });
+  await toolbar({ Panel: { SetColor: 0xffb3dedd } });
+  await page.mouse.move(680, 370);
+  await expect(page.locator("canvas")).toHaveCSS("cursor", "nwse-resize");
+  await page.mouse.down();
+  await page.mouse.move(880, 470, { steps: 12 });
+  await expect.poll(async () => (await selected()).font_size).toBeCloseTo(48, 0);
+  await page.mouse.up();
+  expect((await selected()).stroke.width).toBe(7);
+  expect((await read()).settings.defaults.font_size).toBe(24);
+  await page.reload();
+  await expect(page.locator("#e6-live-region")).toHaveText(/^[1-9]\d* elements/);
+  await call({ op: "view", center: { x: 9000, y: 500 }, zoom: 1 });
+  await page.keyboard.press("4");
+  await page.mouse.move(480, 270);
+  await expect(page.locator("canvas")).toHaveCSS("cursor", "crosshair");
+  await page.mouse.down();
+  await page.mouse.move(680, 370, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(selected).toMatchObject({
+    kind: "Rect", stroke: { width: 7, color: 0xff207070 }, font_size: 24,
+    fill: 0xffb3dedd, diagram: { typography: { bold: true } },
+  });
+});
+
+test("one-click tools place objects and a pinned arrow survives reload", async ({ page }) => {
+  const lines = collector(page);
+  await page.goto("/");
+  await waitPainted(page, lines);
+  const ready = () => expect(page.locator("#e6-live-region")).toHaveText(/^[1-9]\d* elements/);
+  await ready();
+  const call = cmd => page.evaluate(cmd => window.e6paint.command(cmd), cmd);
+  const read = () => call({ op: "read" });
+  const canvas = page.locator("#e6paint_canvas");
+  const place = async (railY, tool, x, y, kind) => {
+    await page.mouse.click(37, railY);
+    await expect.poll(async () => (await read()).tool).toBe(tool);
+    expect((await read()).panel).toBeNull();
+    await page.mouse.click(x, y);
+    await expect.poll(async () => (await read()).selection.length).toBe(1);
+    const { selection, elements } = await read();
+    const e = elements.find(item => item.id === selection[0]);
+    expect(e.kind).toBe(kind);
+    return e;
+  };
+  await call({ op: "view", center: { x: 6000, y: 500 }, zoom: 1 });
+  await place(350, "Rect", 350, 300, "Rect");
+  const note = await place(268, "Sticky", 780, 360, "Sticky");
+  await expect.poll(async () => (await read()).editing).toBe(note.id);
+  await page.keyboard.type("Pinned tools");
+  await page.keyboard.press("Escape");
+  await page.mouse.click(37, 350);
+  await expect.poll(async () => (await read()).tool).toBe("Rect");
+  await page.mouse.move(790, 90);
+  await expect(canvas).toHaveCSS("cursor", "pointer");
+  await page.mouse.click(790, 90);
+  await expect.poll(async () => (await read()).tool).toBe("Connector");
+  const pins = async () => (await read()).settings.defaults.pins;
+  await page.mouse.click(989, 90);
+  await expect.poll(pins).toEqual(["Arrow"]);
+  await page.reload();
+  await ready();
+  await expect.poll(pins).toEqual(["Arrow"]);
+  await call({ op: "view", center: { x: 6500, y: 500 }, zoom: 1 });
+  const arrow = await place(370, "Connector", 530, 520, "Connector");
+  expect(arrow.diagram.tips).toEqual(["None", "Arrow"]);
+  await page.mouse.click(37, 370);
+  await expect.poll(async () => (await read()).tool).toBe("Connector");
+  await page.mouse.move(989, 90);
+  await expect(canvas).toHaveCSS("cursor", "pointer");
+  await page.mouse.click(989, 90);
+  await expect.poll(pins).toEqual([]);
+});
+
+test("minimap toggles, coexists with panels and captures navigation while drawing", async ({ page }) => {
+  const lines = collector(page);
+  await page.goto("/");
+  await waitPainted(page, lines);
+  await expect(page.locator("#e6-live-region")).toHaveText(/^[1-9]\d* elements/);
+  const call = cmd => page.evaluate(cmd => window.e6paint.command(cmd), cmd);
+  const read = () => call({ op: "read" });
+  const enabled = async () => (await read()).settings.minimap;
+  const canvas = page.locator("#e6paint_canvas");
+  const toggle = async expected => {
+    await page.mouse.click(1068, 806);
+    await expect.poll(enabled).toBe(expected);
+  };
+  const initial = await read();
+  await call({ op: "settings", reduced_motion: true });
+  await toggle(true);
+  await page.mouse.click(1106, 806);
+  await expect.poll(async () => (await read()).panel).toBe("Layers");
+  await page.mouse.move(1219, 690);
+  await expect(canvas).toHaveCSS("cursor", "grab");
+  await toggle(false);
+  await page.mouse.click(37, 350);
+  await expect.poll(async () => (await read()).tool).toBe("Rect");
+  await toggle(true);
+  await page.mouse.click(1242, 806);
+  await expect.poll(async () => (await read()).view.zoom).toBeGreaterThan(initial.view.zoom);
+  const start = (await read()).view;
+  await page.mouse.move(1219, 690);
+  await expect(canvas).toHaveCSS("cursor", "grab");
+  await page.mouse.down();
+  await page.mouse.move(1260, 690, { steps: 8 });
+  await page.mouse.up();
+  const x = async () => (await read()).view.center.x;
+  await expect.poll(x).toBeGreaterThan(start.center.x + 100);
+  await page.mouse.click(1150, 690);
+  await expect.poll(x).toBeLessThan(start.center.x);
+  expect((await read()).view.zoom).toBe(start.zoom);
+  await page.mouse.click(1287, 604);
+  await expect.poll(async () => (await read()).view.zoom).toBeCloseTo(initial.view.zoom, 3);
+  await page.mouse.click(1322, 604);
+  await expect.poll(enabled).toBe(false);
+  await page.mouse.move(1219, 690);
+  await expect(canvas).toHaveCSS("cursor", "crosshair");
+  expect((await read()).elements.length).toBe(initial.elements.length);
 });

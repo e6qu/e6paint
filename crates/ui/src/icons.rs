@@ -5,8 +5,23 @@ use egui::{Color32, Painter, Rect, Shape, Stroke, StrokeKind};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Tool(Tool),
+    Duplicate,
+    Options,
     Templates,
     Shapes,
+    Share,
+    Repeat,
+    Group,
+    Ungroup,
+    Align,
+    TextAlign(e6_scene::TextAlign),
+    Visibility(bool),
+    Up,
+    Down,
+    Route,
+    Pause,
+    Pin,
+    Diagram,
     More,
     Undo,
     Redo,
@@ -57,6 +72,112 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Share => {
+            circle(5., 12., 3.);
+            for y in [5., 19.] {
+                circle(19., y, 3.);
+                let dy = (y - 12.) * 0.2;
+                path(&[(8., 12. + dy), (16., y - dy)]);
+            }
+        }
+        Icon::Repeat => {
+            path(&[(3., 11.), (3., 7.), (5., 5.), (20., 5.), (17., 2.)]);
+            path(&[(20., 5.), (17., 8.)]);
+            path(&[(21., 13.), (21., 17.), (19., 19.), (4., 19.), (7., 22.)]);
+            path(&[(4., 19.), (7., 16.)]);
+        }
+        Icon::Group | Icon::Ungroup => {
+            rect(6., 6., 7., 7.);
+            rect(11., 11., 7., 7.);
+            if icon == Icon::Group {
+                rect(2., 2., 20., 20.);
+            } else {
+                path(&[(2., 7.), (2., 2.), (7., 2.)]);
+                path(&[(22., 17.), (22., 22.), (17., 22.)]);
+            }
+        }
+        Icon::Visibility(visible) => {
+            path(&[
+                (1., 12.),
+                (5., 7.),
+                (9., 5.),
+                (15., 5.),
+                (19., 7.),
+                (23., 12.),
+                (19., 17.),
+                (15., 19.),
+                (9., 19.),
+                (5., 17.),
+                (1., 12.),
+            ]);
+            circle(12., 12., 3.);
+            if !visible {
+                path(&[(3., 3.), (21., 21.)]);
+            }
+        }
+        Icon::Up | Icon::Down => {
+            let y = |v: f32| if icon == Icon::Up { v } else { 24. - v };
+            path(&[(5., y(11.)), (12., y(4.)), (19., y(11.))]);
+            path(&[(12., y(4.)), (12., y(20.))]);
+        }
+        Icon::TextAlign(align) => {
+            for y in [4., 14.] {
+                path(&[(3., y), (21., y)]);
+            }
+            let x = match align {
+                e6_scene::TextAlign::Center => 6.,
+                e6_scene::TextAlign::Right => 9.,
+                _ => 3.,
+            };
+            for y in [9., 19.] {
+                path(&[(x, y), (x + 12., y)]);
+            }
+        }
+        Icon::Align => {
+            path(&[(3., 2.), (3., 22.)]);
+            rect(7., 5., 14., 5.);
+            rect(7., 14., 9., 5.);
+        }
+        Icon::Route => {
+            circle(4., 18., 2.);
+            path(&[(6., 18.), (12., 18.), (12., 6.), (22., 6.), (18., 2.)]);
+            path(&[(22., 6.), (18., 10.)]);
+        }
+        Icon::Pause => {
+            for x in [8., 16.] {
+                p.line_segment([pt(x, 4.), pt(x, 20.)], Stroke::new(4. * s, color));
+            }
+        }
+        Icon::Pin => {
+            path(&[
+                (7., 3.),
+                (17., 3.),
+                (15., 5.),
+                (15., 11.),
+                (18., 14.),
+                (6., 14.),
+                (9., 11.),
+                (9., 5.),
+                (7., 3.),
+            ]);
+            path(&[(12., 14.), (12., 22.)]);
+        }
+        Icon::Diagram => {
+            rect(9., 2., 6., 6.);
+            path(&[(12., 8.), (12., 12.), (5., 12.), (5., 16.)]);
+            path(&[(12., 12.), (19., 12.), (19., 16.)]);
+            rect(2., 16., 6., 6.);
+            rect(16., 16., 6., 6.);
+        }
+        Icon::Duplicate => {
+            rect(8., 8., 13., 13.);
+            path(&[(5., 16.), (3., 16.), (3., 3.), (16., 3.), (16., 5.)]);
+        }
+        Icon::Options => {
+            for x in [5., 12., 19.] {
+                p.circle_filled(pt(x, 12.), 1.8 * s, color);
+            }
+        }
         Icon::Map => {
             path(&[
                 (2., 5.),
@@ -204,7 +325,15 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         }
         Icon::Shapes => {
             rect(3., 3., 13., 13.);
-            p.circle_filled(pt(15., 15.), 6.5 * s, Color32::WHITE);
+            p.circle_filled(
+                pt(15., 15.),
+                6.5 * s,
+                if color == Color32::WHITE {
+                    crate::ACCENT
+                } else {
+                    Color32::WHITE
+                },
+            );
             circle(15., 15., 6.5);
         }
         Icon::Undo | Icon::Redo => {
