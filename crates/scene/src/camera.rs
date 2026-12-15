@@ -5,7 +5,7 @@ use crate::geom::{Aabb, Point, Size};
 /// Minimum zoom: screen pixels per world unit, zoomed far out.
 pub const MIN_ZOOM: f32 = 0.02;
 /// Maximum zoom: screen pixels per world unit, zoomed far in.
-pub const MAX_ZOOM: f32 = 64.0;
+pub const MAX_ZOOM: f32 = 65536.0;
 
 /// Orthographic camera over the world plane.
 ///

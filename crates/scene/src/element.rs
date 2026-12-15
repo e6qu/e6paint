@@ -150,6 +150,9 @@ pub struct CameraStep {
     pub zoom: f32,
     pub rotation: f32,
     pub translation: Point,
+    /// Horizontal displacement per vertical unit after rotation, around the view center.
+    #[serde(default)]
+    pub shear: f32,
     pub duration_ms: u32,
     #[serde(default)]
     pub easing: Easing,
@@ -162,6 +165,7 @@ impl CameraStep {
             zoom: 1.,
             rotation: 0.,
             translation: Point::ZERO,
+            shear: 0.,
             duration_ms: 760,
             easing: Easing::Smooth,
         }
@@ -172,13 +176,16 @@ impl CameraStep {
             return Err("Use up to 32 camera steps".into());
         }
         if steps.iter().any(|s| {
-            !(0.1..=16.).contains(&s.zoom)
+            !(0.01..=64.).contains(&s.zoom)
+                || !(-2.0..=2.).contains(&s.shear)
                 || !(0..=10000).contains(&s.duration_ms)
                 || !(-720.0..=720.).contains(&s.rotation)
                 || !(-2.0..=2.).contains(&s.translation.x)
                 || !(-2.0..=2.).contains(&s.translation.y)
         }) {
-            return Err("Invalid camera step. Check zoom, rotation, offset and duration.".into());
+            return Err(
+                "Invalid camera step. Check zoom, rotation, shear, offset and duration.".into(),
+            );
         }
         Ok(())
     }

@@ -211,6 +211,26 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
     );
     let template = invoke("board_insert_template", json!({"template":"Cutscene"}))?;
     let id = template["structuredContent"]["frames"][0].clone();
+    let rename = invoke(
+        "board_deck",
+        json!({"action":{"kind":"rename","slide":id,"name":"Sunrise"}}),
+    )?;
+    assert_eq!(rename["isError"], false);
+    let presentations = invoke("board_presentations", json!({}))?;
+    assert_eq!(
+        presentations["structuredContent"]["presentations"][0]["name"],
+        "Sunrise"
+    );
+    let decks = cli().arg("presentations").arg("{}").output()?;
+    assert!(
+        decks.status.success(),
+        "{}",
+        String::from_utf8_lossy(&decks.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&decks.stdout)?,
+        presentations["structuredContent"]
+    );
     let inventory = invoke("board_scenes", json!({}))?;
     assert_eq!(inventory["structuredContent"]["scripts"], 1);
     let list = cli().arg("scenes").arg("{}").output()?;

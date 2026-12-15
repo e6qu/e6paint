@@ -116,6 +116,7 @@ impl BoardApi {
                     - self.last_viewport.height * 0.5 / self.camera.zoom;
             }
             self.angle = k.turn.to_radians();
+            self.shear = k.shear;
         }
     }
 

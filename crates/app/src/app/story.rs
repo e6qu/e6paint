@@ -27,17 +27,35 @@ impl BoardApi {
             .is_some_and(|s| s.starts_with("story:art"))
     }
     pub(super) fn ultra(&self) -> bool {
+        self.builtin_zoom()
+            || self
+                .deck
+                .as_deref()
+                .is_some_and(|k| self.doc.deck_infinite(k))
+    }
+    pub(super) fn builtin_zoom(&self) -> bool {
         self.art() || self.deck.as_deref().is_some_and(|d| d.starts_with(ULTRA))
     }
 
     pub(super) fn portal(&self, frames: &[Element]) -> Option<Aabb> {
         if !self.ultra()
             || frames.len() < 2
-            || !frames.windows(2).all(|p| inside(p[0].bounds, p[1].bounds))
+            || (self.builtin_zoom() && !frames.windows(2).all(|p| inside(p[0].bounds, p[1].bounds)))
         {
             return None;
         }
         let b = frames.last()?.bounds;
+        if !self.builtin_zoom() {
+            let size = frames.first()?.bounds.size();
+            let scale = 0.36 * (b.size().width / size.width).min(b.size().height / size.height);
+            return Some(Aabb::from_min_size(
+                Point::new(
+                    b.max.x - b.size().width * 0.06 - size.width * scale,
+                    b.center().y - size.height * scale * 0.5,
+                ),
+                Size::new(size.width * scale, size.height * scale),
+            ));
+        }
         Some(if self.art() {
             e6_editor::catalog::art_inset(b)
         } else {
@@ -46,7 +64,17 @@ impl BoardApi {
     }
 
     pub(super) fn dive(&mut self, frames: &[Element], portal: Aabb) {
-        self.show_slide(0, frames, self.last_viewport);
+        // The script clock starts after the dive, so a first key or a linked
+        // animation cannot replace the portal transition mid-flight.
+        let enter = !frames[0].script.is_empty() && !self.chrome.reduced_motion;
+        if enter {
+            self.animation = None;
+            self.steps.clear();
+            self.present = Some(0);
+            self.fly_to(self.slide_camera(frames[0].bounds, self.last_viewport));
+        } else {
+            self.show_slide(0, frames, self.last_viewport);
+        }
         let destination = if let Some(first) = frames[0].button.first() {
             self.camera_for_step(portal, self.last_viewport, *first)
         } else {
@@ -55,6 +83,7 @@ impl BoardApi {
         if let Some(tween) = &mut self.camera_tween {
             // Fly through a live miniature. Swap to the full-size original at
             // the matching projection, before floating point precision erodes.
+            tween.enter = enter.then_some(frames[0].id);
             tween.rebase = Some(tween.to);
             tween.to = destination;
         }
@@ -67,8 +96,12 @@ impl BoardApi {
             .iter()
             .enumerate()
             .rev()
-            .find(|(i, f)| {
+            .filter(|(i, f)| {
                 f.bounds.contains(at) && (self.overview || parent_of(frames, *i) == Some(current))
+            })
+            .min_by(|(_, a), (_, b)| {
+                let area = |e: &Element| e.bounds.size().width * e.bounds.size().height;
+                area(a).total_cmp(&area(b))
             })
             .map(|(i, _)| i)
     }
@@ -80,9 +113,16 @@ impl BoardApi {
             return;
         };
         if self.deck.is_some() {
+            let tags: std::collections::BTreeSet<_> = frames
+                .iter()
+                .map(|f| format!("el_{}", f.id.raw()))
+                .collect();
             elements.retain(|e| {
                 if e.kind == ElementKind::Frame {
                     return frames.iter().any(|f| f.id == e.id);
+                }
+                if let Some(tag) = &e.frame {
+                    return tags.contains(tag);
                 }
                 frames.iter().any(|f| f.bounds.contains(e.bounds.center()))
             });
@@ -91,6 +131,9 @@ impl BoardApi {
             && let Some(root) = frames.first()
         {
             let mut copy = elements.clone();
+            if !self.builtin_zoom() {
+                copy.retain(|e| e.id == root.id || inside(root.bounds, e.bounds));
+            }
             project_layer(&mut copy, root.bounds, portal);
             if self.art()
                 && let Some(last) = frames.last()
@@ -139,6 +182,7 @@ pub(super) struct ScriptedView {
     animation: Option<animation::Animation>,
     camera: Camera,
     angle: f32,
+    shear: f32,
     deck: Option<String>,
     frame: Option<ElementId>,
     overview: bool,
@@ -184,8 +228,9 @@ impl BoardApi {
             self.camera_tween = None;
             self.camera = view.camera;
             self.angle = view.angle;
+            self.shear = view.shear;
         } else {
-            self.fly_to_pose(view.camera, view.angle, PRESENT_TWEEN);
+            self.fly_affine(view.camera, view.angle, view.shear, PRESENT_TWEEN);
         }
         true
     }
@@ -208,6 +253,7 @@ impl BoardApi {
             }),
             camera: self.camera,
             angle: self.angle,
+            shear: self.shear,
             deck: self.deck.clone(),
             frame: self.present.and_then(|i| frames.get(i).map(|f| f.id)),
             overview: self.overview,
@@ -255,9 +301,10 @@ impl BoardApi {
             self.overview = false;
             self.context_at = None;
             let to = self.camera_for_step(frame.bounds, self.last_viewport, step);
-            self.fly_to_pose(
+            self.fly_affine(
                 to,
                 step.rotation.to_radians(),
+                step.shear,
                 Duration::from_millis(step.duration_ms.into()),
             );
             if let Some(tween) = &mut self.camera_tween {
@@ -267,8 +314,17 @@ impl BoardApi {
         }
         Ok(())
     }
+    pub(super) fn unskew(&self, p: Point, pivot: Point) -> Point {
+        Point::new(p.x - self.shear * (p.y - pivot.y), p.y)
+    }
+    pub(super) fn display_point(&self, p: Point) -> Point {
+        let pivot = self.viewport_center_world();
+        let q = e6_scene::geom::rotate_about(p, pivot, self.angle);
+        Point::new(q.x + self.shear * (q.y - pivot.y), q.y)
+    }
     pub(super) fn unturn(&self, p: Point) -> Point {
-        e6_scene::geom::unrotate_about(p, self.viewport_center_world(), self.angle)
+        let pivot = self.viewport_center_world();
+        e6_scene::geom::unrotate_about(self.unskew(p, pivot), pivot, self.angle)
     }
     pub(super) fn turn_scene(&self, elements: &mut [Element]) {
         if self.angle == 0. {

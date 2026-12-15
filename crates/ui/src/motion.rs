@@ -172,6 +172,7 @@ impl Chrome {
                                 ("Pull back", 1000, 0.82, 0., 0.),
                                 ("Pan right", 900, 1.15, 0., 0.12),
                                 ("Spin", 1600, 1., 360., 0.),
+                                ("Skew", 850, 1., 0., 0.),
                             ] {
                                 if ui.button(name).clicked()
                                     && let Some(s) = moves.get_mut(*index)
@@ -181,6 +182,9 @@ impl Chrome {
                                     s.rotation = turn;
                                     s.zoom = zoom;
                                     s.translation.x = x;
+                                    if name == "Skew" {
+                                        s.shear = 0.35;
+                                    }
                                     ui.close();
                                 }
                             }
@@ -307,6 +311,16 @@ fn edit_list(
     });
 }
 
+pub(super) fn skew_control(ui: &mut Ui, shear: &mut f32) {
+    ui.add(
+        egui::DragValue::new(shear)
+            .prefix("Shear  ")
+            .speed(0.01)
+            .range(-2.0..=2.),
+    )
+    .on_hover_text("Horizontal skew after rotation · zero keeps the view straight");
+}
+
 fn inspector(
     ui: &mut Ui,
     step: Option<&mut CameraStep>,
@@ -349,6 +363,7 @@ fn inspector(
         if glyph(ui, Icon::Fit, "Reset framing", false, 30.).clicked() {
             s.zoom = 1.;
             s.rotation = 0.;
+            s.shear = 0.;
             s.translation = Point::ZERO;
         }
     });
@@ -361,7 +376,7 @@ fn inspector(
         ui.add(
             egui::DragValue::new(&mut s.zoom)
                 .speed(0.02)
-                .range(0.1..=16.)
+                .range(0.01..=64.)
                 .prefix("Zoom  ")
                 .suffix("×"),
         );
@@ -372,6 +387,7 @@ fn inspector(
                 .prefix("Turn  ")
                 .suffix("°"),
         );
+        skew_control(ui, &mut s.shear);
         for (axis, n) in [("X  ", &mut s.translation.x), ("Y  ", &mut s.translation.y)] {
             ui.add(
                 egui::DragValue::new(n)
@@ -435,7 +451,8 @@ pub(super) fn framing(
         })
     };
     let (sin, cos) = angle(s).sin_cos();
-    let shape = dimensions(s);
+    let mut shape = dimensions(s);
+    shape.x += s.shear.abs() * shape.y;
     let footprint = vec2(
         cos.abs() * shape.x
             + sin.abs() * shape.y
@@ -512,7 +529,10 @@ pub(super) fn framing(
             crop.right_bottom(),
             crop.left_bottom(),
         ]
-        .map(|pt| center + rotation * (pt - center))
+        .map(|pt| {
+            let v = pt - center;
+            center + rotation * vec2(v.x - s.shear * v.y, v.y)
+        })
     };
     let near_handle = |point: egui::Pos2| corners(s).iter().any(|pt| pt.distance(point) < 13.);
     let grip = response.hover_pos().is_some_and(near_handle);
@@ -551,7 +571,7 @@ pub(super) fn framing(
                 s.zoom = (start.zoom * b.length() / a.length().max(1.)).clamp(0.01, 64.);
             } else {
                 s.rotation = (start.rotation - angle).clamp(-720., 720.);
-                s.zoom = (start.zoom * a.length() / b.length().max(1.)).clamp(0.1, 16.);
+                s.zoom = (start.zoom * a.length() / b.length().max(1.)).clamp(0.01, 64.);
             }
         } else {
             let d = point - origin;

@@ -151,6 +151,44 @@ pub fn dark_palette(elements: &mut [Element]) {
     }
 }
 
+/// Include both wings of the inverse viewport in culling before applying the
+/// camera skew to the whole vector scene, including strokes and images.
+pub fn build_skewed_view(
+    scene: &mut Scene,
+    camera: &Camera,
+    viewport: Size,
+    elements: &[Element],
+    sketch: bool,
+    dark: bool,
+    shear: f32,
+) -> DisplayStats {
+    let mut layer = Scene::new();
+    let margin = viewport.height * 0.5 * shear.abs();
+    let mut expanded = *camera;
+    expanded.origin.x -= margin / camera.zoom;
+    let stats = build_display_list_themed(
+        &mut layer,
+        &expanded,
+        Size::new(viewport.width + 2. * margin, viewport.height),
+        elements,
+        sketch,
+        false,
+        dark,
+    );
+    scene.append(
+        &layer,
+        Some(Affine::new([
+            1.,
+            0.,
+            shear.into(),
+            1.,
+            (-margin - shear * viewport.height * 0.5).into(),
+            0.,
+        ])),
+    );
+    stats
+}
+
 pub fn build_display_list_themed(
     scene: &mut Scene,
     camera: &Camera,
@@ -675,7 +713,7 @@ pub fn export_svg(elements: &[Element], title: &str) -> Result<String, String> {
             bounds.size().height + pad * 2.0,
         ),
     );
-    svg_document(elements, title, view, None, false)
+    svg_document(elements, title, view, None, false, 0.)
 }
 
 /// ViewBox units are world coordinates. Output dimensions are physical pixels,
@@ -694,11 +732,20 @@ pub fn themed_viewport_svg(
     viewport: Size,
     dark: bool,
 ) -> Result<String, String> {
+    skewed_viewport_svg(elements, camera, viewport, dark, 0.)
+}
+pub fn skewed_viewport_svg(
+    elements: &[Element],
+    camera: &Camera,
+    viewport: Size,
+    dark: bool,
+    shear: f32,
+) -> Result<String, String> {
     let view = camera.viewport_aabb(viewport);
     if !view.size().is_positive() || !viewport.is_positive() {
         return Err("The viewport is too small to represent at this position".into());
     }
-    svg_document(elements, "e6paint view", view, Some(viewport), dark)
+    svg_document(elements, "e6paint view", view, Some(viewport), dark, shear)
 }
 
 /// `M x y L x y …` for a point list; `None` when fewer than two points can form
@@ -725,6 +772,7 @@ fn svg_document(
     view: Aabb,
     viewport: Option<Size>,
     dark: bool,
+    shear: f32,
 ) -> Result<String, String> {
     let size = viewport.unwrap_or_else(|| view.size());
     let mut out = format!(
@@ -748,6 +796,12 @@ fn svg_document(
         ));
     }
 
+    if shear != 0. {
+        out.push_str(&format!(
+            r#"<g transform="matrix(1 0 {shear} 1 {} 0)">"#,
+            -shear * view.center().y
+        ));
+    }
     for element in elements {
         if element.hidden {
             continue;
@@ -891,6 +945,9 @@ fn svg_document(
         }
     }
 
+    if shear != 0. {
+        out.push_str("</g>");
+    }
     out.push_str("</svg>");
     Ok(out)
 }

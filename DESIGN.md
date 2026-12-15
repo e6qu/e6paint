@@ -248,19 +248,30 @@ with bounded copies and a clock that wraps. A linked scene starts on a later
 tick so cycles consume no recursive stack. Navigation stores at most 32 prior
 animation poses. Source errors reach the author before save or preview.
 
+Presentation membership lives on frames. The navigator and the API derive
+the same list from stable custom membership IDs and template provenance.
+The Loro metadata keys `deck.name.<key>` and `deck.infinite.<key>` persist a
+name and an opt-in zoom loop independently of frame titles. Geometry determines
+nesting within a deck. A map drag commits a single move of its slide, nested
+slides and attached layers. Layer order and presentation order stay independent.
+
 The optional Loro `button` field stores a validated JSON array of camera poses.
 Legacy objects without this field have no action. The shell interpolates zoom
 logarithmically and applies rotation to display copies about the viewport pivot.
-Hit testing applies the inverse rotation. The clean screenshot uses the same
-display transform. Camera motion and the selected presentation stay local.
+Camera steps and timeline keys optionally apply a horizontal shear after
+rotation. Vector rendering expands the culling region for the inverse skew.
+The text overlay transforms private copies of glyph meshes. Picking, panning
+and zoom anchors undo the shear before rotation. SVG viewport capture applies
+the same affine transform. Camera motion and the selected presentation stay local.
 
 Nested loops render a projected copy of the active deck inside the final
 frame. At the end of the dive the camera switches to the equivalent projection
 of the original root. This repeats without shrinking stored geometry or
 increasing the global zoom limit. The art loop also projects the outer petals
-across the boundary and uses constant log-zoom speed. A loop needs a visible,
-strictly nested path. Reordering or moving frames out of containment leaves
-ordinary slide navigation available.
+across the boundary and uses constant log-zoom speed. The built-in art and ultrazoom paths require strict nesting. A custom deck
+can project its opening slide inside the final slide across arbitrary layouts.
+The finite board camera supports up to 65,536 pixels per world unit. Repeated
+dives rebase each lap to keep playback independent of this limit.
 
 ## 7. The DSL ("mol") and importers
 

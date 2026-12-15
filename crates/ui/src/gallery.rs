@@ -23,66 +23,79 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme) {
     let px = |p: Point| start + vec2(p.x, p.y) * scale;
     let painter = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
     for e in &l.elements {
-        let b = e.bounds;
-        let area = Rect::from_min_max(px(b.min), px(b.max));
-        if area.width().max(area.height()) < 0.6 {
-            continue;
-        }
-        if e.is_line() {
-            painter.add(egui::Shape::line(
-                e.path().iter().copied().map(px).collect(),
-                Stroke::new(1., rgb(e.color)),
-            ));
-            continue;
-        }
-        if e.kind != ElementKind::Text && e.color >> 24 > 0 {
-            let points = e
-                .diagram
-                .form
-                .polygon(b)
-                .into_iter()
-                .map(|p| px(rotate_about(p, b.center(), e.rotation)))
-                .collect();
-            let stroke = if e.stroke_width > 0. {
-                Stroke::new(0.65, rgb(e.stroke_color))
-            } else {
-                Stroke::NONE
-            };
-            painter.add(egui::Shape::convex_polygon(points, rgb(e.color), stroke));
-        }
-        if e.text.is_empty() || e.kind == ElementKind::Frame || area.width() < 5. {
-            continue;
-        }
-        let size = e.font_size * scale;
-        let ink = rgb(e
+        preview_element(&painter, e, scale, &px);
+    }
+}
+
+pub(super) fn preview_element(
+    painter: &egui::Painter,
+    e: &Element,
+    scale: f32,
+    px: &dyn Fn(Point) -> egui::Pos2,
+) {
+    if e.hidden {
+        return;
+    }
+
+    let b = e.bounds;
+    let area = Rect::from_min_max(px(b.min), px(b.max));
+    if area.width().max(area.height()) < 0.6 {
+        return;
+    }
+    if e.is_line() {
+        painter.add(egui::Shape::line(
+            e.path().iter().copied().map(px).collect(),
+            Stroke::new(1., rgb(e.color)),
+        ));
+        return;
+    }
+    if e.kind != ElementKind::Text && e.color >> 24 > 0 {
+        let points = e
             .diagram
-            .label_color
-            .unwrap_or(if e.kind == ElementKind::Text {
-                e.color
-            } else {
-                0xff23253a
-            }));
-        if size >= 5.
-            && size * e.text.chars().count() as f32 * 0.56 < area.width()
-            && !e.text.contains('\n')
-        {
-            painter
-                .with_clip_rect(area.intersect(painter.clip_rect()))
-                .text(
-                    area.center(),
-                    Align2::CENTER_CENTER,
-                    &e.text,
-                    FontId::proportional(size),
-                    ink,
-                );
-        } else if size >= 1. {
-            let w = (size * e.text.chars().count() as f32 * 0.42).min(area.width() * 0.72);
-            painter.rect_filled(
-                Rect::from_center_size(area.center(), vec2(w, size * 0.65)),
-                1.,
-                ink.gamma_multiply(0.66),
+            .form
+            .polygon(b)
+            .into_iter()
+            .map(|p| px(rotate_about(p, b.center(), e.rotation)))
+            .collect();
+        let stroke = if e.stroke_width > 0. {
+            Stroke::new(0.65, rgb(e.stroke_color))
+        } else {
+            Stroke::NONE
+        };
+        painter.add(egui::Shape::convex_polygon(points, rgb(e.color), stroke));
+    }
+    if e.text.is_empty() || e.kind == ElementKind::Frame || area.width() < 5. {
+        return;
+    }
+    let size = e.font_size * scale;
+    let ink = rgb(e
+        .diagram
+        .label_color
+        .unwrap_or(if e.kind == ElementKind::Text {
+            e.color
+        } else {
+            0xff23253a
+        }));
+    if size >= 5.
+        && size * e.text.chars().count() as f32 * 0.56 < area.width()
+        && !e.text.contains('\n')
+    {
+        painter
+            .with_clip_rect(area.intersect(painter.clip_rect()))
+            .text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                &e.text,
+                FontId::proportional(size),
+                ink,
             );
-        }
+    } else if size >= 1. {
+        let w = (size * e.text.chars().count() as f32 * 0.42).min(area.width() * 0.72);
+        painter.rect_filled(
+            Rect::from_center_size(area.center(), vec2(w, size * 0.65)),
+            1.,
+            ink.gamma_multiply(0.66),
+        );
     }
 }
 
@@ -415,45 +428,5 @@ impl Chrome {
             self.category = "";
             self.template_search.clear();
         }
-    }
-
-    pub(super) fn presentations(
-        &self,
-        ui: &mut Ui,
-        view: &BoardView<'_>,
-        cmd: &mut HudCommand,
-        side: f32,
-    ) {
-        if !view
-            .elements
-            .iter()
-            .any(|e| (e.story_frame() || e.diagram.presentation.is_some()) && !e.hidden)
-        {
-            return;
-        }
-        let mut frames: Vec<_> = view
-            .elements
-            .iter()
-            .filter(|e| !e.hidden && e.kind == ElementKind::Frame)
-            .collect();
-        frames.sort_by_key(|e| e.diagram.order.unwrap_or(u32::MAX));
-        let menu = glyph(ui, Icon::Layers, "Presentations", false, side);
-        egui::Popup::menu(&menu)
-            .frame(surface(ui.ctx(), 10))
-            .show(|ui| {
-                ui.strong("Presentations");
-                let mut shown = std::collections::BTreeSet::new();
-                for (i, e) in frames.iter().enumerate() {
-                    if let Some(key) = e6_editor::catalog::story_key(e)
-                        && shown.insert(key)
-                    {
-                        let name = format!("{}    {}", shown.len(), layer_name(e));
-                        if ui.button(name).clicked() {
-                            *cmd = HudCommand::BeginPresentation(i);
-                            ui.close();
-                        }
-                    }
-                }
-            });
     }
 }

@@ -8,6 +8,7 @@ pub mod align;
 pub mod animation;
 pub mod catalog;
 pub mod connection;
+pub mod decks;
 pub mod gesture;
 pub mod resize;
 pub mod scenes;

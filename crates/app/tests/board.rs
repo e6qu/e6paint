@@ -1200,3 +1200,156 @@ fn page_scenes_track_independent_decks_hidden_targets_and_undo() -> TestResult<(
     assert_eq!(run(&mut api, list)?, page);
     Ok(())
 }
+
+#[test]
+fn spatial_decks_move_reorder_and_rebase_without_changing_content() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let deck = |a: Value| json!({"op":"deck","action":a});
+    let list = json!({"op":"presentations"});
+    let read = json!({"op":"read"});
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let root = run(
+        &mut api,
+        deck(json!({"kind":"create","name":"Board tour","origin":{"x":0,"y":0}})),
+    )?;
+    let id = root["slide"].clone();
+    let a = make(&mut api, "Rect", 75)?;
+    let b = make(&mut api, "Sticky", 305)?;
+    run(
+        &mut api,
+        deck(json!({"kind":"layer","slide":id,"id":a,"index":0})),
+    )?;
+    let members = snapshot(&mut api)?.frame_members(serde_json::from_value(id.clone())?);
+    assert_eq!(json!(members), json!([b, a]));
+    let right = run(
+        &mut api,
+        deck(json!({"kind":"add","slide":id,"placement":"right"})),
+    )?["slide"]
+        .clone();
+    let child = run(
+        &mut api,
+        deck(json!({"kind":"add","slide":right,"placement":"inside"})),
+    )?["slide"]
+        .clone();
+    run(
+        &mut api,
+        deck(json!({"kind":"infinite","slide":right,"enabled":true})),
+    )?;
+    let other = run(
+        &mut api,
+        deck(json!({"kind":"create","name":"Elsewhere","origin":{"x":-5000,"y":1000}})),
+    )?;
+    run(&mut api, json!({"op":"select","ids":[a]}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Present"}))?;
+    assert_eq!(
+        run(&mut api, read.clone())?["presentation"]["deck"],
+        root["deck"]
+    );
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"ExitPresentation"}),
+    )?;
+    let before = run(&mut api, list.clone())?;
+    assert_eq!(
+        before["presentations"][0]["slides"],
+        json!([id, right, child])
+    );
+    assert_eq!(
+        before["presentations"][1]["slides"],
+        json!([other["slide"]])
+    );
+    let doc = snapshot(&mut api)?;
+    let key = root["deck"].as_str().ok_or("deck key")?;
+    assert!(doc.deck_infinite(key));
+    assert_eq!(doc.deck_name(key), "Board tour");
+    run(
+        &mut api,
+        deck(json!({"kind":"move","slide":child,"whole":true,"origin":{"x":3000,"y":-900}})),
+    )?;
+    let moved = run(&mut api, list.clone())?;
+    assert_eq!(moved["presentations"][1], before["presentations"][1]);
+    let obj = snapshot(&mut api)?
+        .elements()
+        .into_iter()
+        .find(|e| json!(e.id) == a)
+        .ok_or("missing layer")?;
+    assert_eq!(obj.bounds.min, Point::new(3075., -850.));
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(run(&mut api, list.clone())?, before);
+    run(
+        &mut api,
+        deck(json!({"kind":"reorder","slide":child,"index":0})),
+    )?;
+    assert_eq!(
+        run(&mut api, list.clone())?["presentations"][0]["slides"],
+        json!([child, id, right])
+    );
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"BeginPresentation":2}}),
+    )?;
+    let p = run(&mut api, read.clone())?;
+    assert_eq!(p["presentation"]["parent"], 1);
+    assert_eq!(p["presentation"]["path"], json!([id, right, child]));
+    for lap in 1..=12 {
+        run(&mut api, json!({"op":"navigate","direction":"next"}))?;
+        let state = run(&mut api, read.clone())?;
+        assert_eq!(state["presentation"]["index"], 0);
+        assert_eq!(state["presentation"]["laps"], lap);
+        run(&mut api, json!({"op":"navigate","direction":"last"}))?;
+    }
+    run(&mut api, json!({"op":"navigate","direction":"parent"}))?;
+    assert_eq!(run(&mut api, read)?["presentation"]["index"], 1);
+    assert_eq!(run(&mut api, list)?, before);
+    assert_eq!(snapshot(&mut api)?.elements(), doc.elements());
+    Ok(())
+}
+
+#[test]
+fn skewed_camera_projects_labels_and_pointer_hits_and_rewinds() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let id = run(
+        &mut api,
+        json!({"op":"deck","action":{"kind":"create","origin":{"x":0,"y":0}}}),
+    )?["slide"]
+        .clone();
+    let note = make(&mut api, "Sticky", 160)?;
+    let step = json!({"target":id,"zoom":1.1,"rotation":21,"translation":{"x":0.1,"y":-0.1},"shear":0.5,"duration_ms":0});
+    run(&mut api, json!({"op":"set_button","id":id,"steps":[step]}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Present"}))?;
+    let at = json!({"x":220,"y":95});
+    let projected = run(&mut api, json!({"op":"hit_test","at":at}))?;
+    let target = run(
+        &mut api,
+        json!({"op":"hit_test","at":projected["screen"],"screen":true}),
+    )?;
+    assert_eq!(target["id"], note);
+    let p: Point = serde_json::from_value(target["at"].clone())?;
+    assert!((p.x - 220.).abs() < 0.001 && (p.y - 95.).abs() < 0.001);
+    let png = run(&mut api, json!({"op":"screenshot","scope":"viewport"}))?;
+    assert_eq!(png["shear"], 0.5);
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"ExitPresentation"}),
+    )?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["presentation"]["shear"],
+        0.
+    );
+    let source = format!("frame {id}\ncamera\nat 0 1 0 0 0\nat 1000 2 45 0 0 linear shear -0.5");
+    let clip = e6_editor::animation::compile(&source)?;
+    assert_eq!(clip.camera(500).shear, -0.25);
+    assert_eq!(clip, e6_editor::animation::compile(&clip.source())?);
+    run(
+        &mut api,
+        json!({"op":"preview_script","source":source,"time_ms":500}),
+    )?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["presentation"]["shear"],
+        -0.25
+    );
+    assert!(e6_editor::animation::compile("frame 1\ncamera\nat 1 1 0 0 0 shear 3").is_err());
+    Ok(())
+}

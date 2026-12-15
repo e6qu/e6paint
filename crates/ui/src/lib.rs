@@ -10,6 +10,7 @@ use e6_scene::{Camera, Element, ElementId, ElementKind};
 
 mod canvas;
 mod chrome;
+mod decks;
 mod diagram;
 mod gallery;
 mod icons;
@@ -28,6 +29,7 @@ pub use canvas::CanvasViewport;
 pub enum PanelAction {
     SetColor(u32),
     ToggleHidden(ElementId),
+    ToggleLock(ElementId),
     Insert(LibraryEntry),
 }
 
@@ -325,6 +327,7 @@ pub enum DrawerTab {
     Help,
     Layers,
     Scenes,
+    Presentations,
     Code,
 }
 
@@ -413,7 +416,9 @@ pub fn draw_canvas_text(
     elements: &[Element],
     viewport: CanvasViewport,
     editing: Option<ElementId>,
+    shear: f32,
 ) -> Result<(), String> {
+    let skew = |p: egui::Pos2| egui::pos2(p.x + shear * (p.y - viewport.rect.center().y), p.y);
     for element in elements {
         if element.hidden
             || element.story_frame()
@@ -429,7 +434,7 @@ pub fn draw_canvas_text(
             viewport.project(camera, element.bounds.max),
         );
         if !rect
-            .expand(rect.size().length() + size * 2.)
+            .expand(rect.size().length() + size * 2. + shear.abs() * viewport.rect.height() * 0.5)
             .intersects(viewport.rect)
         {
             continue;
@@ -469,14 +474,26 @@ pub fn draw_canvas_text(
                     } else {
                         egui::Color32::WHITE
                     };
-                    painter.rect_filled(
-                        egui::Rect::from_center_size(
-                            center,
-                            galley.size() * factor + egui::vec2(10., 4.),
-                        ),
-                        4.,
-                        bg,
+                    let r = egui::Rect::from_center_size(
+                        center,
+                        galley.size() * factor + egui::vec2(10., 4.),
                     );
+                    if shear == 0. {
+                        painter.rect_filled(r, 4., bg);
+                    } else {
+                        painter.add(egui::Shape::convex_polygon(
+                            [
+                                r.left_top(),
+                                r.right_top(),
+                                r.right_bottom(),
+                                r.left_bottom(),
+                            ]
+                            .map(skew)
+                            .to_vec(),
+                            bg,
+                            egui::Stroke::NONE,
+                        ));
+                    }
                 }
                 center + egui::vec2((x - 0.5) * width, -height * 0.5)
             }
@@ -489,12 +506,32 @@ pub fn draw_canvas_text(
             rotated.to_vec2() * (1. - factor),
             factor,
         ));
+        // Bake rotation and shear into a private copy of the laid-out glyph mesh.
+        // Leave the cached galley and atlas coordinates untouched.
+        if shear != 0. {
+            let rotate = egui::emath::Rot2::from_angle(shape.angle);
+            shape.pos = skew(shape.pos);
+            shape.angle = 0.;
+            let g = std::sync::Arc::make_mut(&mut shape.galley);
+            g.mesh_bounds = egui::Rect::NOTHING;
+            for row in &mut g.rows {
+                let offset = row.pos.to_vec2();
+                row.pos = egui::Pos2::ZERO;
+                let visuals = &mut std::sync::Arc::make_mut(&mut row.row).visuals;
+                for vertex in &mut visuals.mesh.vertices {
+                    let v = rotate * (offset + vertex.pos.to_vec2());
+                    vertex.pos = egui::pos2(v.x + shear * v.y, v.y);
+                }
+                visuals.mesh_bounds = visuals.mesh.calc_bounds();
+                g.mesh_bounds = g.mesh_bounds.union(visuals.mesh_bounds);
+            }
+        }
         // The bundled faces have one weight. Thicken the same glyph outlines
         // without changing advances or line breaks.
         if element.diagram.typography.bold {
             let mut weight = shape.clone();
-            weight.pos +=
-                egui::emath::Rot2::from_angle(element.rotation) * egui::vec2(size * 0.038, 0.);
+            let v = egui::emath::Rot2::from_angle(element.rotation) * egui::vec2(size * 0.038, 0.);
+            weight.pos += egui::vec2(v.x + shear * v.y, v.y);
             painter.add(weight);
         }
         painter.add(shape);

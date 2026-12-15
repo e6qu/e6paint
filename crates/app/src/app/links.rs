@@ -26,6 +26,7 @@ struct Pose {
     y: f32,
     scale: f32,
     degrees: f32,
+    shear: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,7 +96,7 @@ impl Route {
         };
         let pose = match tail {
             [] => None,
-            ["at", x, y, z, angle] if matches!(target, Target::Slide(_)) => {
+            ["at", x, y, z, angle, rest @ ..] if matches!(target, Target::Slide(_)) => {
                 let num = |n: &str| {
                     n.parse::<f32>()
                         .ok()
@@ -111,6 +112,11 @@ impl Route {
                     y: num(y)?,
                     scale,
                     degrees: num(angle)?,
+                    shear: match rest {
+                        [] => 0.,
+                        [n] if num(n)?.abs() <= 2. => num(n)?,
+                        _ => return Err("Invalid camera shear".into()),
+                    },
                 })
             }
             _ => return Err("Invalid board link".into()),
@@ -148,6 +154,9 @@ impl Route {
                 "/at/{:.6}/{:.6}/{}/{:.3}",
                 p.x, p.y, p.scale, p.degrees
             ));
+            if p.shear != 0. {
+                path.push_str(&format!("/{}", p.shear))
+            }
         }
         path
     }
@@ -320,22 +329,23 @@ impl BoardApi {
         let frame = self.presentation_frames().get(index)?.clone();
         let bounds = frame.bounds;
         let fit = self.slide_camera(bounds, self.last_viewport);
-        let step = if self.ultra() {
+        let step = if self.builtin_zoom() {
             e6_editor::catalog::looping_camera_step(index, frame.id, self.art())
         } else {
             e6_scene::CameraStep::fit(frame.id)
         };
         let normal = self.camera_for_step(bounds, self.last_viewport, step);
-        let (camera, angle) = self
+        let (camera, angle, shear) = self
             .camera_tween
             .as_ref()
-            .map_or((self.camera, self.angle), |t| {
-                (t.rebase.unwrap_or(t.to), t.to_angle)
+            .map_or((self.camera, self.angle, self.shear), |t| {
+                (t.rebase.unwrap_or(t.to), t.to_angle, t.to_shear)
             });
         if self.animation.is_none()
             && (camera.origin.x - normal.origin.x).abs() * camera.zoom < 0.01
             && (camera.origin.y - normal.origin.y).abs() * camera.zoom < 0.01
             && (camera.zoom - normal.zoom).abs() < 0.00001
+            && shear == 0.
             && (angle - step.rotation.to_radians()).abs() < 0.00001
         {
             return None;
@@ -350,6 +360,7 @@ impl BoardApi {
             y: (at.y - bounds.center().y) / bounds.size().height,
             scale: camera.zoom / fit.zoom,
             degrees: angle.to_degrees(),
+            shear,
         })
     }
 
@@ -643,6 +654,7 @@ impl BoardApi {
                         ),
                     };
                     self.angle = p.degrees.to_radians();
+                    self.shear = p.shear;
                 }
             }
             Target::Canvas if route.source == Source::Welcome => {

@@ -30,8 +30,13 @@ impl Timeline {
                     Easing::EaseOut => "out",
                     Easing::Hold => "hold",
                 };
+                let skew = if k.shear == 0. {
+                    String::new()
+                } else {
+                    format!(" shear {}", k.shear)
+                };
                 out.push_str(&format!(
-                    "at {} {} {} {} {} {curve}\n",
+                    "at {} {} {} {} {} {curve}{skew}\n",
                     k.ms, k.scale, k.turn, k.offset.x, k.offset.y
                 ));
             }
@@ -151,10 +156,19 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                         vars.remove("i");
                     }
                 }
-                [op @ ("at" | "after"), ms, scale, turn, x, y, tail @ ..] if tail.len() <= 1 => {
+                [op @ ("at" | "after"), ms, scale, turn, x, y, tail @ ..] => {
                     let t = tracks
                         .last_mut()
                         .ok_or("Start a camera or object track first")?;
+                    let (tail, shear) = match tail {
+                        [prefix @ .., "shear", n] => {
+                            if t.object.is_some() {
+                                return Err("Shear is a camera action".into());
+                            }
+                            (prefix, value(n)?)
+                        }
+                        _ => (tail, 0.),
+                    };
                     let easing = match tail {
                         [] => Easing::Smooth,
                         [curve] => {
@@ -175,12 +189,13 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                         ms,
                         scale: value(scale)?,
                         turn: value(turn)?,
+                        shear,
                         offset: Point::new(value(x)?, value(y)?),
                         easing,
                     };
                     if !k.valid() {
                         return Err(
-                            "Check time, scale (0.01–64), turn (±36000°) and offsets (±8)".into(),
+                            "Check time, scale (0.01–64), turn (±36000°) offsets (±8) and shear (±2)".into(),
                         );
                     }
                     count += 1;
@@ -229,7 +244,9 @@ pub fn compile(source: &str) -> Result<Timeline, String> {
     if mode.recursive() {
         let a = clip.camera(0);
         let b = clip.camera(d);
-        if a.scale != 1.
+        if a.shear != 0.
+            || b.shear != 0.
+            || a.scale != 1.
             || a.offset != Point::ZERO
             || a.turn != 0.
             || b.scale < 2.
@@ -237,7 +254,7 @@ pub fn compile(source: &str) -> Result<Timeline, String> {
             || b.offset.x.abs().max(b.offset.y.abs()) > 0.5 - 0.5 / b.scale
         {
             return Err(
-                "Dive and out start at fit and end inside the frame at 2× or more with whole turns"
+                "Dive and out start at fit and end inside the frame at 2× or more with whole turns and zero end shear"
                     .into(),
             );
         }

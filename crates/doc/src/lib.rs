@@ -421,7 +421,31 @@ impl BoardDoc {
         }
     }
 
-    /// The `meta.title` value.
+    /// Deck metadata follows a stable membership key, independent of slide order.
+    pub fn new_presentation_id(&self) -> Result<ElementId, DocError> {
+        self.mint_id()
+    }
+    pub fn deck_name(&self, key: &str) -> String {
+        self.meta_str(&format!("deck.name.{key}"))
+    }
+    pub fn rename_deck(&self, key: &str, name: &str) -> Result<(), DocError> {
+        self.doc
+            .get_map("meta")
+            .insert(&format!("deck.name.{key}"), name)?;
+        Ok(())
+    }
+    pub fn deck_infinite(&self, key: &str) -> bool {
+        self.meta_str(&format!("deck.infinite.{key}")) == "true"
+    }
+    pub fn set_deck_infinite(&self, key: &str, enabled: bool) -> Result<(), DocError> {
+        self.doc.get_map("meta").insert(
+            &format!("deck.infinite.{key}"),
+            if enabled { "true" } else { "false" },
+        )?;
+        Ok(())
+    }
+
+    /// The board title.
     pub fn title(&self) -> String {
         self.meta_str("title")
     }
@@ -1175,6 +1199,10 @@ impl BoardDoc {
         self.mov_zorder(id, 0)
     }
 
+    /// Move to another element's paint-order position in the same commit.
+    pub fn move_to_layer(&self, id: ElementId, target: ElementId) -> Result<(), DocError> {
+        self.mov_zorder(id, self.zorder_index(&id_key(target))?)
+    }
     fn mov_zorder(&self, id: ElementId, target: usize) -> Result<(), DocError> {
         let key = id_key(id);
         let zorder = self.doc.get_movable_list("zorder");

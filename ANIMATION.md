@@ -81,7 +81,13 @@ them visually. Save only after reviewing the result.
 ### Reference
 
 Each instruction occupies one line. The key format is
-`at milliseconds scale degrees x y [curve]`.
+`at milliseconds scale degrees x y [curve] [shear ratio]`.
+
+On a camera track, try `at 1200 1.4 15 0.1 0 out shear 0.35`. The shear
+control skews the picture horizontally after rotation. Its value is horizontal
+displacement per vertical unit, from −2 to 2. Omit it for zero. Camera framing
+shows the inverse crop. Use Play to see the rendered picture. Dive and out
+loops require zero shear on the first and last camera poses.
 
 | Instruction | Meaning |
 | --- | --- |
