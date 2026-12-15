@@ -28,6 +28,24 @@ The sticky interactions draw on [Miro’s sticky note guide](https://help.miro.c
 The interval and loop controls draw on [Prezi’s autoplay guide](https://support.prezi.com/hc/es/articles/360003479154-Reproducci%C3%B3n-autom%C3%A1tica-para-presentaciones-descargadas).
 The defaults and keyboard choices are specific to e6paint.
 
+## From the gallery to a live presentation
+
+| Journey | Interaction | Check |
+| --- | --- | --- |
+| Try a layout | Open `?demo=1`, switch schemes and select a tile | The temporary board starts empty and leaving it preserves the local document. |
+| Facilitate a sprint | Insert a board, move cards and edit labels | The whole template inserts in one undo step. Cards remain separate objects. |
+| Explain a process | Start with a workflow or BPMN approval | Moving a connected shape keeps the sequence flow attached. BPMN is a visual example without execution semantics. |
+| Run two talks | Insert two presentations, exit and switch with Presentations | Each counter and topic map follows its own path. |
+| Answer a question | Click a subtopic and use ↑ to return | The nearest containing frame provides the way back. Escape returns to the editing view. |
+| Choreograph a transition | Edit a button from Arrange, then test it | Changing the camera leaves board geometry intact. Reduce motion jumps to the final pose. |
+| Explore a repeating artwork | Play Infinite garden and pause during a dive | A repeated projection allows continued magnification with bounded coordinates. |
+
+The spatial path draws on [Prezi's overview and topics](https://prezi.com/page/rzvqj4oi2nn7/mastering-prezi-present)
+and [nested frames](https://prezi.com/page/cU9wgNz6BBZsZSdfJAGq4z/build-a-zoomable-timeline-in-prezi).
+Preview images from [Vaskange](https://www.youtube.com/watch?v=Jyo1nsKVngg)
+and [Zoomquilt](https://www.youtube.com/watch?v=RpHnKaxt_OQ) informed the
+zoom experiment. All garden shapes are generated locally.
+
 ## Layout
 
 The horizontal toolbar stays below the header as the selection changes.

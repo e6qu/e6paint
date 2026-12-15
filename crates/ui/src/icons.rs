@@ -34,6 +34,7 @@ pub enum Icon {
     Menu,
     Play,
     Close,
+    Home,
     Back,
     Next,
     People,
@@ -389,6 +390,19 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Close => {
             path(&[(5., 5.), (19., 19.)]);
             path(&[(5., 19.), (19., 5.)]);
+        }
+        Icon::Home => {
+            path(&[(2., 11.), (12., 2.5), (22., 11.)]);
+            path(&[
+                (5., 8.5),
+                (5., 21.),
+                (10., 21.),
+                (10., 14.),
+                (14., 14.),
+                (14., 21.),
+                (19., 21.),
+                (19., 8.5),
+            ]);
         }
         Icon::Back => path(&[(15., 5.), (8., 12.), (15., 19.)]),
         Icon::Next => path(&[(9., 5.), (16., 12.), (9., 19.)]),

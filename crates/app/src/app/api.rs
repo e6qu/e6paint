@@ -1,6 +1,7 @@
 //! Typed board operations shared by the canvas, native and browser hosts and remote clients.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use e6_editor::catalog::{Preset, Scheme, parent_of};
 use e6_editor::shortcut::ShortcutAction;
 use e6_scene::{Diagram, Pattern};
 use e6_ui::PenSettings;
@@ -20,6 +21,7 @@ pub enum ExportFormat {
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Navigation {
+    Parent,
     First,
     Previous,
     Next,
@@ -33,6 +35,23 @@ pub enum Navigation {
 pub enum BoardCommand {
     /// Inspect elements, selection, editing state, camera, tools and presentation path.
     Read {},
+    /// List editable template IDs, purposes, frame counts and available color schemes.
+    Templates {},
+    /// Make a visible shape a presentation button. Empty steps remove its action.
+    SetButton {
+        id: ElementId,
+        steps: Vec<e6_scene::CameraStep>,
+    },
+    /// Play a button's camera sequence, entering its target presentation.
+    ActivateButton { id: ElementId },
+    /// Insert an editable template beside existing work. Set present to start its presentation.
+    InsertTemplate {
+        template: Preset,
+        #[serde(default)]
+        scheme: Scheme,
+        #[serde(default)]
+        present: bool,
+    },
     /// Capture PNG pixels. Live hosts include editor controls by default. Headless defaults to viewport.
     Screenshot { scope: Option<ScreenshotScope> },
     /// Identify the topmost object and world point at a location. Use screen for screenshot pixels.
@@ -209,7 +228,7 @@ impl BoardApi {
             es.iter()
                 .map(|e| {
                     json!({
-                        "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
+                        "button":e.button, "deck":e6_editor::catalog::story_key(e), "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
                         "stroke": {"color": e.stroke_color, "width": e.stroke_width},
                         "diagram": e.diagram, "text": e.text, "font_size": e.font_size,
                         "points": e.points, "locked": e.locked, "hidden": e.hidden,
@@ -244,6 +263,8 @@ impl BoardApi {
             "presentation": {
                 "path": self.presentation_frames().iter().map(|e|e.id).collect::<Vec<_>>(),
                 "seconds": self.playback_seconds, "repeat":self.playback_repeat,
+                "parent": self.present.and_then(|i|parent_of(&self.presentation_frames(),i)),
+                "deck":self.deck, "rotation":self.angle.to_degrees(), "steps_remaining":self.steps.len(), "scripted_history":self.scripted_history.len(), "ultrazoom":self.ultra(),"laps":self.laps,
                 "index": self.present, "overview": self.overview, "playing": self.auto_play.is_some()
             },
             "settings": {
@@ -285,6 +306,8 @@ impl BoardApi {
             && !matches!(
                 command,
                 Read {}
+                    | Templates {}
+                    | ActivateButton { .. }
                     | Screenshot { .. }
                     | HitTest { .. }
                     | Navigate { .. }
@@ -312,8 +335,13 @@ impl BoardApi {
                         command: H::Fit
                             | H::Present
                             | H::BeginPresentation(_)
+                            | H::ParentSlide
+                            | H::NextSlide
+                            | H::PreviousSlide
+                            | H::PlayButton(_)
                             | H::Overview
                             | H::ExitPresentation
+                            | H::BackToMain
                             | H::Playback { .. }
                             | H::AutoPlay
                             | H::ActualSize
@@ -389,7 +417,7 @@ impl BoardApi {
     fn world_point(&self, point: Point, screen: bool) -> Result<Point, String> {
         check_point(point)?;
         let at = if screen {
-            self.camera.screen_to_world(point)
+            self.unturn(self.camera.screen_to_world(point))
         } else {
             point
         };
@@ -397,7 +425,7 @@ impl BoardApi {
         Ok(at)
     }
 
-    fn element(&self, id: ElementId) -> Result<Element, String> {
+    pub(super) fn element(&self, id: ElementId) -> Result<Element, String> {
         self.doc
             .with_elements(|es| es.iter().find(|e| e.id == id).cloned())
             .ok_or_else(|| format!("Unknown element {}", id.raw()))
@@ -420,6 +448,45 @@ impl BoardApi {
         use BoardCommand::*;
         match command {
             Read {} => return Ok(self.state()),
+            SetButton { id, steps } => {
+                if !self.editable(id)?.is_node() {
+                    return Err("Select a shape or label for the button".into());
+                }
+                self.check_steps(&steps)?;
+                self.doc.set_button(id, &steps).map_err(|e| e.to_string())?;
+                self.doc.commit();
+                self.dirty = true;
+            }
+            ActivateButton { id } => {
+                let e = self.element(id)?;
+                if e.hidden || e.button.is_empty() {
+                    return Err("Choose a visible presentation button".into());
+                }
+                self.check_steps(&e.button)?;
+                self.end_editing();
+                self.auto_play = None;
+                self.previous_view.get_or_insert(self.camera);
+                self.steps = e.button.into();
+                self.run_steps()?;
+            }
+            Templates {} => {
+                let templates=Preset::ALL.map(|t|{
+                    let layout=t.build(Scheme::default());
+                    json!({"template":t,"title":t.title(),"category":t.category(),"description":t.description(),
+                        "frames":layout.elements.iter().filter(|e|e.kind==ElementKind::Frame).count()})
+                });
+                return Ok(json!({"templates":templates,"schemes":Scheme::ALL}));
+            }
+            InsertTemplate {
+                template,
+                scheme,
+                present,
+            } => {
+                let frames = self.insert_template(template, scheme, present)?;
+                return Ok(
+                    json!({"frames":frames,"selection":self.selection.iter().collect::<Vec<_>>()}),
+                );
+            }
             Screenshot {
                 scope: Some(ScreenshotScope::Editor),
             } => {
@@ -439,7 +506,9 @@ impl BoardApi {
                 } else {
                     self.doc.with_elements(hit)
                 };
-                return Ok(json!({"at":at,"screen":self.camera.world_to_screen(at),"id":id}));
+                return Ok(
+                    json!({"at":at,"screen":self.camera.world_to_screen(e6_scene::geom::rotate_about(at,self.viewport_center_world(),self.angle)),"id":id}),
+                );
             }
             Pick { tool } => {
                 let t = tool.activate(&mut self.chrome);
@@ -448,6 +517,9 @@ impl BoardApi {
             Pin { tool, pinned } => self.chrome.drawing.pins.set(tool, pinned),
             ResetDefaults {} => self.chrome.reset_defaults(),
             ResetLocal { confirm } => {
+                if self.demo {
+                    return Err("Local data is separate from this demo".into());
+                }
                 if !confirm {
                     return Err("Clearing local data requires confirm=true".into());
                 }
@@ -485,14 +557,44 @@ impl BoardApi {
                 return Ok(json!({"matches":matches}));
             }
             Navigate { direction } => {
+                if matches!(direction, Navigation::Previous) {
+                    self.auto_play = None;
+                    if self.rewind_scripted_move() {
+                        return Ok(Value::Null);
+                    }
+                }
                 let index = self.present.ok_or("Start a presentation first")?;
-                let count = self.presentation_frames().len();
+                let frames = self.presentation_frames();
+                let count = frames.len();
                 let target = match direction {
+                    Navigation::Parent => {
+                        if let Some(parent) = parent_of(&frames, index) {
+                            parent
+                        } else {
+                            self.show_overview();
+                            return Ok(Value::Null);
+                        }
+                    }
+                    Navigation::Next
+                        if !self.overview
+                            && index + 1 == count
+                            && self.portal(&frames).is_some() =>
+                    {
+                        let portal = self.portal(&frames).ok_or("Missing ultrazoom target")?;
+                        self.steps.clear();
+                        self.scripted_history.clear();
+                        self.dive(&frames, portal);
+                        return Ok(Value::Null);
+                    }
                     Navigation::First => 0,
                     Navigation::Last => count.saturating_sub(1),
                     Navigation::Next if self.overview => index,
                     Navigation::Next if index + 1 < count => index + 1,
                     Navigation::Previous if index > 0 => index - 1,
+                    Navigation::Previous if !self.overview && count > 1 && self.laps > 0 => {
+                        self.laps -= 1;
+                        count - 1
+                    }
                     _ => return Ok(Value::Null),
                 };
                 return self.dispatch(Toolbar {
@@ -1059,6 +1161,7 @@ impl BoardApi {
                 check_point(center)?;
                 check_zoom(zoom)?;
                 self.camera_tween = None;
+                self.steps.clear();
                 self.camera.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
                 self.camera.origin = Point::new(
                     center.x - self.last_viewport.width * 0.5 / self.camera.zoom,
@@ -1069,13 +1172,26 @@ impl BoardApi {
             Pan { delta } => {
                 check_point(delta)?;
                 self.camera_tween = None;
-                self.camera.pan_by(delta);
+                self.steps.clear();
+                self.camera.pan_by(e6_scene::geom::unrotate_about(
+                    delta,
+                    Point::ZERO,
+                    self.angle,
+                ));
             }
             Zoom { at, factor } => {
                 check_point(at)?;
                 check_zoom(factor)?;
                 self.camera_tween = None;
-                self.camera.zoom_at(at, factor);
+                self.steps.clear();
+                let pivot = Point::new(
+                    self.last_viewport.width * 0.5,
+                    self.last_viewport.height * 0.5,
+                );
+                self.camera.zoom_at(
+                    e6_scene::geom::unrotate_about(at, pivot, self.angle),
+                    factor,
+                );
             }
         }
         Ok(Value::Null)

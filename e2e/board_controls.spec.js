@@ -575,3 +575,46 @@ test("align text from the toolbar, preserve preferences and confirm a local rese
   await count(0);
   expect((await read()).can_undo).toBe(false);
 });
+
+test("template gallery launches independent decks and interactive zoom paths", async ({page}) => {
+  const lines = collector(page);
+  await page.goto("/?demo=1");
+  await waitPainted(page, lines);
+  const api = cmd => page.evaluate(cmd => window.e6paint.command(cmd), cmd);
+  const read = () => api({op:"read"});
+  const slide = async () => (await read()).presentation.index;
+  const click = async (x,y) => {
+    await page.mouse.move(x,y,{steps:4});
+    await waitForFrame(page);
+    await page.mouse.click(x,y,{delay:90});
+    await waitForFrame(page);
+  };
+  await expect.poll(async () => (await read()).panel).toBe("Library");
+  expect((await read()).elements).toHaveLength(0);
+  await api({op:"settings",reduced_motion:true});
+  await click(905,330);
+  await expect.poll(slide).toBe(0);
+  const pitch = (await read()).presentation.path;
+  expect(pitch).toHaveLength(4);
+  await click(280,647);
+  await expect.poll(slide).toBe(1);
+  await click(674,801);
+  await expect.poll(async () => Math.round((await read()).presentation.rotation)).toBe(10);
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(slide).toBe(0);
+  await click(876,801);
+  await expect.poll(async () => (await read()).panel).toBe("Library");
+  await page.keyboard.press("Escape");
+  await expect.poll(slide).toBeNull();
+  const map = await api({op:"insert_template", template:"TopicMap",scheme:"Coast",present:true});
+  expect((await read()).presentation.path).toEqual(map.frames);
+  await click(380,330);
+  await expect.poll(slide).toBe(1);
+  await click(1010,605);
+  await expect.poll(slide).toBe(0);
+  await api({op:"toolbar",command:"ExitPresentation"});
+  await api({op:"toolbar",command:{BeginPresentation:0}});
+  expect((await read()).presentation.path).toEqual(pitch);
+  await page.goto("/");
+  await expect(page.locator("#e6-live-region")).toHaveText(/^25 elements on the board/, { timeout: 45000 });
+});

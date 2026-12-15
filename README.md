@@ -12,6 +12,10 @@ first-class citizens.* Rust core, compiled to WebAssembly. Clean-sheet successor
 **Try it in your browser:** [e6qu.github.io/e6paint](https://e6qu.github.io/e6paint/) —
 the live app, canvas only (WebGPU required).
 
+[Explore the template gallery](https://e6qu.github.io/e6paint/?demo=1) on a
+temporary board. Export work you want to keep before leaving the demo. In the
+regular editor, open **Templates** to add the same layouts to your saved board.
+
 ## The board
 
 e6paint is an infinite whiteboard for native desktops and WebGPU browsers. The same
@@ -59,23 +63,51 @@ solid, dashed, dotted and dash-dot previews. New objects remember your formattin
 choices, including stroke width. Reset drawing defaults in the main menu keeps
 your pins. Resizing a selection scales its text without changing those defaults.
 
-**Diagrams** and **Templates** offer a flowchart, mind map and org chart. Each creates an
-editable frame with connected shapes. The frame joins the presentation path
-and Undo removes the whole insertion. See the [journey review](UX.md).
+**Templates** previews 12 editable layouts in Iris, Coast, Citrus and Midnight.
+Choose a tile to insert beside your work. Undo removes the whole insertion.
+The gallery includes a retrospective, sprint planning, a Kanban board, a review
+workflow, a BPMN approval example, a flowchart, a mind map and an org chart.
+**Diagrams** keeps the three quick diagram starters. See the [journey review](UX.md).
+
+## Interactive presentations
+
+Press the play icon on a presentation tile to insert it and start presenting.
+
+| Template | How to explore |
+| --- | --- |
+| Project pitch | Click **Next chapter** to follow a two-step camera move. |
+| Zoomable topics | Click a topic to enter it. Click **Map** or press ↑ to return to its parent. |
+| Ultrazoom | Travel from orbit to a cell. On the last slide, click the miniature or press → to dive into the first slide again. |
+| Infinite garden | Watch a continuous loop of six editable floral patterns. Pause to explore. Reduce motion starts it paused. |
+
+Each insertion has its own presentation path. Use **Presentations** in the top
+right to switch between them after exiting a talk. To group your own frames,
+select them together and choose **Arrange → Create presentation**. Use
+**Release from presentation** to detach selected custom frames.
+
+Select a shape, note or label and choose **Arrange → Presentation button…**.
+Choose a destination frame for each move, then adjust zoom, angle, X and Y
+offsets and duration. Save and choose **Test button** or click it while
+presenting. Delete all moves and save to remove the action.
 
 **Navigating** works at every zoom level. Open the map next to Frames and layers.
 Click anywhere on the map to jump or drag the violet viewport to pan. Fit brings the
 whole board back into view. Toggle the map with the same icon or use its close button.
 
-**Presenting** starts at the first visible frame or a frame chosen in Frames and
+**Presenting** starts at the selected frame, the first visible frame or a frame chosen in Frames and
 layers. Use the up and down buttons in the presentation path to reorder frames
 independently of their stacking order. Home opens the overview. Click a frame to
 fly there or use End to reach the last frame. Left and Right step through the path.
 Page Up and Page Down also step through frames. Click the counter to jump by
 name. Space and Enter advance. The clock sets playback speed and looping.
-Play starts at five seconds per frame by default. Pan and zoom to explore
-a detail. Escape or Exit restores the working camera. Reduce motion in the zoom
-menu switches to instant transitions.
+Play starts at five seconds per frame by default. Ultrazoom and Infinite Art
+vary the camera's pan and rotation as you dive through a loop.
+Use Back to return to the start of the current scripted move, then step back
+through earlier moves. Outside a script, Back goes to the previous slide.
+Pan and zoom to explore a detail. The house icon returns to the main page
+(the gallery in the temporary demo, the board in the editor). Escape always
+restores the board view. Reduce motion in the zoom menu switches to instant
+transitions.
 
 **Collaboration** runs in the web app. Share creates a relay room and copies the edit
 link. Only the creator can copy a separate view-only link. URLs contain access tokens.

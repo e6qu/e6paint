@@ -25,6 +25,7 @@ use vello::Scene;
 mod api;
 mod capture;
 mod preferences;
+mod story;
 mod templates;
 pub use api::{BoardCommand, ExportFormat, Navigation};
 pub use capture::ScreenshotScope;
@@ -80,17 +81,28 @@ struct CollabSession {
 
 /// An animated camera transition.
 struct CameraTween {
+    duration: Duration,
+    linear: bool,
+    from_angle: f32,
+    to_angle: f32,
+    rebase: Option<Camera>,
     from: Camera,
     to: Camera,
     started: Instant,
 }
 
 impl CameraTween {
-    fn camera_now(&self, viewport: Size) -> Camera {
+    fn progress(&self) -> f32 {
         let t = (Instant::now().duration_since(self.started).as_secs_f32()
-            / PRESENT_TWEEN.as_secs_f32())
+            / self.duration.as_secs_f32())
         .clamp(0.0, 1.0);
-        let ease = t * t * (3.0 - 2.0 * t);
+        if self.linear {
+            t
+        } else {
+            t * t * (3. - 2. * t)
+        }
+    }
+    fn camera_now(&self, viewport: Size, ease: f32) -> Camera {
         let pivot = Point::new(viewport.width * 0.5, viewport.height * 0.5);
         let a = self.from.screen_to_world(pivot);
         let b = self.to.screen_to_world(pivot);
@@ -98,7 +110,11 @@ impl CameraTween {
         let natural =
             (self.from.zoom.ln() + (self.to.zoom.ln() - self.from.zoom.ln()) * ease).exp();
         let travel = distance * self.from.zoom.min(self.to.zoom) / viewport.width.max(1.);
-        let arc = 4. * ease * (1. - ease) * (travel * 0.8).ln_1p();
+        let arc = if self.linear {
+            0.
+        } else {
+            4. * ease * (1. - ease) * (travel * 0.8).ln_1p()
+        };
         let zoom = (natural * (-arc).exp()).clamp(MIN_ZOOM, MAX_ZOOM);
         Camera {
             origin: Point::new(
@@ -110,7 +126,7 @@ impl CameraTween {
     }
 
     fn finished(&self) -> bool {
-        Instant::now().duration_since(self.started) >= PRESENT_TWEEN
+        Instant::now().duration_since(self.started) >= self.duration
     }
 }
 
@@ -137,6 +153,11 @@ struct Renderer {
 /// One board controller shared by native, browser and headless hosts.
 pub struct BoardApi {
     overview: bool,
+    deck: Option<String>,
+    angle: f32,
+    steps: std::collections::VecDeque<e6_scene::CameraStep>,
+    scripted_history: Vec<story::ScriptedView>,
+    laps: u64,
     auto_play: Option<Instant>,
     playback_seconds: u32,
     playback_repeat: bool,
@@ -177,6 +198,7 @@ pub struct BoardApi {
     /// Opened via a share link: content belongs to the room, so the local demo
     /// seed, restore, and autosave stay out of the way.
     room_first: bool,
+    demo: bool,
     /// Where rooms are created and joined (`?relay=` override or the default).
     #[cfg(target_arch = "wasm32")]
     relay_http_base: String,
@@ -254,6 +276,8 @@ impl E6App {
         app.room_first = room_first;
         if room_first {
             app.doc = BoardDoc::room_replica();
+        } else if app.demo {
+            app.chrome.panel = Some(DrawerTab::Library);
         } else {
             // A room-first session takes its content from the room: no demo seed
             // and no local board restore may interfere with it. Local web sessions
@@ -292,6 +316,11 @@ impl BoardApi {
             pending_capture: None,
             command_error: None,
             overview: false,
+            deck: None,
+            angle: 0.,
+            steps: Default::default(),
+            scripted_history: Default::default(),
+            laps: 0,
             auto_play: None,
             playback_seconds: 5,
             playback_repeat: false,
@@ -329,6 +358,7 @@ impl BoardApi {
             last_frame: None,
             painted_once: false,
             room_first: false,
+            demo: false,
             #[cfg(target_arch = "wasm32")]
             relay_http_base: RELAY_HTTP_BASE.to_owned(),
             fitted: false,
@@ -379,6 +409,11 @@ impl BoardApi {
         else {
             return false;
         };
+        self.demo = search
+            .trim_start_matches('?')
+            .split('&')
+            .any(|p| p == "demo=1")
+            && e6_collab::parse_share_query(&search).is_none();
         self.relay_http_base =
             Self::relay_base_override(&search).unwrap_or(RELAY_HTTP_BASE.to_owned());
         if let Some(link) = e6_collab::parse_share_query(&search) {
@@ -720,22 +755,16 @@ impl BoardApi {
         self.fitted = true;
     }
 
-    fn filter_slide(&self, elements: &mut Vec<Element>) {
-        if !self.overview
-            && self.camera_tween.is_none()
-            && let Some(i) = self.present
-            && let Some(frame) = self.presentation_frames().get(i)
-        {
-            elements.retain(|e| {
-                e.id == frame.id
-                    || (e.kind != ElementKind::Frame && frame.bounds.contains(e.bounds.center()))
-            });
-        }
+    fn presentation_frames(&self) -> Vec<Element> {
+        self.frames_in_deck(self.deck.as_deref())
     }
 
-    fn presentation_frames(&self) -> Vec<Element> {
+    fn frames_in_deck(&self, deck: Option<&str>) -> Vec<Element> {
         let mut frames = self.doc.frames();
-        frames.retain(|e| !e.hidden);
+        frames.retain(|e| {
+            !e.hidden
+                && deck.is_none_or(|key| e6_editor::catalog::story_key(e).as_deref() == Some(key))
+        });
         frames.sort_by_key(|e| e.diagram.order.unwrap_or(u32::MAX));
         frames
     }
@@ -766,6 +795,8 @@ impl BoardApi {
     }
 
     fn show_overview(&mut self) {
+        self.steps.clear();
+        self.scripted_history.clear();
         let Some(bounds) = self
             .presentation_frames()
             .iter()
@@ -797,6 +828,12 @@ impl BoardApi {
             return;
         }
         let index = index.min(frames.len() - 1);
+        self.steps.clear();
+        self.scripted_history.clear();
+        self.show_slide(index, &frames, viewport);
+    }
+
+    fn show_slide(&mut self, index: usize, frames: &[Element], viewport: Size) {
         self.previous_view.get_or_insert(self.camera);
         self.present = Some(index);
         self.context_at = None;
@@ -804,25 +841,55 @@ impl BoardApi {
         if self.auto_play.is_some() {
             self.auto_play = Some(Instant::now())
         }
-        let mut to = Self::camera_fit(
-            frames[index].bounds,
-            Size::new(
-                viewport.width,
-                (viewport.height - 112. * self.pixels_per_point).max(viewport.height * 0.55),
-            ),
+        let frame = &frames[index];
+        if self.ultra() {
+            let step = e6_editor::catalog::looping_camera_step(index, frame.id, self.art());
+            let to = self.camera_for_step(frame.bounds, viewport, step);
+            self.fly_to_pose(to, step.rotation.to_radians(), PRESENT_TWEEN);
+        } else {
+            self.fly_to(self.slide_camera(frame.bounds, viewport));
+        }
+    }
+
+    fn slide_camera(&self, bounds: Aabb, viewport: Size) -> Camera {
+        if self.art() {
+            let zoom = (viewport.width.min(viewport.height) / bounds.size().height)
+                .clamp(MIN_ZOOM, MAX_ZOOM);
+            return Camera {
+                zoom,
+                origin: Point::new(
+                    bounds.center().x - viewport.width * 0.5 / zoom,
+                    bounds.center().y - viewport.height * 0.5 / zoom,
+                ),
+            };
+        }
+        let area = Size::new(
+            viewport.width,
+            (viewport.height - 112. * self.pixels_per_point).max(viewport.height * 0.55),
         );
-        to.origin.y = frames[index].bounds.center().y
-            - (viewport.height * 0.5 - 8. * self.pixels_per_point) / to.zoom;
-        self.fly_to(to);
+        let mut to = Self::camera_fit(bounds, area);
+        to.origin.y =
+            bounds.center().y - (viewport.height * 0.5 - 8. * self.pixels_per_point) / to.zoom;
+        to
     }
 
     fn fly_to(&mut self, to: Camera) {
-        if self.chrome.reduced_motion {
+        self.fly_to_pose(to, 0., PRESENT_TWEEN);
+    }
+
+    fn fly_to_pose(&mut self, to: Camera, angle: f32, duration: Duration) {
+        if self.chrome.reduced_motion || duration.is_zero() {
             self.camera = to;
+            self.angle = angle;
             self.camera_tween = None;
             return;
         }
         self.camera_tween = Some(CameraTween {
+            duration,
+            linear: false,
+            from_angle: self.angle,
+            to_angle: angle,
+            rebase: None,
             from: self.camera,
             to,
             started: Instant::now(),
@@ -832,6 +899,11 @@ impl BoardApi {
     fn exit_present(&mut self) {
         self.auto_play = None;
         self.overview = false;
+        self.deck = None;
+        self.angle = 0.;
+        self.steps.clear();
+        self.scripted_history.clear();
+        self.laps = 0;
         self.present = None;
         self.camera_tween = None;
         if let Some(camera) = self.previous_view.take() {
@@ -861,7 +933,11 @@ impl BoardApi {
         if egui::Popup::is_any_open(ctx) {
             return true;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Home)) {
+        if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+            self.send(BoardCommand::Navigate {
+                direction: Navigation::Parent,
+            });
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Home)) {
             self.run_hud_command(HudCommand::Overview);
         } else if ctx.input(|i| i.key_pressed(egui::Key::End)) {
             self.send(BoardCommand::Navigate {
@@ -914,21 +990,40 @@ impl BoardApi {
         }
 
         if let Some(tween) = &self.camera_tween {
-            self.camera = tween.camera_now(self.last_viewport);
+            let ease = tween.progress();
+            self.angle = tween.from_angle + (tween.to_angle - tween.from_angle) * ease;
+            self.camera = tween.camera_now(self.last_viewport, ease);
             if tween.finished() {
-                self.camera = tween.to;
+                self.camera = tween.rebase.unwrap_or(tween.to);
+                self.angle = tween.to_angle;
                 self.camera_tween = None;
+                if let Err(err) = self.run_steps() {
+                    self.steps.clear();
+                    self.fail(err);
+                }
             }
         }
         if let (Some(i), Some(start)) = (self.present, self.auto_play)
-            && start.elapsed() >= Duration::from_secs(u64::from(self.playback_seconds))
+            && self.camera_tween.is_none()
+            && ((self.art() && !self.chrome.reduced_motion)
+                || start.elapsed() >= Duration::from_secs(u64::from(self.playback_seconds)))
         {
-            if i + 1 < self.presentation_frames().len() {
+            let frames = self.presentation_frames();
+            if i + 1 < frames.len() {
                 self.present_at(i + 1, self.last_viewport);
+            } else if let Some(target) = self.portal(&frames) {
+                self.scripted_history.clear();
+                self.dive(&frames, target);
             } else if self.playback_repeat {
                 self.present_at(0, self.last_viewport);
             } else {
                 self.auto_play = None;
+            }
+            if self.art()
+                && let Some(tween) = &mut self.camera_tween
+            {
+                tween.linear = true;
+                tween.duration = Duration::from_secs(self.playback_seconds.into());
             }
         }
     }
@@ -992,6 +1087,11 @@ impl BoardApi {
         };
         self.camera_tween = None;
         self.previous_view = None;
+        self.deck = None;
+        self.angle = 0.;
+        self.steps.clear();
+        self.scripted_history.clear();
+        self.laps = 0;
         self.present = None;
         self.overview = false;
         self.auto_play = None;
@@ -1002,7 +1102,11 @@ impl BoardApi {
     }
 
     fn run_hud_command(&mut self, command: HudCommand) {
-        if command == HudCommand::ClearLocal {
+        if command == HudCommand::SaveButton {
+            if let Some((id, steps)) = self.chrome.button_editor.take() {
+                self.send(BoardCommand::SetButton { id, steps });
+            }
+        } else if command == HudCommand::ClearLocal {
             self.send(BoardCommand::ResetLocal { confirm: true });
         } else if command == HudCommand::Rename {
             self.send(BoardCommand::Rename {
@@ -1055,30 +1159,92 @@ impl BoardApi {
                 self.doc.commit();
                 self.dirty = true;
             }
+            HudCommand::CreatePresentation | HudCommand::ReleasePresentation => {
+                let make = command == HudCommand::CreatePresentation;
+                let ids: Vec<_> = self.selection.iter().collect();
+                let Some(&first) = ids.first() else {
+                    return self.fail("Select one or more frames");
+                };
+                let frames: Vec<_> = self
+                    .doc
+                    .frames()
+                    .into_iter()
+                    .filter(|e| {
+                        ids.contains(&e.id)
+                            && !e.locked
+                            && !e.hidden
+                            && !e.story_frame()
+                            && (!make || e.diagram.presentation.is_none())
+                    })
+                    .collect();
+                if frames.len() != ids.len() {
+                    return self.fail("Choose editable frames outside a template presentation");
+                }
+                for mut f in frames {
+                    f.diagram.presentation = make.then_some(first);
+                    if let Err(err) = self.doc.set_diagram(f.id, f.diagram) {
+                        return self.fail(err);
+                    }
+                }
+                self.doc.commit();
+                self.dirty = true;
+            }
             HudCommand::AutoPlay => {
                 self.end_editing();
                 if self.auto_play.take().is_none() {
                     let i = self.present.unwrap_or(0);
-                    self.present_at(
-                        if i + 1 == self.presentation_frames().len() {
-                            0
-                        } else {
-                            i
-                        },
-                        viewport,
-                    );
+                    if self.present.is_none() {
+                        self.begin_path(0);
+                    } else if !self.art() || self.overview {
+                        self.present_at(
+                            if i + 1 == self.presentation_frames().len() && !self.ultra() {
+                                0
+                            } else {
+                                i
+                            },
+                            viewport,
+                        );
+                    }
                     self.auto_play = Some(Instant::now());
+                } else if self.art() {
+                    self.camera_tween = None;
                 }
             }
             HudCommand::Tool(tool) => {
                 self.chrome.panel = None;
                 self.apply_tool(tool);
             }
+            HudCommand::BackToMain => {
+                self.exit_present();
+                if self.demo {
+                    self.chrome.panel = Some(DrawerTab::Library);
+                }
+            }
             HudCommand::ExitPresentation => self.exit_present(),
             HudCommand::BeginPresentation(i) => {
                 self.end_editing();
-                self.present_at(i, viewport);
+                self.begin_path(i);
             }
+            HudCommand::SaveButton => self.fail("Use set_button to configure a button"),
+            HudCommand::PlayButton(id) => self.send(BoardCommand::ActivateButton { id }),
+            HudCommand::PreviousSlide => self.send(BoardCommand::Navigate {
+                direction: Navigation::Previous,
+            }),
+            HudCommand::NextSlide => self.send(BoardCommand::Navigate {
+                direction: Navigation::Next,
+            }),
+            HudCommand::ParentSlide => self.send(BoardCommand::Navigate {
+                direction: Navigation::Parent,
+            }),
+            HudCommand::UseTemplate {
+                template,
+                scheme,
+                present,
+            } => self.send(BoardCommand::InsertTemplate {
+                template,
+                scheme,
+                present,
+            }),
             HudCommand::Zoom(factor) => self.camera.zoom_at(
                 Point::new(viewport.width / 2., viewport.height / 2.),
                 factor,
@@ -1120,7 +1286,12 @@ impl BoardApi {
             }
             HudCommand::Present => {
                 self.end_editing();
-                self.present_at(0, viewport);
+                let frames = self.presentation_frames();
+                let start = frames
+                    .iter()
+                    .position(|e| self.selection.contains(e.id))
+                    .unwrap_or(0);
+                self.begin_path(start);
             }
             HudCommand::Undo | HudCommand::Redo => {
                 let (name, result) = if command == HudCommand::Undo {
@@ -1314,7 +1485,7 @@ impl BoardApi {
                 .with_text(format!("Section {}", self.doc.frames().len() + 1), 20.0),
             ),
             LibraryEntry::Diagram(template) => {
-                if let Err(err) = self.insert_diagram(template, center) {
+                if let Err(err) = self.insert_template(template.into(), self.chrome.scheme, false) {
                     self.fail(err);
                 }
                 return;
@@ -2515,6 +2686,15 @@ impl BoardApi {
                 p.y += offset.y;
             }
             let mut spec = ElementSpec::of(e);
+            if e.story_frame()
+                && let Some(tag) = &e.provenance
+                && let Some((kind, raw)) = tag.rsplit_once(':')
+                && let Ok(raw) = raw.parse::<u64>()
+                && let Some(new) = ids.get(&ElementId::from_raw(raw))
+            {
+                let new: &ElementId = new;
+                spec.provenance = Some(format!("{kind}:{}", new.raw()));
+            }
             spec.diagram.anchors = [None; 2];
             spec.diagram.order = None;
             match self.doc.insert_element(&spec) {
@@ -2525,6 +2705,28 @@ impl BoardApi {
             }
         }
         for e in &mut elements {
+            if let Some(path) = e.diagram.presentation
+                && let Some(&new) = ids.get(&path)
+                && let Some(&id) = ids.get(&e.id)
+            {
+                e.diagram.presentation = Some(new);
+                e.diagram.order = None;
+                if let Err(err) = self.doc.set_diagram(id, e.diagram) {
+                    return self.fail(err);
+                }
+            }
+            if !e.button.is_empty()
+                && let Some(&id) = ids.get(&e.id)
+            {
+                for step in &mut e.button {
+                    if let Some(&target) = ids.get(&step.target) {
+                        step.target = target;
+                    }
+                }
+                if let Err(err) = self.doc.set_button(id, &e.button) {
+                    return self.fail(err);
+                }
+            }
             if e.is_line() {
                 for anchor in &mut e.diagram.anchors {
                     *anchor = anchor.and_then(|a| {
@@ -3502,7 +3704,7 @@ impl BoardApi {
                 && !self.nudge_burst
                 && self.gesture.press.is_none()
             {
-                if !self.room_first {
+                if !self.room_first && !self.demo {
                     self.autosave();
                 }
                 let mut synced = true;
@@ -3547,26 +3749,51 @@ impl BoardApi {
                     delta: Point::new(d.x, d.y),
                 });
             }
-            if self.overview
-                && response.clicked()
-                && let Some(pos) = response.interact_pointer_pos()
-            {
-                let p = self.camera.screen_to_world(viewport.local_pixels(pos));
-                if let Some(index) = self
-                    .presentation_frames()
-                    .iter()
-                    .rposition(|e| e.bounds.contains(p))
-                {
-                    self.run_hud_command(HudCommand::BeginPresentation(index));
-                }
-            }
             let mut elements = elements;
             self.filter_slide(&mut elements);
+            self.turn_scene(&mut elements);
+            if let Some(pos) = response.hover_pos() {
+                let display = self.camera.screen_to_world(viewport.local_pixels(pos));
+                let p = self.unturn(display);
+                let frames = self.presentation_frames();
+                let child = self.pointed_slide(&frames, p);
+                let portal = !self.overview
+                    && self.present == frames.len().checked_sub(1)
+                    && self.portal(&frames).is_some_and(|b| b.contains(p));
+                if !self.overview
+                    && !portal
+                    && child.is_none()
+                    && let Some(button) = elements.iter().rev().find(|e| {
+                        !e.hidden && !e.button.is_empty() && e.bounds.contains(e.to_local(display))
+                    })
+                {
+                    response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if response.clicked() {
+                        self.send(BoardCommand::ActivateButton { id: button.id });
+                    }
+                } else if child.is_some() || portal {
+                    response.ctx.set_cursor_icon(egui::CursorIcon::ZoomIn);
+                    if response.clicked() {
+                        if let Some(i) = child {
+                            self.run_hud_command(HudCommand::BeginPresentation(i));
+                        } else {
+                            self.send(BoardCommand::Navigate {
+                                direction: Navigation::Next,
+                            });
+                        }
+                    }
+                }
+            }
+
             self.paint(renderer, ui, viewport, &elements, None);
             if let Some(index) = self.present {
                 let frames = self.presentation_frames();
                 if self.overview {
                     for (n, item) in frames.iter().enumerate() {
+                        if item.bounds.size().width * self.camera.zoom < 64. * self.pixels_per_point
+                        {
+                            continue;
+                        }
                         let pos =
                             viewport.project(&self.camera, item.bounds.min) + egui::vec2(12., 12.);
                         ui.painter()
@@ -3619,7 +3846,11 @@ impl BoardApi {
         };
         #[cfg(not(target_arch = "wasm32"))]
         let (people, read_only, can_share_view, in_room) = (Vec::new(), false, false, false);
-        self.hud.title = self.doc.title();
+        self.hud.title = if self.demo {
+            "Demo · temporary board".into()
+        } else {
+            self.doc.title()
+        };
         if self.hud.title.is_empty() {
             self.hud.title = "Untitled board".into();
         }
@@ -3675,7 +3906,7 @@ impl BoardApi {
                 selection_rect,
                 people: &people,
                 read_only,
-                in_room,
+                in_room: in_room || self.demo,
             },
         );
         // Escape dismisses the active menu before it cancels a canvas gesture or edit.

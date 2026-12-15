@@ -111,6 +111,47 @@ impl ResizeOrigin {
     }
 }
 
+/// A declarative camera stop. Translation is in fractions of the target frame,
+/// rotation is clockwise degrees and zoom is relative to fitting that frame.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraStep {
+    pub target: ElementId,
+    pub zoom: f32,
+    pub rotation: f32,
+    pub translation: Point,
+    pub duration_ms: u32,
+}
+
+impl CameraStep {
+    pub fn fit(target: ElementId) -> Self {
+        Self {
+            target,
+            zoom: 1.,
+            rotation: 0.,
+            translation: Point::ZERO,
+            duration_ms: 760,
+        }
+    }
+
+    pub fn validate(steps: &[Self]) -> Result<(), String> {
+        if steps.len() > 32 {
+            return Err("Use up to 32 camera steps".into());
+        }
+        if steps.iter().any(|s| {
+            !(0.1..=16.).contains(&s.zoom)
+                || !(0..=10000).contains(&s.duration_ms)
+                || !(-720.0..=720.).contains(&s.rotation)
+                || !(-2.0..=2.).contains(&s.translation.x)
+                || !(-2.0..=2.).contains(&s.translation.y)
+        }) {
+            return Err("Invalid camera step. Check zoom, rotation, offset and duration.".into());
+        }
+        Ok(())
+    }
+}
+
 /// A placed element: identity, kind, world bounds, style, and kind payload.
 ///
 /// One struct with per-kind payload fields keeps the document mapping and the renderer
@@ -120,6 +161,7 @@ pub struct Element {
     pub id: ElementId,
     pub kind: ElementKind,
     pub diagram: crate::Diagram,
+    pub button: Vec<CameraStep>,
     pub bounds: Aabb,
     /// Fill color, `0xAARRGGBB`.
     pub color: u32,
@@ -162,12 +204,22 @@ pub struct ImageAsset {
 }
 
 impl Element {
+    /// Story titles are path metadata. The editable heading is part of the slide.
+    pub fn story_frame(&self) -> bool {
+        self.kind == ElementKind::Frame
+            && self
+                .provenance
+                .as_deref()
+                .is_some_and(|s| s.starts_with("story:"))
+    }
+
     /// A filled element without payload (rect/ellipse/frame/image defaults).
     pub fn new(id: ElementId, kind: ElementKind, bounds: Aabb, color: u32) -> Self {
         Self {
             id,
             kind,
             diagram: crate::Diagram::for_kind(kind),
+            button: Vec::new(),
             bounds,
             color,
             stroke_color: color,

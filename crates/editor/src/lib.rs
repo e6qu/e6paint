@@ -5,6 +5,7 @@
 //! commands to the document.
 
 pub mod align;
+pub mod catalog;
 pub mod connection;
 pub mod gesture;
 pub mod resize;

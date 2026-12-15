@@ -176,6 +176,9 @@ pub struct Anchor {
 #[serde(default)]
 pub struct Diagram {
     pub order: Option<u32>,
+    /// A frame path authored on the board, separate from generator provenance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<ElementId>,
     pub form: Form,
     pub pattern: Pattern,
     pub fill_style: FillStyle,
