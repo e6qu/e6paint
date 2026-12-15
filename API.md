@@ -288,7 +288,7 @@ await send({op: "toolbar", command: {Animation: {time_ms: 900, playing: false}}}
 
 | Operation | Fields and behavior |
 | --- | --- |
-| `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks` and expanded `source`. Keep the original text to retain expressions. |
+| `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks`, total `events`, ordered `cues` and expanded `source`. Keep the original text to retain expressions. |
 | `preview_script` | `source`, optional `time_ms` to open paused. Preview leaves the document intact. Use `ExitPresentation` to return. |
 | `set_script` | `id`, `source`. Save an action on a frame or button. Empty source removes its action. A script and simple moves replace each other. |
 | `activate_button` | `id` of a button with a script or simple moves. Start frame scripts through the presentation path. |
@@ -302,6 +302,26 @@ save. `read.elements[].script` contains the authored source. Inspect
 frame and running state. It is null outside an animation. Slide autoplay
 has its own `presentation.playing` flag. For a reproducible screenshot,
 seek to a paused time before calling `board_screenshot`.
+
+The same [animation language](ANIMATION.md#reference) works in the studio,
+browser, CLI and MCP. Each entry in `presentation.animation.cues` contains
+`label` and `time_ms`. The current `cue` is the latest label at or before
+the playhead, or null before the first cue. To inspect a named moment on a
+fresh board, use the same commands as the player.
+
+```js
+await send({op: "settings", reduced_motion: true})
+await send({op: "insert_template", template: "LaunchSequence", present: true})
+const {presentation} = await send({op: "read"})
+const stop = presentation.animation.cues.find(c => c.label === "Merlin bells")
+if (!stop) throw new Error("Missing engine close-up")
+await send({op: "toolbar", command: {Animation: {time_ms: stop.time_ms, playing: false}}})
+const photo = await send({op: "screenshot", scope: "editor"})
+```
+
+The example changes the host’s reduced-motion preference. Restore the prior
+setting when finished. Events change display copies only, so the authored
+labels in `read.elements` stay intact.
 
 ## Browser destinations
 

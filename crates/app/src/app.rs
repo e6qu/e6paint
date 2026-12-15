@@ -4436,8 +4436,7 @@ impl BoardApi {
                     }
                 }
                 if let Some(a) = &self.animation {
-                    let action =
-                        e6_ui::animation_controls(ui.ctx(), a.ms, a.duration(), a.running());
+                    let action = e6_ui::animation_controls(ui.ctx(), a.ms, &a.clip, a.running());
                     self.run_hud_command(action);
                 }
                 let c = e6_ui::presentation(

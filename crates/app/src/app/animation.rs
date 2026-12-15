@@ -12,11 +12,19 @@ pub(super) struct Animation {
     #[cfg(target_arch = "wasm32")]
     pub(super) saved_slide: bool,
     pub(super) inspecting: bool,
-    clip: Timeline,
+    pub(super) clip: Timeline,
     bounds: Aabb,
     elapsed: u64,
     running: Option<Instant>,
     pub(super) ms: u32,
+}
+
+pub(super) fn cues(clip: &Timeline) -> Value {
+    Value::Array(
+        clip.cues()
+            .map(|(time_ms, label)| json!({"time_ms":time_ms,"label":label}))
+            .collect(),
+    )
 }
 
 impl Animation {
@@ -31,6 +39,7 @@ impl Animation {
     }
     pub(super) fn state(&self) -> Value {
         json!({"time_ms":self.ms,"duration_ms":self.duration(),"playing":self.running(),
+            "cues":cues(&self.clip),"cue":self.clip.cues().rfind(|(t,_)|*t<=self.ms).map(|(_,s)|s),
             "inspecting":self.inspecting,"mode":self.clip.mode.name(),"frame":self.clip.frame,"next":self.clip.next})
     }
 }
@@ -63,7 +72,11 @@ impl BoardApi {
             return Err("Time exceeds clip duration".into());
         }
         let start = if self.chrome.reduced_motion {
-            if clip.mode == Mode::Out { 0 } else { d }
+            if clip.mode == Mode::Out || clip.cues().next().is_some() {
+                0
+            } else {
+                d
+            }
         } else {
             clip.mode.position(0, d)
         };
@@ -152,15 +165,18 @@ impl BoardApi {
         if let Some(a) = &self.animation
             && a.ms > 0
         {
-            let t = a
-                .clip
-                .tracks
-                .iter()
-                .flat_map(|t| &t.keys)
-                .map(|k| k.ms)
-                .filter(|v| *v < a.ms)
-                .max()
-                .unwrap_or(0);
+            let t = if let Some((t, _)) = a.clip.cues().rfind(|(t, _)| *t < a.ms) {
+                t
+            } else {
+                a.clip
+                    .tracks
+                    .iter()
+                    .flat_map(|t| &t.keys)
+                    .map(|k| k.ms)
+                    .filter(|v| *v < a.ms)
+                    .max()
+                    .unwrap_or(0)
+            };
             self.control_animation(Some(t), false)?;
             return Ok(true);
         }
@@ -202,6 +218,17 @@ impl BoardApi {
             self.record_animation();
             self.deck = deck;
             self.show_slide(i, &frames, self.last_viewport);
+            // Carry frame-time overshoot through links without recursively
+            // walking a cycle after a tab wakes up.
+            if let Some(next) = &mut self.animation
+                && next.running()
+            {
+                let carry = (elapsed - u64::from(d)).min(u64::from(next.duration()));
+                next.elapsed = carry;
+                next.ms = next.clip.mode.position(carry, next.duration());
+                next.running = Some(now);
+                self.sample_pose();
+            }
         }
         Ok(())
     }

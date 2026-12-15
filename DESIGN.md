@@ -241,11 +241,18 @@ the other representation in the same commit. The editor compiler expands a
 bounded sequence of arithmetic and timed instructions into parallel tracks.
 IDs use integer parsing and are remapped independently of expressions during
 template insertion and duplication. Rendering samples the same absolute time
-for every track. Display copies receive transforms and updated connector ports
+for every track. Object groups use the first member's original center as a
+pivot. Tracks are disjoint, so no transform depends on traversal order.
+The compiler sorts timed actions stably and checks their targets against the
+same frame. A seek reapplies actions up to the requested time to fresh display
+copies. Cues, timers and event-only scripts share the same bounded clock,
+and the transport publishes cue timestamps to remote clients.
+Display copies receive transforms and updated connector ports
 before camera rotation. The document, undo log and collaboration stream stay
 unchanged during playback. Repeated zoom projects the stage at nested scales,
 with bounded copies and a clock that wraps. A linked scene starts on a later
-tick so cycles consume no recursive stack. Navigation stores at most 32 prior
+tick so cycles consume no recursive stack. The player carries overshoot
+up to one destination clip duration to avoid accumulating frame delays. Navigation stores at most 32 prior
 animation poses. Source errors reach the author before save or preview.
 
 Presentation membership lives on frames. The navigator and the API derive

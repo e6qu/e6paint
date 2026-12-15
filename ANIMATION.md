@@ -5,7 +5,7 @@
 Open the clapperboard in the top right. Use the template grid in its header
 to insert **Stage cues**. Reopen **Scenes** and choose **Scripts**. Each row
 shows when its action starts and how long it runs. Play **Spin**, press Escape,
-then edit the same row to change the keyframes or code. In **Launch sequence**,
+then edit the same row to change the keyframes or code. In **Falcon 9 launch**,
 the arrow in a script row names the next scene. In **Ocean explorer**, search
 for “Surface” to find the return buttons for both dives.
 
@@ -18,6 +18,39 @@ The panel lists frames from every presentation and any buttons outside them.
 shows the subset written as animation programs. If the panel reports an issue,
 click the count to isolate the broken actions. Edit a target or unhide the
 missing scene in Layers, then check the panel again.
+
+## Falcon 9 flight film
+
+Choose **Templates → Scenes → Falcon 9 launch** and press the play icon.
+The three linked slides run for 2 minutes 3.8 seconds. Use the cue menu
+in the top bar to pause on a planned event or a detail shot. Press Space
+to continue. A paused link preserves the exact camera and object poses.
+
+| Slide | Playback | Details to inspect |
+| --- | --- | --- |
+| Countdown | 42.8 s | Crew access arm, escape and power status, engine bells, ignition and vertical tower clearance |
+| Ascent | 55.1 s | Pitch-over, Max Q, cutoff, stage separation, vacuum engine, grid fins, landing legs and recovery |
+| Orbit | 25.9 s | Adapter, capsule and trunk separation, nosecone hinge and docking port |
+
+The amber mission clock interpolates between milestones at a variable rate.
+The smaller event stamp stays at the planned time of the last milestone.
+The attitude needle follows the illustrated upper stack in the plane of
+the screen. The engine diagram switches from the first stage to the upper
+stage. The recovery close-up follows the booster separately.
+
+The stamps follow [NASA's May 30 Demo-2 launch plan](https://www.nasa.gov/wp-content/uploads/2020/08/spacex_demo-2_launch_timeline_may30_3.pdf).
+The plan lists entry burn twice. The illustration uses the first entry at
+T+07:15 and leaves the later interval to the landing sequence.
+[NASA's launch photo](https://www.nasa.gov/image-article/launch-of-nasa-spacex-demo-2-mission/)
+informed the vertical departure. The [NASA recovery account](https://apod.nasa.gov/apod/ap200613.html)
+identifies the drone ship. The vehicle follows the [SpaceX Falcon 9 overview](https://www.spacex.com/vehicles/falcon-9/fairing)
+and [Falcon User’s Guide](https://www.spacex.com/assets/media/falcon-users-guide-2025-05-09.pdf)
+for stage architecture, engine count and fins. The scene uses original board
+geometry. Scale, screen positions, attitudes, camera cuts, intermediate times
+and control indicators are illustrative. No individual Demo-2 gimbal traces
+were available in these sources. The bells use a neutral orientation in
+vehicle coordinates and the exhaust follows their axis. The panel and the
+animation do not provide measured flight telemetry.
 
 ## First keyframe
 
@@ -46,6 +79,20 @@ Spin set the selected move. Simple moves fly from the incoming camera. A
 timeline starts at a defined pose. A button can still use the simple editor
 to visit several destinations. Each timeline has one stage and can hand off
 to the next slide.
+
+## Direct a group and add cues
+
+Select an object lane and choose **Actions → Move together**. Pick other
+objects in the same frame. The first object stays the pivot while the others
+rotate and scale around it. A member can belong to one motion lane at a time.
+Remove a member in the same menu to animate it separately.
+
+Scrub to a time, open **Actions**, type a name and choose **Set cue**.
+Choose **Set text** to update the selected object's label instead.
+**Show**, **Hide** and **Set color** affect the lane's lead object. The
+list beneath the buttons lets you remove individual events at that time.
+Click a cue in the menu beside the playhead to return to its exact time.
+An author can keep a camera still and use a script containing only events.
 
 ## Write a script
 
@@ -78,6 +125,25 @@ comments, relative times or repeats stays intact when you switch tabs.
 **Expand to keys** replaces the draft with explicit values so you can edit
 them visually. Save only after reviewing the result.
 
+For a reveal, give a case and a label one shared movement. Substitute the
+frame and object IDs from **Element IDs**. The second object becomes visible
+as the group arrives. The timer on a third label counts up to zero.
+
+```text
+frame 12
+cue 0 Ready
+group 18 19
+wait 500
+after 1500 1.2 30 0.1 0 out
+hide 19 0
+show 19 2000
+text 19 2000 Open
+color 18 2000 38BDF8
+timer 20 0 2000 -2 0
+cue 2000 Reveal
+wait 1000
+```
+
 ### Reference
 
 Each instruction occupies one line. The key format is
@@ -94,6 +160,13 @@ loops require zero shear on the first and last camera poses.
 | `frame ID` | Use a visible frame as the stage. A slide script targets itself. A button script can target another frame. |
 | `camera` | Begin the camera track. Scale 1 fits the stage. |
 | `object ID` | Begin a track for a visible object centered inside the stage. Scale 1 preserves its size. Animate the owners of attached lines. |
+| `group ID ID …` | Move all listed objects around the first object's center on a shared track. |
+| `wait ms` | Hold the current pose for a positive interval on the current track. |
+| `cue ms name` | Name a seek point. One cue per time. |
+| `text ID ms words` | Replace a display label. Use a single line. Whitespace separates words and # starts a comment. |
+| `show ID ms` or `hide ID ms` | Switch display visibility. Start with a visible board object. |
+| `color ID ms RRGGBB` | Set the object's primary color. AARRGGBB adds alpha. Omit the hash. |
+| `timer ID start end from to` | Interpolate a signed minutes and seconds label between two playhead times in ms. Values are whole seconds within ±86400. |
 | `at` or `after` | Set an absolute time or add milliseconds to the previous key in this track. Times must increase. |
 | `loop once` | Stop at the end. Add `next ID` to enter another frame automatically. |
 | `loop repeat` or `loop pingpong` | Restart or alternate directions indefinitely. |
@@ -109,10 +182,14 @@ of the stage's width and height, each from −8 to 8. The incoming curve is
 `smooth` by default. Choose `linear`, `in`, `out` or `hold` for constant
 progress, acceleration, deceleration or a cut at the key. Missing initial
 poses start at scale 1 with no offset or rotation. A completed track holds
-its final pose until the longest track ends.
+its final pose until the latest key or event ends. Events use absolute
+milliseconds even inside a track. Numeric expressions work in event times.
+Events at equal times run in source order. Seeking backwards rebuilds the
+display from the saved scene.
 
 Programs run as bounded animation instructions. They have no file, DOM or
-network access. Limits are 32 KiB of source, 32 tracks, 512 keys, 4,096
+network access. Limits are 32 KiB of source, 32 tracks, 1,024 moving objects,
+512 keys, 512 events, 32 KiB of expanded cue and label lines, 4,096
 expanded instructions and 600,000 ms per scene. Loops and links need at least
 100 ms. For general board automation, run JavaScript in your own client
 through the [board API](API.md#animation-programs).
@@ -127,9 +204,9 @@ pass. Use matching first and last object poses to avoid a visible jump.
 Try **Linked animation** to see a signal pass through three scenes. In the
 timeline choose **Once**, then replace **End here** with a destination.
 The top controls pause, resume and scrub the current clip. Bottom controls
-navigate the presentation. Back visits earlier keys, then the prior scene.
+navigate the presentation. Back visits earlier cues, then earlier keys and the prior scene.
 With reduced motion enabled, clips open paused and links do not advance
-automatically. You can still seek or step through the slides.
+automatically. Cued scenes open at zero so you can step through the story. You can still seek or step through the slides.
 
 To inspect a detail, pan or zoom during playback. Objects freeze at the
 current time and you can move the camera freely. Space resumes the authored

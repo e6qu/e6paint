@@ -74,7 +74,8 @@ choices, including stroke width. Reset drawing defaults in the main menu keeps
 your pins. Resizing a selection scales its text without changing those defaults.
 
 **Templates** previews 20 editable layouts in Iris, Coast, Citrus and Midnight.
-Choose a tile to insert beside your work. Undo removes the whole insertion.
+Move across a presentation cover to preview its scenes. Reduced motion keeps
+the cover still. Choose a tile to insert beside your work. Undo removes the whole insertion.
 Use Ctrl/Cmd + F in the gallery to search by task, layout or category.
 Enter inserts the first match. Shift + Enter presents it. The swatches
 preview all four color schemes on the actual layouts.
@@ -117,7 +118,7 @@ Press the play icon on a presentation tile to insert it and start presenting.
 | --- | --- |
 | Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
 | Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |
-| Launch sequence | Watch the countdown, lift-off and orbit play in sequence. |
+| Falcon 9 launch | Follow [Demo-2](ANIMATION.md#falcon-9-flight-film) from Kennedy to orbit. Jump to the engine bells, stage separation, recovery or Dragon’s docking port. |
 | Storyboard | Edit three shots and their camera transitions before presenting. |
 | Cutscene | Open the sunrise scene to animate the title, sun and camera on independent tracks. |
 | Linked animation | Follow a signal across three slides with automatic handoffs. |
@@ -154,7 +155,9 @@ at least one visible frame.
 **Add keyframes** with the timeline icon inside Camera moves. Scrub the
 ruler, add an object and reposition it on the stage. Use **Transition** for
 a quick slide change, or open **Code** to write motion with variables,
-arithmetic, repeat blocks and links to other slides. The [animation
+arithmetic, repeat blocks and links to other slides. Select an object track
+and open **Actions** to group parts, change text, visibility or color, or name
+a cue at the playhead. The [animation
 guide](ANIMATION.md) walks through a cutscene, a script and an infinite zoom.
 The top playback controls scrub the animation. The bottom controls navigate
 the slide path. The board remains editable after you exit.

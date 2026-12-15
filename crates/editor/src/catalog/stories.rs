@@ -147,11 +147,50 @@ impl Layout {
             self.caption(b, [28., 275., 466., 160.], copy, 30., ink);
             self.disc(b, (748., 250.), 316., p.fills[i]);
             self.disc(b, (806., 211.), 226., bg);
+            for j in 0..8 {
+                self.disc(
+                    b,
+                    (
+                        562. + ((j * 91) % 370) as f32,
+                        65. + ((j * 57) % 179) as f32,
+                    ),
+                    if j % 3 == 0 { 7. } else { 4. },
+                    ink,
+                );
+            }
+            // Each chapter advances the night train along the same viaduct.
+            let x = 533. + i as f32 * 34.;
+            self.add(Kind::Rect, scaled(b, 508., 388., 453., 8.), ink);
+            for j in 0..5 {
+                self.add(
+                    Kind::Rect,
+                    scaled(b, 523. + 102. * j as f32, 396., 10., 46.),
+                    ink,
+                );
+            }
+            for j in 0..3 {
+                let car = x + j as f32 * 102.;
+                self.add(Kind::Rect, scaled(b, car, 332., 98., 49.), ink)
+                    .diagram
+                    .form = Form::Rounded;
+                for w in 0..4 {
+                    self.add(
+                        Kind::Rect,
+                        scaled(b, car + 9. + w as f32 * 21., 342., 16., 17.),
+                        bg,
+                    )
+                    .diagram
+                    .form = Form::Rounded;
+                }
+                for w in [17., 81.] {
+                    self.disc(b, (car + w, 380.), 13., ink);
+                }
+            }
             for j in 0..4 {
                 let w = 200. + (j * 40) as f32;
                 self.add(
                     Kind::Rect,
-                    scaled(b, 778. - w * 0.5, 421. + j as f32 * 20., w, 6.),
+                    scaled(b, 778. - w * 0.5, 459. + j as f32 * 15., w, 6.),
                     p.fills[(i + j) % 4],
                 );
             }
@@ -386,6 +425,14 @@ impl Layout {
             .diagram
             .form = Form::Triangle;
         }
+        // Dark silhouettes anchor the foreground while the sun rises behind it.
+        for j in 0..24 {
+            let x = 20. + j as f32 * 41.;
+            let h = 22. + ((j * 47) % 63) as f32;
+            self.add(Kind::Rect, rect(x - 18., 436. - h, 37., h), 0xff101736)
+                .diagram
+                .form = Form::Triangle;
+        }
         self.add(Kind::Rect, rect(0., 432., 1000., 130.5), 0xff101736);
         let title = self.elements.len() as u64 + 1;
         self.caption(b, [48., 90., 500., 99.], "First light", 78., 0xffffffff);
@@ -415,9 +462,18 @@ impl Layout {
                 p.fills[2],
             );
         }
+        let ripples = self.elements.len() - 4;
         self.elements[0].script = format!(
-            "frame 1\nloop once\n\ncamera\nat 0 1.28 -4 0.1 0.1\nat 5000 1 0 0 0 out\n\nobject {sun}\nat 0 0.7 0 0 0.5\nat 3800 1 0 0 0 out\n\nobject {title}\nat 0 0.05 0 -0.5 0\nat 700 0.05 0 -0.5 0\nat 2400 1 0 0 0 out\n"
+            "frame 1\nloop once\n\ncamera\nat 0 1.28 -4 0.1 0.1\nat 5000 1 0 0 0 out\n\nobject {sun}\nat 0 0.7 0 0 0.5\nat 3800 1 0 0 0 out\n\nobject {title}\nat 0 0.86 0 -0.056 0.065\nat 700 0.86 0 -0.056 0.065\nat 2400 1 0 0 0 out\nhide {title} 0\nshow {title} 700\n"
         );
+        for j in 0..5 {
+            self.elements[0].script.push_str(&format!(
+                "hide {} 0\nshow {} {}\n",
+                ripples + j,
+                ripples + j,
+                2350 + j * 180
+            ));
+        }
     }
 
     pub(super) fn relay(&mut self) {
@@ -450,8 +506,22 @@ impl Layout {
                 tint,
             );
             self.caption(b, [39., 92., 900., 134.], name, 102., 0xffffffff);
+            self.add(Kind::Rect, scaled(b, 56., 376., 884., 4.), 0xff374365);
+            let mut pulses = String::new();
             for j in 0..18 {
-                self.disc(b, (56. + 52. * j as f32, 378.), 9., p.fills[0]);
+                let point = self.elements.len() + 1;
+                self.disc(b, (56. + 52. * j as f32, 378.), 12., 0xff65779b);
+                if i < 2 || j < 10 {
+                    let when = if j < 9 { j * 109 } else { 1640 + (j - 9) * 119 };
+                    pulses.push_str(&format!("color {point} {when} {tint:08X}\n"));
+                }
+            }
+            for j in 0..3 {
+                self.add(
+                    Kind::Rect,
+                    scaled(b, 63. + j as f32 * 291., 504., 274., 6.),
+                    if j <= i { tint } else { 0xff374365 },
+                );
             }
             let token = self.elements.len() + 1;
             let block = self.add(Kind::Rect, scaled(b, 429., 307., 142., 142.), tint);
@@ -462,7 +532,7 @@ impl Layout {
             let frame = f + 1;
             let end = if i == 2 { 0. } else { 0.37 };
             self.elements[f].script = format!(
-                "frame {frame}\nloop once\n\ncamera\nat 0 1 0 0 0\nat 2700 1 0 0 0\n\nobject {token}\nat 0 0.8 -135 -0.37 0\nat 1150 1 0 0 0 out\nat 1640 1 0 0 0\nat 2700 1 360 {end} 0 in\n"
+                "frame {frame}\nloop once\n{pulses}\ncamera\nat 0 1 0 0 0\nat 2700 1 0 0 0\n\nobject {token}\nat 0 0.68 -90 -0.418 0\nat 1150 1 0 0 0 out\nat 1640 1 0 0 0\nat 2700 1 90 {end} 0 in\n"
             );
         }
     }

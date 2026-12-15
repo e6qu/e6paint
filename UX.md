@@ -154,3 +154,12 @@ starters are freely editable graphs. They do not automatically rearrange
 siblings when a node is added. The autoplay interval belongs to the current session. Authored move durations
 travel with the document. Presenter-only speaker notes and a second display are still open
 journeys.
+
+## Preview, direct and share a film
+
+| Journey | Interaction to check |
+| --- | --- |
+| Explore a deck | Move across a gallery cover. Inspect different scenes without inserting a board or starting playback. Repeat with reduced motion and a stationary cover. |
+| Study the launch | Start Falcon 9 launch, open the cue list and jump to Merlin bells. Scrub across ignition and return to an earlier cue. The rocket stays vertical until clear of the tower. |
+| Direct a group | Add an object lane, choose Actions and Move together, then rotate the group. Seek backward through a visibility or label change and verify that leaving playback restores the board. |
+| Review remotely | Pause the flight on a close-up and reload the URL. Compare its camera and cue with the API's paused state. The original source stays editable in Code. |

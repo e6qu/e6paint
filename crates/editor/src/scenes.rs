@@ -45,7 +45,9 @@ impl Entry {
             let clip = compile(&e.script)?;
             self.targets.push(clip.frame);
             self.next = clip.next;
-            self.objects = clip.tracks.iter().filter_map(|t| t.object).collect();
+            self.objects = clip.objects().collect();
+            self.objects.sort_unstable();
+            self.objects.dedup();
             self.duration_ms = clip.duration();
             self.mode = Some(clip.mode.name());
             self.tracks = clip.tracks.len();

@@ -164,3 +164,23 @@ test("filter the template gallery by keyboard and insert the result", async ({pa
   await page.keyboard.press("Shift+Enter");
   await expect.poll(async () => (await read(page)).presentation.animation?.duration_ms).toBe(5000);
 });
+
+test("seek by flight cue and reopen the same paused scene", async ({ page }) => {
+  await open(page);
+  await send(page, { op: "settings", reduced_motion: true });
+  await send(page, { op: "insert_template", template: "LaunchSequence", present: true });
+  const animation = async () => (await read(page)).presentation.animation;
+  expect(await animation()).toMatchObject({ cue: "Crew access", time_ms: 0, playing: false });
+  await waitForFrame(page);
+  await click(page, 910, 36);
+  await click(page, 915, 168);
+  await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 10300, playing: false });
+  await expect.poll(() => new URL(page.url()).hash).toBe("#demo/launch-sequence/iris/slide/1/time/10300");
+  await page.reload();
+  await page.waitForFunction(() => window.e6paint?.command !== undefined);
+  await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 10300, playing: false });
+  await seek(page, 29800);
+  expect((await animation()).cue).toBe("Liftoff");
+  await send(page, { op: "navigate", direction: "previous" });
+  expect(await animation()).toMatchObject({ cue: "Ignition", time_ms: 26800 });
+});

@@ -112,3 +112,13 @@ expect_used = "deny"
 panic = "deny"
 dbg_macro = "deny"
 todo = "deny"
+
+# Keep the release web client within the Pages transfer budget.
+[profile.release.package.e6-app]
+opt-level = "s"
+
+[profile.release.package.e6-ui]
+opt-level = "s"
+
+[profile.release.package.e6-editor]
+opt-level = "s"
