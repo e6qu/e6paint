@@ -139,6 +139,40 @@ Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
 data. Browser PNG exports use the raster worker.
 
+## Arrange presentations
+
+Use `presentations` to list decks with their stable keys, names, ordered slide
+IDs, bounds and infinite playback settings. The list includes hidden frames.
+Playback skips hidden frames. Use `panel` with `"tab":"Presentations"` to show
+the navigator. Use `deck` to edit it. The corresponding MCP tools are
+`board_presentations` and `board_deck`. CLI clients can start with
+`e6-app deck '{"action":{"kind":"create","name":"Travel log"}}'`.
+
+```js
+const send = cmd => window.e6paint.command(cmd)
+const deck = action => send({op:"deck", action})
+const {slide} = await deck({kind:"create", name:"Travel log", origin:{x:800,y:200}})
+const next = await deck({kind:"add", slide, placement:"right"})
+const detail = await deck({kind:"add", slide:next.slide, placement:"inside"})
+await deck({kind:"title", slide:detail.slide, name:"Street view"})
+await deck({kind:"infinite", slide, enabled:true})
+await deck({kind:"fit", slide})
+```
+
+Any member slide identifies its presentation. All indices are zero-based.
+
+| Action kind | Fields and effect |
+| --- | --- |
+| `create` | Optional `name` and world-space top left `origin`. Creates a 1000 × 562.5 slide. |
+| `add` | `slide`, `placement` of `right`, `below`, `inside` or `here`, optional top left `origin`. Returns the added slide ID in `slide`. |
+| `rename`, `title` | `slide`, `name`. Change the presentation or slide name respectively. |
+| `move` | `slide`, `origin`, optional `whole`. Move the slide with its descendants, or the entire deck when true. A locked member blocks the move. |
+| `center`, `fit` | `slide`. Center moves the deck to the view. Fit moves the camera to the deck. |
+| `attach`, `detach` | Attach an independent `frame` to a custom deck identified by `slide`. Detach removes `slide` from its deck and keeps its content. |
+| `reorder` | `slide`, `index`. Move within the deck's path. |
+| `layer` | `slide`, layer `id`, `index` counting from the front. Use toolbar `Panel.ToggleLock` and `Panel.ToggleHidden` with a layer ID to lock or hide it. |
+| `infinite` | `slide`, `enabled`. Link the last visible slide of a custom deck back to the first through a zoom transition. |
+
 ## Inspect a page
 
 Use `{"op":"scenes"}`, `e6-app scenes` or the MCP tool `board_scenes` with
@@ -209,8 +243,11 @@ sequence and can travel across frames and presentations. `activate_button`
 plays a shape's explicit route without chaining destination tracks. The
 optional `easing` field accepts `Smooth` (default), `Linear`, `EaseIn` or `EaseOut`.
 
-Steps are absolute target poses. Zoom is 0.1–16 times the target fit, bounded
-by the board camera. Rotation is clockwise from −720 to 720 degrees. The camera
+Steps are absolute target poses. Zoom is 0.01–64 times the target fit, bounded
+by the board camera. Optional `shear` is a horizontal displacement ratio from
+−2 to 2 applied after rotation around the view center. Zero preserves vertical
+lines. Read the current value in `read.presentation.shear` or screenshot
+metadata. Rotation is clockwise from −720 to 720 degrees. The camera
 center moves by fractions of frame width and height from −2 to 2 along each
 axis. Each move lasts 0–10,000 ms. Zero duration and reduced motion apply the
 pose immediately. Up to 32 moves are allowed. An empty array clears a button.

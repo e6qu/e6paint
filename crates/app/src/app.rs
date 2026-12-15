@@ -25,6 +25,7 @@ use vello::Scene;
 mod animation;
 mod api;
 mod capture;
+mod decks;
 #[cfg(target_arch = "wasm32")]
 mod links;
 mod preferences;
@@ -86,9 +87,12 @@ struct CollabSession {
 struct CameraTween {
     duration: Duration,
     easing: e6_scene::Easing,
+    from_shear: f32,
+    to_shear: f32,
     from_angle: f32,
     to_angle: f32,
     rebase: Option<Camera>,
+    enter: Option<ElementId>,
     from: Camera,
     to: Camera,
     started: Instant,
@@ -155,6 +159,7 @@ pub struct BoardApi {
     hide_controls: bool,
     deck: Option<String>,
     angle: f32,
+    shear: f32,
     steps: std::collections::VecDeque<e6_scene::CameraStep>,
     scripted_history: Vec<story::ScriptedView>,
     laps: u64,
@@ -328,6 +333,7 @@ impl BoardApi {
             hide_controls: false,
             deck: None,
             angle: 0.,
+            shear: 0.,
             steps: Default::default(),
             scripted_history: Default::default(),
             laps: 0,
@@ -888,7 +894,7 @@ impl BoardApi {
             return;
         }
         self.present = Some(index);
-        if self.ultra() {
+        if self.builtin_zoom() {
             let step = e6_editor::catalog::looping_camera_step(index, frame.id, self.art());
             let to = self.camera_for_step(frame.bounds, viewport, step);
             self.fly_to_pose(to, step.rotation.to_radians(), PRESENT_TWEEN);
@@ -924,18 +930,25 @@ impl BoardApi {
     }
 
     fn fly_to_pose(&mut self, to: Camera, angle: f32, duration: Duration) {
+        self.fly_affine(to, angle, 0., duration);
+    }
+    fn fly_affine(&mut self, to: Camera, angle: f32, shear: f32, duration: Duration) {
         if self.chrome.reduced_motion || duration.is_zero() {
             self.camera = to;
             self.angle = angle;
+            self.shear = shear;
             self.camera_tween = None;
             return;
         }
         self.camera_tween = Some(CameraTween {
             duration,
             easing: e6_scene::Easing::Smooth,
+            from_shear: self.shear,
+            to_shear: shear,
             from_angle: self.angle,
             to_angle: angle,
             rebase: None,
+            enter: None,
             from: self.camera,
             to,
             started: Instant::now(),
@@ -948,6 +961,7 @@ impl BoardApi {
         self.hide_controls = false;
         self.deck = None;
         self.angle = 0.;
+        self.shear = 0.;
         self.animation = None;
         self.steps.clear();
         self.scripted_history.clear();
@@ -1068,13 +1082,24 @@ impl BoardApi {
         }
         if let Some(tween) = &self.camera_tween {
             let ease = tween.progress();
+            self.shear = tween.from_shear + (tween.to_shear - tween.from_shear) * ease;
             self.angle = tween.from_angle + (tween.to_angle - tween.from_angle) * ease;
             self.camera = tween.camera_now(self.last_viewport, ease);
             if tween.finished() {
                 self.camera = tween.rebase.unwrap_or(tween.to);
                 self.angle = tween.to_angle;
+                self.shear = tween.to_shear;
+                let enter = tween.enter;
                 self.camera_tween = None;
-                if let Err(err) = self.run_steps() {
+                if let Some(id) = enter {
+                    let frames = self.presentation_frames();
+                    if let Some(index) = frames.iter().position(|f| f.id == id) {
+                        self.show_slide(index, &frames, self.last_viewport);
+                    } else {
+                        self.exit_present();
+                        self.fail("The opening slide is no longer available");
+                    }
+                } else if let Err(err) = self.run_steps() {
                     self.steps.clear();
                     self.fail(err);
                 }
@@ -1179,6 +1204,7 @@ impl BoardApi {
         self.previous_view = None;
         self.deck = None;
         self.angle = 0.;
+        self.shear = 0.;
         self.animation = None;
         self.steps.clear();
         self.scripted_history.clear();
@@ -1297,8 +1323,25 @@ impl BoardApi {
                 if frames.len() != ids.len() {
                     return self.fail("Choose editable frames outside a template presentation");
                 }
+                let key = format!("custom:{}", first.raw());
+                let path = if make
+                    && (self
+                        .doc
+                        .frames()
+                        .iter()
+                        .any(|e| e.diagram.presentation == Some(first))
+                        || !self.doc.deck_name(&key).is_empty()
+                        || self.doc.deck_infinite(&key))
+                {
+                    match self.doc.new_presentation_id() {
+                        Ok(id) => id,
+                        Err(err) => return self.fail(err),
+                    }
+                } else {
+                    first
+                };
                 for mut f in frames {
-                    f.diagram.presentation = make.then_some(first);
+                    f.diagram.presentation = make.then_some(path);
                     if let Err(err) = self.doc.set_diagram(f.id, f.diagram) {
                         return self.fail(err);
                     }
@@ -1328,7 +1371,9 @@ impl BoardApi {
                 }
             }
             HudCommand::Tool(tool) => {
-                self.chrome.panel = None;
+                if self.chrome.panel != Some(DrawerTab::Presentations) {
+                    self.chrome.panel = None;
+                }
                 self.apply_tool(tool);
             }
             HudCommand::BackToMain => {
@@ -1396,13 +1441,21 @@ impl BoardApi {
                     self.inspect_view();
                     self.apply_tool(Tool::Select);
                     self.selection.set([id]);
+                    if self.chrome.panel == Some(DrawerTab::Presentations)
+                        && e.kind == ElementKind::Frame
+                    {
+                        self.deck_fit(e.bounds);
+                        return;
+                    }
                     let search = matches!(
                         self.chrome.panel,
                         Some(DrawerTab::Layers | DrawerTab::Comments)
                     ) && !self.chrome.search.trim().is_empty()
                         && viewport.width >= 620. * self.pixels_per_point;
-                    let space = if self.chrome.panel == Some(DrawerTab::Scenes)
-                        && viewport.width >= 700. * self.pixels_per_point
+                    let space = if matches!(
+                        self.chrome.panel,
+                        Some(DrawerTab::Scenes | DrawerTab::Presentations)
+                    ) && viewport.width >= 700. * self.pixels_per_point
                     {
                         Size::new(
                             viewport.width - 372. * self.pixels_per_point,
@@ -1434,6 +1487,19 @@ impl BoardApi {
                 let start = frames
                     .iter()
                     .position(|e| self.selection.contains(e.id))
+                    .or_else(|| {
+                        self.doc.with_elements(|es| {
+                            es.iter()
+                                .filter(|e| self.selection.contains(e.id))
+                                .find_map(|e| {
+                                    let tag = e.frame.as_ref()?;
+                                    frames.iter().position(|f| {
+                                        e6_editor::catalog::story_key(f).is_some()
+                                            && format!("el_{}", f.id.raw()) == *tag
+                                    })
+                                })
+                        })
+                    })
                     .unwrap_or(0);
                 self.begin_path(start);
             }
@@ -1563,6 +1629,18 @@ impl BoardApi {
                 }
                 self.doc.commit();
                 self.dirty = true;
+            }
+            e6_ui::PanelAction::ToggleLock(id) => {
+                match self
+                    .element(id)
+                    .and_then(|e| self.doc.set_locked(id, !e.locked).map_err(api::error))
+                {
+                    Ok(()) => {
+                        self.doc.commit();
+                        self.dirty = true;
+                    }
+                    Err(e) => self.fail(e),
+                }
             }
             e6_ui::PanelAction::ToggleHidden(id) => {
                 let current = elements.iter().find(|e| e.id == id).map(|e| e.hidden);
@@ -3750,15 +3828,27 @@ impl BoardApi {
         if self.chrome.dark {
             e6_render::dark_palette(elements.to_mut());
         }
-        let stats = build_display_list_themed(
-            &mut scene,
-            &self.camera,
-            size,
-            &elements,
-            self.doc.sketch(),
-            self.show_grid && self.present.is_none(),
-            self.chrome.dark,
-        );
+        let stats = if self.shear != 0. {
+            e6_render::build_skewed_view(
+                &mut scene,
+                &self.camera,
+                size,
+                &elements,
+                self.doc.sketch(),
+                self.chrome.dark,
+                self.shear,
+            )
+        } else {
+            build_display_list_themed(
+                &mut scene,
+                &self.camera,
+                size,
+                &elements,
+                self.doc.sketch(),
+                self.show_grid && self.present.is_none(),
+                self.chrome.dark,
+            )
+        };
         self.hud.zoom = self.camera.zoom / viewport.pixels_per_point;
         self.hud.visible_elements = stats.visible;
 
@@ -3781,9 +3871,14 @@ impl BoardApi {
             },
         );
         painter.add(callback);
-        if let Err(err) =
-            draw_canvas_text(&painter, &self.camera, &elements, viewport, self.editing)
-        {
+        if let Err(err) = draw_canvas_text(
+            &painter,
+            &self.camera,
+            &elements,
+            viewport,
+            self.editing,
+            self.shear,
+        ) {
             return self.fail(err);
         }
         if self.present.is_some() {
@@ -4290,7 +4385,9 @@ impl BoardApi {
                         e.is_node()
                             && !e.hidden
                             && (!e.button.is_empty() || !e.script.is_empty())
-                            && e.bounds.contains(e.to_local(display))
+                            && e.bounds.contains(
+                                e.to_local(self.unskew(display, self.viewport_center_world())),
+                            )
                     })
                 {
                     response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -4443,7 +4540,13 @@ impl BoardApi {
         // Widgets edit a draft for the duration of a frame. Only the API applies it.
         let popup_open = egui::Popup::is_any_open(ui.ctx());
         let controls = self.chrome.controls;
-        let was_busy = self.chrome.keyboard_busy();
+        // Enter may dismiss a panel text field and focus a canvas object in
+        // this pass. Its remaining text events still belong to that field.
+        let was_busy =
+            self.chrome.keyboard_busy() || (self.editing.is_none() && ui.ctx().text_edit_focused());
+        if self.chrome.panel == Some(DrawerTab::Presentations) {
+            self.chrome.decks = self.decks();
+        }
         let command = self.chrome.draw(
             ui.ctx(),
             &BoardView {
@@ -4465,6 +4568,11 @@ impl BoardApi {
         let draft = std::mem::replace(&mut self.chrome.controls, controls);
         if draft.panel != controls.panel {
             self.send(BoardCommand::Panel { tab: draft.panel });
+        }
+        if let Some(action) = self.chrome.deck_action.take()
+            && let Err(e) = self.execute(BoardCommand::Deck { action })
+        {
+            self.fail(e);
         }
         if draft.timer != controls.timer {
             let seconds = draft.timer.map_or(0, |t| {
@@ -4528,8 +4636,10 @@ impl BoardApi {
             });
         }
         if response.drag_started() || response.clicked() {
-            let tracking =
-                self.chrome.panel == Some(DrawerTab::Scenes) && viewport.rect.width() >= 700.;
+            let tracking = matches!(
+                self.chrome.panel,
+                Some(DrawerTab::Scenes | DrawerTab::Presentations)
+            ) && viewport.rect.width() >= 700.;
             if !tracking && !matches!(self.chrome.panel, Some(DrawerTab::Code | DrawerTab::Layers))
             {
                 self.send(BoardCommand::Panel { tab: None });

@@ -326,7 +326,9 @@ fn frame_members(elements: &[Element], frame_id: ElementId) -> Vec<ElementId> {
         .iter()
         .filter(|e| {
             e.kind == ElementKind::Frame
-                && (e.id == frame_id || crate::catalog::inside(parent.bounds, e.bounds))
+                && (e.id == frame_id
+                    || (crate::catalog::story_key(parent) == crate::catalog::story_key(e)
+                        && crate::catalog::inside(parent.bounds, e.bounds)))
         })
         .map(|e| e.id)
         .collect();

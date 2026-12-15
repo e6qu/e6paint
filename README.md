@@ -32,7 +32,7 @@ before closing that session. An explicit reset replaces the local board.
 | Top left | Click the title to rename. The branching icon opens Diagrams. Open the three-dot menu to find content, change the view, toggle sketch outlines, export SVG, PNG or JSON, or reset a local board after confirmation. |
 | Left | Select objects, insert a template, place a sticky or text, draw shapes and lines, sketch, erase, add frames, stamp symbols or leave a comment. More tools opens image upload and the mol diagram editor. Undo and redo sit below the tools. |
 | Top center | Change shape, fill, border, routing, arrowheads, labels and type size. Arrange, rotate, group, lock, duplicate or delete. A locked object can be selected in Layers to unlock it. |
-| Top right | Start a local timer, browse comments, see participants, present frames or share the board. Compact screens keep Present and Share visible. |
+| Top right | Arrange presentations, manage scenes and triggers, start a local timer, browse comments, see participants, present frames or share the board. Compact screens keep Present and Share visible. |
 | Bottom right | Switch to Hand, open the minimap, browse frames and layers, zoom, fit the board and open keyboard help. Click the percentage to toggle the minimap, grid and reduced motion or return to 100%. |
 
 Hover over a toolbar icon to see its name. Drag a note, text, shape, frame or comment directly from the left toolbar
@@ -86,6 +86,28 @@ New Agile boards count visible stickies by the position of each card's
 center beneath a column header. Move a card into another lane to update
 both badges. Editing a badge turns it into a manual label. Older boards
 keep their original labels.
+
+## Build a presentation on the board
+
+Open **Presentations** with the screen icon at the top right. On a phone,
+open **Scenes** first. Start with **+**, choose a template, or select frames
+and choose **Create from selected frames**. Use the pen beside the presentation
+name to rename the entire deck. The pen beside **Slides** renames one slide.
+
+- **Arrange** — Add a slide beside, below or inside the selected slide. Pan to
+  another part of the board and use the plus under the map to add a slide there.
+  Drag a slide on the map to move it with its nested slides and attached layers.
+  The map icon below the preview moves the entire presentation to your view.
+- **Sequence** — The numbers on the map show playback order. Use the arrows in
+  the slide list to change that order without moving anything. Click a map region
+  or a row to focus it. The fit icon shows the whole presentation.
+- **Animate** — Use the motion, timeline and code icons beside the active title.
+  Under **Layers**, choose an object to edit its click action. The timeline icon
+  next to the Layers tab adds the selected object to the slide's entry animation.
+- **Rehearse** — Play the whole deck or start at a slide. Click a nested slide
+  to enter it, use ↑ to go up a level and Escape to return to the panel.
+  On a custom deck with two or more slides, enable **∞**. Advancing past the
+  last slide zooms through a miniature of the first and starts the next lap.
 
 ## Interactive presentations
 

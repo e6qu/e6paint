@@ -37,6 +37,10 @@ pub enum BoardCommand {
     Read {},
     /// Inspect every scene, click target, entry action, script and broken link on the page.
     Scenes {},
+    /// List named presentations with their slide order, world bounds and zoom loops.
+    Presentations {},
+    /// Create, name, arrange and edit a presentation. Any member slide identifies its deck.
+    Deck { action: e6_editor::decks::Action },
     /// List editable template IDs, purposes, frame counts and available color schemes.
     Templates {
         #[serde(default)]
@@ -210,14 +214,14 @@ pub enum BoardCommand {
     Export { format: ExportFormat },
 }
 
-fn check_point(p: Point) -> Result<(), String> {
+pub(super) fn check_point(p: Point) -> Result<(), String> {
     if p.x.abs() <= 1.0e12 && p.y.abs() <= 1.0e12 {
         Ok(())
     } else {
         Err("Invalid coordinates".into())
     }
 }
-fn check_bounds(bounds: Aabb) -> Result<(), String> {
+pub(super) fn check_bounds(bounds: Aabb) -> Result<(), String> {
     check_point(bounds.min)?;
     check_point(bounds.max)?;
     if !bounds.size().is_positive() {
@@ -237,7 +241,7 @@ fn check_zoom(zoom: f32) -> Result<(), String> {
     }
     Ok(())
 }
-fn error(e: e6_doc::DocError) -> String {
+pub(super) fn error(e: e6_doc::DocError) -> String {
     e.to_string()
 }
 
@@ -284,7 +288,7 @@ impl BoardApi {
                 "path": self.presentation_frames().iter().map(|e|e.id).collect::<Vec<_>>(),
                 "seconds": self.playback_seconds, "repeat":self.playback_repeat,
                 "parent": self.present.and_then(|i|parent_of(&self.presentation_frames(),i)),
-                "animation":self.animation.as_ref().map(|a|a.state()),"deck":self.deck, "rotation":self.angle.to_degrees(), "steps_remaining":self.steps.len(), "scripted_history":self.scripted_history.len(), "ultrazoom":self.ultra(),"laps":self.laps,
+                "animation":self.animation.as_ref().map(|a|a.state()),"deck":self.deck, "rotation":self.angle.to_degrees(),"shear":self.shear, "steps_remaining":self.steps.len(), "scripted_history":self.scripted_history.len(), "ultrazoom":self.ultra(),"laps":self.laps,
                 "index": self.present, "overview": self.overview, "playing": self.auto_play.is_some()
             },
             "settings": {
@@ -327,6 +331,10 @@ impl BoardApi {
                 command,
                 Read {}
                     | Scenes {}
+                    | Presentations {}
+                    | Deck {
+                        action: e6_editor::decks::Action::Fit { .. }
+                    }
                     | Templates { .. }
                     | ActivateButton { .. }
                     | PreviewMoves { .. }
@@ -343,6 +351,7 @@ impl BoardApi {
                                     | DrawerTab::Comments
                                     | DrawerTab::Layers
                                     | DrawerTab::Scenes
+                                    | DrawerTab::Presentations
                             )
                     }
                     | Timer { .. }
@@ -480,6 +489,8 @@ impl BoardApi {
         use BoardCommand::*;
         match command {
             Read {} => return Ok(self.state()),
+            Presentations {} => return Ok(json!({"presentations":self.decks()})),
+            Deck { action } => return self.edit_deck(action),
             Scenes {} => {
                 return self.doc.with_elements(|es| {
                     serde_json::to_value(e6_editor::scenes::inventory(es))
@@ -591,7 +602,7 @@ impl BoardApi {
                     self.doc.with_elements(hit)
                 };
                 return Ok(
-                    json!({"at":at,"screen":self.camera.world_to_screen(e6_scene::geom::rotate_about(at,self.viewport_center_world(),self.angle)),"id":id}),
+                    json!({"at":at,"screen":self.camera.world_to_screen(self.display_point(at)),"id":id}),
                 );
             }
             Pick { tool } => {
@@ -1267,7 +1278,7 @@ impl BoardApi {
                 check_point(delta)?;
                 self.inspect_view();
                 self.camera.pan_by(e6_scene::geom::unrotate_about(
-                    delta,
+                    self.unskew(delta, Point::ZERO),
                     Point::ZERO,
                     self.angle,
                 ));
@@ -1281,7 +1292,7 @@ impl BoardApi {
                     self.last_viewport.height * 0.5,
                 );
                 self.camera.zoom_at(
-                    e6_scene::geom::unrotate_about(at, pivot, self.angle),
+                    e6_scene::geom::unrotate_about(self.unskew(at, pivot), pivot, self.angle),
                     factor,
                 );
             }

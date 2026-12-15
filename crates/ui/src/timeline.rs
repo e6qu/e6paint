@@ -48,6 +48,7 @@ impl Studio {
                     ms,
                     scale: step.zoom,
                     turn: step.rotation,
+                    shear: step.shear,
                     offset: step.translation,
                     easing: step.easing,
                 });
@@ -69,6 +70,26 @@ impl Studio {
         }
     }
 
+    /// Append to the draft so handwritten expressions and comments survive.
+    pub(super) fn select_object(&mut self, id: ElementId) {
+        match e6_editor::animation::parse(&self.source) {
+            Ok(clip) => {
+                if let Some(i) = clip.tracks.iter().position(|t| t.object == Some(id)) {
+                    self.track = i;
+                    self.ms = clip.tracks[i].keys.last().map_or(0, |k| k.ms);
+                } else {
+                    self.track = clip.tracks.len();
+                    self.ms = clip.duration().max(800);
+                    self.source.push_str(&format!(
+                        "\nobject {}\nat 0 1 0 0 0\nat {} 1 0 0 0\n",
+                        id.raw(),
+                        self.ms
+                    ));
+                }
+            }
+            Err(_) => self.code = true,
+        }
+    }
     pub(super) fn dialog(
         &mut self,
         ctx: &egui::Context,
@@ -233,7 +254,7 @@ impl Studio {
         });
         let help = |ui: &mut Ui| {
             ui.strong("Key format");
-            ui.monospace("at ms scale turn x y curve");
+            ui.monospace("at ms scale turn x y curve [shear n]");
             ui.label("Use after for relative time. Turn is in degrees. X and Y are fractions of the frame.");
             ui.label("Curves · smooth, linear, in, out, hold");
             ui.separator();
@@ -322,6 +343,7 @@ impl Studio {
             s.translation = cam.offset;
             s.zoom = cam.scale;
             s.rotation = cam.turn;
+            s.shear = cam.shear;
             let old = s;
             framing(ui, frame, &mut s, &visible, object);
             if s != old && !protected {
@@ -331,6 +353,7 @@ impl Studio {
                     offset: s.translation,
                     scale: s.zoom,
                     turn: s.rotation,
+                    shear: s.shear,
                     ..cam
                 };
                 insert(&mut clip.tracks[n], key);
@@ -553,6 +576,9 @@ impl Studio {
             );
         });
         ui.horizontal_wrapped(|ui| {
+            if lane.object.is_none() {
+                crate::motion::skew_control(ui, &mut k.shear);
+            }
             for (label, v) in [("X  ", &mut k.offset.x), ("Y  ", &mut k.offset.y)] {
                 ui.add(
                     egui::DragValue::new(v)

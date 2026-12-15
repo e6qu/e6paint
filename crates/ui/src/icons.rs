@@ -16,6 +16,7 @@ pub enum Icon {
     Align,
     TextAlign(e6_scene::TextAlign),
     Visibility(bool),
+    Lock(bool),
     Up,
     Down,
     Route,
@@ -36,6 +37,11 @@ pub enum Icon {
     Motion,
     Timeline,
     Scenes,
+    Deck,
+    Beside,
+    Below,
+    Inset,
+    Infinity,
     Search,
     Close,
     Home,
@@ -80,6 +86,60 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Lock(on) => {
+            rect(5., 10., 14., 11.);
+            path(&[
+                (8., 10.),
+                (8., 6.),
+                (10., 3.),
+                (14., 3.),
+                (16., 6.),
+                (16., if on { 10. } else { 6. }),
+            ]);
+            path(&[(12., 14.), (12., 17.)]);
+        }
+        Icon::Deck => {
+            rect(2., 3., 20., 14.);
+            path(&[(12., 17.), (12., 21.)]);
+            path(&[(7., 21.), (17., 21.)]);
+            fill(&[(10., 7.), (15., 10.), (10., 13.)], color);
+        }
+        Icon::Beside => {
+            rect(1., 6., 10., 12.);
+            rect(14., 6., 9., 12.);
+            path(&[(16., 12.), (21., 12.)]);
+            path(&[(18.5, 9.5), (18.5, 14.5)]);
+        }
+        Icon::Below => {
+            rect(4., 1., 16., 9.);
+            rect(4., 13., 16., 10.);
+            path(&[(9., 18.), (15., 18.)]);
+            path(&[(12., 15.), (12., 21.)]);
+        }
+        Icon::Inset => {
+            rect(1., 4., 22., 16.);
+            rect(10., 9., 10., 8.);
+        }
+        Icon::Infinity => {
+            path(&[
+                (12., 12.),
+                (8., 7.5),
+                (5., 7.),
+                (2., 9.),
+                (1., 12.),
+                (2., 15.),
+                (5., 17.),
+                (8., 16.5),
+                (16., 7.5),
+                (19., 7.),
+                (22., 9.),
+                (23., 12.),
+                (22., 15.),
+                (19., 17.),
+                (16., 16.5),
+                (12., 12.),
+            ]);
+        }
         Icon::Search => {
             circle(10., 10., 7.);
             path(&[(15., 15.), (21., 21.)]);

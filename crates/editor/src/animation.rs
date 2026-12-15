@@ -52,6 +52,7 @@ pub struct Key {
     pub ms: u32,
     pub scale: f32,
     pub turn: f32,
+    pub shear: f32,
     pub offset: Point,
     pub easing: Easing,
 }
@@ -60,12 +61,14 @@ impl Key {
         ms: 0,
         scale: 1.,
         turn: 0.,
+        shear: 0.,
         offset: Point::ZERO,
         easing: Easing::Smooth,
     };
     pub fn valid(self) -> bool {
         self.ms <= 600_000
             && (0.01..=64.).contains(&self.scale)
+            && self.shear.abs() <= 2.
             && self.turn.abs() <= 36_000.
             && self.offset.x.abs() <= 8.
             && self.offset.y.abs() <= 8.
@@ -93,6 +96,7 @@ impl Track {
             ms,
             scale: mix(a.scale.ln(), b.scale.ln()).exp(),
             turn: mix(a.turn, b.turn),
+            shear: mix(a.shear, b.shear),
             offset: Point::new(mix(a.offset.x, b.offset.x), mix(a.offset.y, b.offset.y)),
             easing: b.easing,
         }

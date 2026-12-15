@@ -94,6 +94,16 @@ Repeat and ping-pong follow [Web Animations playback directions](https://develop
 | Hand off between scenes | Pause Linked animation on its second slide. Open the link in a fresh tab and verify the playhead. |
 | Resume a meeting | Escape restores the board view, including ordinary selection, drawing and presentation tools. |
 
+## Authoring a presentation
+
+| Journey | Friction observed | Check |
+| --- | --- | --- |
+| Start from an empty board | The presentation picker only appeared after a deck existed. | Open the screen icon, create a deck and rename it. Check that the first slide keeps its own title. |
+| Compose a path | A list alone hid the relationship between nearby and nested slides. | Add a sibling and an inset, drag a slide on the map, undo, then change playback order. |
+| Animate a layer | Creating a track required finding the same object twice. | Select a layer and add its entry track. Verify its existing click script still works. |
+| Rehearse a loop | Only special templates had a zoom portal. | Turn on ∞, advance through the final slide and return with Escape. Check the original board view and panel. |
+| Share a viewpoint | A skewed image needs matching hit areas. | Click a button after shear and rotation. Reopen the link and check the same projection. |
+
 ## Managing a page of scenes
 
 | Journey | Friction observed | Check |

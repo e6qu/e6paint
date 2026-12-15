@@ -250,7 +250,7 @@ impl Chrome {
                                 self.panel = Some(DrawerTab::Library);
                             }
                             if size.x < 460. {
-                                self.presentations(ui, view, cmd, 28.);
+                                self.presentations(ui, 28.);
                             }
                             if let Some(source) = new_trigger
                                 && glyph(

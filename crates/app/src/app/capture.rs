@@ -36,7 +36,7 @@ impl BoardApi {
             "width": self.last_viewport.width.round() as u32,
             "height": self.last_viewport.height.round() as u32,
             "world": self.camera.viewport_aabb(self.last_viewport),
-            "rotation":self.angle.to_degrees(), "zoom": self.camera.zoom, "pixels_per_point": self.pixels_per_point,
+            "rotation":self.angle.to_degrees(),"shear":self.shear, "zoom": self.camera.zoom, "pixels_per_point": self.pixels_per_point,
             "selection": self.selection.iter().collect::<Vec<_>>()
         })
     }
@@ -49,11 +49,12 @@ impl BoardApi {
         if self.chrome.dark {
             e6_render::dark_palette(&mut elements);
         }
-        let svg = e6_render::themed_viewport_svg(
+        let svg = e6_render::skewed_viewport_svg(
             &elements,
             &self.camera,
             self.last_viewport,
             self.chrome.dark,
+            self.shear,
         )?;
         #[cfg(not(target_arch = "wasm32"))]
         {

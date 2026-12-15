@@ -303,6 +303,9 @@ pub struct Chrome {
     pub focus_search: bool,
     pub template_search: String,
     pub(super) scenes: crate::scenes::ScenePanel,
+    pub(super) navigator: crate::decks::Navigator,
+    pub decks: Vec<e6_editor::decks::Deck>,
+    pub deck_action: Option<e6_editor::decks::Action>,
     minutes: u32,
 }
 
@@ -350,6 +353,7 @@ impl Chrome {
 
     pub fn keyboard_busy(&self) -> bool {
         self.renaming
+            || (self.panel == Some(DrawerTab::Presentations) && self.navigator.rename.is_some())
             || self.confirm_reset.is_some()
             || self.panel == Some(DrawerTab::Library)
             || self.button_editor.is_some()
@@ -359,7 +363,7 @@ impl Chrome {
         self.drawing.sticky
     }
 
-    fn toggle(&mut self, tab: DrawerTab) {
+    pub(super) fn toggle(&mut self, tab: DrawerTab) {
         self.panel = if self.panel == Some(tab) {
             None
         } else {
@@ -368,6 +372,9 @@ impl Chrome {
     }
 
     pub fn draw(&mut self, ctx: &Context, view: &BoardView<'_>) -> HudCommand {
+        if self.panel != Some(DrawerTab::Presentations) {
+            self.navigator.rename = None;
+        }
         crate::diagram::begin_tool_frame(ctx);
         let mut cmd = HudCommand::None;
         let size = ctx.content_rect().size();
@@ -521,7 +528,7 @@ impl Chrome {
                 ui.horizontal(|ui| {
                     let side = if compact { 28. } else { 34. };
                     if size.x >= 460. {
-                        self.presentations(ui, view, &mut cmd, side);
+                        self.presentations(ui, side);
                     }
                     if glyph(
                         ui,
@@ -747,14 +754,16 @@ impl Chrome {
                 });
             });
         }
-        if self.panel != Some(DrawerTab::Scenes)
-            && (matches!(
-                cmd,
-                HudCommand::Panel(PanelAction::Insert(_))
-                    | HudCommand::Present
-                    | HudCommand::BeginPresentation(_)
-            ) || (matches!(cmd, HudCommand::Focus(_))
-                && (self.search.trim().is_empty() || size.x < 620.)))
+        if !matches!(
+            self.panel,
+            Some(DrawerTab::Scenes | DrawerTab::Presentations)
+        ) && (matches!(
+            cmd,
+            HudCommand::Panel(PanelAction::Insert(_))
+                | HudCommand::Present
+                | HudCommand::BeginPresentation(_)
+        ) || (matches!(cmd, HudCommand::Focus(_))
+            && (self.search.trim().is_empty() || size.x < 620.)))
         {
             self.panel = None;
         }
@@ -919,14 +928,16 @@ impl Chrome {
                                     && let Some(pos) = crate::diagram::dropped(ui, &button)
                                     && let Some(tool) = tool
                                 {
-                                    self.panel = None;
+                                    if self.panel != Some(DrawerTab::Presentations) {
+                                        self.panel = None;
+                                    }
                                     self.dropped_at = Some(pos);
                                     *cmd = HudCommand::Tool(tool);
                                 }
                                 if button.clicked() {
                                     if let Some(tab) = panel {
                                         self.toggle(tab);
-                                    } else {
+                                    } else if self.panel != Some(DrawerTab::Presentations) {
                                         self.panel = None;
                                     }
                                     if let Some(t) = tool {
@@ -1134,6 +1145,7 @@ impl Chrome {
         let Some(tab) = self.panel else { return };
         let (title, right) = match tab {
             Scenes => return self.scene_panel(ctx, view, cmd),
+            Presentations => return self.deck_panel(ctx, view, cmd),
             Library => ("Templates", false),
             Shapes => ("Shapes and lines", false),
             Pen => ("Freehand drawing", false),
@@ -1191,7 +1203,7 @@ impl Chrome {
                         .id_salt((title, searching && !self.search.is_empty()))
                         .max_height((size.y - reserve - 220.).max(60.))
                         .show(ui, |ui| match tab {
-                            Scenes => {}
+                            Scenes | Presentations => {}
                             Library => {
                                 if let Some(action) = draw_library_content(ui) {
                                     *cmd = HudCommand::Panel(action);
