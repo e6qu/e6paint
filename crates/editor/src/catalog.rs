@@ -22,6 +22,10 @@ pub enum Preset {
     TopicMap,
     UltraZoom,
     InfiniteArt,
+    Cutscene,
+    LinkedAnimation,
+    InfiniteZoom,
+    Standup,
     Flowchart,
     MindMap,
     OrgChart,
@@ -92,11 +96,15 @@ impl Scheme {
 }
 
 impl Preset {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 16] = [
         Self::UltraZoom,
         Self::TopicMap,
         Self::Pitch,
         Self::InfiniteArt,
+        Self::Cutscene,
+        Self::LinkedAnimation,
+        Self::InfiniteZoom,
+        Self::Standup,
         Self::Retrospective,
         Self::SprintPlanning,
         Self::Kanban,
@@ -109,6 +117,10 @@ impl Preset {
     /// Stable URL segments, independent of gallery copy or display order.
     pub fn slug(self) -> &'static str {
         match self {
+            Self::Cutscene => "cutscene",
+            Self::LinkedAnimation => "linked-animation",
+            Self::InfiniteZoom => "infinite-zoom",
+            Self::Standup => "standup",
             Self::Retrospective => "retrospective",
             Self::SprintPlanning => "sprint-planning",
             Self::Kanban => "kanban",
@@ -126,6 +138,10 @@ impl Preset {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::Cutscene => "Cutscene",
+            Self::LinkedAnimation => "Linked animation",
+            Self::InfiniteZoom => "Infinite zoom",
+            Self::Standup => "Daily standup",
             Self::Retrospective => "Retrospective",
             Self::SprintPlanning => "Sprint planning",
             Self::Kanban => "Kanban board",
@@ -142,13 +158,18 @@ impl Preset {
     }
     pub fn category(self) -> &'static str {
         match self {
-            Self::Retrospective | Self::SprintPlanning | Self::Kanban => "Agile",
+            Self::Standup | Self::Retrospective | Self::SprintPlanning | Self::Kanban => "Agile",
+            Self::Cutscene | Self::LinkedAnimation | Self::InfiniteZoom => "Animation",
             Self::InfiniteArt | Self::Pitch | Self::TopicMap | Self::UltraZoom => "Presentations",
             _ => "Diagrams",
         }
     }
     pub fn description(self) -> &'static str {
         match self {
+            Self::Cutscene => "A sunrise title sequence with camera, type and sun tracks.",
+            Self::LinkedAnimation => "Follow a signal across three automatically linked slides.",
+            Self::InfiniteZoom => "Dive through a repeating geometric composition.",
+            Self::Standup => "Share progress, choose today's priority and surface blockers.",
             Self::Retrospective => "Celebrate wins, name friction and agree on an experiment.",
             Self::SprintPlanning => "Set a goal, compare effort with capacity and assign work.",
             Self::Kanban => "Move individual cards from backlog to done.",
@@ -170,8 +191,13 @@ impl Preset {
             paint: scheme.palette(),
         };
         match self {
-            Self::Retrospective | Self::SprintPlanning | Self::Kanban => l.agile(self),
+            Self::Standup | Self::Retrospective | Self::SprintPlanning | Self::Kanban => {
+                l.agile(self)
+            }
             Self::Workflow | Self::Bpmn => l.process(self),
+            Self::Cutscene => l.cutscene(),
+            Self::LinkedAnimation => l.relay(),
+            Self::InfiniteZoom => l.tunnel(),
             Self::Pitch => l.pitch(),
             Self::InfiniteArt => l.garden(),
             Self::TopicMap => l.topics(),
@@ -280,13 +306,36 @@ impl Layout {
             .nodes
             .into_iter()
             .enumerate()
-            .map(|(i, n)| self.node(n.bounds, n.form, n.text, self.paint.fills[i % 4]))
+            .map(|(i, n)| {
+                let root = i == 0 && t != Template::Flowchart;
+                let fill = if root {
+                    self.paint.accent
+                } else {
+                    self.paint.fills[i % 4]
+                };
+                let e = self.add(n.form.kind(), n.bounds, fill);
+                e.diagram.form = if t == Template::OrgChart {
+                    Form::Rounded
+                } else {
+                    n.form
+                };
+                e.text = n.text.to_owned();
+                e.font_size = 20.;
+                e.diagram.typography.bold = root || n.form == Form::Diamond;
+                e.diagram.label_color = Some(if root { 0xffffffff } else { 0xff191f40 });
+                e.clone()
+            })
             .collect();
         for edge in d.edges {
             let route = if t == Template::MindMap {
                 Route::Curve
             } else {
                 Route::Elbow
+            };
+            let stroke = if t == Template::MindMap {
+                self.paint.fills[edge.to % 4]
+            } else {
+                self.paint.ink
             };
             let line = self.edge(
                 &nodes[edge.from],
@@ -297,6 +346,9 @@ impl Layout {
                 route,
             );
             if t != Template::Flowchart {
+                line.color = stroke;
+                line.stroke_color = stroke;
+                line.stroke_width = if t == Template::MindMap { 6. } else { 3. };
                 line.diagram.tips = [Tip::None; 2];
             }
         }

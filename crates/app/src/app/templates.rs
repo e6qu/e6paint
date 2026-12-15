@@ -45,6 +45,7 @@ impl BoardApi {
         let mut frames = Vec::new();
         let mut deck = None;
         let mut buttons = Vec::new();
+        let mut scripts = Vec::new();
         for mut e in elements {
             for a in e.diagram.anchors.iter_mut().flatten() {
                 a.id = *ids.get(&a.id).ok_or("Unknown template anchor")?;
@@ -52,6 +53,9 @@ impl BoardApi {
             let local = e.id;
             if !e.button.is_empty() {
                 buttons.push((local, std::mem::take(&mut e.button)));
+            }
+            if !e.script.is_empty() {
+                scripts.push((local, std::mem::take(&mut e.script)));
             }
             let frame = e.kind == ElementKind::Frame;
             if frame && deck.is_some() {
@@ -77,6 +81,14 @@ impl BoardApi {
             }
             self.doc
                 .set_button(*ids.get(&source).ok_or("Missing template button")?, &steps)
+                .map_err(|e| e.to_string())?;
+        }
+        for (local, source) in scripts {
+            let id = *ids.get(&local).ok_or("Missing animation owner")?;
+            let script = e6_editor::animation::remap(&source, |old| ids.get(&old).copied());
+            self.validate_script(Some(id), &script)?;
+            self.doc
+                .set_script(id, &script)
                 .map_err(|e| e.to_string())?;
         }
         let root = *frames.first().ok_or("Template needs a frame")?;

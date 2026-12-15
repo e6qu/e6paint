@@ -22,6 +22,7 @@ use e6_ui::{
     draw_canvas_text,
 };
 use vello::Scene;
+mod animation;
 mod api;
 mod capture;
 #[cfg(target_arch = "wasm32")]
@@ -187,6 +188,7 @@ pub struct BoardApi {
     /// Present mode: index into [`BoardDoc::frames`].
     present: Option<usize>,
     /// Animated camera transition (present mode and future fit animations).
+    animation: Option<animation::Animation>,
     camera_tween: Option<CameraTween>,
     camera: Camera,
     hud: HudState,
@@ -346,6 +348,7 @@ impl BoardApi {
             editing: None,
             editing_focused: false,
             present: None,
+            animation: None,
             camera_tween: None,
             camera: Camera::default(),
 
@@ -719,6 +722,7 @@ impl BoardApi {
         {
             self.links = Default::default();
         }
+        self.exit_present();
         self.doc = doc;
         self.selection.clear();
         self.gesture = e6_editor::gesture::GestureState {
@@ -811,6 +815,7 @@ impl BoardApi {
     }
 
     fn show_overview(&mut self) {
+        self.animation = None;
         self.steps.clear();
         self.scripted_history.clear();
         let Some(bounds) = self
@@ -844,6 +849,7 @@ impl BoardApi {
             return;
         }
         let index = index.min(frames.len() - 1);
+        self.animation = None;
         self.steps.clear();
         self.scripted_history.clear();
         self.show_slide(index, &frames, viewport);
@@ -857,6 +863,17 @@ impl BoardApi {
             self.auto_play = Some(Instant::now())
         }
         let frame = &frames[index];
+        self.animation = None;
+        if !frame.script.is_empty() {
+            if let Err(e) = self
+                .validate_script(Some(frame.id), &frame.script)
+                .and_then(|clip| self.start_animation(clip, None))
+            {
+                self.auto_play = None;
+                self.fail(e);
+            }
+            return;
+        }
         if !frame.button.is_empty() {
             self.steps = frame.button.clone().into();
             if let Err(err) = self.run_steps() {
@@ -925,6 +942,7 @@ impl BoardApi {
         self.overview = false;
         self.deck = None;
         self.angle = 0.;
+        self.animation = None;
         self.steps.clear();
         self.scripted_history.clear();
         self.laps = 0;
@@ -947,7 +965,9 @@ impl BoardApi {
         }
         if index >= count || viewport != self.last_viewport {
             self.last_viewport = viewport;
-            if self.overview {
+            if self.animation.is_some() && index < count {
+                self.sample_pose();
+            } else if self.overview {
                 self.present = Some(index.min(count - 1));
                 self.show_overview();
             } else {
@@ -1013,6 +1033,9 @@ impl BoardApi {
             self.nudge_burst = false;
         }
 
+        if let Err(e) = self.tick_animation(now) {
+            self.fail(e);
+        }
         if let Some(tween) = &self.camera_tween {
             let ease = tween.progress();
             self.angle = tween.from_angle + (tween.to_angle - tween.from_angle) * ease;
@@ -1029,6 +1052,7 @@ impl BoardApi {
         }
         if let (Some(i), Some(start)) = (self.present, self.auto_play)
             && self.camera_tween.is_none()
+            && !self.animation.as_ref().is_some_and(|a| a.running())
         {
             let frames = self.presentation_frames();
             // The unedited garden is continuous. A custom track can consist
@@ -1125,6 +1149,7 @@ impl BoardApi {
         self.previous_view = None;
         self.deck = None;
         self.angle = 0.;
+        self.animation = None;
         self.steps.clear();
         self.scripted_history.clear();
         self.laps = 0;
@@ -1141,13 +1166,23 @@ impl BoardApi {
         if matches!(command, HudCommand::SaveButton | HudCommand::PreviewMoves) {
             if let Some((id, steps)) = self.chrome.button_editor.clone() {
                 let preview = command == HudCommand::PreviewMoves;
-                let action = if preview {
+                let action = if let Some(text) = self.chrome.animation_source() {
+                    let source = text.to_owned();
+                    if preview {
+                        BoardCommand::PreviewScript {
+                            source,
+                            time_ms: None,
+                        }
+                    } else {
+                        BoardCommand::SetScript { id, source }
+                    }
+                } else if preview {
                     BoardCommand::PreviewMoves { steps }
                 } else {
                     BoardCommand::SetButton { id, steps }
                 };
                 match self.execute(action) {
-                    Ok(_) if !preview => self.chrome.button_editor = None,
+                    Ok(_) if !preview => self.chrome.close_motion(),
                     Ok(_) => {}
                     Err(err) => self.fail(err),
                 }
@@ -1176,6 +1211,11 @@ impl BoardApi {
         }
         match command {
             HudCommand::None => {}
+            HudCommand::Animation { time_ms, playing } => {
+                if let Err(e) = self.control_animation(time_ms, playing) {
+                    self.fail(e)
+                }
+            }
             HudCommand::ToggleMinimap => self.chrome.minimap = !self.chrome.minimap,
             HudCommand::EditLabel(id) => {
                 self.apply_tool(Tool::Select);
@@ -2766,6 +2806,14 @@ impl BoardApi {
                     return self.fail(err);
                 }
             }
+            if !e.script.is_empty()
+                && let Some(&id) = ids.get(&e.id)
+            {
+                let script = e6_editor::animation::remap(&e.script, |old| ids.get(&old).copied());
+                if let Err(err) = self.doc.set_script(id, &script) {
+                    return self.fail(err);
+                }
+            }
             if !e.button.is_empty()
                 && let Some(&id) = ids.get(&e.id)
             {
@@ -3821,7 +3869,7 @@ impl BoardApi {
                     && let Some(button) = elements.iter().rev().find(|e| {
                         e.is_node()
                             && !e.hidden
-                            && !e.button.is_empty()
+                            && (!e.button.is_empty() || !e.script.is_empty())
                             && e.bounds.contains(e.to_local(display))
                     })
                 {
@@ -3864,6 +3912,11 @@ impl BoardApi {
                             egui::Color32::WHITE,
                         );
                     }
+                }
+                if let Some(a) = &self.animation {
+                    let action =
+                        e6_ui::animation_controls(ui.ctx(), a.ms, a.duration(), a.running());
+                    self.run_hud_command(action);
                 }
                 let c = e6_ui::presentation(
                     ui.ctx(),

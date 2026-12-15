@@ -183,6 +183,54 @@ Targets must be visible frames. A removed target causes activation to fail.
 Use `screenshot` with scope `editor` on a live host for the settled scripted
 pose or a sample of autoplay. Scope `viewport` samples the current clean view.
 
+## Animation programs
+
+Use the [animation language](ANIMATION.md) for a single scene and write
+general board automation in your own client. The following example uses
+JavaScript to create a board, find a card by its text and animate that card
+and the camera independently. Run it in the browser app.
+
+```js
+const send = request => window.e6paint.command(request)
+const {frames: [stage]} = await send({op: "insert_template", template: "Kanban"})
+const state = await send({op: "read"})
+const card = state.elements.find(e =>
+  e.frame === "el_" + stage && e.text === "Filter by owner")
+if (!card) throw Error("Missing card")
+const source = [
+  "frame " + stage,
+  "loop pingpong",
+  "camera",
+  "at 0 1 0 0 0",
+  "at 1800 1.15 0 0.1 0",
+  "object " + card.id,
+  "at 0 1 0 0 0",
+  "at 900 1.1 -6 0.11 0.05",
+  "at 1800 1 0 0.234 0.19 out"
+].join("\n")
+await send({op: "check_script", id: stage, source})
+await send({op: "set_script", id: stage, source})
+await send({op: "toolbar", command: "Present"})
+await send({op: "toolbar", command: {Animation: {time_ms: 900, playing: false}}})
+```
+
+| Operation | Fields and behavior |
+| --- | --- |
+| `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks` and expanded `source`. Keep the original text to retain expressions. |
+| `preview_script` | `source`, optional `time_ms` to open paused. Preview leaves the document intact. Use `ExitPresentation` to return. |
+| `set_script` | `id`, `source`. Save an action on a frame or button. Empty source removes its action. A script and simple moves replace each other. |
+| `activate_button` | `id` of a button with a script or simple moves. Start frame scripts through the presentation path. |
+| `toolbar` | `{"command":{"Animation":{"playing":true}}}` resumes the clip. Include `time_ms` to seek. `playing:false` pauses. |
+
+Use the same fields with the CLI subcommands or the named MCP tools
+`board_check_script`, `board_preview_script`, `board_set_script` and
+`board_toolbar`. A viewer can check, rehearse and seek. Only an editor can
+save. `read.elements[].script` contains the authored source. Inspect
+`read.presentation.animation` for the stage, time, duration, mode, next
+frame and running state. It is null outside an animation. Slide autoplay
+has its own `presentation.playing` flag. For a reproducible screenshot,
+seek to a paused time before calling `board_screenshot`.
+
 ## Browser destinations
 
 The browser preserves the page path and query string. Use the template
@@ -192,6 +240,10 @@ The browser preserves the page path and query string. Use the template
 `overview/N` shows the path around slide N. The optional slide suffix
 `/at/x/y/scale/degrees` expresses the center relative to the frame center in
 frame widths and heights, scale relative to frame fit, and clockwise rotation.
+
+Paused slide animations use `/time/MILLISECONDS` after the slide number.
+For example, `?demo=1#demo/linked-animation/iris/slide/2/time/1200` opens
+the second scene at 1.2 seconds.
 
 A room link from `room_link` uses `#board/element/ID`, `#board/slide/ID` or
 `#board/overview/ID` with document IDs. Access still depends on the token in

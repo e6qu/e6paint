@@ -14,8 +14,10 @@ mod diagram;
 mod gallery;
 mod icons;
 mod motion;
+mod timeline;
 pub use chrome::*;
 pub use diagram::{Pins, Shortcut};
+pub use timeline::animation_controls;
 
 pub use canvas::CanvasViewport;
 
@@ -167,6 +169,11 @@ pub enum HudCommand {
     BackToMain,
     Overview,
     AutoPlay,
+    /// Seek or pause the active timeline. Omit time_ms to resume from the playhead.
+    Animation {
+        time_ms: Option<u32>,
+        playing: bool,
+    },
     Playback {
         seconds: u32,
         repeat: bool,

@@ -27,17 +27,18 @@ impl Drop for Server {
 fn http(port: u16, path: &str, headers: &str, body: &Value) -> TestResult<(u16, String)> {
     let mut socket = TcpStream::connect(("127.0.0.1", port))?;
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let payload = body.to_string();
-    let method = if path.ends_with("schema") {
-        "GET"
+    let (method, payload) = if path.ends_with("schema") {
+        ("GET", String::new())
     } else {
-        "POST"
+        ("POST", body.to_string())
     };
-    write!(
-        socket,
+    // Auth can reject a request at the end of the headers. Submit the small
+    // request as a single buffer so a late body cannot race a closed socket.
+    let request = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\n\r\n{payload}",
         payload.len()
-    )?;
+    );
+    socket.write_all(request.as_bytes())?;
     let mut result = String::new();
     socket.read_to_string(&mut result)?;
     let (head, body) = result.split_once("\r\n\r\n").ok_or("Missing response")?;
@@ -124,7 +125,7 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
         state,
         serde_json::from_slice::<Value>(&cli().arg("read").output()?.stdout)?
     );
-    req["params"]["arguments"] = read;
+    req["params"]["arguments"] = read.clone();
     assert_eq!(
         rpc(&req, "Mcp-Name: board_command\r\n")?.1["result"]["structuredContent"],
         state
@@ -206,6 +207,32 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
     );
     assert_eq!(
         invoke("board_export", json!({"format":"png"}))?["content"][0]["type"],
+        "image"
+    );
+    let template = invoke("board_insert_template", json!({"template":"Cutscene"}))?;
+    let id = template["structuredContent"]["frames"][0].clone();
+    let script = format!("frame {id}\ncamera\nat 2000 4 360 0 0 linear");
+    let checked = invoke("board_check_script", json!({"id":id,"source":script}))?;
+    assert_eq!(checked["structuredContent"]["duration_ms"], 2000);
+    let save = cli()
+        .arg("set_script")
+        .arg(json!({"id":id,"source":script}).to_string())
+        .output()?;
+    assert!(
+        save.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save.stderr)
+    );
+    let preview = invoke(
+        "board_preview_script",
+        json!({"source":script,"time_ms":1000}),
+    )?;
+    assert_eq!(preview["isError"], false);
+    let now: Value = serde_json::from_str(&http(port, api, auth, &read)?.1)?;
+    assert_eq!(now["presentation"]["rotation"], 180.);
+    assert_eq!(now["presentation"]["animation"]["playing"], false);
+    assert_eq!(
+        invoke("board_screenshot", json!({}))?["content"][0]["type"],
         "image"
     );
     Ok(())

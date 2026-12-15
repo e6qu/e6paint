@@ -97,7 +97,7 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, cmd: &mut HudCommand
     let (r, _) = ui.allocate_exact_size(vec2(width, h + 40.), Sense::hover());
     let image = Rect::from_min_size(r.min, vec2(width, h));
     let caption = Rect::from_min_max(image.left_bottom(), r.max);
-    let story = t.category() == "Presentations";
+    let story = matches!(t.category(), "Presentations" | "Animation");
     let play = Rect::from_center_size(caption.right_center() - vec2(20., 0.), vec2(32., 32.));
     let pick = action(ui, image, t.title()).on_hover_text(t.description());
     let name = action(
@@ -217,7 +217,7 @@ impl Chrome {
                 });
                 ui.add_space(6.);
                 ui.horizontal_wrapped(|ui| {
-                    for label in ["All", "Presentations", "Agile", "Diagrams"] {
+                    for label in ["All", "Presentations", "Animation", "Agile", "Diagrams"] {
                         if ui
                             .selectable_label(
                                 self.category == label
@@ -262,7 +262,15 @@ impl Chrome {
                     .collect();
                 egui::ScrollArea::vertical()
                     .id_salt(self.category)
-                    .max_height((size.y - if width < 600. { 232. } else { 186. }).max(100.))
+                    .max_height(
+                        (size.y - if width < 600. { 232. } else { 186. })
+                            .max(100.)
+                            .min(if cols == 4 {
+                                3. * (card * 0.51 + 40.) + 24.
+                            } else {
+                                size.y
+                            }),
+                    )
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = vec2(12., 12.);
                         for row in items.chunks(cols) {

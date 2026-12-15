@@ -63,9 +63,9 @@ solid, dashed, dotted and dash-dot previews. New objects remember your formattin
 choices, including stroke width. Reset drawing defaults in the main menu keeps
 your pins. Resizing a selection scales its text without changing those defaults.
 
-**Templates** previews 12 editable layouts in Iris, Coast, Citrus and Midnight.
+**Templates** previews 16 editable layouts in Iris, Coast, Citrus and Midnight.
 Choose a tile to insert beside your work. Undo removes the whole insertion.
-The gallery includes a retrospective, sprint planning, a Kanban board, a review
+The gallery includes a daily standup, a retrospective, sprint planning, a Kanban board, a review
 workflow, a BPMN approval example, a flowchart, a mind map and an org chart.
 **Diagrams** keeps the three quick diagram starters. See the [journey review](UX.md).
 
@@ -75,6 +75,9 @@ Press the play icon on a presentation tile to insert it and start presenting.
 
 | Template | How to explore |
 | --- | --- |
+| Cutscene | Open the sunrise scene to animate the title, sun and camera on independent tracks. |
+| Linked animation | Follow a signal across three slides with automatic handoffs. |
+| Infinite zoom | Dive through a repeating geometric scene. Select Infinite out in the timeline to reverse it. |
 | Project pitch | Click **Next chapter** to follow a two-step camera move. |
 | Zoomable topics | Click a topic to enter it. Click **Map** or press ↑ to return to its parent. |
 | Ultrazoom | Travel from orbit to a cell. On the last slide, click the miniature or press → to dive into the first slide again. |
@@ -98,6 +101,14 @@ at least one visible frame.
    Play rehearses the sequence on the canvas. Escape brings the draft back.
 4. Save once for the whole sequence. Click the button while presenting or
    use **Arrange → Test button**. Delete all moves and save to clear the action.
+
+**Add keyframes** with the timeline icon inside Camera moves. Scrub the
+ruler, add an object and reposition it on the stage. Use **Transition** for
+a quick slide change, or open **Code** to write motion with variables,
+arithmetic, repeat blocks and links to other slides. The [animation
+guide](ANIMATION.md) walks through a cutscene, a script and an infinite zoom.
+The top playback controls scrub the animation. The bottom controls navigate
+the slide path. The board remains editable after you exit.
 
 **Share a specific view** by copying the browser address after selecting a
 demo item, opening a slide or zooming into a detail. For example, open

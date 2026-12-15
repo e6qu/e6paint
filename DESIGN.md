@@ -226,6 +226,18 @@ the root frame ID. Custom paths store a shared frame ID in diagram metadata.
 Order remains independent of paint order. Containment determines a topic's
 immediate parent. Ordinary documents without paths retain board-wide playback.
 
+The optional Loro `script` string stores source verbatim. Action edits clear
+the other representation in the same commit. The editor compiler expands a
+bounded sequence of arithmetic and timed instructions into parallel tracks.
+IDs use integer parsing and are remapped independently of expressions during
+template insertion and duplication. Rendering samples the same absolute time
+for every track. Display copies receive transforms and updated connector ports
+before camera rotation. The document, undo log and collaboration stream stay
+unchanged during playback. Repeated zoom projects the stage at nested scales,
+with bounded copies and a clock that wraps. A linked scene starts on a later
+tick so cycles consume no recursive stack. Navigation stores at most 32 prior
+animation poses. Source errors reach the author before save or preview.
+
 The optional Loro `button` field stores a validated JSON array of camera poses.
 Legacy objects without this field have no action. The shell interpolates zoom
 logarithmically and applies rotation to display copies about the viewport pivot.

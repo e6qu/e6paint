@@ -351,3 +351,145 @@ impl Layout {
         }
     }
 }
+
+impl Layout {
+    pub(super) fn cutscene(&mut self) {
+        let p = self.paint;
+        let sky = 0xff1a2044;
+        let b = rect(0., 0., 1000., 562.5);
+        self.size = b.size();
+        self.slide("story:sunrise", b, "First light", sky);
+        for i in 0..24 {
+            let d = if i % 3 == 0 { 5. } else { 2.5 };
+            self.disc(
+                b,
+                ((i * 137 % 931) as f32 + 30., (i * 87 % 290) as f32 + 24.),
+                d,
+                p.fills[1],
+            );
+        }
+        let sun = self.elements.len() as u64 + 1;
+        self.disc(b, (706., 231.), 218., p.fills[2]);
+        for (x, y, w, h, tint) in [
+            (306_f32, 172_f32, 455_f32, 373_f32, p.fills[0]),
+            (536., 252., 445., 275., p.fills[3]),
+            (690., 154., 395., 401., p.accent),
+            (-145., 256., 671., 343., p.accent),
+            (50., 352., 887., 278., 0xff313363),
+        ] {
+            self.add(
+                Kind::Rect,
+                rect(x.max(0.), y, w.min(1000. - x.max(0.)), h.min(562. - y)),
+                tint,
+            )
+            .diagram
+            .form = Form::Triangle;
+        }
+        self.add(Kind::Rect, rect(0., 432., 1000., 130.5), 0xff101736);
+        let title = self.elements.len() as u64 + 1;
+        self.caption(b, [48., 90., 500., 99.], "First light", 78., 0xffffffff);
+        self.caption(
+            b,
+            [54., 56., 347., 35.],
+            "A SHORT FILM    /    01",
+            16.,
+            p.fills[1],
+        );
+        self.caption(
+            b,
+            [56., 464., 675., 62.],
+            "The valley wakes before the city.",
+            28.,
+            0xffffffff,
+        );
+        for i in 0..5 {
+            self.add(
+                Kind::Rect,
+                rect(
+                    689. + i as f32 * 10.,
+                    451. + i as f32 * 17.,
+                    142. - i as f32 * 22.,
+                    4.,
+                ),
+                p.fills[2],
+            );
+        }
+        self.elements[0].script = format!(
+            "frame 1\nloop once\n\ncamera\nat 0 1.28 -4 0.1 0.1\nat 5000 1 0 0 0 out\n\nobject {sun}\nat 0 0.7 0 0 0.5\nat 3800 1 0 0 0 out\n\nobject {title}\nat 0 0.05 0 -0.5 0\nat 700 0.05 0 -0.5 0\nat 2400 1 0 0 0 out\n"
+        );
+    }
+
+    pub(super) fn relay(&mut self) {
+        let p = self.paint;
+        self.size = Size::new(3160., 562.5);
+        let mut previous: Option<usize> = None;
+        for (i, (name, subtitle)) in [
+            ("Launch", "Send a signal"),
+            ("Relay", "Pass it along"),
+            ("Arrival", "Bring it home"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = rect(i as f32 * 1080., 0., 1000., 562.5);
+            let f = self.elements.len();
+            self.slide("story:relay", b, name, 0xff191f40);
+            if let Some(last) = previous {
+                self.elements[last]
+                    .script
+                    .push_str(&format!("next {}\n", f + 1));
+            }
+            previous = Some(f);
+            let tint = p.fills[i];
+            self.caption(
+                b,
+                [44., 36., 880., 50.],
+                &format!("0{}    /    {subtitle}", i + 1),
+                20.,
+                tint,
+            );
+            self.caption(b, [39., 92., 900., 134.], name, 102., 0xffffffff);
+            for j in 0..18 {
+                self.disc(b, (56. + 52. * j as f32, 378.), 9., p.fills[0]);
+            }
+            let token = self.elements.len() + 1;
+            let block = self.add(Kind::Rect, scaled(b, 429., 307., 142., 142.), tint);
+            block.diagram.form = [Form::Rounded, Form::Hexagon, Form::Diamond][i];
+            block.text = format!("0{}", i + 1);
+            block.font_size = 42.;
+            block.diagram.typography.bold = true;
+            let frame = f + 1;
+            let end = if i == 2 { 0. } else { 0.37 };
+            self.elements[f].script = format!(
+                "frame {frame}\nloop once\n\ncamera\nat 0 1 0 0 0\nat 2700 1 0 0 0\n\nobject {token}\nat 0 0.8 -135 -0.37 0\nat 1150 1 0 0 0 out\nat 1640 1 0 0 0\nat 2700 1 360 {end} 0 in\n"
+            );
+        }
+    }
+
+    pub(super) fn tunnel(&mut self) {
+        let p = self.paint;
+        let b = rect(0., 0., 1000., 562.5);
+        self.size = b.size();
+        self.slide("story:tunnel", b, "Tidal eye", 0xff101630);
+        for (diameter, color) in [
+            (914., p.accent),
+            (705., 0xff191f40),
+            (539., p.fills[1]),
+            (470., p.fills[0]),
+            (402., 0xff101630),
+        ] {
+            self.disc(b, (500., 281.25), diameter, color);
+        }
+        for i in 0..36 {
+            let a = (i as f32 * 10.).to_radians();
+            let d = if i % 3 == 0 { 36. } else { 12. };
+            self.disc(
+                b,
+                (500. + 315. * a.cos(), 281.25 + 231. * a.sin()),
+                d,
+                p.fills[2],
+            );
+        }
+        self.elements[0].script="frame 1\nloop dive\n\ncamera\nat 0 1 0 0 0\nat 3200 2.2 -24 0.045 -0.05 linear\nat 6600 5 0 0 0 linear\n".into();
+    }
+}

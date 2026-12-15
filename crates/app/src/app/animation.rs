@@ -1,0 +1,230 @@
+//! Runtime for authored clips. A single clock samples every track. Linked
+//! scenes advance on a later tick, never recursively inside navigation.
+use super::*;
+use e6_editor::{
+    animation::{Mode, Timeline, compile},
+    catalog::story_key,
+};
+use serde_json::{Value, json};
+
+#[derive(Clone)]
+pub(super) struct Animation {
+    #[cfg(target_arch = "wasm32")]
+    pub(super) saved_slide: bool,
+    clip: Timeline,
+    bounds: Aabb,
+    elapsed: u64,
+    running: Option<Instant>,
+    pub(super) ms: u32,
+}
+
+impl Animation {
+    pub(super) fn pause(&mut self) {
+        self.running = None
+    }
+    pub(super) fn running(&self) -> bool {
+        self.running.is_some()
+    }
+    pub(super) fn duration(&self) -> u32 {
+        self.clip.duration()
+    }
+    pub(super) fn state(&self) -> Value {
+        json!({"time_ms":self.ms,"duration_ms":self.duration(),"playing":self.running(),
+            "mode":self.clip.mode.name(),"frame":self.clip.frame,"next":self.clip.next})
+    }
+}
+
+impl BoardApi {
+    pub(super) fn validate_script(
+        &self,
+        owner: Option<ElementId>,
+        source: &str,
+    ) -> Result<Timeline, String> {
+        let clip = compile(source)?;
+        self.doc.with_elements(|es| clip.check(owner, es))?;
+        Ok(clip)
+    }
+
+    pub(super) fn start_animation(
+        &mut self,
+        clip: Timeline,
+        at: Option<u32>,
+    ) -> Result<(), String> {
+        let frame = self.element(clip.frame)?;
+        let key = story_key(&frame);
+        let index = self
+            .frames_in_deck(key.as_deref())
+            .iter()
+            .position(|f| f.id == frame.id)
+            .ok_or("Animation frame unavailable")?;
+        let d = clip.duration();
+        if at.is_some_and(|t| t > d) {
+            return Err("Time exceeds clip duration".into());
+        }
+        let start = if self.chrome.reduced_motion {
+            if clip.mode == Mode::Out { 0 } else { d }
+        } else {
+            clip.mode.position(0, d)
+        };
+        let ms = at.unwrap_or(start);
+        let play = at.is_none() && !self.chrome.reduced_motion && d > 0;
+        self.end_editing();
+        self.previous_view.get_or_insert(self.camera);
+        self.steps.clear();
+        self.camera_tween = None;
+        self.overview = false;
+        self.context_at = None;
+        self.deck = key;
+        self.present = Some(index);
+        self.animation = Some(Animation {
+            #[cfg(target_arch = "wasm32")]
+            saved_slide: !frame.script.is_empty()
+                && compile(&frame.script).is_ok_and(|s| s == clip),
+            elapsed: u64::from(if clip.mode == Mode::Out { d - ms } else { ms }),
+            clip,
+            bounds: frame.bounds,
+            ms,
+            running: play.then(Instant::now),
+        });
+        self.sample_pose();
+        Ok(())
+    }
+
+    pub(super) fn sample_pose(&mut self) {
+        if let Some(a) = &self.animation {
+            let k = a.clip.camera(a.ms);
+            let mut s = e6_scene::CameraStep::fit(a.clip.frame);
+            s.zoom = k.scale;
+            s.translation = k.offset;
+            self.camera = self.camera_for_step(a.bounds, self.last_viewport, s);
+            if a.clip.mode.recursive() {
+                self.camera.origin.y = a.bounds.center().y + a.bounds.size().height * k.offset.y
+                    - self.last_viewport.height * 0.5 / self.camera.zoom;
+            }
+            self.angle = k.turn.to_radians();
+        }
+    }
+
+    pub(super) fn control_animation(
+        &mut self,
+        time: Option<u32>,
+        play: bool,
+    ) -> Result<(), String> {
+        let a = self.animation.as_mut().ok_or("No active animation")?;
+        let d = a.duration();
+        if time.is_some_and(|v| v > d) {
+            return Err("Time exceeds clip duration".into());
+        }
+        if play && self.chrome.reduced_motion {
+            return Err("Turn off Reduce motion to play. Seeking is still available.".into());
+        }
+        if let Some(t) = time {
+            a.ms = t;
+            a.elapsed = u64::from(if a.clip.mode == Mode::Out { d - t } else { t });
+        }
+        if play && a.ms == d && a.clip.mode == Mode::Once {
+            a.ms = 0;
+            a.elapsed = 0;
+        }
+        a.running = (play && d > 0).then(Instant::now);
+        self.auto_play = None;
+        self.sample_pose();
+        Ok(())
+    }
+
+    pub(super) fn animation_back(&mut self) -> Result<bool, String> {
+        if let Some(a) = &self.animation
+            && a.ms > 0
+        {
+            let t = a
+                .clip
+                .tracks
+                .iter()
+                .flat_map(|t| &t.keys)
+                .map(|k| k.ms)
+                .filter(|v| *v < a.ms)
+                .max()
+                .unwrap_or(0);
+            self.control_animation(Some(t), false)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(super) fn tick_animation(&mut self, now: Instant) -> Result<(), String> {
+        let Some(a) = &mut self.animation else {
+            return Ok(());
+        };
+        let Some(start) = a.running else {
+            return Ok(());
+        };
+        let d = a.duration();
+        let delta = now.saturating_duration_since(start).as_millis() as u64;
+        let elapsed = a.elapsed + delta;
+        a.ms = a.clip.mode.position(elapsed, d);
+        let mut next = None;
+        if self.chrome.reduced_motion || (a.ms == d && a.clip.mode == Mode::Once) {
+            a.running = None;
+            if !self.chrome.reduced_motion {
+                next = a.clip.next;
+            }
+        } else {
+            // Keep the sub-millisecond part of the clock across paints.
+            a.elapsed = elapsed;
+            a.running = Some(start + Duration::from_millis(delta));
+        }
+        self.sample_pose();
+        if let Some(id) = next {
+            let frame = self.element(id)?;
+            let deck = story_key(&frame);
+            let frames = self.frames_in_deck(deck.as_deref());
+            let i = frames
+                .iter()
+                .position(|f| f.id == id)
+                .ok_or("Linked slide unavailable")?;
+            self.record_animation();
+            self.deck = deck;
+            self.show_slide(i, &frames, self.last_viewport);
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_animation(&mut self) {
+        if self.scripted_history.len() >= 32 {
+            self.scripted_history
+                .drain(..self.scripted_history.len() - 31);
+        }
+        self.scripted_history
+            .push(self.scripted_view(&self.presentation_frames()));
+    }
+
+    pub(super) fn animate_display(&self, elements: &mut Vec<Element>) {
+        let Some(a) = &self.animation else { return };
+        a.clip.transform(a.ms, a.bounds, elements);
+        e6_doc::resolve_display_links(elements);
+        if let Some(mut portal) = a.clip.portal(a.bounds) {
+            // Project the same composition at bounded scales. At the wrap the
+            // first inset occupies exactly the old frame's screen footprint.
+            let layer = elements.clone();
+            if layer.len() <= 4000 {
+                let mut outside = layer.clone();
+                story::project_layer(&mut outside, portal, a.bounds);
+                elements.splice(0..0, outside);
+            }
+            for _ in 0..8 {
+                if portal.size().width * self.camera.zoom < 1.
+                    || elements.len() + layer.len() > 12000
+                {
+                    break;
+                }
+                let mut copy = layer.clone();
+                story::project_layer(&mut copy, a.bounds, portal);
+                elements.extend(copy);
+                let Some(smaller) = a.clip.portal(portal) else {
+                    break;
+                };
+                portal = smaller;
+            }
+        }
+    }
+}

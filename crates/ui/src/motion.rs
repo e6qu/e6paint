@@ -45,8 +45,18 @@ impl Chrome {
             }
             moves.push(first);
         }
+        self.studio = (!source.script.is_empty())
+            .then(|| crate::timeline::Studio::new(&moves, &source.script, false));
         self.button_editor = Some((source.id, moves));
         self.motion_index = 0;
+    }
+
+    pub fn animation_source(&self) -> Option<&str> {
+        self.studio.as_ref().map(|s| s.source.as_str())
+    }
+    pub fn close_motion(&mut self) {
+        self.studio = None;
+        self.button_editor = None;
     }
 
     pub(super) fn button_dialog(
@@ -58,6 +68,12 @@ impl Chrome {
         let Some((id, moves)) = &mut self.button_editor else {
             return;
         };
+        if let Some(studio) = self.studio.as_mut() {
+            if studio.dialog(ctx, *id, view, cmd, self.controls.reduced_motion) {
+                self.close_motion();
+            }
+            return;
+        }
         let frames = visible_frames(view);
         let source = view.elements.iter().find(|e| e.id == *id);
         let slide = source.is_some_and(|e| e.kind == ElementKind::Frame);
@@ -79,6 +95,22 @@ impl Chrome {
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = glyph(ui, Icon::Close, "Cancel", false, 30.).clicked();
+                        let one = moves
+                            .first()
+                            .is_some_and(|s| moves.iter().all(|other| other.target == s.target));
+                        ui.add_enabled_ui(one, |ui| {
+                            if glyph(ui, Icon::Code, "Edit animation code", false, 30.).clicked() {
+                                self.studio = Some(crate::timeline::Studio::new(moves, "", true));
+                            }
+                            if glyph(ui, Icon::Timeline, "Animation timeline", false, 30.).clicked()
+                            {
+                                self.studio = Some(crate::timeline::Studio::new(moves, "", false));
+                            }
+                        })
+                        .response
+                        .on_disabled_hover_text(
+                            "Use one destination per timeline. Link other slides with Next.",
+                        );
                         if !narrow && let Some(e) = source {
                             ui.add(
                                 egui::Label::new(egui::RichText::new(layer_name(e)).weak())
@@ -131,14 +163,35 @@ impl Chrome {
                             *cmd = HudCommand::PreviewMoves;
                         }
                     });
+                    if !moves.is_empty() {
+                        ui.menu_button("Transition", |ui| {
+                            for (name, ms, zoom, turn, x) in [
+                                ("Cut", 0, 1., 0., 0.),
+                                ("Glide", 760, 1., 0., 0.),
+                                ("Push in", 900, 1.3, 0., 0.),
+                                ("Pull back", 1000, 0.82, 0., 0.),
+                                ("Pan right", 900, 1.15, 0., 0.12),
+                                ("Spin", 1600, 1., 360., 0.),
+                            ] {
+                                if ui.button(name).clicked()
+                                    && let Some(s) = moves.get_mut(*index)
+                                {
+                                    *s = CameraStep::fit(s.target);
+                                    s.duration_ms = ms;
+                                    s.rotation = turn;
+                                    s.zoom = zoom;
+                                    s.translation.x = x;
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
                     if !narrow {
                         ui.weak(if self.controls.reduced_motion {
                             "Reduced motion · instant preview"
                         } else {
                             "Preview full screen · Esc returns to editing"
                         });
-                    } else {
-                        ui.weak("Preview");
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = match (moves.is_empty(), slide) {
@@ -300,7 +353,7 @@ fn inspector(
         }
     });
     if let Some(f) = frames.iter().find(|f| f.id == s.target) {
-        framing(ui, f, s, view.elements);
+        framing(ui, f, s, view.elements, None);
     }
     ui.weak("Click to center. Drag a corner to zoom and turn.");
     ui.add_space(6.);
@@ -352,7 +405,13 @@ fn inspector(
 
 /// Fit both the slide and the rotated crop. Freeze the scale during a drag
 /// so moving the viewfinder cannot move its own reference frame.
-fn framing(ui: &mut Ui, frame: &Element, s: &mut CameraStep, elements: &[Element]) {
+pub(super) fn framing(
+    ui: &mut Ui,
+    frame: &Element,
+    s: &mut CameraStep,
+    elements: &[Element],
+    object: Option<&Element>,
+) {
     let w = ui.available_width();
     let (area, response) = ui.allocate_exact_size(
         vec2(w, (w * 0.49).clamp(130., 264.)),
@@ -363,12 +422,27 @@ fn framing(ui: &mut Ui, frame: &Element, s: &mut CameraStep, elements: &[Element
     p.rect_filled(area, 9., Color32::from_rgb(35, 37, 58));
     let b = frame.bounds;
     let size = b.size();
-    let (sin, cos) = s.rotation.to_radians().sin_cos();
+    let origin = object.map_or(b.center(), |e| e.bounds.center());
+    let angle = |s: &CameraStep| {
+        object.map_or(-s.rotation.to_radians(), |e| {
+            e.rotation + s.rotation.to_radians()
+        })
+    };
+    let dimensions = |s: &CameraStep| {
+        object.map_or(vec2(size.width, size.height) / s.zoom, |e| {
+            let shape = e.bounds.size();
+            vec2(shape.width, shape.height) * s.zoom
+        })
+    };
+    let (sin, cos) = angle(s).sin_cos();
+    let shape = dimensions(s);
     let footprint = vec2(
-        (cos.abs() * size.width + sin.abs() * size.height) / s.zoom
-            + 2. * s.translation.x.abs() * size.width,
-        (sin.abs() * size.width + cos.abs() * size.height) / s.zoom
-            + 2. * s.translation.y.abs() * size.height,
+        cos.abs() * shape.x
+            + sin.abs() * shape.y
+            + 2. * (origin.x - b.center().x + s.translation.x * size.width).abs(),
+        sin.abs() * shape.x
+            + cos.abs() * shape.y
+            + 2. * (origin.y - b.center().y + s.translation.y * size.height).abs(),
     );
     let fit = 0.76 * (w / size.width).min(area.height() / size.height);
     let scale = fit
@@ -383,10 +457,10 @@ fn framing(ui: &mut Ui, frame: &Element, s: &mut CameraStep, elements: &[Element
     };
     let extent = vec2(size.width * k, size.height * k);
     let project = |q: Point| area.center() + vec2(q.x - b.center().x, q.y - b.center().y) * k;
-    for e in elements
-        .iter()
-        .filter(|e| !e.hidden && (e.id == frame.id || inside(b, e.bounds)))
-    {
+    for e in elements.iter().filter(|e| {
+        !e.hidden
+            && (e.id == frame.id || inside(b, e.bounds) || object.is_some_and(|o| o.id == e.id))
+    }) {
         if e.is_line() {
             p.add(egui::Shape::line(
                 e.path().iter().copied().map(project).collect(),
@@ -426,12 +500,12 @@ fn framing(ui: &mut Ui, frame: &Element, s: &mut CameraStep, elements: &[Element
         }
     }
     let center_of = |s: &CameraStep| {
-        area.center() + vec2(s.translation.x * extent.x, s.translation.y * extent.y)
+        project(origin) + vec2(s.translation.x * extent.x, s.translation.y * extent.y)
     };
     let corners = |s: &CameraStep| {
         let center = center_of(s);
-        let rotation = egui::emath::Rot2::from_angle(-s.rotation.to_radians());
-        let crop = Rect::from_center_size(center, extent / s.zoom);
+        let rotation = egui::emath::Rot2::from_angle(angle(s));
+        let crop = Rect::from_center_size(center, dimensions(s) * k);
         [
             crop.left_top(),
             crop.right_top(),
@@ -457,7 +531,7 @@ fn framing(ui: &mut Ui, frame: &Element, s: &mut CameraStep, elements: &[Element
         && let Some(point) = response.interact_pointer_pos()
         && !grip
     {
-        let d = point - area.center();
+        let d = point - project(origin);
         s.translation = Point::new(
             (d.x / extent.x).clamp(-2., 2.),
             (d.y / extent.y).clamp(-2., 2.),
@@ -472,8 +546,13 @@ fn framing(ui: &mut Ui, frame: &Element, s: &mut CameraStep, elements: &[Element
             let a = origin - pivot;
             let b = point - pivot;
             let angle = (a.x * b.y - a.y * b.x).atan2(a.dot(b)).to_degrees();
-            s.rotation = (start.rotation - angle).clamp(-720., 720.);
-            s.zoom = (start.zoom * a.length() / b.length().max(1.)).clamp(0.1, 16.);
+            if object.is_some() {
+                s.rotation = (start.rotation + angle).clamp(-36000., 36000.);
+                s.zoom = (start.zoom * b.length() / a.length().max(1.)).clamp(0.01, 64.);
+            } else {
+                s.rotation = (start.rotation - angle).clamp(-720., 720.);
+                s.zoom = (start.zoom * a.length() / b.length().max(1.)).clamp(0.1, 16.);
+            }
         } else {
             let d = point - origin;
             s.translation.x = (start.translation.x + d.x / extent.x).clamp(-2., 2.);

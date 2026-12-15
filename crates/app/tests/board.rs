@@ -536,7 +536,7 @@ fn navigate_and_search_match_the_presentation_path() -> TestResult<()> {
 fn catalog_inserts_editable_objects_as_one_undo_unit() -> TestResult<()> {
     let list = run(&mut BoardApi::empty(), json!({"op":"templates"}))?;
     let templates = list["templates"].as_array().ok_or("missing catalog")?;
-    assert_eq!(templates.len(), 12);
+    assert_eq!(templates.len(), 16);
     assert_eq!(
         list["schemes"].as_array().ok_or("missing schemes")?.len(),
         4
@@ -875,5 +875,102 @@ fn preview_is_a_draft_and_slide_moves_survive_undo_redo_and_rewind() -> TestResu
         run(&mut api, json!({"op":"read"}))?["presentation"]["index"],
         0
     );
+    Ok(())
+}
+
+#[test]
+fn animation_program_preserves_document_and_tracks_in_snapshots() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let f = make(&mut api, "Frame", 0)?;
+    let o = make(&mut api, "Rect", 0)?;
+    let source = format!(
+        "frame {f}\ncamera\nat 1000 4 360 0.1 0 linear\nobject {o}\nlet beat 500\nrepeat 2\nafter beat 1 0 (i+1)*0.4 0 linear\nend"
+    );
+    let cmd = |op: &str| json!({"op":op,"id":f,"source":source});
+    assert_eq!(run(&mut api, cmd("check_script"))?["tracks"], 2);
+    let initial = run(&mut api, json!({"op":"read"}))?;
+    run(
+        &mut api,
+        json!({"op":"preview_script","source":source,"time_ms":500}),
+    )?;
+    let preview = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(initial["elements"], preview["elements"]);
+    assert_eq!(preview["presentation"]["rotation"], 180.);
+    assert_eq!(preview["presentation"]["animation"]["playing"], false);
+    let seek = |ms| json!({"op":"toolbar","command":{"Animation":{"time_ms":ms,"playing":false}}});
+    assert!(run(&mut api, seek(1001)).is_err());
+    run(&mut api, seek(1000))?;
+    let shifted = run(&mut api, json!({"op":"hit_test","at":{"x":200,"y":80}}))?;
+    assert_eq!(shifted["id"], o);
+    run(&mut api, json!({"op":"navigate","direction":"previous"}))?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["presentation"]["animation"]["time_ms"],
+        500
+    );
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"ExitPresentation"}),
+    )?;
+    assert_eq!(
+        initial["view"],
+        run(&mut api, json!({"op":"read"}))?["view"]
+    );
+    run(&mut api, cmd("set_script"))?;
+    assert_eq!(snapshot(&mut api)?.frames()[0].script, source);
+    assert!(
+        run(
+            &mut api,
+            json!({"op":"set_script","id":f,"source":"frame 1\nobject 9999\nat 0 1 0 0 0"})
+        )
+        .is_err()
+    );
+    assert_eq!(snapshot(&mut api)?.frames()[0].script, source);
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert!(snapshot(&mut api)?.frames()[0].script.is_empty());
+    run(&mut api, json!({"op":"toolbar","command":"Redo"}))?;
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Present"}))?;
+    let end = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(end["presentation"]["animation"]["time_ms"], 1000);
+    assert_eq!(end["presentation"]["animation"]["playing"], false);
+    Ok(())
+}
+
+#[test]
+fn linked_templates_do_not_cross_decks_and_button_scripts_can_be_removed() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    for _ in 0..2 {
+        let result = run(
+            &mut api,
+            json!({"op":"insert_template","template":"LinkedAnimation","present":true}),
+        )?;
+        let state = run(&mut api, json!({"op":"read"}))?;
+        assert_eq!(
+            state["presentation"]["animation"]["next"],
+            result["frames"][1]
+        );
+        assert_eq!(state["presentation"]["path"], result["frames"]);
+    }
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"ExitPresentation"}),
+    )?;
+    let result = run(&mut api, json!({"op":"insert_template","template":"Pitch"}))?;
+    let id = snapshot(&mut api)?
+        .elements()
+        .into_iter()
+        .find(|e| !e.button.is_empty())
+        .ok_or("button")?
+        .id;
+    let source = format!("frame {}\ncamera\nat 2000 0.9 -30 0 0", result["frames"][1]);
+    run(&mut api, json!({"op":"set_script","source":source,"id":id}))?;
+    run(&mut api, json!({"op":"activate_button","id":id}))?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["presentation"]["index"],
+        1
+    );
+    run(&mut api, json!({"op":"set_script","source":"","id":id}))?;
+    assert!(run(&mut api, json!({"op":"activate_button","id":id})).is_err());
     Ok(())
 }

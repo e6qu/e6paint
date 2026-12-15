@@ -12,6 +12,16 @@ impl Layout {
         let p = self.paint;
         self.frame(preset.title());
         let (tag, title, columns, cards): (_, _, &[_], &[&[&str]]) = match preset {
+            Preset::Standup => (
+                "DAILY STANDUP    /    15 MINUTES",
+                "What needs our attention today?",
+                &["Yesterday", "Today", "Blocked"],
+                &[
+                    &["Shipped search filters", "Tested the mobile flow"],
+                    &["Review sign-up copy", "Pair on onboarding"],
+                    &["Need a test account", "Waiting for translations"],
+                ],
+            ),
             Preset::Retrospective => (
                 "TEAM RETROSPECTIVE   /   SPRINT 12",
                 "What should we carry forward?",
@@ -56,25 +66,74 @@ impl Layout {
         for (i, (name, items)) in columns.iter().zip(cards.iter()).enumerate() {
             let x = 48. + i as f32 * (width + 16.);
             let color = p.fills[i % 4];
-            let h = self.add(Kind::Rect, rect(x, 160., width, 64.), color);
+            let h = self.add(Kind::Rect, rect(x, 158., width, 58.), color);
+            h.diagram.form = Form::Rounded;
+            h.diagram.typography.align = TextAlign::Left;
+            h.diagram.label_color = Some(0xff191f40);
             h.text = (*name).into();
             h.font_size = 23.;
             h.diagram.typography.bold = true;
             for (j, &text) in items.iter().enumerate() {
                 let b = rect(x + 4., 245. + 130. * j as f32, width - 8., 110.);
-                let card = self.add(Kind::Sticky, b, color);
+                let card = self.add(
+                    Kind::Sticky,
+                    b,
+                    if preset == Preset::Retrospective {
+                        color
+                    } else {
+                        0xffffffff
+                    },
+                );
+                card.diagram.label_color = Some(0xff191f40);
+                card.stroke_width = 1.6;
+                card.stroke_color = if preset == Preset::Retrospective {
+                    color
+                } else {
+                    0xffd5d9ec
+                };
+                card.diagram.form = Form::Rounded;
                 card.text = text.into();
                 card.font_size = 23.;
                 card.diagram.typography.align = TextAlign::Left;
             }
         }
         if preset != Preset::Kanban {
-            let caption = if preset == Preset::Retrospective {
+            let caption = if preset == Preset::Standup {
+                "AFTER THE CALL     /     Pair up to clear the blockers."
+            } else if preset == Preset::Retrospective {
                 "CHECK-IN     /     Review the experiment at our next retro."
             } else {
                 "NEXT STEP     /     Confirm owners and split the guest checkout story."
             };
             self.label(rect(44., 568., 1100., 52.), caption, 22., p.ink, false);
+        }
+        // Append ornaments after cards so existing catalog links retain their ordinals.
+        for (i, items) in cards.iter().enumerate() {
+            let x = 48. + i as f32 * (width + 16.);
+            let badge = self.add(
+                Kind::Ellipse,
+                rect(x + width - 49., 170., 34., 34.),
+                0xff191f40,
+            );
+            badge.text = items.len().to_string();
+            badge.font_size = 16.;
+            badge.diagram.label_color = Some(0xffffffff);
+        }
+        self.emblem();
+    }
+
+    fn emblem(&mut self) {
+        let p = self.paint;
+        for i in 0..3 {
+            let e = self.add(
+                Kind::Rect,
+                rect(957. + 57. * i as f32, 43., 64., 69.),
+                p.fills[i],
+            );
+            e.diagram.form = [Form::Rounded, Form::Ellipse, Form::Hexagon][i];
+            e.rotation = [-0.18, 0., 0.19][i];
+            e.stroke_width = 3.;
+            e.stroke_color = p.paper;
         }
     }
 
@@ -133,5 +192,6 @@ impl Layout {
             self.edge(&decision, South, &revise, North, "No", Route::Straight);
             self.edge(&revise, West, &review, South, "", Route::Elbow);
         }
+        self.emblem();
     }
 }

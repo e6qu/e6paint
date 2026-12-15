@@ -116,7 +116,7 @@ pub fn size_badge(painter: &egui::Painter, viewport: Rect, handle: egui::Pos2, l
     painter.galley(pos + vec2(10., 6.), galley, Color32::WHITE);
 }
 
-fn bar(
+pub(super) fn bar(
     ctx: &Context,
     id: &'static str,
     align: Align2,
@@ -280,6 +280,7 @@ pub struct Controls {
 #[derive(Default)]
 pub struct Chrome {
     pub(super) motion_index: usize,
+    pub(super) studio: Option<crate::timeline::Studio>,
     pub button_editor: Option<(ElementId, Vec<e6_scene::CameraStep>)>,
     pub category: &'static str,
     pub scheme: e6_editor::catalog::Scheme,
@@ -1417,8 +1418,14 @@ impl Chrome {
                     }
                     if !compact
                         && let Some(e) = motion
-                        && glyph(ui, Icon::Motion, "Camera moves", !e.button.is_empty(), 32.)
-                            .clicked()
+                        && glyph(
+                            ui,
+                            Icon::Motion,
+                            "Camera moves",
+                            !e.button.is_empty() || !e.script.is_empty(),
+                            32.,
+                        )
+                        .clicked()
                     {
                         self.edit_motion(e, view);
                     }
@@ -1460,7 +1467,7 @@ impl Chrome {
                                     ui.close();
                                 }
                                 if !slide
-                                    && !e.button.is_empty()
+                                    && (!e.button.is_empty() || !e.script.is_empty())
                                     && ui.button("Test button").clicked()
                                 {
                                     *cmd = HudCommand::PlayButton(e.id);

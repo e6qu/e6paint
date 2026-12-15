@@ -1,0 +1,844 @@
+//! A camera and parallel object lanes share one absolute clock. Handwritten
+//! programs stay intact until the author explicitly expands them into keys.
+use super::{
+    chrome::{ACCENT, bar, glyph, surface},
+    icons::Icon,
+    motion::framing,
+    *,
+};
+use e6_editor::animation::{Key, Mode, Timeline, Track, compile};
+use e6_scene::{CameraStep, Easing, Point};
+use egui::{Align2, Color32, FontId, Rect, Stroke, Ui, vec2};
+use web_time::Instant;
+
+const EXAMPLES: [(&str, &str); 2] = [
+    (
+        "Orbit",
+        "loop pingpong\ncamera\nat 0 1 0 0 0\nlet beat 500\nrepeat 8\n  after beat 1.4 (i+1)*45 sin(i*45)*0.12 cos(i*45)*0.12 linear\nend",
+    ),
+    (
+        "Infinite zoom",
+        "loop dive\ncamera\nat 0 1 0 0 0\nat 3000 2 12 0.06 -0.02 linear\nat 6000 4 0 0.1 0 linear",
+    ),
+];
+
+#[derive(Default)]
+pub(super) struct Studio {
+    pub source: String,
+    code: bool,
+    track: usize,
+    ms: u32,
+    clock: Option<Instant>,
+    start_ms: u32,
+    drag: Option<(usize, usize, u32)>,
+}
+impl Studio {
+    pub(super) fn new(moves: &[CameraStep], source: &str, code: bool) -> Self {
+        let text = if source.is_empty()
+            && let Some(s) = moves.first()
+        {
+            let mut keys = vec![Key::ZERO];
+            let mut ms = 0;
+            for step in moves {
+                ms += step.duration_ms;
+                if keys.last().is_some_and(|k| k.ms == ms) {
+                    keys.pop();
+                }
+                keys.push(Key {
+                    ms,
+                    scale: step.zoom,
+                    turn: step.rotation,
+                    offset: step.translation,
+                    easing: step.easing,
+                });
+            }
+            Timeline {
+                frame: s.target,
+                mode: Mode::Once,
+                tracks: vec![Track { object: None, keys }],
+                next: None,
+            }
+            .source()
+        } else {
+            source.to_owned()
+        };
+        Self {
+            source: text,
+            code,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn dialog(
+        &mut self,
+        ctx: &egui::Context,
+        id: ElementId,
+        view: &BoardView<'_>,
+        cmd: &mut HudCommand,
+        reduced: bool,
+    ) -> bool {
+        let size = ctx.content_rect().size();
+        let width = (size.x - 60.).clamp(235., 972.);
+        let narrow = width < 690.;
+        let mut close = false;
+        let modal =
+            egui::Modal::new(egui::Id::unique("animation timeline")).frame(surface(ctx, 15));
+        let response = modal.show(ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                if !narrow {
+                    ui.heading("Animation");
+                    ui.separator();
+                }
+                if ui.selectable_label(!self.code, "Timeline").clicked() {
+                    self.code = false
+                }
+                if ui.selectable_label(self.code, "Code").clicked() {
+                    self.code = true
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = glyph(ui, Icon::Close, "Cancel", false, 30.).clicked();
+                    if !narrow && let Some(e) = view.elements.iter().find(|e| e.id == id) {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(layer_name(e)).weak()).truncate(),
+                        );
+                    }
+                });
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt(self.code)
+                .max_height((size.y - 177.).max(118.))
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    self.body(ui, view, narrow, reduced);
+                });
+            ui.separator();
+            self.footer(ui, id, view, cmd, narrow);
+        });
+        close || response.should_close()
+    }
+
+    fn body(&mut self, ui: &mut Ui, view: &BoardView<'_>, narrow: bool, reduced: bool) {
+        if self.code {
+            self.editor(ui, view, narrow);
+        } else if let Ok(mut clip) = e6_editor::animation::parse(&self.source) {
+            let protected = self.source.lines().any(|line| {
+                let mut words = line.split_whitespace();
+                line.contains('#')
+                    || match words.next() {
+                        Some("at") => words.take(5).any(|s| s.parse::<f32>().is_err()),
+                        Some("let" | "repeat" | "after") => true,
+                        _ => false,
+                    }
+            });
+            if protected {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Expand the code to replace expressions with editable keys.");
+                    if ui.button("Expand to keys").clicked() {
+                        self.source = clip.source();
+                    }
+                });
+            }
+            let before = clip.clone();
+            self.visual(ui, &mut clip, view, narrow, protected, reduced);
+            if before != clip && !protected {
+                self.source = clip.source();
+            }
+        } else {
+            ui.label("Open Code to correct the script.");
+        }
+    }
+    fn footer(
+        &mut self,
+        ui: &mut Ui,
+        id: ElementId,
+        view: &BoardView<'_>,
+        cmd: &mut HudCommand,
+        narrow: bool,
+    ) {
+        let result = compile(&self.source).and_then(|clip| {
+            clip.check(Some(id), view.elements)?;
+            Ok(clip)
+        });
+        if let Err(message) = &result {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(result.is_ok(), |ui| {
+                if glyph(ui, Icon::Play, "Preview animation", false, 32.).clicked() {
+                    self.clock = None;
+                    *cmd = HudCommand::PreviewMoves;
+                }
+            });
+            let remove = glyph(ui, Icon::Trash, "Remove saved action", false, 32.);
+            egui::Popup::menu(&remove).show(|ui| {
+                if ui.button("Remove animation").clicked() {
+                    self.source.clear();
+                    *cmd = HudCommand::SaveButton;
+                    ui.close();
+                }
+            });
+            if !narrow && let Ok(clip) = &result {
+                let count = clip.tracks.len();
+                let unit = if count == 1 { "track" } else { "tracks" };
+                let seconds = clip.duration() as f32 / 1000.;
+                ui.weak(format!(
+                    "{count} {unit}   ·   {seconds:.2} s   ·   Esc returns from preview"
+                ));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = egui::RichText::new("Save animation").color(Color32::WHITE);
+                let save = egui::Button::new(label)
+                    .fill(ACCENT)
+                    .min_size(vec2(122., 34.));
+                if ui.add_enabled(result.is_ok(), save).clicked() {
+                    *cmd = HudCommand::SaveButton;
+                }
+            });
+        });
+    }
+    fn editor(&mut self, ui: &mut Ui, view: &BoardView<'_>, narrow: bool) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Script");
+            ui.menu_button("Element IDs", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(280.)
+                    .show(ui, |ui| {
+                        for e in view.elements.iter().filter(|e| !e.hidden) {
+                            let label = format!("{}   {}", e.id.raw(), layer_name(e));
+                            if ui.button(label).on_hover_text("Copy ID").clicked() {
+                                ui.ctx().copy_text(e.id.raw().to_string());
+                                ui.close();
+                            }
+                        }
+                    });
+            });
+            ui.menu_button("Examples", |ui| {
+                if let Ok(clip) = compile(&self.source) {
+                    for (title, script) in EXAMPLES {
+                        if ui
+                            .button(title)
+                            .on_hover_text("Replace the draft")
+                            .clicked()
+                        {
+                            self.source = format!("frame {}\n{script}\n", clip.frame.raw());
+                            ui.close();
+                        }
+                    }
+                } else {
+                    ui.label("Correct the script to load an example.");
+                }
+            });
+        });
+        let help = |ui: &mut Ui| {
+            ui.strong("Key format");
+            ui.monospace("at ms scale turn x y curve");
+            ui.label("Use after for relative time. Turn is in degrees. X and Y are fractions of the frame.");
+            ui.label("Curves · smooth, linear, in, out, hold");
+            ui.separator();
+            ui.strong("Tracks and playback");
+            ui.monospace("frame ID\ncamera\nat 0 1 0 0 0\nat 1200 2 15 0 0 out\nobject ID\nafter 900 1 360 0.2 0");
+            ui.label(
+                "loop once, repeat, pingpong, dive or out. Use next ID to link another slide.",
+            );
+            ui.label("Use let, repeat and end. The loop counter i starts at zero. sin and cos take degrees.");
+        };
+        let width = ui.available_width();
+        let mut input = |ui: &mut Ui| {
+            let w = if narrow { width } else { width - 296. };
+            ui.set_width(w);
+            egui::ScrollArea::both()
+                .id_salt("program")
+                .max_height(430.)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.source)
+                            .code_editor()
+                            .background_color(Color32::from_rgb(35, 37, 58))
+                            .text_color(Color32::WHITE)
+                            .layouter(&mut code_layout)
+                            .font(egui::FontId::monospace(15.))
+                            .desired_width(w - 26.)
+                            .desired_rows(if narrow { 12 } else { 22 })
+                            .char_limit(32768)
+                            .margin(12),
+                    );
+                });
+        };
+        if narrow {
+            input(ui);
+            ui.collapsing("Script reference", help);
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.vertical(&mut input);
+                ui.vertical(|ui| {
+                    ui.set_width(268.);
+                    help(ui);
+                });
+            });
+        }
+    }
+
+    fn visual(
+        &mut self,
+        ui: &mut Ui,
+        clip: &mut Timeline,
+        view: &BoardView<'_>,
+        narrow: bool,
+        protected: bool,
+        reduced: bool,
+    ) {
+        let Some(frame) = view.elements.iter().find(|e| e.id == clip.frame) else {
+            return;
+        };
+        let d = clip.duration();
+        self.ms = self.ms.min(d);
+        self.track = self.track.min(clip.tracks.len() - 1);
+        if let Some(clock) = self.clock {
+            let elapsed = self.start_ms as u64 + clock.elapsed().as_millis() as u64;
+            self.ms = clip.mode.position(elapsed, d);
+            if clip.mode == Mode::Once && self.ms == d {
+                self.clock = None
+            }
+        }
+        let width = ui.available_width();
+        let stage_width = if narrow { width } else { width - 290. };
+        let stage = |ui: &mut Ui, state: &mut Self, clip: &mut Timeline| {
+            ui.set_width(stage_width);
+            let mut visible = view
+                .elements
+                .iter()
+                .filter(|e| e.id == frame.id || frame.bounds.contains(e.bounds.center()))
+                .cloned()
+                .collect::<Vec<_>>();
+            clip.transform(state.ms, frame.bounds, &mut visible);
+            let lane = &clip.tracks[state.track];
+            let cam = lane.sample(state.ms);
+            let object = lane
+                .object
+                .and_then(|id| view.elements.iter().find(|e| e.id == id));
+            let mut s = CameraStep::fit(frame.id);
+            s.translation = cam.offset;
+            s.zoom = cam.scale;
+            s.rotation = cam.turn;
+            let old = s;
+            framing(ui, frame, &mut s, &visible, object);
+            if s != old && !protected {
+                let n = state.track;
+                state.clock = None;
+                let key = Key {
+                    offset: s.translation,
+                    scale: s.zoom,
+                    turn: s.rotation,
+                    ..cam
+                };
+                insert(&mut clip.tracks[n], key);
+            }
+        };
+        if narrow {
+            stage(ui, self, clip);
+            ui.add_enabled_ui(!protected, |ui| self.properties(ui, clip, view));
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| stage(ui, self, clip));
+                ui.vertical(|ui| {
+                    ui.set_width(274.);
+                    ui.add_enabled_ui(!protected, |ui| self.properties(ui, clip, view));
+                });
+            });
+        }
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(!reduced && d > 0, |ui| {
+                if glyph(
+                    ui,
+                    if self.clock.is_some() {
+                        Icon::Pause
+                    } else {
+                        Icon::Play
+                    },
+                    "Play timeline",
+                    false,
+                    30.,
+                )
+                .clicked()
+                    && self.clock.take().is_none()
+                {
+                    self.start_ms = if clip.mode == Mode::Out {
+                        if self.ms == 0 { 0 } else { d - self.ms }
+                    } else if self.ms == d {
+                        0
+                    } else {
+                        self.ms
+                    };
+                    self.clock = Some(Instant::now());
+                }
+            });
+            if ui
+                .add(
+                    egui::DragValue::new(&mut self.ms)
+                        .range(0..=d)
+                        .speed(10.)
+                        .suffix(" ms"),
+                )
+                .changed()
+            {
+                self.clock = None
+            }
+            ui.add_enabled_ui(!protected, |ui| {
+                let lane = &mut clip.tracks[self.track];
+                if glyph(ui, Icon::Plus, "Add keyframe at playhead", false, 30.).clicked() {
+                    let mut key = lane.sample(self.ms);
+                    if lane.keys.iter().any(|k| k.ms == self.ms) {
+                        key.ms = (d + 800).min(600000);
+                    }
+                    self.ms = key.ms;
+                    insert(lane, key);
+                    self.clock = None;
+                }
+                let index = lane.keys.iter().position(|k| k.ms == self.ms);
+                if glyph(ui, Icon::Trash, "Delete keyframe", false, 30.).clicked()
+                    && let Some(i) = index
+                {
+                    if lane.keys.len() > 1 {
+                        lane.keys.remove(i);
+                    } else if clip.tracks.len() > 1 {
+                        clip.tracks.remove(self.track);
+                        self.track = 0;
+                    }
+                }
+                ui.menu_button("+ Object", |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(220.)
+                        .show(ui, |ui| {
+                            for e in view.elements.iter().filter(|e| {
+                                !e.hidden
+                                    && e.kind != ElementKind::Frame
+                                    && e.diagram.anchors == [None; 2]
+                                    && frame.bounds.contains(e.bounds.center())
+                            }) {
+                                if ui
+                                    .button(format!("{}   {}", e.id.raw(), layer_name(e)))
+                                    .clicked()
+                                {
+                                    if let Some(i) =
+                                        clip.tracks.iter().position(|t| t.object == Some(e.id))
+                                    {
+                                        self.track = i
+                                    } else {
+                                        self.track = clip.tracks.len();
+                                        clip.tracks.push(Track {
+                                            object: Some(e.id),
+                                            keys: vec![
+                                                Key::ZERO,
+                                                Key {
+                                                    ms: d.max(800),
+                                                    ..Key::ZERO
+                                                },
+                                            ],
+                                        });
+                                    }
+                                    self.clock = None;
+                                    self.ms =
+                                        clip.tracks[self.track].keys.last().map_or(0, |k| k.ms);
+                                    ui.close();
+                                }
+                            }
+                        });
+                });
+            });
+        });
+        self.lanes(ui, clip, view, protected);
+    }
+    fn properties(&mut self, ui: &mut Ui, clip: &mut Timeline, view: &BoardView<'_>) {
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("looping")
+                .width(111.)
+                .selected_text(mode_name(clip.mode))
+                .show_ui(ui, |ui| {
+                    for mode in Mode::ALL {
+                        if ui
+                            .selectable_label(clip.mode == mode, mode_name(mode))
+                            .clicked()
+                        {
+                            clip.mode = mode;
+                            if mode != Mode::Once {
+                                clip.next = None
+                            }
+                            if mode.recursive() {
+                                let duration = clip.duration().max(4000);
+                                let mut track = Track {
+                                    object: None,
+                                    keys: vec![
+                                        Key::ZERO,
+                                        Key {
+                                            ms: duration,
+                                            scale: 4.,
+                                            offset: Point::new(0.1, 0.),
+                                            easing: Easing::Linear,
+                                            ..Key::ZERO
+                                        },
+                                    ],
+                                };
+                                if let Some(t) = clip.tracks.iter_mut().find(|t| t.object.is_none())
+                                {
+                                    for k in &t.keys {
+                                        if k.ms > 0 && k.ms < duration {
+                                            insert(&mut track, *k);
+                                        }
+                                    }
+                                    *t = track;
+                                } else {
+                                    clip.tracks.push(track);
+                                }
+                            }
+                        }
+                    }
+                });
+            let name = clip.next.map_or("End here".into(), |id| name(view, id));
+            egui::ComboBox::from_id_salt("link")
+                .width(140.)
+                .truncate()
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut clip.next, None, "End here");
+                    for f in view
+                        .elements
+                        .iter()
+                        .filter(|e| e.kind == ElementKind::Frame && !e.hidden)
+                    {
+                        if ui
+                            .selectable_value(
+                                &mut clip.next,
+                                Some(f.id),
+                                format!("Next · {}", layer_name(f)),
+                            )
+                            .clicked()
+                        {
+                            clip.mode = Mode::Once;
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Link a slide when this animation ends");
+        });
+        let lane = &mut clip.tracks[self.track];
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(
+                    lane.object
+                        .map_or_else(|| "Camera".into(), |id| name(view, id)),
+                )
+                .strong(),
+            )
+            .truncate(),
+        );
+        let mut k = lane.sample(self.ms);
+        let before = k;
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut k.scale)
+                    .speed(0.01)
+                    .range(0.01..=64.)
+                    .prefix("Scale  ")
+                    .suffix("×"),
+            );
+            ui.add(
+                egui::DragValue::new(&mut k.turn)
+                    .speed(1.)
+                    .range(-36000.0..=36000.)
+                    .prefix("Turn  ")
+                    .suffix("°"),
+            );
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (label, v) in [("X  ", &mut k.offset.x), ("Y  ", &mut k.offset.y)] {
+                ui.add(
+                    egui::DragValue::new(v)
+                        .prefix(label)
+                        .speed(0.005)
+                        .range(-8.0..=8.),
+                );
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (label, ease) in [
+                ("Smooth", Easing::Smooth),
+                ("Linear", Easing::Linear),
+                ("In", Easing::EaseIn),
+                ("Out", Easing::EaseOut),
+                ("Hold", Easing::Hold),
+            ] {
+                ui.selectable_value(&mut k.easing, ease, label);
+            }
+        });
+        if before != k {
+            insert(lane, k);
+            self.clock = None;
+        }
+        if let Some(i) = lane.keys.iter().position(|k| k.ms == self.ms) {
+            let min = if i == 0 { 0 } else { lane.keys[i - 1].ms + 1 };
+            let max = lane.keys.get(i + 1).map_or(600000, |k| k.ms - 1);
+            if ui
+                .add(
+                    egui::DragValue::new(&mut lane.keys[i].ms)
+                        .range(min..=max)
+                        .speed(10.)
+                        .prefix("Key at  ")
+                        .suffix(" ms"),
+                )
+                .changed()
+            {
+                self.ms = lane.keys[i].ms;
+                self.clock = None;
+            }
+        } else {
+            ui.weak("Edit a value to add a key here.");
+        }
+    }
+
+    fn lanes(&mut self, ui: &mut Ui, clip: &mut Timeline, view: &BoardView<'_>, protected: bool) {
+        let end = self
+            .drag
+            .map_or_else(|| clip.duration().max(1000), |(_, _, d)| d);
+        let width = ui.available_width();
+        let label = (width * 0.26).min(168.);
+        let (r, _) = ui.allocate_exact_size(vec2(width, 24.), egui::Sense::hover());
+        let x = |ms: u32| r.left() + label + (width - label - 18.) * ms as f32 / end as f32;
+        let time = |v: f32| {
+            ((v - x(0)) / (x(end) - x(0)) * end as f32)
+                .round()
+                .clamp(0., end as f32) as u32
+        };
+        let n = if width < 500. { 3 } else { 8 };
+        for i in 0..=n {
+            let ms = end * i / n;
+            ui.painter().text(
+                egui::pos2(x(ms), r.center().y),
+                Align2::CENTER_CENTER,
+                format!("{:.1}", ms as f32 / 1000.),
+                FontId::monospace(11.),
+                ui.visuals().text_color(),
+            );
+        }
+        let ruler = ui.interact(
+            r,
+            ui.scope_id().with("ruler"),
+            egui::Sense::click_and_drag(),
+        );
+        if (ruler.clicked() || ruler.dragged())
+            && let Some(p) = ruler.interact_pointer_pos()
+        {
+            self.ms = time(p.x).min(clip.duration());
+            self.clock = None;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("tracks")
+            .max_height(151.)
+            .show(ui, |ui| {
+                for (i, t) in clip.tracks.iter_mut().enumerate() {
+                    let (r, row) =
+                        ui.allocate_exact_size(vec2(width, 33.), egui::Sense::click_and_drag());
+                    let y = r.center().y;
+                    let title = t
+                        .object
+                        .map_or_else(|| "Camera".into(), |id| name(view, id));
+                    row.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!("{title} track"),
+                        )
+                    });
+                    let p = ui.painter();
+                    p.rect_filled(
+                        r,
+                        5.,
+                        if i == self.track {
+                            ACCENT.gamma_multiply(0.16)
+                        } else {
+                            ui.visuals().faint_bg_color
+                        },
+                    );
+                    let ink = ui.visuals().strong_text_color();
+                    p.with_clip_rect(
+                        Rect::from_min_size(r.min, vec2(label - 10., 33.))
+                            .intersect(ui.clip_rect()),
+                    )
+                    .text(
+                        r.left_center() + vec2(8., 0.),
+                        Align2::LEFT_CENTER,
+                        title,
+                        FontId::proportional(13.),
+                        ink,
+                    );
+                    p.line_segment(
+                        [egui::pos2(x(0), y), egui::pos2(x(end), y)],
+                        Stroke::new(1., ui.visuals().weak_text_color()),
+                    );
+                    for (j, key) in t.keys.iter().enumerate() {
+                        let center = egui::pos2(x(key.ms), y);
+                        let active = self.track == i && key.ms == self.ms;
+                        let a = if active { 7. } else { 5. };
+                        p.add(egui::Shape::convex_polygon(
+                            vec![
+                                center - vec2(a, 0.),
+                                center - vec2(0., a),
+                                center + vec2(a, 0.),
+                                center + vec2(0., a),
+                            ],
+                            if active { ACCENT } else { ink },
+                            Stroke::new(1., ui.visuals().window_fill),
+                        ));
+                        if row.drag_started()
+                            && !protected
+                            && ui
+                                .input(|input| input.pointer.press_origin())
+                                .is_some_and(|pt| pt.distance(center) < 11.)
+                        {
+                            self.drag = Some((i, j, end));
+                        }
+                    }
+                    p.vline(
+                        x(self.ms),
+                        r.y_range(),
+                        Stroke::new(1.7, Color32::from_rgb(241, 100, 73)),
+                    );
+                    if (row.clicked() || row.dragged())
+                        && let Some(pt) = row.interact_pointer_pos()
+                    {
+                        self.track = i;
+                        self.clock = None;
+                        if let Some((track, j, _)) = self.drag
+                            && track == i
+                        {
+                            let lo = if j == 0 { 0 } else { t.keys[j - 1].ms + 1 };
+                            let hi = t.keys.get(j + 1).map_or(end, |k| k.ms - 1);
+                            self.ms = time(pt.x).clamp(lo, hi);
+                            t.keys[j].ms = self.ms;
+                        } else if pt.x >= x(0) - 8. {
+                            self.ms = t
+                                .keys
+                                .iter()
+                                .find(|k| (x(k.ms) - pt.x).abs() < 9.)
+                                .map_or_else(|| time(pt.x), |k| k.ms);
+                        }
+                    }
+                    if row.drag_stopped() {
+                        self.drag = None
+                    }
+                    row.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+            });
+    }
+}
+fn name(view: &BoardView<'_>, id: ElementId) -> String {
+    view.elements
+        .iter()
+        .find(|e| e.id == id)
+        .map_or_else(|| format!("Missing {}", id.raw()), layer_name)
+}
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Once => "Once",
+        Mode::Repeat => "Repeat",
+        Mode::PingPong => "Ping-pong",
+        Mode::Dive => "Infinite in",
+        Mode::Out => "Infinite out",
+    }
+}
+fn insert(t: &mut Track, key: Key) {
+    match t.keys.binary_search_by_key(&key.ms, |k| k.ms) {
+        Ok(i) => t.keys[i] = key,
+        Err(i) => t.keys.insert(i, key),
+    }
+}
+pub fn animation_controls(
+    ctx: &egui::Context,
+    ms: u32,
+    duration: u32,
+    running: bool,
+) -> HudCommand {
+    let mut cmd = HudCommand::None;
+    bar(
+        ctx,
+        "animation transport",
+        Align2::CENTER_TOP,
+        vec2(0., 14.),
+        |ui| {
+            ui.horizontal(|ui| {
+                if glyph(
+                    ui,
+                    if running { Icon::Pause } else { Icon::Play },
+                    "Play or pause animation",
+                    running,
+                    30.,
+                )
+                .clicked()
+                {
+                    cmd = HudCommand::Animation {
+                        time_ms: None,
+                        playing: !running,
+                    };
+                }
+                let mut t = ms;
+                ui.spacing_mut().slider_width =
+                    (ctx.content_rect().width() - 210.).clamp(80., 290.);
+                if ui
+                    .add(egui::Slider::new(&mut t, 0..=duration).show_value(false))
+                    .changed()
+                {
+                    cmd = HudCommand::Animation {
+                        time_ms: Some(t),
+                        playing: false,
+                    };
+                }
+                ui.monospace(format!(
+                    "{:.2} / {:.2} s",
+                    ms as f32 / 1000.,
+                    duration as f32 / 1000.
+                ));
+            });
+        },
+    );
+    cmd
+}
+
+fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::Arc<egui::Galley> {
+    let id = ui.scope_id().with("script highlighting");
+    if let Some(g) = ui.data(|d| d.get_temp::<std::sync::Arc<egui::Galley>>(id))
+        && g.text() == buf.as_str()
+    {
+        return g;
+    }
+    let mut job = egui::text::LayoutJob::default();
+    for line in buf.as_str().split_inclusive('\n') {
+        let mut comment = false;
+        for token in line.split_inclusive(char::is_whitespace) {
+            comment |= token.contains('#');
+            let color = if comment {
+                Color32::from_rgb(170, 178, 205)
+            } else {
+                match token.trim() {
+                    "frame" | "camera" | "object" | "next" => Color32::from_rgb(174, 242, 231),
+                    "at" | "after" | "let" | "loop" | "repeat" | "end" => {
+                        Color32::from_rgb(198, 180, 255)
+                    }
+                    "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong" | "dive" => {
+                        Color32::from_rgb(255, 215, 129)
+                    }
+                    _ => Color32::WHITE,
+                }
+            };
+            job.append(
+                token,
+                0.,
+                egui::TextFormat::simple(FontId::monospace(15.), color),
+            );
+        }
+    }
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    ui.data_mut(|d| d.insert_temp(id, g.clone()));
+    g
+}
