@@ -37,7 +37,9 @@ pub enum BoardCommand {
     Read {},
     /// List editable template IDs, purposes, frame counts and available color schemes.
     Templates {},
-    /// Make a visible shape a presentation button. Empty steps remove its action.
+    /// Rehearse camera moves without editing the board. ExitPresentation restores the view.
+    PreviewMoves { steps: Vec<e6_scene::CameraStep> },
+    /// Set moves on a shape or a slide. A slide targets itself on arrival. Empty steps remove the action.
     SetButton {
         id: ElementId,
         steps: Vec<e6_scene::CameraStep>,
@@ -308,6 +310,7 @@ impl BoardApi {
                 Read {}
                     | Templates {}
                     | ActivateButton { .. }
+                    | PreviewMoves { .. }
                     | Screenshot { .. }
                     | HitTest { .. }
                     | Navigate { .. }
@@ -449,8 +452,13 @@ impl BoardApi {
         match command {
             Read {} => return Ok(self.state()),
             SetButton { id, steps } => {
-                if !self.editable(id)?.is_node() {
-                    return Err("Select a shape or label for the button".into());
+                let e = self.editable(id)?;
+                if e.kind == ElementKind::Frame {
+                    if steps.iter().any(|s| s.target != id) {
+                        return Err("Slide moves must target their own frame".into());
+                    }
+                } else if !e.is_node() {
+                    return Err("Select a slide, shape or label".into());
                 }
                 self.check_steps(&steps)?;
                 self.doc.set_button(id, &steps).map_err(|e| e.to_string())?;
@@ -462,17 +470,30 @@ impl BoardApi {
                 if e.hidden || e.button.is_empty() {
                     return Err("Choose a visible presentation button".into());
                 }
+                if !e.is_node() {
+                    return Err("Choose a presentation button".into());
+                }
                 self.check_steps(&e.button)?;
                 self.end_editing();
                 self.auto_play = None;
                 self.previous_view.get_or_insert(self.camera);
-                self.steps = e.button.into();
+                self.play_button(e.button)?;
+            }
+            PreviewMoves { steps } => {
+                if steps.is_empty() {
+                    return Err("Add a move to preview".into());
+                }
+                self.check_steps(&steps)?;
+                self.end_editing();
+                self.auto_play = None;
+                self.previous_view.get_or_insert(self.camera);
+                self.steps = steps.into();
                 self.run_steps()?;
             }
             Templates {} => {
                 let templates=Preset::ALL.map(|t|{
                     let layout=t.build(Scheme::default());
-                    json!({"template":t,"title":t.title(),"category":t.category(),"description":t.description(),
+                    json!({"template":t,"slug":t.slug(),"title":t.title(),"category":t.category(),"description":t.description(),
                         "frames":layout.elements.iter().filter(|e|e.kind==ElementKind::Frame).count()})
                 });
                 return Ok(json!({"templates":templates,"schemes":Scheme::ALL}));

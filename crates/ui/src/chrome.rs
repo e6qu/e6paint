@@ -279,8 +279,9 @@ pub struct Controls {
 
 #[derive(Default)]
 pub struct Chrome {
+    pub(super) motion_index: usize,
     pub button_editor: Option<(ElementId, Vec<e6_scene::CameraStep>)>,
-    pub(super) category: &'static str,
+    pub category: &'static str,
     pub scheme: e6_editor::catalog::Scheme,
     pub dark: bool,
     pub controls: Controls,
@@ -1326,11 +1327,30 @@ impl Chrome {
             .elements
             .iter()
             .filter(|e| view.selection.contains(e.id));
+        let motion = selected.clone().next().filter(|e| {
+            !e.locked
+                && view.selection.len() == 1
+                && (e.is_node() || e.kind == ElementKind::Frame)
+                && view
+                    .elements
+                    .iter()
+                    .any(|f| f.kind == ElementKind::Frame && !f.hidden)
+        });
+        let direct = motion.is_some() && !compact;
         bar(
             ctx,
             "selection",
             Align2::CENTER_TOP,
-            vec2(if size.x < 540. { 30. } else { 0. }, 68.),
+            vec2(
+                if direct {
+                    17.5
+                } else if size.x < 540. {
+                    30.
+                } else {
+                    0.
+                },
+                68.,
+            ),
             |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = if size.x < 540. { 1. } else { 3. };
@@ -1395,6 +1415,13 @@ impl Chrome {
                     {
                         *cmd = HudCommand::Duplicate;
                     }
+                    if !compact
+                        && let Some(e) = motion
+                        && glyph(ui, Icon::Motion, "Camera moves", !e.button.is_empty(), 32.)
+                            .clicked()
+                    {
+                        self.edit_motion(e, view);
+                    }
                     let more = glyph(ui, Icon::Options, "Arrange", false, 32.)
                         .on_hover_text("Arrange and more actions");
                     egui::Popup::menu(&more)
@@ -1419,26 +1446,23 @@ impl Chrome {
                                     *cmd = HudCommand::CreatePresentation;
                                 }
                             }
-                            if selected.clone().count() == 1
-                                && let Some(e) = selected.clone().next()
-                                && e.is_node()
-                                && let Some(f) = view
-                                    .elements
-                                    .iter()
-                                    .find(|f| f.kind == ElementKind::Frame && !f.hidden)
-                            {
-                                if !e.locked && ui.button("Presentation button…").clicked() {
-                                    self.button_editor = Some((
-                                        e.id,
-                                        if e.button.is_empty() {
-                                            vec![e6_scene::CameraStep::fit(f.id)]
-                                        } else {
-                                            e.button.clone()
-                                        },
-                                    ));
+                            if let Some(e) = motion {
+                                let slide = e.kind == ElementKind::Frame;
+                                if ui
+                                    .button(if slide {
+                                        "Slide motion…"
+                                    } else {
+                                        "Presentation button…"
+                                    })
+                                    .clicked()
+                                {
+                                    self.edit_motion(e, view);
                                     ui.close();
                                 }
-                                if !e.button.is_empty() && ui.button("Test button").clicked() {
+                                if !slide
+                                    && !e.button.is_empty()
+                                    && ui.button("Test button").clicked()
+                                {
                                     *cmd = HudCommand::PlayButton(e.id);
                                     ui.close();
                                 }

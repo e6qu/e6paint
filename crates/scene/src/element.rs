@@ -111,6 +111,27 @@ impl ResizeOrigin {
     }
 }
 
+/// Timing curve for a camera move. Older scripts use the smooth curve.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Easing {
+    #[default]
+    Smooth,
+    Linear,
+    EaseIn,
+    EaseOut,
+}
+impl Easing {
+    pub fn sample(self, t: f32) -> f32 {
+        match self {
+            Self::Smooth => t * t * (3. - 2. * t),
+            Self::Linear => t,
+            Self::EaseIn => t * t,
+            Self::EaseOut => t * (2. - t),
+        }
+    }
+}
+
 /// A declarative camera stop. Translation is in fractions of the target frame,
 /// rotation is clockwise degrees and zoom is relative to fitting that frame.
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -122,6 +143,8 @@ pub struct CameraStep {
     pub rotation: f32,
     pub translation: Point,
     pub duration_ms: u32,
+    #[serde(default)]
+    pub easing: Easing,
 }
 
 impl CameraStep {
@@ -132,6 +155,7 @@ impl CameraStep {
             rotation: 0.,
             translation: Point::ZERO,
             duration_ms: 760,
+            easing: Easing::Smooth,
         }
     }
 

@@ -46,6 +46,23 @@ Preview images from [Vaskange](https://www.youtube.com/watch?v=Jyo1nsKVngg)
 and [Zoomquilt](https://www.youtube.com/watch?v=RpHnKaxt_OQ) informed the
 zoom experiment. All garden shapes are generated locally.
 
+## Authoring and sharing a camera path
+
+[Prezi's overview and topics](https://prezi.com/page/rzvqj4oi2nn7/mastering-prezi-present)
+informed the split between an overview and a focused destination.
+[Keynote's action controls](https://support.apple.com/guide/keynote/animate-objects-on-a-slide-tanf96d92cb6/mac)
+informed the ordered moves, timing and preview. The editor follows
+[W3C guidance on dragging alternatives](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements)
+with click-to-center, typed values and single-click ordering controls.
+
+| Journey | Friction found | Design and verification |
+| --- | --- | --- |
+| Direct a slide | An action hidden in Arrange required a separate button. | Select a frame and open Camera moves. A nested slide always targets itself. |
+| Refine a close-up | Two moves to the same slide looked alike. | Show zoom, angle and time in each row. Duplicate, adjust the viewfinder, then reorder without dragging. |
+| Rehearse safely | Saving before testing made experiments change the board. | Play the draft in the real renderer. Escape returns to the same move. Save once or cancel. |
+| Edit on a phone | A wide two-pane dialog pushed actions out of reach. | Stack the moves and preview, scroll the body and keep the footer accessible. |
+| Hand off a detail | A slide number alone lost the presentation and framing. | Link the template, palette and relative camera pose. Check the URL in a fresh tab and verify a viewer link after room sync. |
+
 ## Layout
 
 The horizontal toolbar stays below the header as the selection changes.
@@ -74,6 +91,6 @@ existing reduced motion setting.
 Text formatting applies to the whole label. Partial-word rich text would
 need a separate document representation for styled spans. Manually sized labels scale on resize and only reflow on typing. Auto fit also adjusts the size as you type. The diagram
 starters are freely editable graphs. They do not automatically rearrange
-siblings when a node is added. Presentation timing belongs to the current
-session. Presenter-only speaker notes and a second display are still open
+siblings when a node is added. The autoplay interval belongs to the current session. Authored move durations
+travel with the document. Presenter-only speaker notes and a second display are still open
 journeys.

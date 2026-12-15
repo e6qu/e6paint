@@ -85,10 +85,27 @@ right to switch between them after exiting a talk. To group your own frames,
 select them together and choose **Arrange → Create presentation**. Use
 **Release from presentation** to detach selected custom frames.
 
-Select a shape, note or label and choose **Arrange → Presentation button…**.
-Choose a destination frame for each move, then adjust zoom, angle, X and Y
-offsets and duration. Save and choose **Test button** or click it while
-presenting. Delete all moves and save to remove the action.
+**Choreograph a presentation** with the **Camera moves** icon in the selection
+toolbar. On narrow screens, use **Arrange → Slide motion…** on a frame or
+**Arrange → Presentation button…** on a shape, note or label. The board needs
+at least one visible frame.
+
+1. Select a frame to define how the camera enters it during slide navigation.
+   Select a button to build a separate route through one or more frames.
+2. Click the preview to center the view. Drag a corner to zoom and turn, or
+   type the zoom, angle and offsets. Set the duration and easing for each move.
+3. Duplicate a move, change its framing and use the arrows to reorder it.
+   Play rehearses the sequence on the canvas. Escape brings the draft back.
+4. Save once for the whole sequence. Click the button while presenting or
+   use **Arrange → Test button**. Delete all moves and save to clear the action.
+
+**Share a specific view** by copying the browser address after selecting a
+demo item, opening a slide or zooming into a detail. For example, open
+[slide three of Ultrazoom](https://e6qu.github.io/e6paint/?demo=1#demo/ultrazoom/coast/slide/3).
+A fresh tab rebuilds that example in a temporary board with playback paused.
+Demo links show the built-in content. To share your own slides or edits, use
+a collaboration room and copy the view link at the destination. A local
+`#board/…` address alone only points into your own saved board.
 
 **Navigating** works at every zoom level. Open the map next to Frames and layers.
 Click anywhere on the map to jump or drag the violet viewport to pan. Fit brings the

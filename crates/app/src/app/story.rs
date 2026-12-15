@@ -47,7 +47,11 @@ impl BoardApi {
 
     pub(super) fn dive(&mut self, frames: &[Element], portal: Aabb) {
         self.show_slide(0, frames, self.last_viewport);
-        let destination = self.slide_camera(portal, self.last_viewport);
+        let destination = if let Some(first) = frames[0].button.first() {
+            self.camera_for_step(portal, self.last_viewport, *first)
+        } else {
+            self.slide_camera(portal, self.last_viewport)
+        };
         if let Some(tween) = &mut self.camera_tween {
             // Fly through a live miniature. Swap to the full-size original at
             // the matching projection, before floating point precision erodes.
@@ -170,6 +174,7 @@ impl BoardApi {
         self.context_at = None;
         if self.present.is_none() {
             self.previous_view = None;
+            self.deck = None;
         }
         self.fly_to_pose(view.camera, view.angle, PRESENT_TWEEN);
         true
@@ -185,30 +190,40 @@ impl BoardApi {
         }
         Ok(())
     }
-    pub(super) fn run_steps(&mut self) -> Result<(), String> {
-        while let Some(step) = self.steps.pop_front() {
+    fn scripted_view(&self, frames: &[Element]) -> ScriptedView {
+        ScriptedView {
+            camera: self.camera,
+            angle: self.angle,
+            deck: self.deck.clone(),
+            frame: self.present.and_then(|i| frames.get(i).map(|f| f.id)),
+            overview: self.overview,
+            laps: self.laps,
+        }
+    }
+    pub(super) fn play_button(&mut self, steps: Vec<e6_scene::CameraStep>) -> Result<(), String> {
+        self.steps.clear();
+        // Follow a plain last-to-first link through the nested portal.
+        if self.ultra()
+            && let [step] = steps.as_slice()
+            && *step == e6_scene::CameraStep::fit(step.target)
+        {
             let frames = self.presentation_frames();
-            let start = ScriptedView {
-                camera: self.camera,
-                angle: self.angle,
-                deck: self.deck.clone(),
-                frame: self.present.and_then(|i| frames.get(i).map(|f| f.id)),
-                overview: self.overview,
-                laps: self.laps,
-            };
-            // A plain jump from the final layer to the root follows the same
-            // inward path as Next. Custom poses keep their requested camera.
-            if self.ultra()
-                && self.steps.is_empty()
-                && step == e6_scene::CameraStep::fit(step.target)
-                && self.present == frames.len().checked_sub(1)
+            if self.present == frames.len().checked_sub(1)
                 && frames.first().is_some_and(|f| f.id == step.target)
                 && let Some(portal) = self.portal(&frames)
             {
-                self.scripted_history.push(start);
+                self.scripted_history.push(self.scripted_view(&frames));
                 self.dive(&frames, portal);
-                break;
+                return Ok(());
             }
+        }
+        self.steps = steps.into();
+        self.run_steps()
+    }
+    pub(super) fn run_steps(&mut self) -> Result<(), String> {
+        while let Some(step) = self.steps.pop_front() {
+            let frames = self.presentation_frames();
+            let start = self.scripted_view(&frames);
             let frame = self.element(step.target)?;
             let key = story_key(&frame);
             let index = self
@@ -230,7 +245,8 @@ impl BoardApi {
                 step.rotation.to_radians(),
                 Duration::from_millis(step.duration_ms.into()),
             );
-            if self.camera_tween.is_some() {
+            if let Some(tween) = &mut self.camera_tween {
+                tween.easing = step.easing;
                 break;
             }
         }

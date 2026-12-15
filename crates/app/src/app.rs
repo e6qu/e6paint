@@ -24,6 +24,8 @@ use e6_ui::{
 use vello::Scene;
 mod api;
 mod capture;
+#[cfg(target_arch = "wasm32")]
+mod links;
 mod preferences;
 mod story;
 mod templates;
@@ -82,7 +84,7 @@ struct CollabSession {
 /// An animated camera transition.
 struct CameraTween {
     duration: Duration,
-    linear: bool,
+    easing: e6_scene::Easing,
     from_angle: f32,
     to_angle: f32,
     rebase: Option<Camera>,
@@ -96,11 +98,7 @@ impl CameraTween {
         let t = (Instant::now().duration_since(self.started).as_secs_f32()
             / self.duration.as_secs_f32())
         .clamp(0.0, 1.0);
-        if self.linear {
-            t
-        } else {
-            t * t * (3. - 2. * t)
-        }
+        self.easing.sample(t)
     }
     fn camera_now(&self, viewport: Size, ease: f32) -> Camera {
         let pivot = Point::new(viewport.width * 0.5, viewport.height * 0.5);
@@ -110,7 +108,7 @@ impl CameraTween {
         let natural =
             (self.from.zoom.ln() + (self.to.zoom.ln() - self.from.zoom.ln()) * ease).exp();
         let travel = distance * self.from.zoom.min(self.to.zoom) / viewport.width.max(1.);
-        let arc = if self.linear {
+        let arc = if self.easing == e6_scene::Easing::Linear {
             0.
         } else {
             4. * ease * (1. - ease) * (travel * 0.8).ln_1p()
@@ -199,6 +197,8 @@ pub struct BoardApi {
     /// seed, restore, and autosave stay out of the way.
     room_first: bool,
     demo: bool,
+    #[cfg(target_arch = "wasm32")]
+    links: links::Links,
     /// Where rooms are created and joined (`?relay=` override or the default).
     #[cfg(target_arch = "wasm32")]
     relay_http_base: String,
@@ -275,6 +275,10 @@ impl E6App {
         let room_first = false;
         app.room_first = room_first;
         if room_first {
+            #[cfg(target_arch = "wasm32")]
+            {
+                app.links.waiting_for_room = true;
+            }
             app.doc = BoardDoc::room_replica();
         } else if app.demo {
             app.chrome.panel = Some(DrawerTab::Library);
@@ -360,6 +364,8 @@ impl BoardApi {
             room_first: false,
             demo: false,
             #[cfg(target_arch = "wasm32")]
+            links: Default::default(),
+            #[cfg(target_arch = "wasm32")]
             relay_http_base: RELAY_HTTP_BASE.to_owned(),
             fitted: false,
             chrome: Chrome::default(),
@@ -409,10 +415,12 @@ impl BoardApi {
         else {
             return false;
         };
-        self.demo = search
+        let hash = web_sys::window().and_then(|w| w.location().hash().ok());
+        self.demo = (search
             .trim_start_matches('?')
             .split('&')
             .any(|p| p == "demo=1")
+            || hash.is_some_and(|s| s.starts_with("#demo/")) && !links::localEntry())
             && e6_collab::parse_share_query(&search).is_none();
         self.relay_http_base =
             Self::relay_base_override(&search).unwrap_or(RELAY_HTTP_BASE.to_owned());
@@ -607,11 +615,15 @@ impl BoardApi {
         if self.doc.seeded() {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        let start = self.doc.with_elements(<[Element]>::len);
         for element in welcome_board() {
             if let Err(err) = self.doc.insert_element(&ElementSpec::of(&element)) {
                 log::error!("demo seed insert failed: {err}");
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        self.links.welcome(&self.doc, start);
         if let Err(err) = self.doc.set_seeded() {
             log::error!("seed flag failed: {err}");
         }
@@ -703,6 +715,10 @@ impl BoardApi {
     }
 
     fn replace_doc(&mut self, doc: BoardDoc) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.links = Default::default();
+        }
         self.doc = doc;
         self.selection.clear();
         self.gesture = e6_editor::gesture::GestureState {
@@ -835,13 +851,21 @@ impl BoardApi {
 
     fn show_slide(&mut self, index: usize, frames: &[Element], viewport: Size) {
         self.previous_view.get_or_insert(self.camera);
-        self.present = Some(index);
         self.context_at = None;
         self.overview = false;
         if self.auto_play.is_some() {
             self.auto_play = Some(Instant::now())
         }
         let frame = &frames[index];
+        if !frame.button.is_empty() {
+            self.steps = frame.button.clone().into();
+            if let Err(err) = self.run_steps() {
+                self.steps.clear();
+                self.fail(err);
+            }
+            return;
+        }
+        self.present = Some(index);
         if self.ultra() {
             let step = e6_editor::catalog::looping_camera_step(index, frame.id, self.art());
             let to = self.camera_for_step(frame.bounds, viewport, step);
@@ -886,7 +910,7 @@ impl BoardApi {
         }
         self.camera_tween = Some(CameraTween {
             duration,
-            linear: false,
+            easing: e6_scene::Easing::Smooth,
             from_angle: self.angle,
             to_angle: angle,
             rebase: None,
@@ -1005,10 +1029,18 @@ impl BoardApi {
         }
         if let (Some(i), Some(start)) = (self.present, self.auto_play)
             && self.camera_tween.is_none()
-            && ((self.art() && !self.chrome.reduced_motion)
-                || start.elapsed() >= Duration::from_secs(u64::from(self.playback_seconds)))
         {
             let frames = self.presentation_frames();
+            // The unedited garden is continuous. A custom track can consist
+            // entirely of cuts, so give those slides their normal dwell time.
+            let continuous = self.art()
+                && !self.chrome.reduced_motion
+                && frames.get(i).is_some_and(|f| f.button.is_empty());
+            if !continuous
+                && start.elapsed() < Duration::from_secs(u64::from(self.playback_seconds))
+            {
+                return;
+            }
             if i + 1 < frames.len() {
                 self.present_at(i + 1, self.last_viewport);
             } else if let Some(target) = self.portal(&frames) {
@@ -1020,9 +1052,13 @@ impl BoardApi {
                 self.auto_play = None;
             }
             if self.art()
+                && self
+                    .present
+                    .and_then(|i| frames.get(i))
+                    .is_some_and(|f| f.button.is_empty())
                 && let Some(tween) = &mut self.camera_tween
             {
-                tween.linear = true;
+                tween.easing = e6_scene::Easing::Linear;
                 tween.duration = Duration::from_secs(self.playback_seconds.into());
             }
         }
@@ -1102,9 +1138,19 @@ impl BoardApi {
     }
 
     fn run_hud_command(&mut self, command: HudCommand) {
-        if command == HudCommand::SaveButton {
-            if let Some((id, steps)) = self.chrome.button_editor.take() {
-                self.send(BoardCommand::SetButton { id, steps });
+        if matches!(command, HudCommand::SaveButton | HudCommand::PreviewMoves) {
+            if let Some((id, steps)) = self.chrome.button_editor.clone() {
+                let preview = command == HudCommand::PreviewMoves;
+                let action = if preview {
+                    BoardCommand::PreviewMoves { steps }
+                } else {
+                    BoardCommand::SetButton { id, steps }
+                };
+                match self.execute(action) {
+                    Ok(_) if !preview => self.chrome.button_editor = None,
+                    Ok(_) => {}
+                    Err(err) => self.fail(err),
+                }
             }
         } else if command == HudCommand::ClearLocal {
             self.send(BoardCommand::ResetLocal { confirm: true });
@@ -1216,7 +1262,7 @@ impl BoardApi {
             }
             HudCommand::BackToMain => {
                 self.exit_present();
-                if self.demo {
+                if self.demo && self.chrome.button_editor.is_none() {
                     self.chrome.panel = Some(DrawerTab::Library);
                 }
             }
@@ -1225,7 +1271,9 @@ impl BoardApi {
                 self.end_editing();
                 self.begin_path(i);
             }
-            HudCommand::SaveButton => self.fail("Use set_button to configure a button"),
+            HudCommand::SaveButton | HudCommand::PreviewMoves => {
+                self.fail("Use set_button to configure a button")
+            }
             HudCommand::PlayButton(id) => self.send(BoardCommand::ActivateButton { id }),
             HudCommand::PreviousSlide => self.send(BoardCommand::Navigate {
                 direction: Navigation::Previous,
@@ -1802,6 +1850,7 @@ impl BoardApi {
             link.push_str("&relay=");
             link.push_str(&self.relay_http_base);
         }
+        link.push_str(&self.document_fragment());
         Ok(link)
     }
 
@@ -1982,6 +2031,7 @@ impl BoardApi {
                         }
                     }
                     frame::TAG_SNAPSHOT => {
+                        self.links.waiting_for_room = false;
                         if let Err(err) = self.doc.apply_remote(payload) {
                             log::error!("remote update rejected: {err}");
                         } else {
@@ -1996,6 +2046,7 @@ impl BoardApi {
                         }
                     }
                     frame::TAG_BATCH => {
+                        self.links.waiting_for_room = false;
                         if let Err(err) = self.doc.apply_remote(payload) {
                             log::error!("remote update rejected: {err}");
                         } else {
@@ -3537,6 +3588,8 @@ impl eframe::App for E6App {
             e6_ui::configure_theme(ui.ctx(), self.api.chrome.dark);
         }
         self.api.board_ui(ui, &self.renderer);
+        #[cfg(target_arch = "wasm32")]
+        self.api.publish_address();
         self.api.submit_capture(ui.ctx());
         if let Err(err) = self.api.persist_defaults() {
             self.api
@@ -3735,6 +3788,8 @@ impl BoardApi {
         if !viewport.rect.is_positive() {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        self.follow_address(viewport.size());
         let elements = self.doc.elements();
         if self.present_step(ui.ctx(), viewport.size()) {
             let response = ui.interact(
@@ -3764,7 +3819,10 @@ impl BoardApi {
                     && !portal
                     && child.is_none()
                     && let Some(button) = elements.iter().rev().find(|e| {
-                        !e.hidden && !e.button.is_empty() && e.bounds.contains(e.to_local(display))
+                        e.is_node()
+                            && !e.hidden
+                            && !e.button.is_empty()
+                            && e.bounds.contains(e.to_local(display))
                     })
                 {
                     response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
