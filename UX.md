@@ -63,6 +63,23 @@ with click-to-center, typed values and single-click ordering controls.
 | Edit on a phone | A wide two-pane dialog pushed actions out of reach. | Stack the moves and preview, scroll the body and keep the footer accessible. |
 | Hand off a detail | A slide number alone lost the presentation and framing. | Link the template, palette and relative camera pose. Check the URL in a fresh tab and verify a viewer link after room sync. |
 
+## From a quick transition to a cutscene
+
+The selection toolbar stays compact. A presenter can set a transition in
+Camera moves without opening the timeline. For animation, the stage and
+property controls sit above the tracks. The same row controls work by touch
+or numeric entry on narrow screens. The timeline borrows the playhead and
+property key workflow from [Adobe Animate](https://helpx.adobe.com/animate/desktop/animation/creating_a_motion_tween_animation.html).
+Repeat and ping-pong follow [Web Animations playback directions](https://developer.mozilla.org/en-US/docs/Web/API/KeyframeEffect/KeyframeEffect).
+
+| Journey | Check |
+| --- | --- |
+| Describe progress | Insert a Kanban board and move an individual card. Color headers and count badges distinguish lanes. Counts are editable starting labels. |
+| Time an entrance | Select the sun track in Cutscene, scrub to the arrival key and drag the sun. Other tracks keep their timing. |
+| Program a variation | Enter a repeat block in Code. Inspect the timeline and return to the original source. Only explicit expansion replaces the program. |
+| Hand off between scenes | Pause Linked animation on its second slide. Open the link in a fresh tab and verify the playhead. |
+| Resume a meeting | Escape restores the board view, including ordinary selection, drawing and presentation tools. |
+
 ## Layout
 
 The horizontal toolbar stays below the header as the selection changes.

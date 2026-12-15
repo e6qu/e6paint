@@ -47,6 +47,11 @@ fn write_diagram(map: &LoroMap, diagram: Diagram) -> Result<(), DocError> {
 
 // The target shape is authoritative. Recompute attached endpoints after local
 // geometry edits and CRDT merges without writing redundant remote operations.
+/// Recompute ports on transient animation copies without editing the document.
+pub fn resolve_display_links(elements: &mut [Element]) {
+    resolve_links(elements, None)
+}
+
 fn resolve_links(elements: &mut [Element], changed: Option<ElementId>) {
     if !elements.iter().any(|e| e.diagram.anchors != [None; 2]) {
         return;
@@ -77,6 +82,7 @@ pub struct ElementSpec {
     pub kind: ElementKind,
     pub diagram: Diagram,
     pub button: Vec<CameraStep>,
+    pub script: String,
     pub bounds: Aabb,
     pub color: u32,
     pub stroke_color: u32,
@@ -96,6 +102,7 @@ impl ElementSpec {
         Self {
             image: None,
             button: Vec::new(),
+            script: String::new(),
             diagram: {
                 let mut d = Diagram::for_kind(kind);
                 d.typography.auto_fit = kind == ElementKind::Sticky;
@@ -126,6 +133,7 @@ impl ElementSpec {
             image: element.image.clone(),
             kind: element.kind,
             button: element.button.clone(),
+            script: element.script.clone(),
             diagram: element.diagram,
             bounds: element.bounds,
             color: element.color,
@@ -522,6 +530,9 @@ impl BoardDoc {
             .get_map("elements")
             .insert_container(&key, LoroMap::new())?;
         element.insert("kind", kind_to_str(spec.kind))?;
+        if !spec.script.is_empty() {
+            element.insert("script", spec.script.as_str())?;
+        }
         if !spec.button.is_empty() {
             write_button(&element, &spec.button)?;
         }
@@ -561,6 +572,7 @@ impl BoardDoc {
                     id,
                     kind: spec.kind,
                     button: spec.button.clone(),
+                    script: spec.script.clone(),
                     diagram: spec.diagram,
                     bounds: spec.bounds,
                     color: spec.color,
@@ -696,6 +708,22 @@ impl BoardDoc {
     }
 
     pub fn set_button(&self, id: ElementId, steps: &[CameraStep]) -> Result<(), DocError> {
+        self.set_action(id, steps, "")
+    }
+
+    pub fn set_script(&self, id: ElementId, script: &str) -> Result<(), DocError> {
+        self.set_action(id, &[], script)
+    }
+
+    fn set_action(
+        &self,
+        id: ElementId,
+        steps: &[CameraStep],
+        script: &str,
+    ) -> Result<(), DocError> {
+        if script.len() > 32768 {
+            return Err(DocError::Corrupt("Script exceeds 32 KiB".into()));
+        }
         let map = self.element_container(&id_key(id))?;
         let mut state = self
             .state
@@ -707,6 +735,8 @@ impl BoardDoc {
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
         write_button(&map, steps)?;
+        map.insert("script", script)?;
+        e.script = script.into();
         e.button = steps.to_vec();
         Ok(())
     }
@@ -1328,8 +1358,14 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         Some(_) => return Err(DocError::Corrupt("Invalid button".into())),
     };
     CameraStep::validate(&button).map_err(DocError::Corrupt)?;
+    let script = match fields.get("script") {
+        None => String::new(),
+        Some(LoroValue::String(data)) if data.len() <= 32768 => data.as_str().to_owned(),
+        Some(_) => return Err(DocError::Corrupt("Invalid animation script".into())),
+    };
     Ok(Element {
         button,
+        script,
         diagram,
         id,
         kind,
@@ -1411,6 +1447,8 @@ struct DumpBoard {
 struct DumpElement {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     button: Vec<CameraStep>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    script: String,
     locked: bool,
     hidden: bool,
     rotation: f32,
@@ -1442,6 +1480,7 @@ impl DumpBoard {
                 .iter()
                 .map(|element| DumpElement {
                     button: element.button.clone(),
+                    script: element.script.clone(),
                     diagram: element.diagram,
                     font_size: element.font_size,
                     stroke_color: element.stroke_color,

@@ -37,6 +37,18 @@ pub enum BoardCommand {
     Read {},
     /// List editable template IDs, purposes, frame counts and available color schemes.
     Templates {},
+    /// Compile and validate an animation without changing the board.
+    CheckScript {
+        source: String,
+        id: Option<ElementId>,
+    },
+    /// Rehearse code on the canvas. Supplying time_ms seeks to a paused sample.
+    PreviewScript {
+        source: String,
+        time_ms: Option<u32>,
+    },
+    /// Attach code to a slide or button. Empty source removes its action.
+    SetScript { id: ElementId, source: String },
     /// Rehearse camera moves without editing the board. ExitPresentation restores the view.
     PreviewMoves { steps: Vec<e6_scene::CameraStep> },
     /// Set moves on a shape or a slide. A slide targets itself on arrival. Empty steps remove the action.
@@ -230,7 +242,7 @@ impl BoardApi {
             es.iter()
                 .map(|e| {
                     json!({
-                        "button":e.button, "deck":e6_editor::catalog::story_key(e), "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
+                        "script":e.script,"button":e.button, "deck":e6_editor::catalog::story_key(e), "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
                         "stroke": {"color": e.stroke_color, "width": e.stroke_width},
                         "diagram": e.diagram, "text": e.text, "font_size": e.font_size,
                         "points": e.points, "locked": e.locked, "hidden": e.hidden,
@@ -266,7 +278,7 @@ impl BoardApi {
                 "path": self.presentation_frames().iter().map(|e|e.id).collect::<Vec<_>>(),
                 "seconds": self.playback_seconds, "repeat":self.playback_repeat,
                 "parent": self.present.and_then(|i|parent_of(&self.presentation_frames(),i)),
-                "deck":self.deck, "rotation":self.angle.to_degrees(), "steps_remaining":self.steps.len(), "scripted_history":self.scripted_history.len(), "ultrazoom":self.ultra(),"laps":self.laps,
+                "animation":self.animation.as_ref().map(|a|a.state()),"deck":self.deck, "rotation":self.angle.to_degrees(), "steps_remaining":self.steps.len(), "scripted_history":self.scripted_history.len(), "ultrazoom":self.ultra(),"laps":self.laps,
                 "index": self.present, "overview": self.overview, "playing": self.auto_play.is_some()
             },
             "settings": {
@@ -311,6 +323,8 @@ impl BoardApi {
                     | Templates {}
                     | ActivateButton { .. }
                     | PreviewMoves { .. }
+                    | CheckScript { .. }
+                    | PreviewScript { .. }
                     | Screenshot { .. }
                     | HitTest { .. }
                     | Navigate { .. }
@@ -347,6 +361,7 @@ impl BoardApi {
                             | H::BackToMain
                             | H::Playback { .. }
                             | H::AutoPlay
+                            | H::Animation { .. }
                             | H::ActualSize
                             | H::Zoom(_)
                             | H::ToggleMinimap
@@ -451,6 +466,27 @@ impl BoardApi {
         use BoardCommand::*;
         match command {
             Read {} => return Ok(self.state()),
+            CheckScript { source, id } => {
+                let clip = self.validate_script(id, &source)?;
+                return Ok(
+                    json!({"duration_ms":clip.duration(),"tracks":clip.tracks.len(),"source":clip.source()}),
+                );
+            }
+            PreviewScript { source, time_ms } => {
+                let clip = self.validate_script(None, &source)?;
+                self.start_animation(clip, time_ms)?;
+                self.auto_play = None;
+                self.scripted_history.clear();
+            }
+            SetScript { id, source } => {
+                self.editable(id)?;
+                if !source.is_empty() {
+                    self.validate_script(Some(id), &source)?;
+                }
+                self.doc.set_script(id, &source).map_err(error)?;
+                self.doc.commit();
+                self.dirty = true;
+            }
             SetButton { id, steps } => {
                 let e = self.editable(id)?;
                 if e.kind == ElementKind::Frame {
@@ -467,6 +503,13 @@ impl BoardApi {
             }
             ActivateButton { id } => {
                 let e = self.element(id)?;
+                if !e.hidden && e.is_node() && !e.script.is_empty() {
+                    let clip = self.validate_script(Some(id), &e.script)?;
+                    self.record_animation();
+                    self.start_animation(clip, None)?;
+                    self.auto_play = None;
+                    return Ok(Value::Null);
+                }
                 if e.hidden || e.button.is_empty() {
                     return Err("Choose a visible presentation button".into());
                 }
@@ -580,7 +623,7 @@ impl BoardApi {
             Navigate { direction } => {
                 if matches!(direction, Navigation::Previous) {
                     self.auto_play = None;
-                    if self.rewind_scripted_move() {
+                    if self.animation_back()? || self.rewind_scripted_move() {
                         return Ok(Value::Null);
                     }
                 }
@@ -701,7 +744,7 @@ impl BoardApi {
                     H::BeginPresentation(i) if i >= self.presentation_frames().len() => {
                         return Err("Unknown presentation frame".into());
                     }
-                    H::Present | H::Overview | H::AutoPlay
+                    H::Present | H::Overview | H::AutoPlay | H::Animation { .. }
                         if self.presentation_frames().is_empty() =>
                     {
                         return Err("Create a frame to present".into());
@@ -1181,6 +1224,7 @@ impl BoardApi {
             View { center, zoom } => {
                 check_point(center)?;
                 check_zoom(zoom)?;
+                self.animation = None;
                 self.camera_tween = None;
                 self.steps.clear();
                 self.camera.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
@@ -1192,6 +1236,7 @@ impl BoardApi {
             }
             Pan { delta } => {
                 check_point(delta)?;
+                self.animation = None;
                 self.camera_tween = None;
                 self.steps.clear();
                 self.camera.pan_by(e6_scene::geom::unrotate_about(
@@ -1203,6 +1248,7 @@ impl BoardApi {
             Zoom { at, factor } => {
                 check_point(at)?;
                 check_zoom(factor)?;
+                self.animation = None;
                 self.camera_tween = None;
                 self.steps.clear();
                 let pivot = Point::new(

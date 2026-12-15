@@ -120,6 +120,7 @@ pub enum Easing {
     Linear,
     EaseIn,
     EaseOut,
+    Hold,
 }
 impl Easing {
     pub fn sample(self, t: f32) -> f32 {
@@ -128,6 +129,13 @@ impl Easing {
             Self::Linear => t,
             Self::EaseIn => t * t,
             Self::EaseOut => t * (2. - t),
+            Self::Hold => {
+                if t >= 1. {
+                    1.
+                } else {
+                    0.
+                }
+            }
         }
     }
 }
@@ -186,6 +194,7 @@ pub struct Element {
     pub kind: ElementKind,
     pub diagram: crate::Diagram,
     pub button: Vec<CameraStep>,
+    pub script: String,
     pub bounds: Aabb,
     /// Fill color, `0xAARRGGBB`.
     pub color: u32,
@@ -244,6 +253,7 @@ impl Element {
             kind,
             diagram: crate::Diagram::for_kind(kind),
             button: Vec::new(),
+            script: String::new(),
             bounds,
             color,
             stroke_color: color,

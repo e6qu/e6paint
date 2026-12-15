@@ -33,9 +33,10 @@ struct Route {
     source: Source,
     target: Target,
     pose: Option<Pose>,
+    time: Option<u32>,
 }
 
-const CATEGORIES: [&str; 4] = ["All", "Presentations", "Agile", "Diagrams"];
+const CATEGORIES: [&str; 5] = ["All", "Presentations", "Animation", "Agile", "Diagrams"];
 
 fn scheme(name: &str) -> Result<Scheme, String> {
     Scheme::ALL
@@ -87,7 +88,12 @@ impl Route {
             }
             _ => return Err("Incomplete board link".into()),
         };
+        let mut time = None;
         let pose = match tail {
+            ["time", ms] if matches!(target, Target::Slide(_)) => {
+                time = Some(ms.parse::<u32>().map_err(|_| "Invalid playhead time")?);
+                None
+            }
             [] => None,
             ["at", x, y, z, angle] if matches!(target, Target::Slide(_)) => {
                 let num = |n: &str| {
@@ -113,6 +119,7 @@ impl Route {
             source,
             target,
             pose,
+            time,
         })
     }
 
@@ -132,6 +139,9 @@ impl Route {
             Target::Element(n) => path.push_str(&format!("/element/{n}")),
             Target::Slide(n) => path.push_str(&format!("/slide/{n}")),
             Target::Overview(n) => path.push_str(&format!("/overview/{n}")),
+        }
+        if let Some(ms) = self.time {
+            path.push_str(&format!("/time/{ms}"));
         }
         if let Some(p) = self.pose {
             path.push_str(&format!(
@@ -280,15 +290,24 @@ impl BoardApi {
                     source: Source::Board,
                     target,
                     pose: self.link_pose(),
+                    time: self.link_time(),
                 }
                 .fragment()
             })
     }
 
+    fn link_time(&self) -> Option<u32> {
+        let a = self.animation.as_ref()?;
+        if a.running() || !a.saved_slide {
+            return None;
+        }
+        Some(a.ms)
+    }
+
     // Center and zoom are relative to the frame, so the same link fits a
     // different viewport or a template inserted at another world coordinate.
     fn link_pose(&self) -> Option<Pose> {
-        if self.overview || self.auto_play.is_some() {
+        if self.overview || self.auto_play.is_some() || self.animation.is_some() {
             return None;
         }
         let index = self.present?;
@@ -342,6 +361,7 @@ impl BoardApi {
                     source: Source::Gallery(category, self.chrome.scheme),
                     target: Target::Canvas,
                     pose: None,
+                    time: None,
                 },
                 None,
             ));
@@ -375,6 +395,7 @@ impl BoardApi {
                 source,
                 target,
                 pose: self.link_pose(),
+                time: self.link_time(),
             },
             Some(id),
         ))
@@ -410,7 +431,7 @@ impl BoardApi {
             return;
         }
         let replace = same_target
-            || (self.auto_play.is_some()
+            || ((self.auto_play.is_some() || self.animation.as_ref().is_some_and(|a| a.running()))
                 && self
                     .links
                     .last
@@ -598,6 +619,9 @@ impl BoardApi {
                 self.begin_path(index);
                 if matches!(route.target, Target::Overview(_)) {
                     self.show_overview();
+                }
+                if let Some(t) = route.time {
+                    self.control_animation(Some(t), false)?;
                 }
                 if let Some(p) = route.pose {
                     let b = e.bounds;

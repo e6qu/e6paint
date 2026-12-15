@@ -115,6 +115,7 @@ impl BoardApi {
             elements.extend(copy);
         }
         if self.art() || self.overview || self.camera_tween.is_some() {
+            self.animate_display(elements);
             return;
         }
         let active = selected.bounds;
@@ -130,10 +131,12 @@ impl BoardApi {
             active.contains(e.bounds.center())
                 && e.frame.as_ref().is_none_or(|tag| allowed.contains(tag))
         });
+        self.animate_display(elements);
     }
 }
 
 pub(super) struct ScriptedView {
+    animation: Option<animation::Animation>,
     camera: Camera,
     angle: f32,
     deck: Option<String>,
@@ -163,6 +166,7 @@ impl BoardApi {
         let Some(view) = self.scripted_history.pop() else {
             return false;
         };
+        self.animation = view.animation;
         self.steps.clear();
         self.auto_play = None;
         self.deck = view.deck;
@@ -176,7 +180,12 @@ impl BoardApi {
             self.previous_view = None;
             self.deck = None;
         }
-        self.fly_to_pose(view.camera, view.angle, PRESENT_TWEEN);
+        if self.animation.is_some() {
+            self.camera_tween = None;
+            self.sample_pose();
+        } else {
+            self.fly_to_pose(view.camera, view.angle, PRESENT_TWEEN);
+        }
         true
     }
 
@@ -190,8 +199,12 @@ impl BoardApi {
         }
         Ok(())
     }
-    fn scripted_view(&self, frames: &[Element]) -> ScriptedView {
+    pub(super) fn scripted_view(&self, frames: &[Element]) -> ScriptedView {
         ScriptedView {
+            animation: self.animation.clone().map(|mut a| {
+                a.pause();
+                a
+            }),
             camera: self.camera,
             angle: self.angle,
             deck: self.deck.clone(),
@@ -221,6 +234,7 @@ impl BoardApi {
         self.run_steps()
     }
     pub(super) fn run_steps(&mut self) -> Result<(), String> {
+        self.animation = None;
         while let Some(step) = self.steps.pop_front() {
             let frames = self.presentation_frames();
             let start = self.scripted_view(&frames);
@@ -276,7 +290,7 @@ impl BoardApi {
     }
 }
 
-fn project_layer(elements: &mut [Element], source: Aabb, dest: Aabb) {
+pub(super) fn project_layer(elements: &mut [Element], source: Aabb, dest: Aabb) {
     let k = dest.size().width / source.size().width;
     let project = |p: Point| {
         Point::new(

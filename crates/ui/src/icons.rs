@@ -34,6 +34,7 @@ pub enum Icon {
     Menu,
     Play,
     Motion,
+    Timeline,
     Close,
     Home,
     Back,
@@ -77,6 +78,13 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Timeline => {
+            for (x, y) in [(7., 6.), (16., 12.), (10., 18.)] {
+                path(&[(2., y), (x - 3., y)]);
+                path(&[(x + 3., y), (22., y)]);
+                fill(&[(x - 3., y), (x, y - 3.), (x + 3., y), (x, y + 3.)], color);
+            }
+        }
         Icon::Share => {
             circle(5., 12., 3.);
             for y in [5., 19.] {
