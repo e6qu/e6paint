@@ -13,6 +13,7 @@ mod chrome;
 mod diagram;
 mod gallery;
 mod icons;
+mod motion;
 pub use chrome::*;
 pub use diagram::{Pins, Shortcut};
 
@@ -190,6 +191,8 @@ pub enum HudCommand {
     PreviousSlide,
     #[serde(skip)]
     SaveButton,
+    #[serde(skip)]
+    PreviewMoves,
     PlayButton(ElementId),
     ParentSlide,
     UseTemplate {

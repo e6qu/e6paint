@@ -150,6 +150,20 @@ across independent MCP requests. Named MCP tools derive their descriptions,
 argument schemas and references from the command enum. The CLI supplies the
 same operation tags. See [API.md](API.md) for wire examples.
 
+Camera actions are bounded lists of declarative poses on scene elements.
+Slide arrivals target the frame itself. Node actions can visit several frames.
+The editor keeps its draft outside the document. Preview and playback use
+the same controller and record prior camera poses for Back. Saving commits
+the sequence once. Each step stores its easing with a smooth default for
+older snapshots.
+
+The browser shell maps template ordinals to document handles on insertion.
+Fragments for examples use catalog slugs and ordinals so a different tab can
+reconstruct a single example without the author's board. Browser history
+retains local handles for reloads. Room routes wait for initial sync and
+use shared document IDs. Explicit navigation creates history entries while
+camera adjustments and autoplay replace the current entry.
+
 Live screenshots are asynchronous requests on the board host. It waits for the
 camera and editor layout, submits an egui viewport capture, then encodes the
 application surface as PNG. Clean screenshots use the SVG rasterizer with the

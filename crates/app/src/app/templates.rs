@@ -80,6 +80,9 @@ impl BoardApi {
                 .map_err(|e| e.to_string())?;
         }
         let root = *frames.first().ok_or("Template needs a frame")?;
+        #[cfg(target_arch = "wasm32")]
+        self.links
+            .register(template, scheme, ids.values().copied().collect(), &frames);
         self.doc.commit();
         self.dirty = true;
         self.selection.set([root]);

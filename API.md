@@ -133,7 +133,7 @@ data. Browser PNG exports use the raster worker.
 
 Use `e6-app call '{"op":"templates"}'` to list layouts, schemes and frame
 counts. The same operations are available through HTTP, the browser and the
-MCP tools `board_templates`, `board_insert_template`, `board_set_button` and
+MCP tools `board_templates`, `board_insert_template`, `board_preview_moves`, `board_set_button` and
 `board_activate_button`. MCP named tools omit the `op` field.
 
 ```js
@@ -141,10 +141,14 @@ const send = body => window.e6paint.command(body)
 const {frames} = await send({op:"insert_template", template:"Pitch", scheme:"Coast"})
 const {elements} = await send({op:"read"})
 const button = elements.find(e => e.button.some(s => s.target === frames[1]))
-await send({op:"set_button", id:button.id, steps:[
-  {target:frames[1], zoom:1.3, rotation:15, translation:{x:-0.1,y:0}, duration_ms:900},
-  {target:frames[1], zoom:1, rotation:0, translation:{x:0,y:0}, duration_ms:500}
-]})
+const steps = [
+  {target:frames[1], zoom:1.3, rotation:15, translation:{x:-0.1,y:0}, duration_ms:900, easing:"EaseIn"},
+  {target:frames[1], zoom:1, rotation:0, translation:{x:0,y:0}, duration_ms:500, easing:"EaseOut"}
+]
+await send({op:"preview_moves", steps})
+// After rehearsal, return to editing and commit the sequence.
+await send({op:"toolbar", command:"ExitPresentation"})
+await send({op:"set_button", id:button.id, steps})
 await send({op:"activate_button", id:button.id})
 ```
 
@@ -163,6 +167,13 @@ then steps through slides once that history is empty. Toolbar `BackToMain`
 returns to the gallery in the temporary demo and to the board elsewhere.
 Toolbar `ExitPresentation` always returns to the board.
 
+`preview_moves` requires at least one move and leaves the document unchanged.
+With a frame ID, `set_button` defines the slide's arrival sequence during path
+navigation. Each move must target that same frame. A shape button has its own
+sequence and can travel across frames and presentations. `activate_button`
+plays a shape's explicit route without chaining destination tracks. The
+optional `easing` field accepts `Smooth` (default), `Linear`, `EaseIn` or `EaseOut`.
+
 Steps are absolute target poses. Zoom is 0.1–16 times the target fit, bounded
 by the board camera. Rotation is clockwise from −720 to 720 degrees. The camera
 center moves by fractions of frame width and height from −2 to 2 along each
@@ -171,6 +182,21 @@ pose immediately. Up to 32 moves are allowed. An empty array clears a button.
 Targets must be visible frames. A removed target causes activation to fail.
 Use `screenshot` with scope `editor` on a live host for the settled scripted
 pose or a sample of autoplay. Scope `viewport` samples the current clean view.
+
+## Browser destinations
+
+The browser preserves the page path and query string. Use the template
+`slug` from `templates` and a lower-case scheme in a demo URL. For example,
+`?demo=1#demo/pitch/midnight/slide/2` opens the second slide paused.
+`element/N` uses the one-based object number in the original example and
+`overview/N` shows the path around slide N. The optional slide suffix
+`/at/x/y/scale/degrees` expresses the center relative to the frame center in
+frame widths and heights, scale relative to frame fit, and clockwise rotation.
+
+A room link from `room_link` uses `#board/element/ID`, `#board/slide/ID` or
+`#board/overview/ID` with document IDs. Access still depends on the token in
+the query. Treat the whole URL as a credential. Catalog URLs carry no document
+changes. Use a room link for a collaborator to see custom content.
 
 ## Styles and diagram templates
 

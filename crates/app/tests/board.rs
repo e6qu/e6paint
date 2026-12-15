@@ -819,3 +819,61 @@ fn build_a_presentation_from_existing_frames() -> TestResult<()> {
     );
     Ok(())
 }
+
+#[test]
+fn preview_is_a_draft_and_slide_moves_survive_undo_redo_and_rewind() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let ids = run(&mut api, json!({"op":"insert_template","template":"Pitch"}))?["frames"].clone();
+    let moves = json!([
+        {"target":ids[1],"zoom":1.3,"translation":{"x":-0.1,"y":0.2},"rotation":-20,"duration_ms":900,"easing":"EaseIn"},
+        {"target":ids[1],"zoom":1.6,"translation":{"x":0.25,"y":-0.1},"rotation":30,"duration_ms":1350,"easing":"EaseOut"}
+    ]);
+    let board = run(&mut api, json!({"op":"read"}))?;
+    run(&mut api, json!({"op":"preview_moves","steps":moves}))?;
+    let preview = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(preview["elements"], board["elements"]);
+    assert_eq!(preview["presentation"]["index"], 1);
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"ExitPresentation"}),
+    )?;
+    assert_eq!(run(&mut api, json!({"op":"read"}))?["view"], board["view"]);
+    assert!(
+        run(
+            &mut api,
+            json!({"op":"set_button","id":ids[0],"steps":moves})
+        )
+        .is_err()
+    );
+    run(
+        &mut api,
+        json!({"op":"set_button","id":ids[1],"steps":moves}),
+    )?;
+    let frames = snapshot(&mut api)?.frames();
+    assert_eq!(frames[1].button[1].easing, e6_scene::Easing::EaseOut);
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert!(snapshot(&mut api)?.frames()[1].button.is_empty());
+    run(&mut api, json!({"op":"toolbar","command":"Redo"}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Present"}))?;
+    run(&mut api, json!({"op":"navigate","direction":"next"}))?;
+    let final_pose = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(preview["view"], final_pose["view"]);
+    assert_eq!(final_pose["presentation"]["scripted_history"], 2);
+    run(&mut api, json!({"op":"navigate","direction":"previous"}))?;
+    let first = run(&mut api, json!({"op":"read"}))?;
+    assert!(
+        (first["presentation"]["rotation"]
+            .as_f64()
+            .ok_or("missing rotation")?
+            + 20.)
+            .abs()
+            < 0.01
+    );
+    run(&mut api, json!({"op":"navigate","direction":"previous"}))?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["presentation"]["index"],
+        0
+    );
+    Ok(())
+}

@@ -106,6 +106,24 @@ impl Preset {
         Self::MindMap,
         Self::OrgChart,
     ];
+    /// Stable URL segments, independent of gallery copy or display order.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Retrospective => "retrospective",
+            Self::SprintPlanning => "sprint-planning",
+            Self::Kanban => "kanban",
+            Self::Workflow => "workflow",
+            Self::Bpmn => "bpmn",
+            Self::InfiniteArt => "infinite-garden",
+            Self::Pitch => "pitch",
+            Self::TopicMap => "topic-map",
+            Self::UltraZoom => "ultrazoom",
+            Self::Flowchart => "flowchart",
+            Self::MindMap => "mind-map",
+            Self::OrgChart => "org-chart",
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Retrospective => "Retrospective",
