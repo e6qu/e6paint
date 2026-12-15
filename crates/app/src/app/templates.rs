@@ -40,6 +40,7 @@ impl BoardApi {
         self.exit_present();
         self.apply_tool(Tool::Select);
         self.chrome.panel = None;
+        self.chrome.template_search.clear();
         self.chrome.scheme = scheme;
         let mut ids = BTreeMap::new();
         let mut frames = Vec::new();

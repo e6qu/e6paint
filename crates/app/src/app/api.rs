@@ -36,7 +36,10 @@ pub enum BoardCommand {
     /// Inspect elements, selection, editing state, camera, tools and presentation path.
     Read {},
     /// List editable template IDs, purposes, frame counts and available color schemes.
-    Templates {},
+    Templates {
+        #[serde(default)]
+        query: String,
+    },
     /// Compile and validate an animation without changing the board.
     CheckScript {
         source: String,
@@ -266,7 +269,7 @@ impl BoardApi {
             "room": room, "title": self.doc.title(), "elements": elements,
             "selection": self.selection.iter().collect::<Vec<_>>(),
             "tool": self.gesture.tool, "editing": self.editing,
-            "panel": chrome.panel, "search":chrome.search, "sketch": self.doc.sketch(),
+            "panel": chrome.panel, "search":chrome.search, "template_search":chrome.template_search, "sketch": self.doc.sketch(),
             "clipboard_count":self.clipboard.len(),
             "code_errors":chrome.code.errors,
             "view": {
@@ -275,6 +278,7 @@ impl BoardApi {
                 "viewport": self.last_viewport, "pixels_per_point": self.pixels_per_point
             },
             "presentation": {
+                "controls_hidden":self.hide_controls,
                 "path": self.presentation_frames().iter().map(|e|e.id).collect::<Vec<_>>(),
                 "seconds": self.playback_seconds, "repeat":self.playback_repeat,
                 "parent": self.present.and_then(|i|parent_of(&self.presentation_frames(),i)),
@@ -320,7 +324,7 @@ impl BoardApi {
             && !matches!(
                 command,
                 Read {}
-                    | Templates {}
+                    | Templates { .. }
                     | ActivateButton { .. }
                     | PreviewMoves { .. }
                     | CheckScript { .. }
@@ -358,6 +362,7 @@ impl BoardApi {
                             | H::PlayButton(_)
                             | H::Overview
                             | H::ExitPresentation
+                            | H::TogglePresentationControls
                             | H::BackToMain
                             | H::Playback { .. }
                             | H::AutoPlay
@@ -533,12 +538,12 @@ impl BoardApi {
                 self.steps = steps.into();
                 self.run_steps()?;
             }
-            Templates {} => {
-                let templates=Preset::ALL.map(|t|{
+            Templates { query } => {
+                let templates: Vec<_> = Preset::ALL.into_iter().filter(|t| t.matches(&query)).map(|t|{
                     let layout=t.build(Scheme::default());
                     json!({"template":t,"slug":t.slug(),"title":t.title(),"category":t.category(),"description":t.description(),
                         "frames":layout.elements.iter().filter(|e|e.kind==ElementKind::Frame).count()})
-                });
+                }).collect();
                 return Ok(json!({"templates":templates,"schemes":Scheme::ALL}));
             }
             InsertTemplate {
@@ -594,7 +599,7 @@ impl BoardApi {
                 comments,
                 open,
             } => {
-                let needle = query.to_lowercase();
+                let needle = query.trim().to_lowercase();
                 let matches = self.doc.with_elements(|es| {
                     es.iter()
                         .rev()
@@ -740,6 +745,9 @@ impl BoardApi {
                     }
                     H::Panel(e6_ui::PanelAction::ToggleHidden(id)) => {
                         self.element(id)?;
+                    }
+                    H::TogglePresentationControls if self.present.is_none() => {
+                        return Err("Start a presentation first".into());
                     }
                     H::BeginPresentation(i) if i >= self.presentation_frames().len() => {
                         return Err("Unknown presentation frame".into());
@@ -1224,9 +1232,7 @@ impl BoardApi {
             View { center, zoom } => {
                 check_point(center)?;
                 check_zoom(zoom)?;
-                self.animation = None;
-                self.camera_tween = None;
-                self.steps.clear();
+                self.inspect_view();
                 self.camera.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
                 self.camera.origin = Point::new(
                     center.x - self.last_viewport.width * 0.5 / self.camera.zoom,
@@ -1236,9 +1242,7 @@ impl BoardApi {
             }
             Pan { delta } => {
                 check_point(delta)?;
-                self.animation = None;
-                self.camera_tween = None;
-                self.steps.clear();
+                self.inspect_view();
                 self.camera.pan_by(e6_scene::geom::unrotate_about(
                     delta,
                     Point::ZERO,
@@ -1248,9 +1252,7 @@ impl BoardApi {
             Zoom { at, factor } => {
                 check_point(at)?;
                 check_zoom(factor)?;
-                self.animation = None;
-                self.camera_tween = None;
-                self.steps.clear();
+                self.inspect_view();
                 let pivot = Point::new(
                     self.last_viewport.width * 0.5,
                     self.last_viewport.height * 0.5,

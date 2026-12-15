@@ -226,6 +226,16 @@ the root frame ID. Custom paths store a shared frame ID in diagram metadata.
 Order remains independent of paint order. Containment determines a topic's
 immediate parent. Ordinary documents without paths retain board-wide playback.
 
+Copy and duplicate expand a selected frame to its members and contained frames.
+After allocating all the new IDs the app restores membership, group boundaries,
+connector targets and script references in a single document commit.
+
+New Agile layouts pair lane headers and badges by frame and lane ordinal in
+generator provenance. The document derives counts in its materialized read
+model from visible sticky centers. Geometry, visibility, membership, deletion
+and snapshot changes invalidate the counts. Editing a badge clears its
+counter role in the same commit, so undo restores the live count.
+
 The optional Loro `script` string stores source verbatim. Action edits clear
 the other representation in the same commit. The editor compiler expands a
 bounded sequence of arithmetic and timed instructions into parallel tracks.

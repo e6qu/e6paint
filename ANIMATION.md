@@ -106,5 +106,11 @@ navigate the presentation. Back visits earlier keys, then the prior scene.
 With reduced motion enabled, clips open paused and links do not advance
 automatically. You can still seek or step through the slides.
 
-To share a moment, pause a saved slide and copy the URL. A catalog link
+To inspect a detail, pan or zoom during playback. Objects freeze at the
+current time and you can move the camera freely. Space resumes the authored
+path. Scrubbing also restores the scripted framing. Press H for a clear
+view, then press H again to bring the controls back.
+
+To share a moment, pause a saved slide and copy the URL. The link includes
+the playhead and any camera adjustments you made while inspecting it. A catalog link
 rebuilds the original example. Share a room link for customized content.

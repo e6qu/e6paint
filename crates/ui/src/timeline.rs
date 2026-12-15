@@ -771,7 +771,7 @@ pub fn animation_controls(
                 if glyph(
                     ui,
                     if running { Icon::Pause } else { Icon::Play },
-                    "Play or pause animation",
+                    "Play or pause animation   Space",
                     running,
                     30.,
                 )

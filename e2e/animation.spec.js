@@ -93,3 +93,74 @@ test("paired scenes hand off on time and a shared paused moment restores on a fr
   await toolbar(page, "ExitPresentation");
   expect((await read(page)).elements).toEqual(initial.elements);
 });
+
+test("inspect and share a paused camera without losing the object tracks", async ({ page, browser }) => {
+  await open(page);
+  await send(page, {op:"insert_template", template:"Cutscene", present:true});
+  await seek(page, 800);
+  await page.mouse.move(640, 380);
+  await page.mouse.wheel(0, -120);
+  await expect.poll(() => new URL(page.url()).hash).toContain("/time/800/at/");
+  const paused = await read(page);
+  expect(paused.presentation.animation).toMatchObject({playing:false, inspecting:true, time_ms:800});
+  await page.keyboard.press("h");
+  await expect.poll(async () => (await read(page)).presentation.controls_hidden).toBe(true);
+  await click(page, 40, 100);
+  await expect.poll(async () => (await read(page)).presentation.controls_hidden).toBe(false);
+  const guest = await browser.newPage({viewport:{width:1360,height:840}});
+  try {
+    await open(guest, page.url());
+    const copy = await read(guest);
+    expect(copy.presentation.animation).toMatchObject({playing:false, inspecting:true, time_ms:800});
+    expect(copy.view.zoom).toBeCloseTo(paused.view.zoom, 3);
+    expect(copy.view.center.x).toBeCloseTo(paused.view.center.x, 2);
+    await guest.keyboard.press("Space");
+    await expect.poll(async () => (await read(guest)).presentation.animation.playing).toBe(true);
+    await guest.keyboard.press("Space");
+    await expect.poll(async () => (await read(guest)).presentation.animation.playing).toBe(false);
+  } finally { await guest.close(); }
+});
+
+test("board find owns typing and cycles matches without editing the selected frame", async ({ page }) => {
+  await open(page);
+  await send(page, {op:"insert_template", template:"Kanban"});
+  const original = (await read(page)).elements;
+  await page.keyboard.press(modKey + "+f");
+  await expect.poll(async () => (await read(page)).panel).toBe("Layers");
+  await page.keyboard.type("help");
+  await expect.poll(async () => (await read(page)).search).toBe("help");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await read(page)).selection).toEqual([original.find(e=>e.text==="Help center").id]);
+  await page.keyboard.press(modKey + "+f");
+  await waitForFrame(page);
+  await page.keyboard.type("in");
+  await expect.poll(async () => (await read(page)).search).toBe("in");
+  const matches = (await send(page, {op:"search", query:"in"})).matches;
+  expect(matches.length).toBeGreaterThan(1);
+  for (const [key,index] of [["Enter",0],["Enter",1],["Shift+Enter",0]]) {
+    await page.keyboard.press(key);
+    await expect.poll(async () => (await read(page)).selection).toEqual([matches[index].id]);
+  }
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).panel).toBeNull();
+  expect((await read(page)).elements).toEqual(original);
+});
+
+test("filter the template gallery by keyboard and insert the result", async ({page}) => {
+  await open(page);
+  await page.keyboard.press(modKey + "+f");
+  await waitForFrame(page);
+  await page.keyboard.type("daily scrum");
+  await expect.poll(async () => (await read(page)).template_search).toBe("daily scrum");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await read(page)).elements[0]?.text).toBe("Daily standup");
+  expect((await read(page)).editing).toBeNull();
+  await send(page,{op:"panel", tab:"Library"});
+  await waitForFrame(page);
+  await page.keyboard.press(modKey + "+f");
+  await waitForFrame(page);
+  await page.keyboard.type("cutscene");
+  await expect.poll(async () => (await read(page)).template_search).toBe("cutscene");
+  await page.keyboard.press("Shift+Enter");
+  await expect.poll(async () => (await read(page)).presentation.animation?.duration_ms).toBe(5000);
+});

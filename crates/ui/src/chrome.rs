@@ -292,6 +292,8 @@ pub struct Chrome {
     renaming: bool,
     confirm_reset: Option<HudCommand>,
     pub search: String,
+    pub focus_search: bool,
+    pub template_search: String,
     minutes: u32,
 }
 
@@ -440,7 +442,10 @@ impl Chrome {
                         }
                     });
                     if ui.button("Find on board").clicked() {
+                        self.search.clear();
+                        self.focus_search = true;
                         self.panel = Some(DrawerTab::Layers);
+                        ui.close();
                     }
                     ui.menu_button("View", |ui| self.view_options(ui, a, &mut cmd));
                     ui.add_enabled_ui(!view.read_only, |ui| {
@@ -724,8 +729,9 @@ impl Chrome {
             HudCommand::Panel(PanelAction::Insert(_))
                 | HudCommand::Present
                 | HudCommand::BeginPresentation(_)
-                | HudCommand::Focus(_)
-        ) {
+        ) || (matches!(cmd, HudCommand::Focus(_))
+            && (self.search.trim().is_empty() || size.x < 620.))
+        {
             self.panel = None;
         }
         cmd
@@ -1010,6 +1016,95 @@ impl Chrome {
             },
         );
     }
+    fn find_field(
+        &mut self,
+        ui: &mut Ui,
+        view: &BoardView<'_>,
+        comments: bool,
+        cmd: &mut HudCommand,
+    ) {
+        let id = egui::Id::unique("board search");
+        if self.focus_search {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let focused = ui.memory(|m| m.has_focus(id));
+        let reverse =
+            focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter));
+        let enter = reverse
+            || (focused
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)));
+        if !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            ui.memory_mut(|m| m.surrender_focus(id));
+            self.panel = None;
+            self.search.clear();
+            return;
+        }
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - 40.;
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .id(id)
+                    .desired_width(width)
+                    .hint_text(if comments {
+                        "Find a comment"
+                    } else {
+                        "Find on board"
+                    }),
+            );
+            if self.focus_search && !ui.is_sizing_pass() {
+                field.request_focus();
+                self.focus_search = false;
+            }
+            if !self.search.is_empty()
+                && glyph(ui, Icon::Close, "Clear search", false, 26.).clicked()
+            {
+                self.search.clear();
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+        });
+        let query = self.search.trim().to_lowercase();
+        if query.is_empty() {
+            return;
+        }
+        let matches: Vec<_> = view
+            .elements
+            .iter()
+            .rev()
+            .filter(|e| {
+                !e.hidden
+                    && (!comments || e.kind == ElementKind::Comment)
+                    && layer_name(e).to_lowercase().contains(&query)
+            })
+            .map(|e| e.id)
+            .collect();
+        let n = matches.len();
+        if n == 0 {
+            return;
+        }
+        let current = matches.iter().position(|&id| view.selection.contains(id));
+        ui.horizontal(|ui| {
+            let label =
+                current.map_or_else(|| format!("{n} visible"), |i| format!("{} / {n}", i + 1));
+            ui.monospace(label);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let next = glyph(ui, Icon::Down, "Next result   Enter", false, 28.).clicked();
+                let previous =
+                    glyph(ui, Icon::Up, "Previous result   Shift+Enter", false, 28.).clicked();
+                if next || previous || enter {
+                    let i = if previous || reverse {
+                        (current.unwrap_or(0) + n - 1) % n
+                    } else {
+                        current.map_or(0, |i| (i + 1) % n)
+                    };
+                    *cmd = HudCommand::Focus(matches[i]);
+                    ui.memory_mut(|m| m.request_focus(id));
+                }
+            });
+        });
+    }
+
     fn inspector(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
         use DrawerTab::*;
         let Some(tab) = self.panel else { return };
@@ -1033,7 +1128,8 @@ impl Chrome {
         } else {
             0.
         };
-        let align = match (right, above_map) {
+        let pin_top = above_map || matches!(tab, Layers | Comments);
+        let align = match (right, pin_top) {
             (true, true) => Align2::RIGHT_TOP,
             (false, true) => Align2::LEFT_TOP,
             (true, false) => Align2::RIGHT_CENTER,
@@ -1045,7 +1141,7 @@ impl Chrome {
                 align,
                 vec2(
                     if right { -12. } else { 76. },
-                    if above_map { 68. } else { 0. },
+                    if pin_top { 68. } else { 0. },
                 ),
             )
             .default_width(width + 28.)
@@ -1062,8 +1158,12 @@ impl Chrome {
                         });
                     });
                     ui.separator();
+                    let searching = matches!(tab, Layers | Comments);
+                    if searching {
+                        self.find_field(ui, view, tab == Comments, cmd);
+                    }
                     egui::ScrollArea::vertical()
-                        .id_salt(title)
+                        .id_salt((title, searching && !self.search.is_empty()))
                         .max_height((size.y - reserve - 220.).max(60.))
                         .show(ui, |ui| match tab {
                             Library => {
@@ -1153,12 +1253,8 @@ impl Chrome {
                                 }
                             }
                             Comments | Layers => {
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.search)
-                                        .hint_text("Find on board"),
-                                );
-                                let query = self.search.to_lowercase();
-                                if tab == Layers {
+                                let query = self.search.trim().to_lowercase();
+                                if tab == Layers && query.is_empty() {
                                     let mut frames: Vec<_> = view
                                         .elements
                                         .iter()
@@ -1230,7 +1326,8 @@ impl Chrome {
                                         });
                                     }
                                     ui.separator();
-                                } else if !view.read_only
+                                } else if tab == Comments
+                                    && !view.read_only
                                     && glyph(
                                         ui,
                                         Icon::Tool(Tool::Comment),
@@ -1274,18 +1371,19 @@ impl Chrome {
                                                     PanelAction::ToggleHidden(e.id),
                                                 );
                                             }
-                                            if ui
+                                            let selected = view.selection.contains(e.id);
+                                            let row = ui
                                                 .add_enabled(
                                                     !e.hidden,
-                                                    egui::Button::selectable(
-                                                        view.selection.contains(e.id),
-                                                        name,
-                                                    )
-                                                    .truncate(),
+                                                    egui::Button::selectable(selected, &name)
+                                                        .truncate(),
                                                 )
-                                                .clicked()
-                                            {
+                                                .on_hover_text(&name);
+                                            if row.clicked() {
                                                 *cmd = HudCommand::Focus(e.id);
+                                            }
+                                            if matches!(cmd, HudCommand::Focus(id) if *id == e.id) {
+                                                row.scroll_to_me(None);
                                             }
                                         })
                                     });
@@ -1809,6 +1907,15 @@ pub fn presentation(
                 }
                 let settings = glyph(ui, Icon::Clock, "Playback settings", repeat, 28.);
                 egui::Popup::menu(&settings).show(|ui| {
+                    if ui
+                        .button("Hide controls     H")
+                        .on_hover_text("Press H or tap an empty area to restore controls")
+                        .clicked()
+                    {
+                        cmd = HudCommand::TogglePresentationControls;
+                        ui.close();
+                    }
+                    ui.separator();
                     ui.strong("Time per frame");
                     ui.horizontal(|ui| {
                         for n in [3, 5, 10, 20] {

@@ -184,6 +184,33 @@ impl Preset {
             Self::OrgChart => "Map a team lead and three reporting lines.",
         }
     }
+    pub fn matches(self, query: &str) -> bool {
+        if query.trim().is_empty() {
+            return true;
+        }
+        let keywords = match self {
+            Self::Cutscene | Self::LinkedAnimation => "keyframes cinematic motion",
+            Self::UltraZoom | Self::TopicMap | Self::InfiniteZoom | Self::InfiniteArt => {
+                "prezi presentation zoom"
+            }
+            Self::Standup => "daily scrum stand-up",
+            Self::Kanban => "agile tasks",
+            Self::Bpmn | Self::Workflow | Self::Flowchart => "process flow",
+            _ => "",
+        };
+        let text = format!(
+            "{} {} {} {} {keywords}",
+            self.title(),
+            self.category(),
+            self.slug(),
+            self.description()
+        )
+        .to_lowercase();
+        query
+            .split_whitespace()
+            .all(|word| text.contains(&word.to_lowercase()))
+    }
+
     pub fn build(self, scheme: Scheme) -> Layout {
         let mut l = Layout {
             elements: Vec::new(),

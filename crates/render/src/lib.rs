@@ -129,7 +129,11 @@ pub fn dark_palette(elements: &mut [Element]) {
         a > 0 && r.max(g).max(b) < 120 && r.max(g).max(b) - r.min(g).min(b) < 40
     };
     for e in elements {
-        if e.story_frame() || e.provenance.as_deref() == Some("template") {
+        if e.story_frame()
+            || e.provenance
+                .as_deref()
+                .is_some_and(|p| p == "template" || p.starts_with("template:"))
+        {
             continue;
         }
         if e.kind == ElementKind::Frame && e.color == 0xFFFF_FFFF {

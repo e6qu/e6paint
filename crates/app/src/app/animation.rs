@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 pub(super) struct Animation {
     #[cfg(target_arch = "wasm32")]
     pub(super) saved_slide: bool,
+    pub(super) inspecting: bool,
     clip: Timeline,
     bounds: Aabb,
     elapsed: u64,
@@ -30,7 +31,7 @@ impl Animation {
     }
     pub(super) fn state(&self) -> Value {
         json!({"time_ms":self.ms,"duration_ms":self.duration(),"playing":self.running(),
-            "mode":self.clip.mode.name(),"frame":self.clip.frame,"next":self.clip.next})
+            "inspecting":self.inspecting,"mode":self.clip.mode.name(),"frame":self.clip.frame,"next":self.clip.next})
     }
 }
 
@@ -80,6 +81,7 @@ impl BoardApi {
             #[cfg(target_arch = "wasm32")]
             saved_slide: !frame.script.is_empty()
                 && compile(&frame.script).is_ok_and(|s| s == clip),
+            inspecting: false,
             elapsed: u64::from(if clip.mode == Mode::Out { d - ms } else { ms }),
             clip,
             bounds: frame.bounds,
@@ -88,6 +90,18 @@ impl BoardApi {
         });
         self.sample_pose();
         Ok(())
+    }
+
+    /// Inspecting a detail suspends both clocks while retaining the sampled
+    /// object poses. A seek or resume returns to the authored camera path.
+    pub(super) fn inspect_view(&mut self) {
+        self.auto_play = None;
+        self.camera_tween = None;
+        self.steps.clear();
+        if let Some(a) = &mut self.animation {
+            a.pause();
+            a.inspecting = true;
+        }
     }
 
     pub(super) fn sample_pose(&mut self) {
@@ -126,6 +140,7 @@ impl BoardApi {
             a.ms = 0;
             a.elapsed = 0;
         }
+        a.inspecting = false;
         a.running = (play && d > 0).then(Instant::now);
         self.auto_play = None;
         self.sample_pose();
@@ -164,6 +179,7 @@ impl BoardApi {
         a.ms = a.clip.mode.position(elapsed, d);
         let mut next = None;
         if self.chrome.reduced_motion || (a.ms == d && a.clip.mode == Mode::Once) {
+            a.elapsed = elapsed;
             a.running = None;
             if !self.chrome.reduced_motion {
                 next = a.clip.next;
