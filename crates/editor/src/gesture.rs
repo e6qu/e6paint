@@ -68,7 +68,7 @@ pub struct GestureState {
     pub resize: Option<ResizeGesture>,
     pub marquee: Option<Marquee>,
     pub draft: Option<Draft>,
-    /// Press position of a place-tool gesture in flight.
+    /// Raw press for placement, or the last unsnapped sample for a selection drag.
     pub press: Option<Point>,
     /// World x positions of the active vertical alignment guides.
     pub guides_x: Vec<f32>,
@@ -440,8 +440,12 @@ fn select_step(
         }
         PointerEvent::Press { at } => {
             commands.extend(select_press(state, elements, selection, view, at));
+            state.press = Some(at);
         }
         PointerEvent::Move { at } => {
+            if state.press.is_some() {
+                state.press = Some(at);
+            }
             if let Some(resize) = state.resize.as_ref() {
                 let at = Point::new(at.x - resize.grab_offset.x, at.y - resize.grab_offset.y);
                 let mut target = if resize.rotation == 0. {
@@ -501,8 +505,11 @@ fn select_step(
                 let dx = at.x - drag.last.x;
                 let dy = at.y - drag.last.y;
                 if let Some(moving) = selection_bounds(elements, selection) {
-                    let (sdx, sdy, gx, gy) =
-                        snapped_delta(elements, selection, moving, dx, dy, view.zoom);
+                    let (sdx, sdy, gx, gy) = if view.free {
+                        (0., 0., Vec::new(), Vec::new())
+                    } else {
+                        snapped_delta(elements, selection, moving, dx, dy, view.zoom)
+                    };
                     state.guides_x = gx;
                     state.guides_y = gy;
                     let dx = dx + sdx;
@@ -524,6 +531,22 @@ fn select_step(
             }
         }
         PointerEvent::Release { at } => {
+            if let Some(last) = state.press.take() {
+                // A Shift press already toggled membership. Releasing it must
+                // not toggle the same element back or act on a different one.
+                if state.drag.is_none() && state.resize.is_none() && state.marquee.is_none() {
+                    return commands;
+                }
+                if last != at {
+                    commands.extend(select_step(
+                        state,
+                        elements,
+                        selection,
+                        view,
+                        PointerEvent::Move { at },
+                    ));
+                }
+            }
             state.guides_x.clear();
             state.guides_y.clear();
             // A stationary click arrives as a bare release (egui reports
@@ -625,7 +648,7 @@ fn pen_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<Co
                 });
             }
         }
-        PointerEvent::Move { at } => {
+        PointerEvent::Move { at } | PointerEvent::Release { at } => {
             if let Some(Draft::Pen { points, last }) = state.draft.as_mut() {
                 let moved = (at.x - last.x).hypot(at.y - last.y) * view.zoom;
                 if moved > PEN_SAMPLE_PX {
@@ -633,9 +656,8 @@ fn pen_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<Co
                     *last = at;
                 }
             }
-        }
-        PointerEvent::Release { .. } => {
-            if let Some(Draft::Pen { points, .. }) = state.draft.take()
+            if matches!(event, PointerEvent::Release { .. })
+                && let Some(Draft::Pen { points, .. }) = state.draft.take()
                 && points.len() >= 2
                 && let Some(bounds) = Aabb::from_points(&points)
             {
@@ -653,69 +675,85 @@ fn pen_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<Co
     commands
 }
 
+fn shape_corner(start: Point, at: Point, shift: bool) -> Point {
+    if !shift {
+        return at;
+    }
+    let (dx, dy) = (at.x - start.x, at.y - start.y);
+    let side = dx.abs().max(dy.abs());
+    Point::new(start.x + side.copysign(dx), start.y + side.copysign(dy))
+}
+
+// Click placement stays reachable at the extremes of the infinite canvas.
+// Between 25% and 200% a click keeps the normal world-unit size.
+pub(crate) fn stamp_width(zoom: f32) -> f32 {
+    160. * zoom.clamp(0.25, 2.) / zoom
+}
+
 fn shape_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<Command> {
     let kind = match state.tool {
         Tool::Rect => ElementKind::Rect,
         Tool::Ellipse => ElementKind::Ellipse,
         _ => return Vec::new(),
     };
-    let mut commands = Vec::new();
     match event {
         PointerEvent::Press { at } => {
-            if state.draft.is_none() {
-                state.draft = Some(Draft::Shape {
-                    kind,
-                    start: at,
-                    end: at,
-                });
-            }
+            state.draft = Some(Draft::Shape {
+                kind,
+                start: at,
+                end: at,
+            });
         }
         PointerEvent::Move { at } => {
             if let Some(Draft::Shape { start, end, .. }) = state.draft.as_mut() {
-                let (dx, dy) = (at.x - start.x, at.y - start.y);
-                let side = dx.abs().max(dy.abs());
-                *end = if view.shift {
-                    Point::new(start.x + side.copysign(dx), start.y + side.copysign(dy))
-                } else {
-                    at
-                };
+                *end = shape_corner(*start, at, view.shift);
             }
         }
         PointerEvent::Release { at } => {
-            if state.draft.is_none() {
-                state.draft = Some(Draft::Shape {
-                    kind,
-                    start: at,
-                    end: Point::new(at.x + 160.0, at.y + if view.shift { 160.0 } else { 100.0 }),
-                });
-            }
-            if let Some(Draft::Shape { kind, start, end }) = state.draft.take()
-                && (start.x - end.x).hypot(start.y - end.y) * view.zoom > CLICK_SLOP_PX
-            {
-                let start = if view.centered {
+            // A release can be the only sample after the press. The last
+            // preview position is not necessarily the final pointer position.
+            let start = match state.draft.take() {
+                Some(Draft::Shape { start, .. }) => start,
+                None => at,
+                _ => return Vec::new(),
+            };
+            let bounds = if (at.x - start.x).hypot(at.y - start.y) * view.zoom <= CLICK_SLOP_PX {
+                let w = stamp_width(view.zoom);
+                let h = if view.shift { w } else { w * 0.625 };
+                let corner = if view.centered {
+                    Point::new(start.x - w * 0.5, start.y - h * 0.5)
+                } else {
+                    start
+                };
+                Aabb::from_min_size(corner, Size::new(w, h))
+            } else {
+                let end = shape_corner(start, at, view.shift);
+                let corner = if view.centered {
                     Point::new(2. * start.x - end.x, 2. * start.y - end.y)
                 } else {
                     start
                 };
-                let bounds = Aabb::from_two_points(start, end);
-                if bounds.size().width.min(bounds.size().height) * view.zoom < 1. {
-                    return commands;
-                }
-                commands.push(Command::InsertShape {
+                Aabb::from_two_points(corner, end)
+            };
+            if bounds.size().width.min(bounds.size().height) * view.zoom < 1. {
+                return Vec::new();
+            }
+            state.tool = Tool::Select;
+            return vec![
+                Command::InsertShape {
                     kind,
                     bounds,
                     fill: view.fill,
                     stroke: view.pen_color,
                     stroke_width: view.pen_width,
-                });
-                commands.push(Command::Commit);
-                commands.push(Command::SelectInserted);
-                state.tool = Tool::Select;
-            }
+                },
+                Command::Commit,
+                Command::SelectInserted,
+            ];
         }
         PointerEvent::DoubleClick { .. } => {}
     }
-    commands
+    Vec::new()
 }
 
 fn place_step(
@@ -724,64 +762,39 @@ fn place_step(
     view: View,
     event: PointerEvent,
 ) -> Vec<Command> {
-    if state.tool == Tool::Frame {
-        match event {
-            PointerEvent::Press { at } => {
-                state.draft = Some(Draft::Shape {
-                    kind: ElementKind::Frame,
-                    start: at,
-                    end: at,
-                })
-            }
-            PointerEvent::Move { at } => {
-                if let Some(Draft::Shape { end, .. }) = &mut state.draft {
-                    *end = at;
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut drawn = None;
-    let mut commands = Vec::new();
-    // A drag defines a custom frame. Other placement tools require a click.
-    let press = match event {
-        PointerEvent::Press { at } => {
-            state.press = Some(at);
-            None
-        }
-        PointerEvent::Release { at } => {
-            match state.press.take() {
-                // A stationary click arrives as a bare release with no prior
-                // Press event; the place position is the release position.
-                None => Some(at),
-                Some(press) => {
-                    let moved = (press.x - at.x).hypot(press.y - at.y) * view.zoom;
-                    state.draft = None;
-                    if state.tool == Tool::Frame && moved > CLICK_SLOP_PX {
-                        let bounds = Aabb::from_two_points(press, at);
-                        if bounds.size().width.min(bounds.size().height) * view.zoom > CLICK_SLOP_PX
-                        {
-                            drawn = Some(bounds);
-                        }
-                    }
-                    (drawn.is_some() || moved <= CLICK_SLOP_PX).then_some(at)
-                }
-            }
-        }
-        PointerEvent::DoubleClick { at } => {
-            state.press = None;
-            Some(at)
-        }
-        PointerEvent::Move { .. } => None,
-    };
-    let Some(at) = press else {
-        return commands;
-    };
     let (kind, size, fill, font) = match state.tool {
         Tool::Text => (ElementKind::Text, TEXT_PLACE_SIZE, INK, 28.0),
         Tool::Frame => (ElementKind::Frame, FRAME_SIZE, 0x0000_0000, 20.0),
         Tool::Comment => (ElementKind::Comment, 210.0, 0xFFFF_FFFF, 17.0),
         _ => (ElementKind::Sticky, STICKY_SIZE, view.sticky, 24.0),
+    };
+    let mut commands = Vec::new();
+    let (at, drawn) = match event {
+        PointerEvent::Press { at } => {
+            state.draft = Some(Draft::Shape {
+                kind,
+                start: at,
+                end: at,
+            });
+            return commands;
+        }
+        PointerEvent::Move { at } => {
+            if let Some(Draft::Shape { end, .. }) = &mut state.draft {
+                *end = at;
+            }
+            return commands;
+        }
+        PointerEvent::Release { at } | PointerEvent::DoubleClick { at } => {
+            let start = match state.draft.take() {
+                Some(Draft::Shape { start, .. }) => start,
+                _ => at,
+            };
+            let bounds = Aabb::from_two_points(start, at);
+            let extent = bounds.size();
+            let drawn =
+                (extent.width.min(extent.height) * view.zoom > CLICK_SLOP_PX).then_some(bounds);
+            (at, drawn)
+        }
     };
     let short_side = match kind {
         ElementKind::Frame => size * 0.75,
@@ -1304,16 +1317,33 @@ mod tests {
     }
 
     #[test]
-    fn a_place_drag_farther_than_the_slop_places_nothing() {
-        let mut h = Harness::new(Tool::Sticky, Vec::new());
+    fn drag_sizes_a_note_or_text_and_enters_the_editor() {
+        for tool in [Tool::Sticky, Tool::Text, Tool::Comment] {
+            let mut h = Harness::new(tool, Vec::new());
+            h.feed(press(280., 190.));
+            h.feed(release(10., 40.));
+            assert!(
+                matches!(h.commands.first(), Some(Command::InsertPlaced {bounds,..})
+                if bounds.min == at(10.,40.) && bounds.size() == Size::new(270.,150.))
+            );
+            assert_eq!(h.commands.last(), Some(&Command::BeginEditingInserted));
+            assert_eq!(h.state.tool, Tool::Select);
+        }
+    }
 
-        h.feed(press(10.0, 10.0));
-        h.feed(move_to(300.0, 300.0));
-        h.feed(release(300.0, 300.0));
-
+    #[test]
+    fn fast_selection_gestures_apply_the_release_exactly_once() {
+        let mut h = Harness::new(Tool::Select, vec![rect(1, 100., 100., 100., 100.)]);
+        h.feed(press(130., 130.));
+        h.feed(release(230., 300.));
+        assert_eq!(h.translates(), vec![(100., 170.)]);
+        h.feed(press(300., 370.));
+        h.feed(release(350., 420.));
         assert!(
-            h.commands.is_empty(),
-            "drags with a place tool place nothing"
+            h.commands
+                .iter()
+                .any(|c| matches!(c,Command::SetGeometry{bounds,..}
+            if bounds.max == at(350.,420.)))
         );
     }
 
@@ -1385,8 +1415,7 @@ mod tests {
             h.feed(press(press_at.0, press_at.1));
 
             let waypoints = 1 + (round % 7) as usize;
-            // The element follows the waypoint path; the release position
-            // itself never moves anything.
+            // A release can be a new sample or repeat the final waypoint.
             let mut last_waypoint = press_at;
             for _ in 0..waypoints {
                 let at = (seed.next(), seed.next());
@@ -1398,12 +1427,9 @@ mod tests {
                 last_waypoint = at;
             }
             if seed.flip() {
-                // Some gestures end at the last waypoint.
-                h.feed(release(last_waypoint.0, last_waypoint.1));
-            } else {
-                let at = (seed.next(), seed.next());
-                h.feed(release(at.0, at.1));
+                last_waypoint = (seed.next(), seed.next());
             }
+            h.feed(release(last_waypoint.0, last_waypoint.1));
 
             let element = &h.elements[0];
             let expected_min = (
@@ -1421,6 +1447,65 @@ mod tests {
                 expected_min.1
             );
         }
+    }
+
+    #[test]
+    fn release_finishes_a_fast_drag_even_when_the_preview_lags()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for tool in [
+            Tool::Rect,
+            Tool::Ellipse,
+            Tool::Line,
+            Tool::Connector,
+            Tool::Pen,
+        ] {
+            for preview in [false, true] {
+                let mut h = Harness::new(tool, vec![]);
+                h.feed(press(300., 200.));
+                if preview {
+                    h.feed(move_to(270., 150.));
+                }
+                h.feed(release(50., 70.));
+                match h.commands.first().ok_or("missing drawing")? {
+                    Command::InsertShape { bounds, .. } | Command::InsertStroke { bounds, .. } => {
+                        assert_eq!(*bounds, Aabb::from_two_points(at(50., 70.), at(300., 200.)));
+                    }
+                    Command::InsertConnector { start, end, .. } => {
+                        assert_eq!([*start, *end], [at(300., 200.), at(50., 70.)]);
+                    }
+                    other => return Err(format!("unexpected {other:?}").into()),
+                }
+                assert!(h.state.draft.is_none() && h.state.press.is_none());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn clicks_tolerate_jitter_and_keep_a_usable_size_at_extreme_zoom()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (zoom, width) in [(1. / 1024., 40.), (1., 160.), (1024., 320.)] {
+            let v = View {
+                zoom,
+                centered: true,
+                shift: true,
+                ..view()
+            };
+            let mut s = GestureState {
+                tool: Tool::Ellipse,
+                ..Default::default()
+            };
+            let selection = Selection::new();
+            step(&mut s, &[], &selection, v, press(0., 0.));
+            let commands = step(&mut s, &[], &selection, v, release(2. / zoom, 0.));
+            let Some(Command::InsertShape { bounds, .. }) = commands.first() else {
+                return Err("missing ellipse".into());
+            };
+            let radius = width * 0.5 / zoom;
+            assert_eq!(bounds.min, at(-radius, -radius));
+            assert_eq!(bounds.max, at(radius, radius));
+        }
+        Ok(())
     }
 
     #[test]

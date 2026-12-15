@@ -4,6 +4,20 @@ The primary user is a workshop facilitator who collects ideas, maps decisions
 and presents them without leaving the board. The test case is a sprint
 retrospective with three frames, twelve notes and a release decision diagram.
 
+## From the first gesture to the next task
+
+Keep the object and the pointer together. The violet handles mark actions on the selection.
+A small readout follows a drag and explains connection handles on hover. It accepts no input.
+The top strip stays in place and the canvas keeps focus.
+
+| Journey | Friction observed | Check |
+| --- | --- | --- |
+| Sketch and refine | Fast moves, handle drags and drops disappeared between paints. | Draw backwards, move, resize and drag the violet dot onto a second node. Check both anchors without visiting a menu. |
+| Capture a thought | Dragging a note, comment or text tool did nothing. | Click for the default size or drag to size, then type immediately. Enter commits a note. |
+| Leave a repeated tool | Escape still left the next drawing tool in repeat mode. | Escape, choose Select or tap the active rail tool. The next single placement selects its result. Exit a presentation with the editing camera restored and no armed drawing tool. |
+| Edit on a narrow board | The selected note could run beyond the edge. The text icon disappeared once it had content. | At 390 pixels wide, enter a note near the lower right. Pan once on entry to expose it, retain zoom and world coordinates, and keep the text icon available for another edit. |
+| Recover a hidden style | Turning off both fill and border left a blank result. | Use Drawing style to restore the previous outline or pick a visible fill. No invisible item is added to history. |
+
 ## Journey review
 
 | Journey | Friction observed | Design and verification |
@@ -12,7 +26,7 @@ retrospective with three frames, twelve notes and a release decision diagram.
 | Adjust stroke weight | The initial width was between presets. | Start on the third of six previews, remember the last choice and allow precise numeric widths. |
 | Switch lighting or start fresh | Local appearance and document content have separate lifetimes. | Keep the moon or sun at the top right. Confirm before clearing local content and preferences. Hide the trash action in shared rooms. |
 | Review visually with an agent | Reading object data hides the effect of zoom and overlays. | Capture the live editor, identify a note by pixel, edit its label and inspect the clean view. |
-| Place a shape or a note | The palette covered the drop area and suggested an extra step. | Select the tool and click the board. The top strip exposes optional choices. Drag directly from the rail to skip a click. |
+| Place a shape or a note | The palette covered the drop area and suggested an extra step. | Select the tool and click the board. The top strip exposes optional choices. Drag directly from either toolbar to place at the drop point. Drag on the canvas to size a shape, even in a single fast motion. |
 | Draw a diagram repeatedly | Arrows were hidden in a second menu. | Pick Arrow and pin it. Reload, draw from the rail and unpin. The branching icon in the header opens the diagram gallery. |
 | Navigate with a tool active | Opening any panel hid the minimap while its toggle stayed lit. | Keep the map visible next to panels. Check zoom, drag, jump, fit and close with Shapes armed and verify the object count. |
 | Read notes from across the board | The original 126-unit notes used 17-unit text even for a two-word answer. Zooming in to read one note hid neighboring answers. | Auto fit measures words against both dimensions. Short answers grow, explicit line breaks survive and long tokens wrap by grapheme. Test short and long text and resize the note. |

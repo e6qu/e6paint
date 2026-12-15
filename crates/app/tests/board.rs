@@ -136,6 +136,58 @@ fn invalid_commands_are_reported_and_peer_ids_are_lossless() -> TestResult<()> {
 }
 
 #[test]
+fn repeated_drag_batch_commits_each_shape_separately() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","repeat":true}))?;
+    run(&mut api, json!({"op":"pick","tool":{"Shape":"Diamond"}}))?;
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[
+            {"Press":{"at":{"x":200,"y":110}}},{"Release":{"at":{"x":60,"y":20}}},
+            {"Press":{"at":{"x":300,"y":100}}},{"Release":{"at":{"x":450,"y":220}}}
+        ]}),
+    )?;
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["tool"], "Rect");
+    let es = snapshot(&mut api)?.elements();
+    assert_eq!(es.len(), 2);
+    for e in &es {
+        assert_eq!(e.diagram.form, e6_scene::Form::Diamond);
+    }
+    assert_eq!(es[0].bounds.min, Point::new(60., 20.));
+    assert_eq!(es[1].bounds.max, Point::new(450., 220.));
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(snapshot(&mut api)?.elements().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn invisible_shape_defaults_report_the_problem_and_release_the_draft() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(
+        &mut api,
+        json!({"op":"settings","defaults":{"borderless":true,"fill":0}}),
+    )?;
+    run(&mut api, json!({"op":"pick","tool":{"Shape":"Diamond"}}))?;
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":200,"y":110}}}]}),
+    )?;
+    let click = json!({"op":"pointer","events":[{"Release":{"at":{"x":60,"y":20}}}]});
+    assert!(
+        run(&mut api, click.clone()).is_err_and(|e| e.to_string().contains("no fill or outline"))
+    );
+    assert!(snapshot(&mut api)?.elements().is_empty());
+    run(&mut api, json!({"op":"settings","fill":0xFFAA_EEEE_u32}))?;
+    run(&mut api, click)?;
+    let es = snapshot(&mut api)?.elements();
+    assert_eq!(es.len(), 1);
+    assert_eq!(es[0].bounds.max, Point::new(220., 120.));
+    assert_eq!(es[0].stroke_width, 0.);
+    Ok(())
+}
+
+#[test]
 fn pointer_stream_drafts_a_constrained_line_and_reconnects_it() -> TestResult<()> {
     let mut api = BoardApi::empty();
     let node = make(&mut api, "Rect", 0)?;

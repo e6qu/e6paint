@@ -833,6 +833,13 @@ impl BoardApi {
                 if tool == Tool::Image {
                     return Err("Use image with base64 encoded bytes".into());
                 }
+                if matches!(tool, Tool::Rect | Tool::Ellipse)
+                    && !self.chrome.drawing.shape_visible()
+                    && events.iter().any(|e| matches!(e, Release { .. }))
+                {
+                    self.gesture.draft = None;
+                    return Err("Shape has no fill or outline. Open Drawing style to restore the outline or choose a fill.".into());
+                }
                 // Project the whole batch against the camera at press time.
                 let camera = self.camera;
                 for event in &mut events {
@@ -880,15 +887,16 @@ impl BoardApi {
                     for cmd in commands {
                         self.apply_command(cmd);
                     }
-                }
-                if self.chrome.repeat
-                    && self.last_inserted.is_some()
-                    && matches!(
-                        tool,
-                        Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Connector
-                    )
-                {
-                    self.apply_tool(tool)
+                    if self.chrome.repeat
+                        && matches!(event, Release { .. })
+                        && self.last_inserted.is_some()
+                        && matches!(
+                            tool,
+                            Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Connector
+                        )
+                    {
+                        self.apply_tool(tool);
+                    }
                 }
             }
             Label { id, text } => {

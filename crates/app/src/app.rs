@@ -214,6 +214,8 @@ pub struct BoardApi {
     pixels_per_point: f32,
     /// A pan owns its pointer drag until release, even if Space is released first.
     pan_drag: bool,
+    /// Retain the origin until egui takes ownership or a quick drag ends.
+    pending_press: Option<egui::Pos2>,
     wheel_on_canvas: bool,
     /// Dot grid on/off (the canvas dots are a visual aid, not content).
     show_grid: bool,
@@ -379,6 +381,7 @@ impl BoardApi {
             last_viewport: Size::new(1280., 800.),
             pixels_per_point: 1.,
             pan_drag: false,
+            pending_press: None,
             wheel_on_canvas: false,
             show_grid: true,
             dirty: false,
@@ -604,8 +607,8 @@ impl BoardApi {
                 }
                 self.doc.commit();
                 self.dirty = true;
+                self.apply_tool(Tool::Select);
                 self.selection.set([id]);
-                self.gesture.tool = Tool::Select;
                 // The file picker took focus; shortcuts live on the canvas.
                 #[cfg(target_arch = "wasm32")]
                 self.refocus_canvas();
@@ -949,7 +952,9 @@ impl BoardApi {
         self.steps.clear();
         self.scripted_history.clear();
         self.laps = 0;
-        self.present = None;
+        if self.present.take().is_some() && self.gesture.tool != Tool::Select {
+            self.apply_tool(Tool::Select);
+        }
         self.camera_tween = None;
         if let Some(camera) = self.previous_view.take() {
             self.camera = camera;
@@ -1671,8 +1676,8 @@ impl BoardApi {
                         }
                         self.doc.commit();
                         self.dirty = true;
+                        self.apply_tool(Tool::Select);
                         self.selection.set(ids);
-                        self.gesture.tool = Tool::Select;
                     }
                     Err(err) => self.fail(format!("library insert failed: {err}")),
                 }
@@ -1683,8 +1688,8 @@ impl BoardApi {
             Ok(id) => {
                 self.doc.commit();
                 self.dirty = true;
+                self.apply_tool(Tool::Select);
                 self.selection.set([id]);
-                self.gesture.tool = Tool::Select;
             }
             Err(err) => self.fail(format!("library insert failed: {err}")),
         }
@@ -2371,6 +2376,40 @@ impl BoardApi {
             }
         }
         if self.editing.is_none() && !ctx.text_edit_focused() {
+            // Tool shortcuts own a single unmodified key. Shifted letters
+            // and composed text can still start a label on a selected shape.
+            let plain_key = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Text(s) => Some(s.chars().count()),
+                        _ => None,
+                    })
+                    .sum::<usize>()
+                    <= 1
+            });
+            for (key, t) in [
+                (Key::V, Tool::Select),
+                (Key::H, Tool::Pan),
+                (Key::P, Tool::Pen),
+                (Key::E, Tool::Eraser),
+                (Key::N, Tool::Sticky),
+                (Key::T, Tool::Text),
+                (Key::S, Tool::Rect),
+                (Key::O, Tool::Ellipse),
+                (Key::L, Tool::Line),
+                (Key::F, Tool::Frame),
+                (Key::C, Tool::Comment),
+                (Key::A, Tool::Connector),
+            ] {
+                if plain_key
+                    && Self::key_pressed_with_modifiers(ctx, key).is_some_and(|m| m.is_none())
+                {
+                    self.send(BoardCommand::Panel { tab: None });
+                    self.run_hud_command(HudCommand::Tool(t));
+                    return;
+                }
+            }
             if self.selection.len() == 1
                 && self.gesture.tool == Tool::Select
                 && let Some(id) = self.doc.with_elements(|elements| {
@@ -2405,28 +2444,6 @@ impl BoardApi {
                     if !typed.is_empty() {
                         self.send(BoardCommand::Label { id, text: typed });
                     }
-                    return;
-                }
-            }
-            for (key, t) in [
-                (Key::V, Tool::Select),
-                (Key::H, Tool::Pan),
-                (Key::P, Tool::Pen),
-                (Key::E, Tool::Eraser),
-                (Key::N, Tool::Sticky),
-                (Key::T, Tool::Text),
-                (Key::S, Tool::Rect),
-                (Key::O, Tool::Ellipse),
-                (Key::L, Tool::Line),
-                (Key::F, Tool::Frame),
-                (Key::C, Tool::Comment),
-                (Key::A, Tool::Connector),
-            ] {
-                if Self::key_pressed_with_modifiers(ctx, key)
-                    .is_some_and(|m| !m.ctrl && !m.command && !m.alt)
-                {
-                    self.send(BoardCommand::Panel { tab: None });
-                    self.run_hud_command(HudCommand::Tool(t));
                     return;
                 }
             }
@@ -2561,6 +2578,8 @@ impl BoardApi {
                     self.apply_command(command);
                 }
                 self.chrome.panel = None;
+                self.chrome.repeat = false;
+                self.pending_press = None;
                 self.gesture.tool = Tool::Select;
             }
             ShortcutAction::DeleteSelection => self.delete_selection(),
@@ -2590,7 +2609,7 @@ impl BoardApi {
             ShortcutAction::ExportPng => self.run_hud_command(HudCommand::ExportPng),
             ShortcutAction::Undo => self.run_hud_command(HudCommand::Undo),
             ShortcutAction::Redo => self.run_hud_command(HudCommand::Redo),
-            ShortcutAction::ApplyTool(tool) => self.apply_tool(tool),
+            ShortcutAction::ApplyTool(tool) => self.run_hud_command(HudCommand::Tool(tool)),
             ShortcutAction::SelectAll => {
                 let ids: Vec<ElementId> = self
                     .doc
@@ -2610,6 +2629,13 @@ impl BoardApi {
     /// Switch tools the way a tool-bar click does: leave text editing, drop any
     /// in-flight draft and marquee.
     fn apply_tool(&mut self, tool: Tool) {
+        self.pending_press = None;
+        if !matches!(
+            tool,
+            Tool::Rect | Tool::Ellipse | Tool::Connector | Tool::Line
+        ) {
+            self.chrome.repeat = false;
+        }
         if self.editing.is_some() {
             self.end_editing();
         }
@@ -3068,10 +3094,171 @@ impl BoardApi {
             .map(|pos| self.camera.screen_to_world(viewport.local_pixels(pos)))
     }
 
+    /// egui can receive a press, movement and release between two paints.
+    /// Its drag response never starts in that case. Use the ordered samples
+    /// for drawing, and only capture a press that started on the canvas.
+    fn draw_samples(&mut self, response: &egui::Response, viewport: CanvasViewport) {
+        use egui::{Event, PointerButton};
+        use gesture::PointerEvent::{Move, Press, Release};
+        let ctx = &response.ctx;
+        let (samples, mods) = ctx.input(|i| {
+            let samples = i
+                .events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Event::PointerButton {
+                            button: PointerButton::Primary,
+                            ..
+                        } | Event::PointerMoved(_)
+                            | Event::PointerGone
+                            | Event::WindowFocused(false)
+                    )
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            (samples, i.modifiers)
+        });
+        let mut captured = self.gesture.draft.is_some();
+        let mut events = Vec::new();
+        let pointer = |events, m: egui::Modifiers| BoardCommand::Pointer {
+            events,
+            screen: true,
+            shift: m.shift,
+            free: m.ctrl || m.command,
+            centered: m.alt,
+        };
+        for event in samples {
+            match event {
+                Event::PointerButton {
+                    pos, pressed: true, ..
+                } if response.interact_rect.contains(pos)
+                    && ctx
+                        .layer_id_at(pos)
+                        .is_none_or(|layer| layer == response.layer_id) =>
+                {
+                    captured = true;
+                    events.push(Press {
+                        at: viewport.local_pixels(pos),
+                    });
+                }
+                Event::PointerMoved(pos) if captured => {
+                    events.push(Move {
+                        at: viewport.local_pixels(pos),
+                    });
+                }
+                Event::PointerButton {
+                    pos,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } if captured => {
+                    captured = false;
+                    events.push(Release {
+                        at: viewport.local_pixels(pos),
+                    });
+                    // Each release owns its modifiers, even when another
+                    // gesture begins before the next paint.
+                    self.send(pointer(std::mem::take(&mut events), modifiers));
+                    if self.gesture.tool == Tool::Select {
+                        return;
+                    }
+                }
+                Event::PointerGone | Event::WindowFocused(false) if captured => {
+                    self.send(BoardCommand::Shortcut {
+                        action: e6_editor::shortcut::ShortcutAction::CancelGesture,
+                    });
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if !events.is_empty() {
+            self.send(pointer(events, mods));
+        }
+    }
+
+    fn quick_drag(&mut self, response: &egui::Response) -> Option<(egui::Pos2, egui::Pos2)> {
+        let ctx = &response.ctx;
+        if response.drag_started()
+            || response.dragged()
+            || response.drag_stopped()
+            || self.chrome.keyboard_busy()
+            || egui::Popup::is_any_open(ctx)
+        {
+            self.pending_press = None;
+            return None;
+        }
+        let (origin, release, lost) = ctx.input(|i| {
+            let press = i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => Some(*pos),
+                _ => None,
+            });
+            let end = i
+                .pointer
+                .primary_released()
+                .then(|| i.pointer.interact_pos())
+                .flatten();
+            (press, end, !i.focused || !i.pointer.primary_down())
+        });
+        if let Some(pos) = origin {
+            self.pending_press = (response.interact_rect.contains(pos)
+                && ctx
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == response.layer_id))
+            .then_some(pos);
+        }
+        if let Some(end) = release {
+            let start = self.pending_press.take()?;
+            return (start.distance(end) > gesture::CLICK_SLOP_PX).then_some((start, end));
+        }
+        if lost {
+            self.pending_press = None;
+        }
+        None
+    }
+
     fn handle_canvas_gesture(&mut self, response: &egui::Response, viewport: CanvasViewport) {
         let primary = egui::PointerButton::Primary;
         let middle = egui::PointerButton::Middle;
-        let wants_pan = self.gesture.tool == Tool::Pan || self.space_held(&response.ctx);
+        let wants_pan = self.gesture.tool == Tool::Pan
+            || (self.gesture.draft.is_none() && self.space_held(&response.ctx));
+        if (wants_pan || matches!(self.gesture.tool, Tool::Select | Tool::Eraser))
+            && let Some((start, end)) = self.quick_drag(response)
+        {
+            if self.editing.is_some() {
+                self.end_editing();
+            }
+            if wants_pan {
+                let delta = (end - start) * viewport.pixels_per_point;
+                self.send(BoardCommand::Pan {
+                    delta: Point::new(delta.x, delta.y),
+                });
+            } else {
+                let mods = response.ctx.input(|i| i.modifiers);
+                let at = viewport.local_pixels(end);
+                self.send(BoardCommand::Pointer {
+                    events: vec![
+                        gesture::PointerEvent::Press {
+                            at: viewport.local_pixels(start),
+                        },
+                        gesture::PointerEvent::Move { at },
+                        gesture::PointerEvent::Release { at },
+                    ],
+                    screen: true,
+                    shift: mods.shift,
+                    free: mods.ctrl || mods.command,
+                    centered: mods.alt,
+                });
+            }
+            return;
+        }
         if response.drag_started_by(egui::PointerButton::Secondary)
             || response.drag_started_by(middle)
             || (response.drag_started_by(primary) && wants_pan)
@@ -3107,6 +3294,25 @@ impl BoardApi {
         if let Some(pos) = self.chrome.dropped_at.take() {
             let at = self.camera.screen_to_world(viewport.local_pixels(pos));
             events.push(gesture::PointerEvent::Release { at });
+        } else if matches!(
+            self.gesture.tool,
+            Tool::Rect
+                | Tool::Ellipse
+                | Tool::Line
+                | Tool::Connector
+                | Tool::Frame
+                | Tool::Pen
+                | Tool::Sticky
+                | Tool::Text
+                | Tool::Comment
+        ) {
+            if !wants_pan
+                && !self.chrome.keyboard_busy()
+                && !egui::Popup::is_any_open(&response.ctx)
+            {
+                self.draw_samples(response, viewport);
+            }
+            return;
         } else if response.double_clicked_by(primary)
             && !wants_pan
             && self.gesture.tool == Tool::Select
@@ -3282,6 +3488,41 @@ impl BoardApi {
         }
     }
 
+    /// Make room for a narrow-screen editor once, before it takes focus.
+    /// Moving the camera leaves the object at the user's chosen world position.
+    fn reveal_editor(&mut self, viewport: CanvasViewport, elements: &[Element]) {
+        let rect = viewport.rect;
+        if self.editing_focused
+            || rect.width() >= 760.
+            || rect.width() < 140.
+            || rect.height() < 230.
+        {
+            return;
+        }
+        let Some(id) = self.editing else { return };
+        let Some(e) = elements.iter().find(|e| e.id == id && e.is_node()) else {
+            return;
+        };
+        let safe = egui::Rect::from_min_max(
+            rect.min + egui::vec2(76., 122.),
+            rect.max - egui::vec2(12., 70.),
+        );
+        let bounds = egui::Rect::from_two_pos(
+            viewport.project(&self.camera, e.bounds.min),
+            viewport.project(&self.camera, e.bounds.max),
+        );
+        let room = ((safe.size() - bounds.size()) * 0.5).max(egui::Vec2::ZERO);
+        let target = bounds
+            .center()
+            .clamp(safe.center() - room, safe.center() + room);
+        let delta = (target - bounds.center()) * viewport.pixels_per_point;
+        if delta.length_sq() > 0.25 {
+            self.send(BoardCommand::Pan {
+                delta: Point::new(delta.x, delta.y),
+            });
+        }
+    }
+
     /// The inline text editor for text/sticky elements, anchored over the canvas.
     fn draw_text_editor(&mut self, ctx: &egui::Context, viewport: CanvasViewport) {
         let Some(id) = self.editing else { return };
@@ -3413,7 +3654,9 @@ impl BoardApi {
                     element
                 }
                 e6_editor::gesture::Draft::Shape { kind, start, end } => {
-                    let corner = if *kind != ElementKind::Frame && ui.input(|i| i.modifiers.alt) {
+                    let corner = if matches!(kind, ElementKind::Rect | ElementKind::Ellipse)
+                        && ui.input(|i| i.modifiers.alt)
+                    {
                         Point::new(2. * start.x - end.x, 2. * start.y - end.y)
                     } else {
                         *start
@@ -3424,7 +3667,17 @@ impl BoardApi {
                         Aabb::from_two_points(corner, *end),
                         0x0000_0000,
                     );
-                    if *kind == ElementKind::Frame {
+                    if matches!(
+                        kind,
+                        ElementKind::Sticky | ElementKind::Comment | ElementKind::Text
+                    ) {
+                        element.color = match kind {
+                            ElementKind::Sticky => self.chrome.note_color(),
+                            ElementKind::Comment => self.chrome.drawing.comment,
+                            _ => 0,
+                        };
+                        element.stroke_width = 0.;
+                    } else if *kind == ElementKind::Frame {
                         element.color = self.chrome.drawing.frame;
                         let p = self.default_stroke(*kind);
                         element.stroke_color = p.color;
@@ -3553,6 +3806,32 @@ impl BoardApi {
         }
 
         let project = |world| viewport.project(&self.camera, world);
+        if let Some(gesture::Draft::Shape { kind, start, end }) = self.gesture.draft
+            && let Some(preview) = elements.last()
+        {
+            if matches!(
+                kind,
+                ElementKind::Sticky | ElementKind::Comment | ElementKind::Text
+            ) {
+                painter.rect_stroke(
+                    egui::Rect::from_two_pos(project(start), project(end)),
+                    3.,
+                    ui.visuals().selection.stroke,
+                    egui::StrokeKind::Outside,
+                );
+            }
+            let size = preview.bounds.size();
+            if size.width.min(size.height) * self.camera.zoom / viewport.pixels_per_point
+                > gesture::CLICK_SLOP_PX
+            {
+                e6_ui::size_badge(
+                    &painter,
+                    viewport.rect,
+                    project(end),
+                    &format!("{:.0} × {:.0}", size.width, size.height),
+                );
+            }
+        }
         let selected = elements
             .iter()
             .filter(|element| !element.hidden && self.selection.contains(element.id));
@@ -3669,6 +3948,12 @@ impl BoardApi {
                     let active = hover.is_some_and(|p| p.distance(pos) < 9.);
                     if active {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                        let hint = if plus {
+                            "Click to add a shape · Drag to connect"
+                        } else {
+                            "Drag to reconnect"
+                        };
+                        e6_ui::size_badge(&painter, viewport.rect, pos, hint);
                     }
                     let white = egui::Color32::WHITE;
                     if plus {
@@ -4251,12 +4536,14 @@ impl BoardApi {
         let elements = if response.clicked()
             || response.dragged()
             || response.drag_stopped()
+            || ui.input(|i| i.pointer.primary_released())
             || command != HudCommand::None
         {
             self.doc.elements()
         } else {
             elements
         };
+        self.reveal_editor(viewport, &elements);
         self.paint(renderer, ui, viewport, &elements, response.hover_pos());
         if self.chrome.minimap {
             self.draw_minimap(ui, viewport, &elements);

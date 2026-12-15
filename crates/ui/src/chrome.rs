@@ -240,6 +240,14 @@ pub struct DrawingDefaults {
     pub font_size: Option<f32>,
 }
 
+impl DrawingDefaults {
+    /// An empty label cannot make a new shape visible.
+    pub fn shape_visible(&self) -> bool {
+        self.fill >> 24 != 0
+            || (!self.borderless && self.pen.width > 0. && self.pen.color >> 24 != 0)
+    }
+}
+
 impl Default for DrawingDefaults {
     fn default() -> Self {
         Self {
@@ -359,6 +367,7 @@ impl Chrome {
     }
 
     pub fn draw(&mut self, ctx: &Context, view: &BoardView<'_>) -> HudCommand {
+        crate::diagram::begin_tool_frame(ctx);
         let mut cmd = HudCommand::None;
         let size = ctx.content_rect().size();
         let compact = size.x < 740.;
@@ -891,12 +900,8 @@ impl Chrome {
                                     );
                                     icons::paint(&painter, rect, icon, ACCENT);
                                 }
-                                if button.drag_stopped_by(egui::PointerButton::Primary)
-                                    && let Some(pos) = button.interact_pointer_pos()
-                                    && ctx.content_rect().contains(pos)
-                                    && ctx
-                                        .layer_id_at(pos)
-                                        .is_none_or(|layer| layer.order == egui::Order::Background)
+                                if sense.senses_drag()
+                                    && let Some(pos) = crate::diagram::dropped(ui, &button)
                                     && let Some(tool) = tool
                                 {
                                     self.panel = None;
@@ -910,7 +915,11 @@ impl Chrome {
                                         self.panel = None;
                                     }
                                     if let Some(t) = tool {
-                                        *cmd = HudCommand::Tool(t);
+                                        *cmd = HudCommand::Tool(if t == active {
+                                            Tool::Select
+                                        } else {
+                                            t
+                                        });
                                     }
                                 }
                                 if icon == Icon::Shapes {
@@ -1770,7 +1779,7 @@ fn freehand(ui: &mut Ui, pen: &mut PenSettings, view: &BoardView<'_>, cmd: &mut 
         ui.allocate_ui(vec2(182., 34.), |ui| pen_colors(ui, pen));
         ui.separator();
     }
-    let room = (ui.ctx().content_rect().width() - 172.) / PEN_WIDTHS.len() as f32;
+    let room = (ui.ctx().content_rect().width() - 216.) / PEN_WIDTHS.len() as f32;
     width_samples(ui, pen, room.clamp(20., 36.));
     if wide {
         pen_width(ui, pen);
