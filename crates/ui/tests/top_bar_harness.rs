@@ -71,3 +71,44 @@ fn selection_actions_and_diagram_tools() -> Result<(), Box<dyn std::error::Error
     );
     Ok(())
 }
+
+#[test]
+fn play_a_presentation_in_the_selected_palette() -> Result<(), Box<dyn std::error::Error>> {
+    use e6_editor::catalog::{Preset, Scheme};
+    let mut h = board(Board::default());
+    for name in ["Templates", "Coast", "Play Ultrazoom"] {
+        h.get_by_label(name).click();
+        h.run();
+    }
+    assert_eq!(
+        h.state().command,
+        HudCommand::UseTemplate {
+            template: Preset::UltraZoom,
+            scheme: Scheme::Coast,
+            present: true
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn edit_a_two_step_camera_button() -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = board(Board {
+        selected: true,
+        ..Default::default()
+    });
+    for name in ["Arrange", "Presentation button…", "Add move", "Save button"] {
+        h.get_by_label(name).click();
+        h.run();
+    }
+    assert_eq!(h.state().command, HudCommand::SaveButton);
+    let (_, steps) = h
+        .state()
+        .chrome
+        .button_editor
+        .as_ref()
+        .ok_or("lost draft")?;
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].target.raw(), 2);
+    Ok(())
+}

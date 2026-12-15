@@ -279,6 +279,9 @@ pub struct Controls {
 
 #[derive(Default)]
 pub struct Chrome {
+    pub button_editor: Option<(ElementId, Vec<e6_scene::CameraStep>)>,
+    pub(super) category: &'static str,
+    pub scheme: e6_editor::catalog::Scheme,
     pub dark: bool,
     pub controls: Controls,
     pub dropped_at: Option<egui::Pos2>,
@@ -333,7 +336,10 @@ impl Chrome {
     }
 
     pub fn keyboard_busy(&self) -> bool {
-        self.renaming || self.confirm_reset.is_some()
+        self.renaming
+            || self.confirm_reset.is_some()
+            || self.panel == Some(DrawerTab::Library)
+            || self.button_editor.is_some()
     }
 
     pub fn note_color(&self) -> u32 {
@@ -497,6 +503,7 @@ impl Chrome {
             |ui| {
                 ui.horizontal(|ui| {
                     let side = if compact { 28. } else { 34. };
+                    self.presentations(ui, view, &mut cmd, side);
                     if !view.in_room
                         && !view.read_only
                         && glyph(ui, Icon::Trash, "Clear local data…", false, side).clicked()
@@ -610,7 +617,9 @@ impl Chrome {
             self.rail(ctx, view, &mut cmd);
         }
         self.navigation(ctx, view, &mut cmd);
-        if self.panel.is_some() {
+        if self.panel == Some(DrawerTab::Library) {
+            self.gallery(ctx, &mut cmd);
+        } else if self.panel.is_some() {
             self.inspector(ctx, view, &mut cmd);
         } else if !view.read_only && size.y >= 260. {
             if view.selection_rect.is_some() {
@@ -661,6 +670,21 @@ impl Chrome {
                 );
             }
         }
+        if size.x >= 1170.
+            && self.panel.is_none()
+            && view.selection_rect.is_none()
+            && !view.read_only
+            && view.active == Tool::Select
+        {
+            bar(
+                ctx,
+                "gallery previews",
+                Align2::CENTER_TOP,
+                vec2(40., 12.),
+                |ui| self.showcase(ui),
+            );
+        }
+        self.button_dialog(ctx, view, &mut cmd);
         if let Some(notice) = &hud.notice {
             bar(ctx, "notice", Align2::CENTER_BOTTOM, vec2(0., -74.), |ui| {
                 ui.set_max_width((size.x - 96.).clamp(96., 440.));
@@ -1295,7 +1319,7 @@ impl Chrome {
             });
     }
 
-    fn selection_bar(&self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
+    fn selection_bar(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
         let size = ctx.content_rect().size();
         let compact = size.x < 760.;
         let selected = view
@@ -1381,6 +1405,43 @@ impl Chrome {
                                 && ui.button("Duplicate").clicked()
                             {
                                 *cmd = HudCommand::Duplicate;
+                            }
+                            if !view.available.any_selected_locked
+                                && selected
+                                    .clone()
+                                    .all(|e| e.kind == ElementKind::Frame && !e.story_frame())
+                            {
+                                if selected.clone().any(|e| e.diagram.presentation.is_some()) {
+                                    if ui.button("Release from presentation").clicked() {
+                                        *cmd = HudCommand::ReleasePresentation;
+                                    }
+                                } else if ui.button("Create presentation").clicked() {
+                                    *cmd = HudCommand::CreatePresentation;
+                                }
+                            }
+                            if selected.clone().count() == 1
+                                && let Some(e) = selected.clone().next()
+                                && e.is_node()
+                                && let Some(f) = view
+                                    .elements
+                                    .iter()
+                                    .find(|f| f.kind == ElementKind::Frame && !f.hidden)
+                            {
+                                if !e.locked && ui.button("Presentation button…").clicked() {
+                                    self.button_editor = Some((
+                                        e.id,
+                                        if e.button.is_empty() {
+                                            vec![e6_scene::CameraStep::fit(f.id)]
+                                        } else {
+                                            e.button.clone()
+                                        },
+                                    ));
+                                    ui.close();
+                                }
+                                if !e.button.is_empty() && ui.button("Test button").clicked() {
+                                    *cmd = HudCommand::PlayButton(e.id);
+                                    ui.close();
+                                }
                             }
                             arrange(ui, view, cmd);
                             if !view.available.any_selected_locked {
@@ -1653,6 +1714,12 @@ pub fn presentation(
                     );
                 }
                 ui.separator();
+                if !overview
+                    && e6_editor::catalog::parent_of(frames, index).is_some()
+                    && glyph(ui, Icon::Up, "Parent topic   ↑", false, 30.).clicked()
+                {
+                    cmd = HudCommand::ParentSlide;
+                }
                 if glyph(ui, Icon::Back, "Previous frame", false, 32.).clicked() {
                     cmd = HudCommand::BeginPresentation(index.saturating_sub(1));
                 }
@@ -1687,7 +1754,7 @@ pub fn presentation(
                 .response
                 .on_hover_text("Jump to frame");
                 if glyph(ui, Icon::Next, "Next frame", false, 32.).clicked() {
-                    cmd = HudCommand::BeginPresentation((index + 1).min(count.saturating_sub(1)));
+                    cmd = HudCommand::NextSlide;
                 }
                 ui.separator();
                 let (icon, label) = if playing {

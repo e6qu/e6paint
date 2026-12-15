@@ -1,0 +1,324 @@
+//! Editable layouts shared by the gallery, document insertion and remote clients.
+//! Local element IDs refer only to this layout. Hosts remap anchors when inserting.
+use crate::templates::{SIZE, Template};
+use e6_scene::{
+    Aabb, Anchor, Element, ElementId, ElementKind as Kind, Family, Form, Point, Route, Side, Size,
+    TextAlign, Tip,
+};
+
+mod agile;
+mod stories;
+pub use stories::{ULTRA, art_inset, inset};
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Preset {
+    Retrospective,
+    SprintPlanning,
+    Kanban,
+    Workflow,
+    Bpmn,
+    Pitch,
+    TopicMap,
+    UltraZoom,
+    InfiniteArt,
+    Flowchart,
+    MindMap,
+    OrgChart,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Scheme {
+    #[default]
+    Iris,
+    Coast,
+    Citrus,
+    Midnight,
+}
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub paper: u32,
+    pub ink: u32,
+    pub accent: u32,
+    pub fills: [u32; 4],
+}
+
+impl Scheme {
+    pub const ALL: [Self; 4] = [Self::Iris, Self::Coast, Self::Citrus, Self::Midnight];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Iris => "Iris",
+            Self::Coast => "Coast",
+            Self::Citrus => "Citrus",
+            Self::Midnight => "Midnight",
+        }
+    }
+    pub fn palette(self) -> Palette {
+        let (paper, ink, accent, fills) = match self {
+            Self::Iris => (
+                0xFFFA_F9FF,
+                0xFF22_2054,
+                0xFF55_42D6,
+                [0xFFCD_C5FF, 0xFFAB_EDCF, 0xFFFF_DD85, 0xFFFF_BFAD],
+            ),
+            Self::Coast => (
+                0xFFF2_FBFC,
+                0xFF0D_355A,
+                0xFF00_7384,
+                [0xFF95_E6DC, 0xFFFF_D9A0, 0xFFA8_D9FF, 0xFFB7_ECBA],
+            ),
+            Self::Citrus => (
+                0xFFFF_FBEF,
+                0xFF4D_2449,
+                0xFFAD_354A,
+                [0xFFFF_B394, 0xFFFF_D841, 0xFFDE_EC85, 0xFFFF_CFE1],
+            ),
+            Self::Midnight => (
+                0xFF19_203F,
+                0xFFF6_F5FF,
+                0xFF6D_53CE,
+                [0xFFA9_B8FF, 0xFFAE_F2E7, 0xFFE9_AFED, 0xFFEB_F78C],
+            ),
+        };
+        Palette {
+            paper,
+            ink,
+            accent,
+            fills,
+        }
+    }
+}
+
+impl Preset {
+    pub const ALL: [Self; 12] = [
+        Self::UltraZoom,
+        Self::TopicMap,
+        Self::Pitch,
+        Self::InfiniteArt,
+        Self::Retrospective,
+        Self::SprintPlanning,
+        Self::Kanban,
+        Self::Workflow,
+        Self::Bpmn,
+        Self::Flowchart,
+        Self::MindMap,
+        Self::OrgChart,
+    ];
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Retrospective => "Retrospective",
+            Self::SprintPlanning => "Sprint planning",
+            Self::Kanban => "Kanban board",
+            Self::Workflow => "Review workflow",
+            Self::Bpmn => "BPMN approval",
+            Self::InfiniteArt => "Infinite garden",
+            Self::Pitch => "Project pitch",
+            Self::TopicMap => "Zoomable topics",
+            Self::UltraZoom => "Ultrazoom",
+            Self::Flowchart => "Flowchart",
+            Self::MindMap => "Mind map",
+            Self::OrgChart => "Org chart",
+        }
+    }
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::Retrospective | Self::SprintPlanning | Self::Kanban => "Agile",
+            Self::InfiniteArt | Self::Pitch | Self::TopicMap | Self::UltraZoom => "Presentations",
+            _ => "Diagrams",
+        }
+    }
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Retrospective => "Celebrate wins, name friction and agree on an experiment.",
+            Self::SprintPlanning => "Set a goal, compare effort with capacity and assign work.",
+            Self::Kanban => "Move individual cards from backlog to done.",
+            Self::Workflow => "Map peer review, revisions and release.",
+            Self::Bpmn => "Route an invoice through an exclusive approval gateway.",
+            Self::InfiniteArt => "Play a continuous dive through six layers of botanical art.",
+            Self::Pitch => "Present four scenes in sequence, from problem to pilot.",
+            Self::TopicMap => "Start with a map. Click a topic to dive in, then zoom back out.",
+            Self::UltraZoom => {
+                "Step inside six nested scenes and zoom through the last one to start again."
+            }
+            Self::Flowchart => "Branch at a decision with two labeled paths.",
+            Self::MindMap => "Explore four connected ideas around a central theme.",
+            Self::OrgChart => "Map a team lead and three reporting lines.",
+        }
+    }
+    pub fn build(self, scheme: Scheme) -> Layout {
+        let mut l = Layout {
+            elements: Vec::new(),
+            size: Size::new(1200., 675.),
+            paint: scheme.palette(),
+        };
+        match self {
+            Self::Retrospective | Self::SprintPlanning | Self::Kanban => l.agile(self),
+            Self::Workflow | Self::Bpmn => l.process(self),
+            Self::Pitch => l.pitch(),
+            Self::InfiniteArt => l.garden(),
+            Self::TopicMap => l.topics(),
+            Self::UltraZoom => l.ultra(),
+            Self::Flowchart => l.diagram(Template::Flowchart),
+            Self::MindMap => l.diagram(Template::MindMap),
+            Self::OrgChart => l.diagram(Template::OrgChart),
+        }
+        l
+    }
+}
+
+impl From<Template> for Preset {
+    fn from(t: Template) -> Self {
+        match t {
+            Template::Flowchart => Self::Flowchart,
+            Template::MindMap => Self::MindMap,
+            Template::OrgChart => Self::OrgChart,
+        }
+    }
+}
+
+pub struct Layout {
+    pub elements: Vec<Element>,
+    pub size: Size,
+    paint: Palette,
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Aabb {
+    Aabb::from_min_size(Point::new(x, y), Size::new(w, h))
+}
+
+impl Layout {
+    fn add(&mut self, kind: Kind, b: Aabb, fill: u32) -> &mut Element {
+        let id = ElementId::from_raw(self.elements.len() as u64 + 1);
+        let mut e = Element::new(id, kind, b, fill);
+        e.provenance = Some("template".into());
+        self.elements.push_mut(e)
+    }
+
+    fn frame(&mut self, name: &str) {
+        let e = self.add(
+            Kind::Frame,
+            Aabb::from_min_size(Point::ZERO, self.size),
+            self.paint.paper,
+        );
+        e.text = name.into();
+        e.font_size = 20.;
+        e.stroke_color = 0xFFB9_BED6;
+        e.stroke_width = 1.5;
+    }
+
+    fn label(&mut self, b: Aabb, text: &str, size: f32, ink: u32, bold: bool) {
+        let e = self.add(Kind::Text, b, ink);
+        e.text = text.into();
+        e.font_size = size;
+        e.diagram.typography.bold = bold;
+    }
+
+    fn node(&mut self, b: Aabb, form: Form, text: &str, color: u32) -> Element {
+        let ink = self.paint.ink;
+        let e = self.add(form.kind(), b, color);
+        e.diagram.form = form;
+        e.text = text.into();
+        e.font_size = 20.;
+        e.stroke_color = ink;
+        e.stroke_width = 2.;
+        e.clone()
+    }
+
+    fn edge(
+        &mut self,
+        a: &Element,
+        start: Side,
+        b: &Element,
+        end: Side,
+        text: &str,
+        route: Route,
+    ) -> &mut Element {
+        let (p, q) = (a.port(start), b.port(end));
+        let ink = self.paint.ink;
+        let e = self.add(Kind::Connector, Aabb::from_two_points(p, q), ink);
+        e.points = vec![p, q];
+        e.stroke_width = 2.5;
+        e.diagram.anchors = [
+            Some(Anchor {
+                id: a.id,
+                side: start,
+            }),
+            Some(Anchor {
+                id: b.id,
+                side: end,
+            }),
+        ];
+        e.diagram.route = route;
+        e.text = text.into();
+        e.font_size = 17.;
+        e
+    }
+
+    fn diagram(&mut self, t: Template) {
+        let d = t.build();
+        self.size = SIZE;
+        self.frame(d.title);
+        let nodes: Vec<_> = d
+            .nodes
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| self.node(n.bounds, n.form, n.text, self.paint.fills[i % 4]))
+            .collect();
+        for edge in d.edges {
+            let route = if t == Template::MindMap {
+                Route::Curve
+            } else {
+                Route::Elbow
+            };
+            let line = self.edge(
+                &nodes[edge.from],
+                edge.start,
+                &nodes[edge.to],
+                edge.end,
+                edge.text,
+                route,
+            );
+            if t != Template::Flowchart {
+                line.diagram.tips = [Tip::None; 2];
+            }
+        }
+    }
+}
+
+/// A root carries the story kind. Subsequent frames name its minted document
+/// ID so two instances of the same preset have independent playback paths.
+pub fn story_key(frame: &Element) -> Option<String> {
+    if frame.kind != Kind::Frame {
+        return None;
+    }
+    if let Some(path) = frame.diagram.presentation {
+        return Some(format!("custom:{}", path.raw()));
+    }
+    let name = frame.provenance.as_deref()?;
+    let suffix = name.strip_prefix("story:")?;
+    Some(if suffix.contains(':') {
+        name.to_string()
+    } else {
+        format!("{name}:{}", frame.id.raw())
+    })
+}
+
+pub fn inside(parent: Aabb, child: Aabb) -> bool {
+    parent != child && parent.contains(child.min) && parent.contains(child.max)
+}
+
+/// Immediate geometric parent, independent of slide order.
+pub fn parent_of(frames: &[Element], index: usize) -> Option<usize> {
+    let child = frames.get(index)?.bounds;
+    frames
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| inside(f.bounds, child))
+        .min_by(|(_, a), (_, b)| {
+            let area = |e: &Element| e.bounds.size().width * e.bounds.size().height;
+            area(a).total_cmp(&area(b))
+        })
+        .map(|(i, _)| i)
+}

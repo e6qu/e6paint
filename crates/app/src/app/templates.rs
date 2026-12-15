@@ -1,93 +1,113 @@
-//! Diagram presets create real nodes, bound edges and a presentation frame in one edit.
+//! Allocate document handles in layout order. A template inserts in one undo step.
 use super::*;
-use e6_editor::templates::{SIZE, Template};
+use e6_editor::catalog::{Preset, Scheme, story_key};
+use std::collections::BTreeMap;
 
 impl BoardApi {
-    pub(super) fn insert_diagram(
+    pub(super) fn insert_template(
         &mut self,
-        template: Template,
-        center: Point,
-    ) -> Result<(), String> {
-        self.apply_tool(Tool::Select);
-        let diagram = template.build();
-        let mut origin = Point::new(center.x - SIZE.width * 0.5, center.y - SIZE.height * 0.5);
-        // A new frame must not silently adopt existing work underneath it.
+        template: Preset,
+        scheme: Scheme,
+        present: bool,
+    ) -> Result<Vec<ElementId>, String> {
+        let layout = template.build(scheme);
+        let size = layout.size;
+        let center = self.viewport_center_world();
+        let mut origin = Point::new(center.x - size.width * 0.5, center.y - size.height * 0.5);
+        // Keep existing work outside the new presentation, even on a hidden layer.
         self.doc.with_elements(|es| {
-            let rect = Aabb::from_min_size(origin, SIZE);
+            let rect = Aabb::from_min_size(origin, size);
             if es.iter().any(|e| e.bounds.intersects(rect)) {
                 for e in es {
                     origin.x = origin.x.max(e.bounds.max.x + 216.);
                 }
             }
         });
-        let bounds = Aabb::from_min_size(origin, SIZE);
-        let frame = ElementSpec::simple(ElementKind::Frame, bounds, 0xFFFF_FFFF)
-            .outlined(0xFFCC_D0DE, 1.5)
-            .with_text(diagram.title.into(), 18.);
-        let frame_id = self.doc.insert_frame(&frame).map_err(|e| e.to_string())?;
-        let mut nodes = Vec::new();
-        for n in diagram.nodes {
-            let rect = Aabb::from_min_size(
-                Point::new(n.bounds.min.x + origin.x, n.bounds.min.y + origin.y),
-                n.bounds.size(),
-            );
-            let mut spec = ElementSpec::simple(n.form.kind(), rect, n.color)
-                .outlined(0xFF44_4666, 1.8)
-                .with_text(n.text.into(), 20.);
-            spec.diagram.form = n.form;
-            let id = self.doc.insert_element(&spec).map_err(|e| e.to_string())?;
-            let mut node = Element::new(id, spec.kind, rect, n.color);
-            node.diagram = spec.diagram;
-            nodes.push(node);
-        }
-        for edge in diagram.edges {
-            let a = nodes.get(edge.from).ok_or("Missing source node")?;
-            let b = nodes.get(edge.to).ok_or("Missing target node")?;
-            let start = a.port(edge.start);
-            let end = b.port(edge.end);
-            let mut line = ElementSpec::simple(
-                ElementKind::Connector,
-                Aabb::from_two_points(start, end),
-                0xFF44_4666,
-            )
-            .with_points(vec![start, end])
-            .outlined(0xFF44_4666, 2.4)
-            .with_text(edge.text.into(), 17.);
-            line.diagram.anchors = [
-                Some(Anchor {
-                    id: a.id,
-                    side: edge.start,
-                }),
-                Some(Anchor {
-                    id: b.id,
-                    side: edge.end,
-                }),
-            ];
-            line.diagram.route = if template == Template::MindMap {
-                Route::Curve
-            } else {
-                Route::Elbow
+        let translate = |p: Point| Point::new(p.x + origin.x, p.y + origin.y);
+        let mut elements = layout.elements;
+        for e in &mut elements {
+            e.bounds = Aabb {
+                min: translate(e.bounds.min),
+                max: translate(e.bounds.max),
             };
-            if template != Template::Flowchart {
-                line.diagram.tips = [Tip::None; 2];
+            if !e.is_line() && !e.bounds.size().is_positive() {
+                return Err("Move closer to the board origin to insert this template".into());
             }
-            self.doc.insert_element(&line).map_err(|e| e.to_string())?;
+            for p in &mut e.points {
+                *p = translate(*p);
+            }
         }
+        self.exit_present();
+        self.apply_tool(Tool::Select);
+        self.chrome.panel = None;
+        self.chrome.scheme = scheme;
+        let mut ids = BTreeMap::new();
+        let mut frames = Vec::new();
+        let mut deck = None;
+        let mut buttons = Vec::new();
+        for mut e in elements {
+            for a in e.diagram.anchors.iter_mut().flatten() {
+                a.id = *ids.get(&a.id).ok_or("Unknown template anchor")?;
+            }
+            let local = e.id;
+            if !e.button.is_empty() {
+                buttons.push((local, std::mem::take(&mut e.button)));
+            }
+            let frame = e.kind == ElementKind::Frame;
+            if frame && deck.is_some() {
+                e.provenance = deck.clone();
+            }
+            // Parents precede children, so new objects attach to the innermost
+            // existing frame without retroactively adopting earlier artwork.
+            e.id = self
+                .doc
+                .insert_element(&ElementSpec::of(&e))
+                .map_err(|e| e.to_string())?;
+            ids.insert(local, e.id);
+            if frame {
+                if frames.is_empty() {
+                    deck = story_key(&e);
+                }
+                frames.push(e.id);
+            }
+        }
+        for (source, mut steps) in buttons {
+            for s in &mut steps {
+                s.target = *ids.get(&s.target).ok_or("Unknown template button target")?;
+            }
+            self.doc
+                .set_button(*ids.get(&source).ok_or("Missing template button")?, &steps)
+                .map_err(|e| e.to_string())?;
+        }
+        let root = *frames.first().ok_or("Template needs a frame")?;
         self.doc.commit();
         self.dirty = true;
-        self.selection.set([frame_id]);
+        self.selection.set([root]);
         self.fitted = true;
         let v = self.last_viewport;
         let area = Size::new(
             (v.width - 160. * self.pixels_per_point).max(v.width * 0.6),
             (v.height - 288. * self.pixels_per_point).max(v.height * 0.5),
         );
-        let mut camera = Self::camera_fit(bounds, area);
+        let mut camera = Self::camera_fit(Aabb::from_min_size(origin, size), area);
         camera.pan_by(Point::new(
             (v.width - area.width) * 0.5,
             (v.height - area.height) * 0.5 + 24. * self.pixels_per_point,
         ));
-        self.fly_to(camera);
-        Ok(())
+        if present {
+            self.camera = camera;
+            let start = self
+                .presentation_frames()
+                .iter()
+                .position(|f| f.id == root)
+                .ok_or("Missing template frame")?;
+            self.begin_path(start);
+            if self.art() && !self.chrome.reduced_motion {
+                self.auto_play = Some(Instant::now());
+            }
+        } else {
+            self.fly_to(camera);
+        }
+        Ok(frames)
     }
 }

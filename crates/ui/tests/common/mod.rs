@@ -67,7 +67,15 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                         hud: &hud,
                         available: &available,
                         active: state.active,
-                        elements: &[element],
+                        elements: &[
+                            element,
+                            Element::new(
+                                ElementId::from_raw(2),
+                                ElementKind::Frame,
+                                Aabb::from_min_size(Point::ZERO, Size::new(300., 200.)),
+                                0,
+                            ),
+                        ],
                         selection: &selection,
                         selection_rect: state.selected.then(|| {
                             egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(100.))

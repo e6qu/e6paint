@@ -123,6 +123,9 @@ impl BoardApi {
     }
 
     pub(super) fn persist_defaults(&mut self) -> Result<(), String> {
+        if self.demo {
+            return Ok(());
+        }
         let prefs = Preferences {
             dark: self.chrome.dark,
             drawing: self.chrome.drawing,

@@ -129,6 +129,9 @@ pub fn dark_palette(elements: &mut [Element]) {
         a > 0 && r.max(g).max(b) < 120 && r.max(g).max(b) - r.min(g).min(b) < 40
     };
     for e in elements {
+        if e.story_frame() || e.provenance.as_deref() == Some("template") {
+            continue;
+        }
         if e.kind == ElementKind::Frame && e.color == 0xFFFF_FFFF {
             e.color = 0xFF28_2B3C;
         }
@@ -574,7 +577,7 @@ fn svg_color(color: u32) -> String {
 /// SVG text export: `<text>` elements at element positions (no glyph outlines).
 fn svg_text_lines(e: &Element) -> Result<Vec<String>, String> {
     use e6_scene::{Family, TextAlign};
-    if e.text.is_empty() {
+    if e.story_frame() || e.text.is_empty() {
         return Ok(Vec::new());
     }
     let layout = label::layout(e)?;

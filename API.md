@@ -119,7 +119,7 @@ await send({op: "toolbar", command: "Fit"})
 | Place at a point | `{"op":"place","tool":"Sticky","at":{"x":200,"y":100}}` opens the editor. Set the label and send `{"op":"finish_editing"}`. Use `paste_at` with `at` for the board clipboard. |
 | Use a keyboard action | `{"op":"shortcut","action":"SelectAll"}` |
 | Move the camera | `{"op":"view","center":{"x":100,"y":100},"zoom":2}` |
-| Step through a presentation | `{"op":"navigate","direction":"next"}` also accepts `previous`, `first` and `last` |
+| Step through a presentation | `{"op":"navigate","direction":"next"}` also accepts `parent`, `previous`, `first` and `last` |
 | Reorder a frame | `{"op":"toolbar","command":{"OrderFrame":[7,-1]}}` moves frame ID 7 one step earlier |
 | Present | Create elements of kind `Frame`. Use `{"op":"toolbar","command":{"BeginPresentation":0}}` with a zero-based path index. String commands include `Overview`, `AutoPlay` and `ExitPresentation`. |
 | Import | Send `image` with `base64` PNG or JPEG bytes, or `code` with `source`, `mermaid` and `expand` |
@@ -128,6 +128,44 @@ await send({op: "toolbar", command: "Fit"})
 Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
 data. Browser PNG exports use the raster worker.
+
+## Templates and camera buttons
+
+Use `e6-app call '{"op":"templates"}'` to list layouts, schemes and frame
+counts. The same operations are available through HTTP, the browser and the
+MCP tools `board_templates`, `board_insert_template`, `board_set_button` and
+`board_activate_button`. MCP named tools omit the `op` field.
+
+```js
+const send = body => window.e6paint.command(body)
+const {frames} = await send({op:"insert_template", template:"Pitch", scheme:"Coast"})
+const {elements} = await send({op:"read"})
+const button = elements.find(e => e.button.some(s => s.target === frames[1]))
+await send({op:"set_button", id:button.id, steps:[
+  {target:frames[1], zoom:1.3, rotation:15, translation:{x:-0.1,y:0}, duration_ms:900},
+  {target:frames[1], zoom:1, rotation:0, translation:{x:0,y:0}, duration_ms:500}
+]})
+await send({op:"activate_button", id:button.id})
+```
+
+Insertion returns frame IDs in path order and selects the first. Scheme defaults
+to `Iris`. Add `present:true` to launch a presentation. Each inserted pitch,
+topic map, ultrazoom or art path is independent. Select ordinary frame IDs and
+send toolbar `CreatePresentation` or `ReleasePresentation` to group or detach
+custom frames. Toolbar `Present` uses the selected frame. In a presentation,
+`read.presentation.path` and its zero-based `index` refer to the current path.
+`parent` is the enclosing frame index, or null. `laps` counts zoom wraps.
+`rotation` is in degrees. `steps_remaining` counts queued moves after the
+current one. Check `view.transitioning` for motion in progress.
+
+Steps are absolute target poses. Zoom is 0.1–16 times the target fit, bounded
+by the board camera. Rotation is clockwise from −720 to 720 degrees. The camera
+center moves by fractions of frame width and height from −2 to 2 along each
+axis. Each move lasts 0–10,000 ms. Zero duration and reduced motion apply the
+pose immediately. Up to 32 moves are allowed. An empty array clears a button.
+Targets must be visible frames. A removed target causes activation to fail.
+Use `screenshot` with scope `editor` on a live host for the settled scripted
+pose or a sample of autoplay. Scope `viewport` samples the current clean view.
 
 ## Styles and diagram templates
 

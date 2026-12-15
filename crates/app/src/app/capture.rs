@@ -36,7 +36,7 @@ impl BoardApi {
             "width": self.last_viewport.width.round() as u32,
             "height": self.last_viewport.height.round() as u32,
             "world": self.camera.viewport_aabb(self.last_viewport),
-            "zoom": self.camera.zoom, "pixels_per_point": self.pixels_per_point,
+            "rotation":self.angle.to_degrees(), "zoom": self.camera.zoom, "pixels_per_point": self.pixels_per_point,
             "selection": self.selection.iter().collect::<Vec<_>>()
         })
     }
@@ -45,6 +45,7 @@ impl BoardApi {
         let mut result = self.capture_metadata(ScreenshotScope::Viewport);
         let mut elements = self.doc.elements();
         self.filter_slide(&mut elements);
+        self.turn_scene(&mut elements);
         if self.chrome.dark {
             e6_render::dark_palette(&mut elements);
         }
@@ -84,7 +85,7 @@ impl BoardApi {
     }
 
     pub(super) fn submit_capture(&mut self, ctx: &egui::Context) {
-        if self.camera_tween.is_some()
+        if (self.camera_tween.is_some() && self.auto_play.is_none())
             || self
                 .pending_capture
                 .as_ref()

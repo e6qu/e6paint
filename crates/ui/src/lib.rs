@@ -11,6 +11,7 @@ use e6_scene::{Camera, Element, ElementId, ElementKind};
 mod canvas;
 mod chrome;
 mod diagram;
+mod gallery;
 mod icons;
 pub use chrome::*;
 pub use diagram::{Pins, Shortcut};
@@ -182,6 +183,19 @@ pub enum HudCommand {
     Delete,
     Duplicate,
     BeginPresentation(usize),
+    CreatePresentation,
+    ReleasePresentation,
+    NextSlide,
+    #[serde(skip)]
+    SaveButton,
+    PlayButton(ElementId),
+    ParentSlide,
+    UseTemplate {
+        template: e6_editor::catalog::Preset,
+        scheme: e6_editor::catalog::Scheme,
+        #[serde(default)]
+        present: bool,
+    },
     ToggleGrid,
     ToggleTheme,
     #[serde(skip)]
@@ -386,7 +400,11 @@ pub fn draw_canvas_text(
     editing: Option<ElementId>,
 ) -> Result<(), String> {
     for element in elements {
-        if element.hidden || element.text.is_empty() || editing == Some(element.id) {
+        if element.hidden
+            || element.story_frame()
+            || element.text.is_empty()
+            || editing == Some(element.id)
+        {
             continue;
         }
         let scale = camera.zoom / viewport.pixels_per_point;

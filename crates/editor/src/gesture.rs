@@ -317,12 +317,30 @@ fn erase_step(
         .map_or_else(Vec::new, |e| vec![Command::Remove(e.id)])
 }
 
-/// Elements whose `frame` tag names `frame_id`, in paint order.
+/// Move nested slides with their parent, keeping each slide's own attachment tags.
 fn frame_members(elements: &[Element], frame_id: ElementId) -> Vec<ElementId> {
-    let key = format!("el_{}", frame_id.raw());
+    let Some(parent) = elements.iter().find(|e| e.id == frame_id) else {
+        return Vec::new();
+    };
+    let children: std::collections::HashSet<_> = elements
+        .iter()
+        .filter(|e| {
+            e.kind == ElementKind::Frame
+                && (e.id == frame_id || crate::catalog::inside(parent.bounds, e.bounds))
+        })
+        .map(|e| e.id)
+        .collect();
+    let tags: std::collections::HashSet<_> = children
+        .iter()
+        .map(|id| format!("el_{}", id.raw()))
+        .collect();
     elements
         .iter()
-        .filter(|e| e.frame.as_deref() == Some(key.as_str()))
+        .filter(|e| {
+            e.id != frame_id
+                && (children.contains(&e.id)
+                    || e.frame.as_ref().is_some_and(|tag| tags.contains(tag)))
+        })
         .map(|e| e.id)
         .collect()
 }

@@ -202,6 +202,30 @@ the egui pass on one shared wgpu surface.
   The web raster buffer is capped at 256 MiB. SVG embeds uploaded PNG and JPEG data.
   The rasterizer loads the same Ubuntu Light font bundled with egui. JSON is a lossy scene dump for grepping (D12).
 
+### Templates, paths and camera motion
+
+The editor catalog builds local scene objects from geometry and a palette.
+The UI paints thumbnails from those objects. The app translates them into a
+free region and remaps local anchors and forward button references to document
+IDs before committing the insertion. Generated paths use frame provenance and
+the root frame ID. Custom paths store a shared frame ID in diagram metadata.
+Order remains independent of paint order. Containment determines a topic's
+immediate parent. Ordinary documents without paths retain board-wide playback.
+
+The optional Loro `button` field stores a validated JSON array of camera poses.
+Legacy objects without this field have no action. The shell interpolates zoom
+logarithmically and applies rotation to display copies about the viewport pivot.
+Hit testing applies the inverse rotation. The clean screenshot uses the same
+display transform. Camera motion and the selected presentation stay local.
+
+Nested loops render a projected copy of the active deck inside the final
+frame. At the end of the dive the camera switches to the equivalent projection
+of the original root. This repeats without shrinking stored geometry or
+increasing the global zoom limit. The art loop also projects the outer petals
+across the boundary and uses constant log-zoom speed. A loop needs a visible,
+strictly nested path. Reordering or moving frames out of containment leaves
+ordinary slide navigation available.
+
 ## 7. The DSL ("mol") and importers
 
 Hybrid arrows + blocks (D18). Sketch:

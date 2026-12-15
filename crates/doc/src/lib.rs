@@ -21,7 +21,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use e6_scene::{
-    Aabb, Diagram, Element, ElementId, ElementKind, ImageAsset, Point, ResizeOrigin, Size,
+    Aabb, CameraStep, Diagram, Element, ElementId, ElementKind, ImageAsset, Point, ResizeOrigin,
+    Size,
 };
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 
@@ -29,6 +30,13 @@ use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 #[derive(Debug, Clone, Default)]
 pub struct BoardState {
     pub elements: Vec<Element>,
+}
+
+fn write_button(map: &LoroMap, steps: &[CameraStep]) -> Result<(), DocError> {
+    CameraStep::validate(steps).map_err(DocError::Corrupt)?;
+    let json = serde_json::to_string(steps).map_err(|e| DocError::Corrupt(e.to_string()))?;
+    map.insert("button", json.as_str())?;
+    Ok(())
 }
 
 fn write_diagram(map: &LoroMap, diagram: Diagram) -> Result<(), DocError> {
@@ -68,6 +76,7 @@ pub struct ElementSpec {
     pub image: Option<ImageAsset>,
     pub kind: ElementKind,
     pub diagram: Diagram,
+    pub button: Vec<CameraStep>,
     pub bounds: Aabb,
     pub color: u32,
     pub stroke_color: u32,
@@ -86,6 +95,7 @@ impl ElementSpec {
     pub fn simple(kind: ElementKind, bounds: Aabb, color: u32) -> Self {
         Self {
             image: None,
+            button: Vec::new(),
             diagram: {
                 let mut d = Diagram::for_kind(kind);
                 d.typography.auto_fit = kind == ElementKind::Sticky;
@@ -115,6 +125,7 @@ impl ElementSpec {
         Self {
             image: element.image.clone(),
             kind: element.kind,
+            button: element.button.clone(),
             diagram: element.diagram,
             bounds: element.bounds,
             color: element.color,
@@ -511,6 +522,9 @@ impl BoardDoc {
             .get_map("elements")
             .insert_container(&key, LoroMap::new())?;
         element.insert("kind", kind_to_str(spec.kind))?;
+        if !spec.button.is_empty() {
+            write_button(&element, &spec.button)?;
+        }
         if spec.diagram != Diagram::for_kind(spec.kind) {
             write_diagram(&element, spec.diagram)?;
         }
@@ -546,6 +560,7 @@ impl BoardDoc {
                 state.elements.push(Element {
                     id,
                     kind: spec.kind,
+                    button: spec.button.clone(),
                     diagram: spec.diagram,
                     bounds: spec.bounds,
                     color: spec.color,
@@ -677,6 +692,22 @@ impl BoardDoc {
         slot.points = points;
         let changed = slot.is_node().then_some(id);
         resolve_links(&mut state.elements, changed);
+        Ok(())
+    }
+
+    pub fn set_button(&self, id: ElementId, steps: &[CameraStep]) -> Result<(), DocError> {
+        let map = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let e = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        write_button(&map, steps)?;
+        e.button = steps.to_vec();
         Ok(())
     }
 
@@ -1289,7 +1320,16 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
             .map_err(|err| DocError::Corrupt(format!("{key:?} diagram: {err}")))?,
         Some(_) => return Err(DocError::Corrupt(format!("{key:?} invalid diagram"))),
     };
+    let button = match fields.get("button") {
+        None => Vec::new(),
+        Some(LoroValue::String(data)) => {
+            serde_json::from_str(data.as_str()).map_err(|e| DocError::Corrupt(e.to_string()))?
+        }
+        Some(_) => return Err(DocError::Corrupt("Invalid button".into())),
+    };
+    CameraStep::validate(&button).map_err(DocError::Corrupt)?;
     Ok(Element {
+        button,
         diagram,
         id,
         kind,
@@ -1369,6 +1409,8 @@ struct DumpBoard {
 
 #[derive(serde::Serialize)]
 struct DumpElement {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    button: Vec<CameraStep>,
     locked: bool,
     hidden: bool,
     rotation: f32,
@@ -1399,6 +1441,7 @@ impl DumpBoard {
                 .elements
                 .iter()
                 .map(|element| DumpElement {
+                    button: element.button.clone(),
                     diagram: element.diagram,
                     font_size: element.font_size,
                     stroke_color: element.stroke_color,
