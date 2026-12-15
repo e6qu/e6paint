@@ -1366,10 +1366,21 @@ fn flight_cues_remap_on_insertion_and_seek_without_document_changes() -> TestRes
     let original = run(&mut api, json!({"op":"read"}))?;
     let active = &original["presentation"]["animation"];
     assert_eq!(active["cue"], "Crew access");
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Animation":{"time_ms":64000,"playing":false}}}),
+    )?;
+    let mach = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(mach["presentation"]["animation"]["cue"], "Shock diamonds");
+    assert!(
+        mach["presentation"]["animation"]["caption"]
+            .as_str()
+            .is_some_and(|s| s.contains("supersonic"))
+    );
     assert_eq!(active["playing"], false);
     assert_eq!(active["next"], result["frames"][1]);
     let frames = result["frames"].as_array().ok_or("missing frames")?;
-    for (frame, count) in frames.iter().zip([14, 11, 5]) {
+    for (frame, count) in frames.iter().zip([15, 11, 5]) {
         let element = original["elements"]
             .as_array()
             .ok_or("missing elements")?
@@ -1391,7 +1402,7 @@ fn flight_cues_remap_on_insertion_and_seek_without_document_changes() -> TestRes
     }
     run(
         &mut api,
-        json!({"op":"toolbar","command":{"Animation":{"time_ms":29800,"playing":false}}}),
+        json!({"op":"toolbar","command":{"Animation":{"time_ms":59600,"playing":false}}}),
     )?;
     assert_eq!(
         run(&mut api, json!({"op":"read"}))?["presentation"]["animation"]["cue"],
@@ -1400,7 +1411,7 @@ fn flight_cues_remap_on_insertion_and_seek_without_document_changes() -> TestRes
     run(&mut api, json!({"op":"navigate","direction":"previous"}))?;
     let rewound = run(&mut api, json!({"op":"read"}))?;
     assert_eq!(rewound["presentation"]["animation"]["cue"], "Ignition");
-    assert_eq!(rewound["presentation"]["animation"]["time_ms"], 26800);
+    assert_eq!(rewound["presentation"]["animation"]["time_ms"], 53600);
     assert_eq!(original["elements"], rewound["elements"]);
     Ok(())
 }

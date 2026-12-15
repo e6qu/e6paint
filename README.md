@@ -157,7 +157,7 @@ ruler, add an object and reposition it on the stage. Use **Transition** for
 a quick slide change, or open **Code** to write motion with variables,
 arithmetic, repeat blocks and links to other slides. Select an object track
 and open **Actions** to group parts, change text, visibility or color, or name
-a cue at the playhead. The [animation
+a cue at the playhead. Add captions to explain close-ups during playback. The [animation
 guide](ANIMATION.md) walks through a cutscene, a script and an infinite zoom.
 The top playback controls scrub the animation. The bottom controls navigate
 the slide path. The board remains editable after you exit.

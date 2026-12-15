@@ -19,6 +19,7 @@ impl Timeline {
         }
         for (ms, event) in &self.events {
             out.push_str(&match event {
+                Action::Caption(label) => format!("caption {ms} {label}\n"),
                 Action::Cue(label) => format!("cue {ms} {label}\n"),
                 Action::Text(id, text) => format!("text {} {ms} {text}\n", id.raw()),
                 Action::Visible(id, v) => {
@@ -161,6 +162,9 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                         .ok_or("Use once, repeat, pingpong, dive or out")?
                 }
                 ["next", n] => next = Some(id(n)?),
+                ["caption", ms, words @ ..] => {
+                    events.push((time(ms)?, Action::Caption(words.join(" "))))
+                }
                 ["cue", ms, label @ ..] if !label.is_empty() => {
                     let ms = time(ms)?;
                     if events
@@ -333,7 +337,7 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
         };
 
         run().map_err(|e| format!("Line {line_num} · {e}"))?;
-        if matches!(words.first(), Some(&"text" | &"cue")) {
+        if matches!(words.first(), Some(&"text" | &"cue" | &"caption")) {
             labels += line.len();
             if labels > 32768 {
                 return Err(format!("Line {line_num} · Expanded labels exceed 32 KiB"));

@@ -10,6 +10,7 @@ const CYAN: u32 = 0xff68efdf;
 const FIRE: u32 = 0xffffb44d;
 const BLUE: u32 = 0xff126bb6;
 const HULL: u32 = 0xff152e48;
+const EXPANSION_LIP: u32 = 0x5c9db1fb;
 const PLUME: u32 = 0xffff6838;
 const PAD: u32 = 0xff23639a;
 
@@ -18,38 +19,38 @@ const PIVOT: (f32, f32) = (320., 274.);
 type Pose = (u32, f32, f32, f32, f32);
 const LIFTOFF: &[Pose] = &[
     (0, 1., 0., 0., 0.),
-    (29800, 1., 0., 0., 0.),
-    (42800, 0.44, 0., 0., -144.),
+    (59600, 1., 0., 0., 0.),
+    (85600, 0.44, 0., 0., -144.),
 ];
 const CLIMB: &[Pose] = &[
     (0, 0.44, 0., 0., -144.),
-    (2400, 0.68, 0., 0., -54.),
-    (8800, 0.80, 22., -26., -34.),
-    (16200, 0.91, 62., -15., -12.),
-    (19200, 0.91, 62., -12., -14.),
+    (4800, 0.68, 0., 0., -54.),
+    (17600, 0.80, 22., -26., -34.),
+    (32400, 0.91, 62., -15., -12.),
+    (38400, 0.91, 62., -12., -14.),
 ];
 const RETURN: &[Pose] = &[
-    (26700, 0.76, 82., -104., -10.),
-    (35200, 0.61, 24., -153., -43.),
-    (42700, 0.6, 0., -146., 30.),
-    (50300, 0.6, 0., -146., 90.),
-    (55100, 0.6, 0., -146., 90.),
+    (53400, 0.76, 82., -104., -10.),
+    (70400, 0.61, 24., -153., -43.),
+    (85400, 0.6, 0., -146., 30.),
+    (100600, 0.6, 0., -146., 90.),
+    (110200, 0.6, 0., -146., 90.),
 ];
 const INSERT: &[Pose] = &[
-    (26700, 0.94, 68., 13., -18.),
-    (35200, 1.05, 80., 47., -76.),
-    (42700, 1.15, 87., 66., -96.),
-    (55100, 1.15, 90., 78., -100.),
+    (53400, 0.94, 68., 13., -18.),
+    (70400, 1.05, 80., 47., -76.),
+    (85400, 1.15, 87., 66., -96.),
+    (110200, 1.15, 90., 78., -100.),
 ];
 const COAST: &[Pose] = &[
     (0, 1.15, 90., 78., -100.),
-    (6300, 2.52, 90., -334., -23.),
-    (9600, 2.52, 90., -334., -23.),
+    (12600, 2.52, 90., -334., -23.),
+    (19200, 2.52, 90., -334., -23.),
 ];
 const FREE: &[Pose] = &[
-    (14200, 2.52, 90., -290., -23.),
-    (18000, 2.52, 90., -258., -23.),
-    (25900, 2.52, 90., -235., -23.),
+    (28400, 2.52, 90., -290., -23.),
+    (36000, 2.52, 90., -258., -23.),
+    (51800, 2.52, 90., -235., -23.),
 ];
 
 // Compressed playhead, mission clock, event, subsystem annotation.
@@ -62,55 +63,55 @@ const COUNTDOWN: &[Event] = &[
         "The crew arm swings clear of Dragon on pad 39A.",
     ),
     (
-        5300,
+        10600,
         -2220,
         "Escape armed",
         "Dragon’s launch escape system is armed.",
     ),
     (
-        7800,
+        15600,
         -2100,
         "Propellant load",
         "Kerosene and first-stage liquid oxygen loading begin.",
     ),
     (
-        10300,
+        20600,
         -960,
         "Upper stage",
         "Liquid oxygen loading begins on stage two.",
     ),
     (
-        13300,
+        26600,
         -420,
         "Engine chill",
         "The engines cool down ahead of ignition.",
     ),
     (
-        17500,
+        35000,
         -300,
         "Internal power",
         "Dragon switches to its own power supply.",
     ),
     (
-        21500,
+        43000,
         -60,
         "Final checks",
         "Flight computer checks and tank pressurization begin.",
     ),
     (
-        23800,
+        47600,
         -45,
         "Go for launch",
         "The launch director clears Falcon 9 for flight.",
     ),
     (
-        26800,
+        53600,
         -3,
         "Ignition",
         "The engine controller starts the ignition sequence.",
     ),
     (
-        29800,
+        59600,
         0,
         "Liftoff",
         "Nine Merlin engines lift the stack from Kennedy.",
@@ -124,43 +125,43 @@ const ASCENT: &[Event] = &[
         "Clear of the tower, Falcon 9 begins its turn downrange.",
     ),
     (
-        8800,
+        17600,
         58,
         "Max Q",
         "The vehicle passes peak aerodynamic pressure.",
     ),
     (
-        16200,
+        32400,
         153,
         "Main cutoff",
         "MECO   /   The nine first-stage engines shut down.",
     ),
     (
-        19200,
+        38400,
         156,
         "Stage separation",
         "The booster breaks away from the upper stage.",
     ),
     (
-        24500,
+        49000,
         164,
         "Vacuum ignition",
         "One Merlin Vacuum engine drives stage two onward.",
     ),
     (
-        35200,
+        70400,
         435,
         "Entry burn",
         "The booster slows for entry. Grid fins steer the descent.",
     ),
     (
-        42700,
+        85400,
         527,
         "Upper cutoff",
         "SECO-1   /   The upper stage and Dragon coast in orbit.",
     ),
     (
-        50300,
+        100600,
         562,
         "Booster landing",
         "Stage one lands on the drone ship Of Course I Still Love You.",
@@ -174,13 +175,13 @@ const ORBIT: &[Event] = &[
         "The second stage carries Crew Dragon in low Earth orbit.",
     ),
     (
-        9600,
+        19200,
         720,
         "Dragon release",
         "The capsule and trunk separate from stage two.",
     ),
     (
-        18000,
+        36000,
         766,
         "Nosecone opening",
         "The cover pivots clear of Dragon’s docking port.",
@@ -225,6 +226,7 @@ impl Layout {
             }
             film.panel(i, events);
             film.camera(i);
+            film.commentary(i);
             film.layout.elements[f].script = film.script;
         }
     }
@@ -280,22 +282,100 @@ impl Shot<'_> {
                 .push_str(&format!("hide {n} 0\nshow {n} {ms}\n"));
         }
     }
-    fn plume(&mut self, y: f32, w: f32, h: f32) {
-        for (scale, c) in [(1., PLUME), (0.91, FIRE), (0.79, 0xffffeabe), (0.67, WHITE)] {
+    fn atmosphere(&mut self, cluster: bool) {
+        let w = if cluster { 31. } else { 8. };
+        // The hottest region is broken into shock cells at the exit,
+        // followed by a turbulent, progressively dimmer mixing layer.
+        for (k, h, c) in [
+            (1.27, 95., 0x38ff7b32),
+            (1., 89., PLUME),
+            (0.96, 86., 0xffff9a35),
+            (0.84, 77., 0xffffc05b),
+            (0.64, 68., 0xffffedb6),
+        ] {
             self.shape(
-                [320. - w * scale * 0.5, y, w * scale, h * scale],
+                [320. - w * k * 0.5, 463., w * k, h],
                 Form::Triangle,
                 c,
                 180.,
             );
         }
+        let exits: &[f32] = if cluster {
+            &[309.5, 320., 330.5]
+        } else {
+            &[320.]
+        };
+        for &x in exits {
+            self.shape([x - 4., 463., 8., 33.], Form::Triangle, 0x92f7812e, 180.);
+            for j in 0..4 {
+                let k = j as f32;
+                let width = 7.3 - k * 0.58;
+                let center = x + (320. - x) * k * 0.061;
+                let y = 463. + k * 8.6;
+                self.shape(
+                    [center - width * 0.5, y, width, 9.3],
+                    Form::Diamond,
+                    0x9effedbd,
+                    0.,
+                );
+                self.shape(
+                    [center - width * 0.29, y + 1.35, width * 0.58, 6.6],
+                    Form::Diamond,
+                    0xe6ffffff,
+                    0.,
+                );
+            }
+        }
     }
+
+    fn expansion(&mut self, y: f32, width: f32, length: f32) {
+        // A trapezoid's inlet is 64% of its outlet. Joining successive
+        // strips at that ratio keeps both sides open as the gas fades.
+        for (layer, (span, reach, ink)) in [
+            (1., 1., 0x9db1fb),
+            (0.96, 0.93, 0xe29d9a),
+            (0.83, 0.85, 0xfbb16c),
+            (0.67, 0.74, 0xffd69a),
+            (0.51, 0.59, 0xffedcd),
+            (0.39, 0.45, 0xfff8ec),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut start = y;
+            let mut w = width * span;
+            for (j, alpha) in [0x5cu32, 0x39, 0x21, 0x10, 0x05].into_iter().enumerate() {
+                let h = length * reach * [0.067, 0.105, 0.164, 0.259, 0.405][j];
+                let end = w / 0.64;
+                let color = if layer == 0 && j == 0 {
+                    EXPANSION_LIP
+                } else {
+                    alpha << 24 | ink
+                };
+                self.shape(
+                    [320. - end * 0.5, start, end, h + 0.12],
+                    Form::Trapezoid,
+                    color,
+                    0.,
+                );
+                start += h;
+                w = end;
+            }
+        }
+    }
+
     fn booster(&mut self, landing: bool) {
         self.bar(305., 183., 30., 271., WHITE);
         self.bar(305., 183., 5., 269., SILVER);
         self.bar(310., 183., 5., 269., ICE);
         self.bar(331., 183., 4., 269., ICE);
         self.bar(305., 183., 30., 36., INK);
+        for y in [184.2, 186., 213., 216.] {
+            self.bar(305., y, 30., 0.42, STEEL);
+        }
+        for j in 0..11 {
+            self.dot(306. + j as f32 * 2.8, 185., 0.55, SILVER);
+        }
         self.bar(307., 185., 4., 31., HULL);
         self.bar(307., 219., 1.7, 197., STEEL);
         for y in [222., 226., 312., 314., 372., 411., 414.] {
@@ -310,10 +390,19 @@ impl Shot<'_> {
         for (x, a) in [(305., -6.), (329., 6.)] {
             let leg = self.shape([x, 371., 6., 78.], Form::Triangle, INK, a);
             if landing {
-                self.script.push_str(&format!("hide {leg} 46500\n"));
+                self.script.push_str(&format!("hide {leg} 93000\n"));
             }
         }
         self.bar(303., 446., 34., 9., INK);
+        self.bar(304., 447., 32., 0.6, STEEL);
+        for n in 0..12 {
+            self.dot(305.5 + n as f32 * 2.6, 449., 0.54, SILVER);
+        }
+        for x in [309.5, 320., 330.5] {
+            self.bar(x - 1., 449., 2., 6., STEEL);
+            self.bar(x - 0.8, 449., 0.33, 5., SILVER);
+            self.bar(x - 2., 452., 4., 0.55, SILVER);
+        }
         // Side elevation of the Octaweb. Several bells project to the same
         // horizontal position. The panel separately shows all nine engines.
         for (x, w, tint) in [(309.5, 8., STEEL), (330.5, 8., STEEL), (320., 8., SILVER)] {
@@ -337,7 +426,7 @@ impl Shot<'_> {
                     self.bar(x + 2. + i as f32 * 5., 212., 2., 8., INK);
                 }
             }
-            self.reveal(fins, 31700);
+            self.reveal(fins, 63400);
         }
     }
 
@@ -350,11 +439,11 @@ impl Shot<'_> {
             self.shape([x - 3., 389., 6., 59.], Form::Rectangle, STEEL, 0.);
             self.shape([x - 2., 390., 2., 52.], Form::Rectangle, ICE, 0.);
             self.bar(x - 5., 387., 10., 4., HULL);
-            self.reveal(hinge, 46500);
+            self.reveal(hinge, 93000);
             let mut keys = vec![];
-            for t in (46500..=50300).step_by(200) {
-                let descent = e6_scene::Easing::Smooth.sample((t - 42700) as f32 / 7600.);
-                let unfold = e6_scene::Easing::Smooth.sample(((t - 46500) as f32 / 2350.).min(1.));
+            for t in (93000..=100600).step_by(400) {
+                let descent = e6_scene::Easing::Smooth.sample((t - 85400) as f32 / 15200.);
+                let unfold = e6_scene::Easing::Smooth.sample(((t - 93000) as f32 / 4700.).min(1.));
                 keys.push((
                     t,
                     0.6,
@@ -402,6 +491,10 @@ impl Shot<'_> {
     fn upper(&mut self) {
         self.bell(320., 180., 22., 17., SILVER);
         self.bar(305., 120., 30., 64., WHITE);
+        self.bar(306., 180., 28., 4., HULL);
+        for i in 0..6 {
+            self.bar(308. + i as f32 * 4.5, 181., 1., 2., STEEL);
+        }
         self.bar(305., 120., 5., 64., SILVER);
         self.bar(310., 120., 6., 64., ICE);
         self.bar(332., 120., 3., 64., ICE);
@@ -429,6 +522,11 @@ impl Shot<'_> {
         }
         self.bar(311., 94., 18., 0.9, SILVER);
         self.bar(313., 70., 14., 1., INK);
+        self.bar(314., 67.6, 12., 1.4, ICE);
+        self.bar(316., 66.8, 8., 1., STEEL);
+        self.dot(310., 72., 2.8, STEEL);
+        self.dot(310., 72., 1.3, ICE);
+        self.bar(308., 92., 24., 0.4, SILVER);
         for n in 0..4 {
             self.bar(305., 100. + n as f32 * 5., 30., 0.45, STEEL);
         }
@@ -440,14 +538,23 @@ impl Shot<'_> {
     }
     fn pad(&mut self) {
         self.bar(0., 0., 648., 562.5, PAD);
-        for (y, c) in [
-            (232., 0xff337eb2),
-            (326., 0xff5599bf),
-            (397., 0xff89bfd4),
-            (442., 0xff358da9),
-            (465., HULL),
-        ] {
-            self.bar(0., y, 648., 562.5 - y, c);
+        for j in 0..44 {
+            let i = j as u32;
+            let sky =
+                u32::from_be_bytes([255, (35 + i * 2) as u8, (99 + i * 2) as u8, (154 + i) as u8]);
+            self.bar(0., j as f32 * 10., 648., 10.5, sky);
+        }
+        self.bar(0., 440., 648., 25., 0xff358da9);
+        self.bar(0., 465., 648., 97.5, HULL);
+        for j in 0..14 {
+            let x = (j * 107 % 557) as f32;
+            self.bar(
+                x,
+                444. + (j * 7 % 18) as f32,
+                23. + (j % 3) as f32 * 20.,
+                0.9,
+                0x88afdae8,
+            );
         }
         for (x, y, w) in [
             (35., 249., 81.),
@@ -471,15 +578,15 @@ impl Shot<'_> {
             self.bar(x, y + 5., w, 4., ICE);
         }
         let systems = self.label([408., 45., 222., 36.], "GROUND SYSTEMS", 16., WHITE);
-        self.script.push_str(&format!("hide {systems} 29800\n"));
+        self.script.push_str(&format!("hide {systems} 59600\n"));
         for (j, (t, system)) in [
-            (5300, "ESCAPE ARMED"),
-            (7800, "STAGE 1 LOAD"),
-            (10300, "STAGE 2 LOAD"),
-            (13300, "ENGINE CHILL"),
-            (17500, "DRAGON POWER"),
-            (21500, "FLIGHT CHECKS"),
-            (23800, "LAUNCH GO"),
+            (10600, "ESCAPE ARMED"),
+            (15600, "STAGE 1 LOAD"),
+            (20600, "STAGE 2 LOAD"),
+            (26600, "ENGINE CHILL"),
+            (35000, "DRAGON POWER"),
+            (43000, "FLIGHT CHECKS"),
+            (47600, "LAUNCH GO"),
         ]
         .into_iter()
         .enumerate()
@@ -488,7 +595,7 @@ impl Shot<'_> {
             let lamp = self.dot(419., y, 9., HULL);
             let name = self.label([428., y - 13., 197., 26.], system, 13., ICE);
             self.script.push_str(&format!(
-                "color {lamp} {t} {CYAN:X}\nhide {lamp} 29800\nhide {name} 29800\n"
+                "color {lamp} {t} {CYAN:X}\nhide {lamp} 59600\nhide {name} 59600\n"
             ));
         }
 
@@ -523,22 +630,60 @@ impl Shot<'_> {
         self.shape([82., 461., 420., 78.], Form::Trapezoid, STEEL, 0.);
         self.bar(127., 456., 332., 12., INK);
         self.bar(275., 458., 90., 64., INK);
-        self.animate(fixed, &[(29800, 1., 0., 0., 0.), (42800, 0.44, 0., 0., 0.)]);
+        self.animate(fixed, &[(59600, 1., 0., 0., 0.), (85600, 0.44, 0., 0., 0.)]);
         let arm = self.bar(232., 77., 72., 11., ICE);
         self.bar(233., 80., 68., 4., HULL);
+        for j in 0..8 {
+            self.bar(236. + j as f32 * 8., 80., 0.9, 4., SILVER);
+            self.dot(236. + j as f32 * 8., 86., 0.7, STEEL);
+        }
+        self.bar(299., 75., 6., 15., WHITE);
+        self.bar(304., 76., 1.2, 13., STEEL);
         self.animate(
             arm,
             &[
                 (0, 1., 0., 0., 0.),
-                (1800, 1., 0., 0., 0.),
-                (4650, 0.64, 0., -58., 0.),
-                (29800, 0.64, 0., -58., 0.),
-                (42800, 0.2816, 0., 3.6, 214.2),
+                (3600, 1., 0., 0., 0.),
+                (9300, 0.64, 0., -58., 0.),
+                (59600, 0.64, 0., -58., 0.),
+                (85600, 0.2816, 0., 3.6, 214.2),
             ],
         );
+        for j in 0..5 {
+            let x = j as f32;
+            let cloud = self.shape(
+                [334., 418. + x * 3., 12., 6.],
+                Form::Ellipse,
+                0x88f9fcff,
+                0.,
+            );
+            self.reveal(cloud, 26600 + j * 660);
+            self.animate(
+                cloud,
+                &[
+                    (26600 + j * 660, 0.04, 0., 0., 0.),
+                    (31400 + j * 660, 2.4, 0., 24., 8.),
+                    (36200 + j * 660, 4., 0., 62., 21.),
+                ],
+            );
+            self.script.push_str(&format!(
+                "color {cloud} {} 45F9FCFF\nhide {cloud} {}\n",
+                31800 + j * 660,
+                35400 + j * 660
+            ));
+        }
         let plume = self.pivot();
-        self.plume(462., 33., 88.);
-        self.reveal(plume, 26800);
+        self.atmosphere(true);
+        self.reveal(plume, 53600);
+        // Keep the first flash at the bell mouths before the jets fill in.
+        for n in plume + 1..self.next() {
+            let fill = self.layout.elements[n - 1].color;
+            self.script.push_str(&format!(
+                "color {n} 53600 {:08X}\ncolor {n} {} {fill:08X}\n",
+                fill & 0x3fffffff,
+                53800 + (n - plume) * 9
+            ));
+        }
         self.animate(plume, LIFTOFF);
         let stack = self.pivot();
         self.upper();
@@ -552,16 +697,26 @@ impl Shot<'_> {
                 300. + x * 6.,
                 484.,
                 40. + x * 3.,
-                [ICE, WHITE, SILVER][j % 3],
+                [0xbbeaf1f7, 0xbbe3ebf2, 0xaac4d2de][j % 3],
             );
-            self.reveal(smoke, 26800);
+            for k in 0..6 {
+                let angle = k as f32 * 1.03;
+                let r = 14. + 1.2 * x;
+                self.dot(
+                    300. + x * 6. + r * angle.cos(),
+                    484. + r * angle.sin(),
+                    18. + x * 1.5 + (k % 2) as f32 * 4.,
+                    if k > 3 { 0x9af3f8ff } else { 0x86b2c2d0 },
+                );
+            }
+            self.reveal(smoke, 53600);
             let dir = if j % 2 == 0 { -1. } else { 1. };
             self.animate(
                 smoke,
                 &[
-                    (26800, 0.01, 0., 0., 0.),
-                    (29900, 1.3, 0., dir * (35. + x * 6.), 0.),
-                    (42800, 2.4, 0., dir * (69. + x * 21.), -26. - x * 5.),
+                    (53600, 0.01, 0., 0., 0.),
+                    (59800, 1.3, 0., dir * (35. + x * 6.), 0.),
+                    (85600, 2.4, 0., dir * (69. + x * 21.), -26. - x * 5.),
                 ],
             );
         }
@@ -614,34 +769,50 @@ impl Shot<'_> {
         for x in [93., 239.] {
             self.bar(x, 470., 14., 13., STEEL);
         }
-        self.reveal(ship, 35200);
+        self.reveal(ship, 70400);
         let label = self.label([57., 506., 279., 33.], "01  /  ATLANTIC RECOVERY", 14., ICE);
-        self.reveal(label, 53700);
+        self.reveal(label, 107400);
     }
     fn ascent(&mut self) {
         self.space();
+        let air = self.bar(0., 0., 648., 562.5, PAD);
+        for n in 0..=32u32 {
+            let opacity = 255 * (32 - n) / 32;
+            self.script.push_str(&format!(
+                "color {air} {} {:08X}\n",
+                n * 820,
+                (opacity << 24) | (PAD & 0xffffff)
+            ));
+        }
         let booster = [CLIMB, RETURN].concat();
         let upper = [CLIMB, INSERT].concat();
         let exhaust = self.pivot();
-        self.plume(462., 33., 88.);
+        self.atmosphere(true);
         for n in exhaust..self.next() {
             self.script
-                .push_str(&format!("hide {n} 16200\nshow {n} 35200\nhide {n} 38700\n"));
+                .push_str(&format!("hide {n} 27200\nshow {n} 70400\nhide {n} 77400\n"));
         }
         self.animate(exhaust, &booster);
+        let thinning = self.pivot();
+        self.expansion(463., 30., 99.);
+        self.reveal(thinning, 27200);
+        for n in thinning..self.next() {
+            self.script.push_str(&format!("hide {n} 32400\n"));
+        }
+        self.animate(thinning, &booster);
         let final_burn = self.pivot();
-        self.plume(462., 8., 96.);
-        self.reveal(final_burn, 45100);
+        self.atmosphere(false);
+        self.reveal(final_burn, 90200);
         for n in final_burn..self.next() {
-            self.script.push_str(&format!("hide {n} 50300\n"));
+            self.script.push_str(&format!("hide {n} 100600\n"));
         }
         self.animate(final_burn, &booster);
         self.ship();
         let engine = self.pivot();
-        self.plume(196., 21., 97.);
-        self.reveal(engine, 24500);
+        self.expansion(197., 22., 126.);
+        self.reveal(engine, 49000);
         for n in engine..self.next() {
-            self.script.push_str(&format!("hide {n} 42700\n"));
+            self.script.push_str(&format!("hide {n} 85400\n"));
         }
         self.animate(engine, &upper);
         let stage = self.pivot();
@@ -663,8 +834,8 @@ impl Shot<'_> {
             &[
                 COAST,
                 &[
-                    (15900, 2.52, 90., -475., -23.),
-                    (25900, 2.52, 90., -492., -23.),
+                    (31800, 2.52, 90., -475., -23.),
+                    (51800, 2.52, 90., -492., -23.),
                 ],
             ]
             .concat(),
@@ -682,7 +853,7 @@ impl Shot<'_> {
                 (
                     t,
                     k,
-                    if t == 25900 { -23. } else { 90. },
+                    if t == 51800 { -23. } else { 90. },
                     x + 10. + 202. * k,
                     y + 202. - 10. * k,
                 )
@@ -703,75 +874,83 @@ impl Shot<'_> {
         let cuts: &[(u32, f32, f32, f32, bool)] = match chapter {
             0 => &[
                 (0, 1., 500., 281.25, false),
-                (1800, 6., 269., 85., true),
-                (5100, 7., 297., 88., false),
-                (7100, 9.5, 314., 93., false),
-                (7400, 1., 500., 281.25, true),
-                (10400, 5., 320., 155., true),
-                (13000, 5.5, 320., 188., false),
-                (13300, 1., 500., 281.25, true),
-                (14300, 7., 320., 449., true),
-                (17100, 9., 320., 455., false),
-                (17500, 1., 500., 281.25, true),
-                (18700, 7., 320., 100., true),
-                (21000, 8., 320., 92., false),
-                (21500, 1., 500., 281.25, true),
-                (25400, 6.5, 320., 445., true),
-                (26800, 7., 320., 455., false),
-                (29100, 5., 320., 443., false),
-                (29600, 1., 500., 281.25, true),
-                (42800, 1., 500., 281.25, false),
+                (3600, 6., 269., 85., true),
+                (10200, 7., 297., 88., false),
+                (14200, 9.5, 314., 93., false),
+                (14800, 1., 500., 281.25, true),
+                (20800, 5., 320., 155., true),
+                (26000, 5.5, 320., 188., false),
+                (26600, 1., 500., 281.25, true),
+                (28600, 7., 320., 449., true),
+                (34200, 9., 320., 455., false),
+                (35000, 1., 500., 281.25, true),
+                (37400, 7., 320., 100., true),
+                (42000, 8., 320., 92., false),
+                (43000, 1., 500., 281.25, true),
+                (50800, 6.5, 320., 445., true),
+                (53600, 7., 320., 455., false),
+                (58200, 5., 320., 443., false),
+                (59200, 1., 500., 281.25, true),
+                (63500, 4.7, 320., 431., true),
+                (66600, 4.5, 320., 412., false),
+                (69300, 4.1, 320., 375., false),
+                (69600, 1., 500., 281.25, true),
+                (85600, 1., 500., 281.25, false),
             ],
             1 => &[
                 (0, 1., 500., 281.25, false),
-                (9800, 3.8, 295., 250., true),
-                (13200, 4., 298., 258., false),
-                (13600, 1., 500., 281.25, true),
-                (15100, 6., 160., 348., true),
-                (17100, 7., 154., 344., false),
-                (17500, 1., 500., 281.25, true),
-                (18700, 6., 380., 221., true),
-                (21500, 5., 366., 229., false),
-                (22700, 1., 500., 281.25, true),
-                (24400, 5., 391., 230., true),
-                (27700, 5.5, 396., 216., false),
-                (28400, 1., 500., 281.25, true),
-                (32400, 5., 236., 208., true),
-                (35000, 5., 184., 199., false),
-                (35200, 1., 500., 281.25, true),
-                (41200, 5., 463., 177., true),
-                (44000, 5.5, 477., 181., false),
-                (44300, 1., 500., 281.25, true),
-                (46200, 5.1, 174., 421., true),
-                (50600, 6.3, 174., 465., false),
-                (53400, 5., 174., 436., false),
-                (53700, 1., 500., 281.25, true),
+                (19600, 3.8, 295., 250., true),
+                (26400, 4., 298., 258., false),
+                (27200, 1., 500., 281.25, true),
+                (30200, 6., 160., 348., true),
+                (34200, 7., 154., 344., false),
+                (35000, 1., 500., 281.25, true),
+                (37400, 6., 380., 221., true),
+                (43000, 5., 366., 229., false),
+                (45400, 1., 500., 281.25, true),
+                (48800, 5., 391., 230., true),
+                (55400, 5.5, 396., 216., false),
+                (56800, 1., 500., 281.25, true),
+                (64800, 5., 236., 208., true),
+                (70000, 5., 184., 199., false),
+                (70400, 1., 500., 281.25, true),
+                (71900, 4.7, 137., 347., true),
+                (76400, 4.3, 147., 385., false),
+                (77000, 1., 500., 281.25, true),
+                (82400, 5., 463., 177., true),
+                (88000, 5.5, 477., 181., false),
+                (88600, 1., 500., 281.25, true),
+                (92400, 5.1, 174., 421., true),
+                (101200, 6.3, 174., 465., false),
+                (106800, 5., 174., 436., false),
+                (107400, 1., 500., 281.25, true),
             ],
             _ => &[
                 (0, 1., 500., 281.25, false),
-                (7350, 4., 372., 250., true),
-                (9500, 5., 372., 250., false),
-                (12500, 4.2, 331., 250., false),
-                (12800, 1., 500., 281.25, true),
-                (15900, 5., 565., 250., true),
-                (21500, 5.5, 584., 238., false),
-                (24400, 4.6, 570., 238., false),
-                (24900, 1., 500., 281.25, true),
+                (14700, 4., 372., 250., true),
+                (19000, 5., 372., 250., false),
+                (25000, 4.2, 331., 250., false),
+                (25600, 1., 500., 281.25, true),
+                (31800, 5., 565., 250., true),
+                (43000, 5.5, 584., 238., false),
+                (48800, 4.6, 570., 238., false),
+                (49800, 1., 500., 281.25, true),
             ],
         };
         let details: &[(u32, &str)] = match chapter {
             0 => &[
-                (14300, "Merlin bells"),
-                (18700, "Dragon trunk"),
-                (25400, "Engine bay"),
-                (41800, "Tower clear"),
+                (28600, "Merlin bells"),
+                (37400, "Dragon trunk"),
+                (50800, "Engine bay"),
+                (63500, "Shock diamonds"),
+                (83600, "Tower clear"),
             ],
             1 => &[
-                (15100, "Engine cluster"),
-                (32400, "Grid fins"),
-                (46500, "Leg deployment"),
+                (30200, "Engine cluster"),
+                (64800, "Grid fins"),
+                (93000, "Leg deployment"),
             ],
-            _ => &[(7350, "Stage adapter"), (15900, "Docking port")],
+            _ => &[(14700, "Stage adapter"), (31800, "Docking port")],
         };
         for (ms, name) in details {
             self.script.push_str(&format!("cue {ms} {name}\n"));
@@ -784,6 +963,141 @@ impl Shot<'_> {
                 x / 1000. - 0.5,
                 y / 562.5 - 0.5
             ));
+        }
+    }
+
+    fn commentary(&mut self, chapter: usize) {
+        let notes: &[(u32, &str)] = match chapter {
+            0 => &[
+                (
+                    3600,
+                    "Watch the white bridge. The crew used it to board Dragon. Now it has to get out of the way.",
+                ),
+                (
+                    10600,
+                    "Where’s the escape tower? Dragon carries its escape engines in the capsule itself.",
+                ),
+                (15000, ""),
+                (
+                    20800,
+                    "That short white cylinder is stage two. Its engine is already there, hidden inside the black interstage.",
+                ),
+                (26600, ""),
+                (
+                    28600,
+                    "Why chill an engine just before setting it on fire? Liquid oxygen has to stay liquid on its way in.",
+                ),
+                (35000, ""),
+                (
+                    37400,
+                    "The dark panels below the capsule are solar cells. This whole section goes to orbit with the crew.",
+                ),
+                (43000, ""),
+                (
+                    50800,
+                    "Count the bells in this side view. Several overlap. Look end-on and there’s a ring of eight around one in the middle.",
+                ),
+                (
+                    55600,
+                    "The engines are running, but the rocket is still on the ground. Ignition and liftoff are separate events.",
+                ),
+                (60500, ""),
+                (
+                    63500,
+                    "See the bright diamonds? The supersonic exhaust expands and compresses as it meets the surrounding air.",
+                ),
+                (69600, ""),
+                (
+                    73600,
+                    "Use the tower as a ruler. The vehicle rises straight up while the camera pulls back.",
+                ),
+                (82200, ""),
+            ],
+            1 => &[
+                (
+                    4900,
+                    "Why start turning? To stay in orbit, Dragon needs an enormous amount of sideways speed.",
+                ),
+                (13200, ""),
+                (
+                    19600,
+                    "Max Q is a contest between two changes. Speed is rising, but the air is getting thinner.",
+                ),
+                (27200, ""),
+                (
+                    30200,
+                    "Watch the plume disappear. The two stages are still attached when the first stage shuts down.",
+                ),
+                (35000, ""),
+                (
+                    37400,
+                    "Follow the black sleeve. It stays on the booster as the upper engine bell slides free.",
+                ),
+                (45400, ""),
+                (
+                    48800,
+                    "Look at the exhaust. With so little air pushing back, the gas spreads into a wide fan.",
+                ),
+                (56800, ""),
+                (
+                    58600,
+                    "Two journeys now. Dragon accelerates towards orbit while the booster turns back to land engines first.",
+                ),
+                (64000, ""),
+                (
+                    64800,
+                    "Those lattices are grid fins. Back in the atmosphere, the booster can steer by pushing against the air.",
+                ),
+                (70400, ""),
+                (
+                    71900,
+                    "The entry burn slows the falling booster. The landing burn comes later, just above the ship.",
+                ),
+                (77000, ""),
+                (
+                    82400,
+                    "Watch the vacuum engine shut down. The capsule keeps moving even after the exhaust disappears.",
+                ),
+                (88600, ""),
+                (
+                    92400,
+                    "The legs were tucked against the tank on ascent. Watch them unfold just before touchdown.",
+                ),
+                (99900, ""),
+                (
+                    103000,
+                    "The landing target is a ship in the Atlantic. Its name is Of Course I Still Love You.",
+                ),
+                (107400, ""),
+            ],
+            _ => &[
+                (
+                    2500,
+                    "Stage two has finished its job, but the two vehicles are still moving together.",
+                ),
+                (11000, ""),
+                (
+                    14700,
+                    "Which part stays with the crew? Watch the seam immediately behind the dark solar panels.",
+                ),
+                (
+                    22500,
+                    "The gap opens behind the trunk. Dragon takes the trunk with it and leaves the upper stage behind.",
+                ),
+                (28900, ""),
+                (
+                    31800,
+                    "Here’s the other end of the spacecraft. The white nosecone protects the docking port during ascent.",
+                ),
+                (
+                    39500,
+                    "Nothing gets tossed overboard. Look at the hinge as the cover swings clear of the port.",
+                ),
+                (48000, ""),
+            ],
+        };
+        for (ms, copy) in notes {
+            self.script.push_str(&format!("caption {ms} {copy}\n"));
         }
     }
 
@@ -822,7 +1136,7 @@ impl Shot<'_> {
         }
         if i == 0 {
             self.script
-                .push_str(&format!("timer {clock} 29800 42800 0 13\n"));
+                .push_str(&format!("timer {clock} 59600 85600 0 13\n"));
         }
         let stamp = self.label([675., 307., 300., 28.], "EVENT TIME", 13., CYAN);
         for &(t, seconds, name, copy) in events {
@@ -891,17 +1205,17 @@ impl Shot<'_> {
             );
             if i == 0 {
                 self.script
-                    .push_str(&format!("color {lamp} 26800 {FIRE:X}\n"));
+                    .push_str(&format!("color {lamp} 53600 {FIRE:X}\n"));
             }
             if i == 1 {
                 self.script
-                    .push_str(&format!("color {lamp} 16200 {STEEL:X}\n"));
+                    .push_str(&format!("color {lamp} 32400 {STEEL:X}\n"));
                 if n == 8 {
                     self.script.push_str(&format!(
-                        "color {lamp} 24500 {FIRE:X}\ncolor {lamp} 42700 {STEEL:X}\n"
+                        "color {lamp} 49000 {FIRE:X}\ncolor {lamp} 85400 {STEEL:X}\n"
                     ));
                 } else {
-                    self.script.push_str(&format!("hide {lamp} 24500\n"));
+                    self.script.push_str(&format!("hide {lamp} 49000\n"));
                 }
             }
         }
@@ -912,7 +1226,7 @@ impl Shot<'_> {
             ICE,
         );
         if i == 1 {
-            self.script.push_str(&format!("text {name} 24500 M VAC\n"));
+            self.script.push_str(&format!("text {name} 49000 M VAC\n"));
         }
     }
 }
@@ -941,6 +1255,7 @@ mod tests {
     -> Result<(), String> {
         let layout = Preset::LaunchSequence.build(Scheme::Coast);
         let mut counts = [0; 2];
+        let mut expanded = 0;
         for (i, frame) in layout
             .elements
             .iter()
@@ -988,10 +1303,30 @@ mod tests {
                         assert!(rim.bounds.center().y < top.bounds.center().y);
                     }
                 }
-                for plume in pose
-                    .iter()
-                    .filter(|e| !e.hidden && e.color == PLUME && e.diagram.form == Form::Triangle)
-                {
+                if i == 0 && ms == 64000 {
+                    assert_eq!(
+                        pose.iter()
+                            .filter(|e| e.diagram.form == Form::Diamond && !e.hidden)
+                            .count(),
+                        24
+                    );
+                }
+                for plume in pose.iter().filter(|e| {
+                    !e.hidden
+                        && (e.color == EXPANSION_LIP
+                            || (e.color == PLUME && e.diagram.form == Form::Triangle))
+                }) {
+                    let turning = if plume.color == EXPANSION_LIP {
+                        assert_eq!(plume.diagram.form, Form::Trapezoid);
+                        let p = plume.diagram.form.polygon(plume.bounds);
+                        assert!(p[1].x - p[0].x < p[2].x - p[3].x);
+                        if (49000..85400).contains(&ms) {
+                            expanded += 1;
+                        }
+                        0.
+                    } else {
+                        std::f32::consts::PI
+                    };
                     let base = plume.bounds.center();
                     let found = rims.iter().any(|&index| {
                         let bell = &pose[index];
@@ -1002,13 +1337,14 @@ mod tests {
                         let aft = y * cos - x * sin;
                         lateral.abs() < 0.01
                             && (aft - plume.bounds.size().height * 0.5).abs() < 2.
-                            && (plume.rotation - bell.rotation - std::f32::consts::PI).abs() < 0.001
+                            && (plume.rotation - bell.rotation - turning).abs() < 0.001
                     });
                     assert!(found, "misaligned plume in scene {i} at {ms} ms");
                     counts[i] += 1;
                 }
             }
         }
+        assert_eq!(expanded, 364);
         assert!(counts.into_iter().all(|n| n > 100));
         Ok(())
     }

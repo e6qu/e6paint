@@ -109,6 +109,7 @@ impl Track {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Cue(String),
+    Caption(String),
     Text(ElementId, String),
     Visible(ElementId, bool),
     Color(ElementId, u32),
@@ -132,7 +133,7 @@ impl Action {
 
     fn target(&self) -> Option<ElementId> {
         match self {
-            Self::Cue(_) => None,
+            Self::Cue(_) | Self::Caption(_) => None,
             Self::Timer { target, .. } => Some(*target),
             Self::Text(id, _) | Self::Visible(id, _) | Self::Color(id, _) => Some(*id),
         }
@@ -149,6 +150,16 @@ pub struct Timeline {
 }
 
 impl Timeline {
+    pub fn caption(&self, ms: u32) -> Option<&str> {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|(t, a)| match a {
+                Action::Caption(text) if *t <= ms => Some(text.as_str()),
+                _ => None,
+            })
+            .filter(|s| !s.is_empty())
+    }
     pub fn cues(&self) -> impl DoubleEndedIterator<Item = (u32, &str)> {
         self.events.iter().filter_map(|(ms, a)| match a {
             Action::Cue(label) => Some((*ms, label.as_str())),
@@ -283,7 +294,7 @@ impl Timeline {
                     let sign = if seconds < 0 { "−" } else { "+" };
                     e.text = format!("{sign}{:02}:{:02}", seconds.abs() / 60, seconds.abs() % 60);
                 }
-                Action::Cue(_) => {}
+                Action::Cue(_) | Action::Caption(_) => {}
             }
         }
     }
@@ -389,6 +400,17 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn captions_are_camera_independent_and_seekable() -> Test {
+        let clip =
+            compile("frame 9\ncaption 300\ncaption 100 Follow the arm\ncaption 200 Second angle")?;
+        assert_eq!(clip.caption(300), None);
+        assert_eq!(clip.caption(225), Some("Second angle"));
+        assert_eq!(clip.caption(100), Some("Follow the arm"));
+        assert_eq!(clip.caption(0), None);
+        assert_eq!(clip, compile(&clip.source())?);
+        Ok(())
+    }
     #[test]
     fn expressions_expand_to_independent_absolute_lanes() -> Test {
         let clip = compile(

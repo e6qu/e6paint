@@ -39,7 +39,7 @@ impl Animation {
     }
     pub(super) fn state(&self) -> Value {
         json!({"time_ms":self.ms,"duration_ms":self.duration(),"playing":self.running(),
-            "cues":cues(&self.clip),"cue":self.clip.cues().rfind(|(t,_)|*t<=self.ms).map(|(_,s)|s),
+            "caption":self.clip.caption(self.ms),"cues":cues(&self.clip),"cue":self.clip.cues().rfind(|(t,_)|*t<=self.ms).map(|(_,s)|s),
             "inspecting":self.inspecting,"mode":self.clip.mode.name(),"frame":self.clip.frame,"next":self.clip.next})
     }
 }

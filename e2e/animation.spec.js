@@ -174,13 +174,13 @@ test("seek by flight cue and reopen the same paused scene", async ({ page }) => 
   await waitForFrame(page);
   await click(page, 910, 36);
   await click(page, 915, 168);
-  await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 10300, playing: false });
-  await expect.poll(() => new URL(page.url()).hash).toBe("#demo/launch-sequence/iris/slide/1/time/10300");
+  await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 20600, playing: false });
+  await expect.poll(() => new URL(page.url()).hash).toBe("#demo/launch-sequence/iris/slide/1/time/20600");
   await page.reload();
   await page.waitForFunction(() => window.e6paint?.command !== undefined);
-  await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 10300, playing: false });
-  await seek(page, 29800);
+  await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 20600, playing: false });
+  await seek(page, 59600);
   expect((await animation()).cue).toBe("Liftoff");
   await send(page, { op: "navigate", direction: "previous" });
-  expect(await animation()).toMatchObject({ cue: "Ignition", time_ms: 26800 });
+  expect(await animation()).toMatchObject({ cue: "Ignition", time_ms: 53600 });
 });

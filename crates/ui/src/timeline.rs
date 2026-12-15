@@ -535,6 +535,17 @@ impl Studio {
         {
             add = Some(Action::Cue(label.to_owned()));
         }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(valid, egui::Button::new("Set caption"))
+                .clicked()
+            {
+                add = Some(Action::Caption(label.to_owned()));
+            }
+            if ui.button("End caption").clicked() {
+                add = Some(Action::Caption(String::new()));
+            }
+        });
         let lane = &clip.tracks[self.track];
         if let Some(id) = lane.object {
             ui.separator();
@@ -617,6 +628,8 @@ impl Studio {
                     .filter(|(_, e)| e.0 == self.ms)
                 {
                     let label = match action {
+                        Action::Caption(s) if s.is_empty() => "End caption".into(),
+                        Action::Caption(s) => format!("Caption · {s}"),
                         Action::Cue(s) => format!("Cue · {s}"),
                         Action::Text(id, s) => format!("{} · {s}", id.raw()),
                         Action::Visible(id, v) => {
@@ -990,6 +1003,30 @@ pub fn animation_controls(
     running: bool,
 ) -> HudCommand {
     let duration = clip.duration();
+    if let Some(text) = clip.caption(ms) {
+        // Keep the text in screen space, out of the hit-test tree. Camera
+        // close-ups can go through several orders of magnitude in one shot.
+        let bounds = ctx.content_rect();
+        let size = if bounds.width() < 600. { 15. } else { 18. };
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Middle,
+            egui::Id::unique("animation captions"),
+        ));
+        let galley = painter.layout(
+            text.to_owned(),
+            FontId::proportional(size),
+            Color32::WHITE,
+            (bounds.width() - 62.).clamp(100., 647.),
+        );
+        let rect = Align2::CENTER_BOTTOM
+            .anchor_size(bounds.center_bottom() - vec2(0., 87.), galley.size());
+        painter.rect_filled(
+            rect.expand2(vec2(14., 8.)),
+            6.,
+            Color32::from_rgba_unmultiplied(4, 14, 26, 235),
+        );
+        painter.galley(rect.min, galley, Color32::WHITE);
+    }
     let mut cmd = HudCommand::None;
     bar(
         ctx,
@@ -1071,8 +1108,8 @@ fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::A
                     "frame" | "camera" | "object" | "group" | "next" => {
                         Color32::from_rgb(174, 242, 231)
                     }
-                    "at" | "after" | "cue" | "wait" | "timer" | "show" | "hide" | "text"
-                    | "color" | "let" | "loop" | "repeat" | "end" => {
+                    "at" | "after" | "cue" | "caption" | "wait" | "timer" | "show" | "hide"
+                    | "text" | "color" | "let" | "loop" | "repeat" | "end" => {
                         Color32::from_rgb(198, 180, 255)
                     }
                     "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong" | "dive" => {

@@ -160,6 +160,6 @@ journeys.
 | Journey | Interaction to check |
 | --- | --- |
 | Explore a deck | Move across a gallery cover. Inspect different scenes without inserting a board or starting playback. Repeat with reduced motion and a stationary cover. |
-| Study the launch | Start Falcon 9 launch, open the cue list and jump to Merlin bells. Scrub across ignition and return to an earlier cue. The rocket stays vertical until clear of the tower. |
+| Study the launch | Start Falcon 9 launch, open the cue list and jump to Merlin bells. Scrub across ignition and return to an earlier cue. The rocket stays vertical until clear of the tower. Compare the shock diamonds with the expanding vacuum plume and check that captions stay readable during both camera moves. |
 | Direct a group | Add an object lane, choose Actions and Move together, then rotate the group. Seek backward through a visibility or label change and verify that leaving playback restores the board. |
 | Review remotely | Pause the flight on a close-up and reload the URL. Compare its camera and cue with the API's paused state. The original source stays editable in Code. |

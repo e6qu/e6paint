@@ -22,15 +22,24 @@ missing scene in Layers, then check the panel again.
 ## Falcon 9 flight film
 
 Choose **Templates → Scenes → Falcon 9 launch** and press the play icon.
-The three linked slides run for 2 minutes 3.8 seconds. Use the cue menu
+The three linked slides run for 4 minutes 7.6 seconds. Use the cue menu
 in the top bar to pause on a planned event or a detail shot. Press Space
 to continue. A paused link preserves the exact camera and object poses.
 
 | Slide | Playback | Details to inspect |
 | --- | --- | --- |
-| Countdown | 42.8 s | Crew access arm, escape and power status, engine bells, ignition and vertical tower clearance |
-| Ascent | 55.1 s | Pitch-over, Max Q, cutoff, stage separation, vacuum engine, grid fins, landing legs and recovery |
-| Orbit | 25.9 s | Adapter, capsule and trunk separation, nosecone hinge and docking port |
+| Countdown | 85.6 s | Crew access arm, escape and power status, engine chill, bell details, ignition, shock diamonds and vertical tower clearance |
+| Ascent | 110.2 s | Pitch-over, Max Q, cutoff, stage separation, vacuum engine, grid fins, landing legs and recovery |
+| Orbit | 51.8 s | Adapter, capsule and trunk separation, nosecone hinge and docking port |
+
+The 31 cues include close-ups between mission milestones. Try **Shock diamonds**
+at 64 seconds in Countdown, then **Vacuum ignition** at 49 seconds in Ascent.
+Watch the bright cells in the first shot and the broad, fading fan in the
+second. The [ESA plume explainer](https://blogs.esa.int/cleanspace/2016/03/01/what-happens-in-a-rocket-plume/)
+describes how changing pressure affects exhaust expansion. Cell spacing,
+brightness and the fan profile are stylized to make that contrast legible.
+[SpaceX’s Dragon overview](https://www.spacex.com/vehicles/human-spaceflight/)
+describes the trunk’s solar panels and capsule escape system.
 
 The amber mission clock interpolates between milestones at a variable rate.
 The smaller event stamp stays at the planned time of the last milestone.
@@ -89,6 +98,9 @@ Remove a member in the same menu to animate it separately.
 
 Scrub to a time, open **Actions**, type a name and choose **Set cue**.
 Choose **Set text** to update the selected object's label instead.
+For commentary that stays readable through a camera move, type a line and
+choose **Set caption**. Move to a later time and choose **End caption**.
+Press H during playback to hide captions and controls together.
 **Show**, **Hide** and **Set color** affect the lane's lead object. The
 list beneath the buttons lets you remove individual events at that time.
 Click a cue in the menu beside the playhead to return to its exact time.
@@ -132,6 +144,7 @@ as the group arrives. The timer on a third label counts up to zero.
 ```text
 frame 12
 cue 0 Ready
+caption 0 Watch the label as the case turns.
 group 18 19
 wait 500
 after 1500 1.2 30 0.1 0 out
@@ -141,6 +154,7 @@ text 19 2000 Open
 color 18 2000 38BDF8
 timer 20 0 2000 -2 0
 cue 2000 Reveal
+caption 2000
 wait 1000
 ```
 
@@ -163,6 +177,7 @@ loops require zero shear on the first and last camera poses.
 | `group ID ID …` | Move all listed objects around the first object's center on a shared track. |
 | `wait ms` | Hold the current pose for a positive interval on the current track. |
 | `cue ms name` | Name a seek point. One cue per time. |
+| `caption ms words` | Show a screen-space subtitle until another caption. Omit the words to clear it. |
 | `text ID ms words` | Replace a display label. Use a single line. Whitespace separates words and # starts a comment. |
 | `show ID ms` or `hide ID ms` | Switch display visibility. Start with a visible board object. |
 | `color ID ms RRGGBB` | Set the object's primary color. AARRGGBB adds alpha. Omit the hash. |
@@ -189,7 +204,7 @@ display from the saved scene.
 
 Programs run as bounded animation instructions. They have no file, DOM or
 network access. Limits are 32 KiB of source, 32 tracks, 1,024 moving objects,
-512 keys, 512 events, 32 KiB of expanded cue and label lines, 4,096
+512 keys, 512 events, 32 KiB of expanded cue, caption and label lines, 4,096
 expanded instructions and 600,000 ms per scene. Loops and links need at least
 100 ms. For general board automation, run JavaScript in your own client
 through the [board API](API.md#animation-programs).

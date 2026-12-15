@@ -306,7 +306,8 @@ seek to a paused time before calling `board_screenshot`.
 The same [animation language](ANIMATION.md#reference) works in the studio,
 browser, CLI and MCP. Each entry in `presentation.animation.cues` contains
 `label` and `time_ms`. The current `cue` is the latest label at or before
-the playhead, or null before the first cue. To inspect a named moment on a
+the playhead, or null before the first cue. The sampled `caption` holds
+the current subtitle, or null during a gap. To inspect a named moment on a
 fresh board, use the same commands as the player.
 
 ```js

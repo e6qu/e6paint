@@ -246,7 +246,9 @@ pivot. Tracks are disjoint, so no transform depends on traversal order.
 The compiler sorts timed actions stably and checks their targets against the
 same frame. A seek reapplies actions up to the requested time to fresh display
 copies. Cues, timers and event-only scripts share the same bounded clock,
-and the transport publishes cue timestamps to remote clients.
+and the transport publishes cue timestamps and the sampled caption to remote
+clients. The player draws captions in screen space above the transport.
+They do not receive camera transforms or become clickable board objects.
 Display copies receive transforms and updated connector ports
 before camera rotation. The document, undo log and collaboration stream stay
 unchanged during playback. Repeated zoom projects the stage at nested scales,
