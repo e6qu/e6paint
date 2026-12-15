@@ -110,6 +110,7 @@ impl Track {
 pub enum Action {
     Cue(String),
     Caption(String),
+    Locator(bool),
     Text(ElementId, String),
     Visible(ElementId, bool),
     Color(ElementId, u32),
@@ -133,7 +134,7 @@ impl Action {
 
     fn target(&self) -> Option<ElementId> {
         match self {
-            Self::Cue(_) | Self::Caption(_) => None,
+            Self::Cue(_) | Self::Caption(_) | Self::Locator(_) => None,
             Self::Timer { target, .. } => Some(*target),
             Self::Text(id, _) | Self::Visible(id, _) | Self::Color(id, _) => Some(*id),
         }
@@ -150,6 +151,16 @@ pub struct Timeline {
 }
 
 impl Timeline {
+    pub fn locator(&self, ms: u32) -> bool {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|(t, a)| match a {
+                Action::Locator(on) if *t <= ms => Some(*on),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
     pub fn caption(&self, ms: u32) -> Option<&str> {
         self.events
             .iter()
@@ -294,7 +305,7 @@ impl Timeline {
                     let sign = if seconds < 0 { "−" } else { "+" };
                     e.text = format!("{sign}{:02}:{:02}", seconds.abs() / 60, seconds.abs() % 60);
                 }
-                Action::Cue(_) | Action::Caption(_) => {}
+                Action::Cue(_) | Action::Caption(_) | Action::Locator(_) => {}
             }
         }
     }
@@ -397,6 +408,18 @@ mod tests {
         ] {
             assert!(compile(&format!("frame 1\n{action}")).is_err(), "{action}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn locator_seeks_backwards_and_roundtrips() -> Test {
+        let clip = compile("frame 9\nlocator 300 off\nlocator 100 on")?;
+        let restored = compile(&clip.source())?;
+        assert!(!restored.locator(300));
+        assert!(restored.locator(299));
+        assert!(restored.locator(100));
+        assert!(!restored.locator(99));
+        assert!(compile("frame 9\nlocator 100 toggle").is_err());
         Ok(())
     }
 

@@ -118,7 +118,7 @@ Press the play icon on a presentation tile to insert it and start presenting.
 | --- | --- |
 | Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
 | Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |
-| Falcon 9 launch | Follow [Demo-2](ANIMATION.md#falcon-9-flight-film) from Kennedy to orbit. Jump to the engine bells, stage separation, recovery or Dragon’s docking port. |
+| Falcon 9 launch | Follow [Demo-2](ANIMATION.md#falcon-9-flight-film) from Kennedy to the space station. Jump to any of 40 shots, from the engine layout to Dragon’s final approach and docking. |
 | Storyboard | Edit three shots and their camera transitions before presenting. |
 | Cutscene | Open the sunrise scene to animate the title, sun and camera on independent tracks. |
 | Linked animation | Follow a signal across three slides with automatic handoffs. |

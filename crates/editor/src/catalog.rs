@@ -197,7 +197,7 @@ impl Preset {
             Self::OceanExplorer => "Choose a dive, explore a habitat and return to the surface.",
             Self::StageCues => "Trigger a spin, bounce or close-up from the stage.",
             Self::LaunchSequence => {
-                "Follow Demo-2 from pad 39A to orbit. Jump to ignition, staging or recovery."
+                "Follow Demo-2 from pad 39A to docking. Inspect ignition, staging and recovery."
             }
             Self::Storyboard => "Plan a wide shot, a detail and a reveal with camera transitions.",
             Self::Cutscene => "A sunrise title sequence with camera, type and sun tracks.",

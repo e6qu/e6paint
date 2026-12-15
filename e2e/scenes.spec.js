@@ -68,7 +68,7 @@ test("filter scripts across decks and edit one directly from the page list", asy
   await click(page, 1094, 36);
   await click(page, 1280, 139);
   const inventory = await scenes(page);
-  expect(inventory).toMatchObject({ scenes: 7, triggers: 9, scripts: 6, issues: 0 });
+  expect(inventory).toMatchObject({ scenes: 8, triggers: 10, scripts: 7, issues: 0 });
   await click(page, 1319, 234);
   await expect.poll(async () => (await read(page)).presentation.animation?.duration_ms).toBe(1550);
   await page.keyboard.press("Escape");

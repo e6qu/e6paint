@@ -307,7 +307,8 @@ The same [animation language](ANIMATION.md#reference) works in the studio,
 browser, CLI and MCP. Each entry in `presentation.animation.cues` contains
 `label` and `time_ms`. The current `cue` is the latest label at or before
 the playhead, or null before the first cue. The sampled `caption` holds
-the current subtitle, or null during a gap. To inspect a named moment on a
+the current subtitle, or null during a gap. The `locator` boolean indicates
+whether the script requests a scene inset at the playhead. To inspect a named moment on a
 fresh board, use the same commands as the player.
 
 ```js
@@ -366,7 +367,10 @@ separate request. Use IDs from your own board.
 
 Choose `Flowchart`, `MindMap` or `OrgChart`. The returned selection identifies
 the new frame. Read the board to obtain its node and connector IDs.
-Shape `fill_style` accepts `Solid`, `Hatch` or `Crosshatch`. Stroke `pattern`
+Shape `fill_style` accepts `Solid`, `Hatch`, `Crosshatch`, `Cylinder`, `Shade`,
+`Glow` or `Fade`. Cylinder shades across the shape and Shade runs from
+top to bottom. Glow fades outward from the centre and Fade becomes
+transparent at the bottom. The gradients rotate with the shape. Stroke `pattern`
 accepts `Solid`, `Dashed`, `Dotted` or `DashDot`.
 
 A supplied `typography` replaces that object. Fields are `family` (Sans or Mono),

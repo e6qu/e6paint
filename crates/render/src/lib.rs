@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod hatch;
 pub mod label;
 pub mod lcg;
+pub mod lighting;
 
 use vello::Scene;
 use vello::kurbo::{
@@ -385,7 +386,20 @@ fn paint_outline_or_fill(
     transform: Affine,
 ) {
     if element.color >> 24 != 0 {
-        scene.fill(Fill::NonZero, transform, brush, None, shape);
+        if let Some(ramp) = lighting::ramp(element) {
+            let bounds = screen_rect(camera, element.bounds);
+            let shader = Affine::translate((bounds.x0, bounds.y0))
+                * Affine::scale_non_uniform(bounds.width(), bounds.height());
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                &ramp.gradient(),
+                Some(shader),
+                shape,
+            );
+        } else {
+            scene.fill(Fill::NonZero, transform, brush, None, shape);
+        }
         let segments = hatch::segments(element);
         if !segments.is_empty() {
             let mut path = BezPath::new();
@@ -806,7 +820,11 @@ fn svg_document(
         if element.hidden {
             continue;
         }
-        let fill = svg_color(element.color);
+        let fill = if let Some(ramp) = lighting::ramp(element) {
+            ramp.svg(&mut out)
+        } else {
+            svg_color(element.color)
+        };
         let stroke = svg_color(element.stroke_color);
         let stroke_width = f64::from(element.stroke_width);
         let dash = match element.diagram.pattern {
@@ -1174,6 +1192,45 @@ mod svg_tests {
         let svg = export_svg(&[shape], "t")?;
         assert!(svg.contains("stroke-dasharray=\"8 4 2 4\""));
         assert!(svg.contains("stroke-width=\"1.3\""));
+        Ok(())
+    }
+
+    #[test]
+    fn object_lighting_survives_svg_and_png() -> Result<(), Box<dyn std::error::Error>> {
+        use e6_scene::FillStyle::*;
+        for style in [Cylinder, Shade, Fade, Glow] {
+            let mut shape = element(1, ElementKind::Rect);
+            shape.color = 0x8099_4433;
+            shape.diagram.fill_style = style;
+            assert!(super::hatch::segments(&shape).is_empty());
+            let elements = [shape];
+            let svg = export_svg(&elements, "object")?;
+            assert!(svg.contains(if style == Glow {
+                "<radialGradient"
+            } else {
+                "<linearGradient"
+            }));
+            let pixels =
+                resvg::tiny_skia::Pixmap::decode_png(&export_png(&elements, "object", 1)?)?;
+            let mid = pixels.pixel(65, 60).ok_or("missing center")?;
+            let left = pixels.pixel(43, 60).ok_or("missing left edge")?;
+            let top = pixels.pixel(65, 43).ok_or("missing top")?;
+            let bottom = pixels.pixel(65, 76).ok_or("missing bottom")?;
+            if style == Cylinder {
+                assert!(left.red() < mid.red());
+                assert_eq!(left.alpha(), 128);
+            }
+            if style == Shade {
+                assert!(top.red() < bottom.red());
+                assert_eq!(top.alpha(), 128);
+            }
+            if style == Fade {
+                assert!(top.alpha() > mid.alpha() && mid.alpha() > bottom.alpha());
+            }
+            if style == Glow {
+                assert!(mid.alpha() > 120 && left.alpha() < 32 && bottom.alpha() < 32);
+            }
+        }
         Ok(())
     }
 

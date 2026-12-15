@@ -546,6 +546,17 @@ impl Studio {
                 add = Some(Action::Caption(String::new()));
             }
         });
+        let locating = clip.locator(self.ms);
+        if ui
+            .button(if locating {
+                "Hide scene inset"
+            } else {
+                "Show scene inset"
+            })
+            .clicked()
+        {
+            add = Some(Action::Locator(!locating));
+        }
         let lane = &clip.tracks[self.track];
         if let Some(id) = lane.object {
             ui.separator();
@@ -630,6 +641,9 @@ impl Studio {
                     let label = match action {
                         Action::Caption(s) if s.is_empty() => "End caption".into(),
                         Action::Caption(s) => format!("Caption · {s}"),
+                        Action::Locator(v) => {
+                            format!("Scene inset · {}", if *v { "On" } else { "Off" })
+                        }
                         Action::Cue(s) => format!("Cue · {s}"),
                         Action::Text(id, s) => format!("{} · {s}", id.raw()),
                         Action::Visible(id, v) => {
@@ -1101,23 +1115,22 @@ fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::A
         let mut comment = false;
         for token in line.split_inclusive(char::is_whitespace) {
             comment |= token.contains('#');
-            let color = if comment {
-                Color32::from_rgb(170, 178, 205)
-            } else {
-                match token.trim() {
-                    "frame" | "camera" | "object" | "group" | "next" => {
-                        Color32::from_rgb(174, 242, 231)
+            let color =
+                if comment {
+                    Color32::from_rgb(170, 178, 205)
+                } else {
+                    match token.trim() {
+                        "frame" | "camera" | "object" | "group" | "next" => {
+                            Color32::from_rgb(174, 242, 231)
+                        }
+                        "at" | "after" | "cue" | "locator" | "caption" | "wait" | "timer"
+                        | "show" | "hide" | "text" | "color" | "let" | "loop" | "repeat"
+                        | "end" => Color32::from_rgb(198, 180, 255),
+                        "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong"
+                        | "dive" => Color32::from_rgb(255, 215, 129),
+                        _ => Color32::WHITE,
                     }
-                    "at" | "after" | "cue" | "caption" | "wait" | "timer" | "show" | "hide"
-                    | "text" | "color" | "let" | "loop" | "repeat" | "end" => {
-                        Color32::from_rgb(198, 180, 255)
-                    }
-                    "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong" | "dive" => {
-                        Color32::from_rgb(255, 215, 129)
-                    }
-                    _ => Color32::WHITE,
-                }
-            };
+                };
             job.append(
                 token,
                 0.,

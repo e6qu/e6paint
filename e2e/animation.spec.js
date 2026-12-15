@@ -179,8 +179,22 @@ test("seek by flight cue and reopen the same paused scene", async ({ page }) => 
   await page.reload();
   await page.waitForFunction(() => window.e6paint?.command !== undefined);
   await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 20600, playing: false });
-  await seek(page, 59600);
+  await seek(page, 88000);
+  expect(await animation()).toMatchObject({ cue: "Shock diamonds", locator: true });
+  await seek(page, 83600);
+  expect((await animation()).locator).toBe(false);
   expect((await animation()).cue).toBe("Liftoff");
   await send(page, { op: "navigate", direction: "previous" });
-  expect(await animation()).toMatchObject({ cue: "Ignition", time_ms: 53600 });
+  expect(await animation()).toMatchObject({ cue: "Ignition", time_ms: 77600 });
+  for (let i = 0; i < 3; i++) {
+    await send(page, { op: "navigate", direction: "next" });
+    await waitForFrame(page);
+  }
+  await seek(page, 61000);
+  await expect.poll(() => new URL(page.url()).hash).toBe("#demo/launch-sequence/iris/slide/4/time/61000");
+  await page.reload();
+  await page.waitForFunction(() => window.e6paint?.command !== undefined);
+  await expect.poll(animation).toMatchObject({ cue: "Hard capture", time_ms: 61000, playing: false, locator: false });
+  await send(page, { op: "navigate", direction: "previous" });
+  expect(await animation()).toMatchObject({ cue: "Contact", time_ms: 49500, locator: true });
 });

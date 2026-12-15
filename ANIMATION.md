@@ -22,24 +22,31 @@ missing scene in Layers, then check the panel again.
 ## Falcon 9 flight film
 
 Choose **Templates → Scenes → Falcon 9 launch** and press the play icon.
-The three linked slides run for 4 minutes 7.6 seconds. Use the cue menu
+The four linked slides run for 5 minutes 43.6 seconds. Use the cue menu
 in the top bar to pause on a planned event or a detail shot. Press Space
 to continue. A paused link preserves the exact camera and object poses.
 
 | Slide | Playback | Details to inspect |
 | --- | --- | --- |
-| Countdown | 85.6 s | Crew access arm, escape and power status, engine chill, bell details, ignition, shock diamonds and vertical tower clearance |
+| Countdown | 109.6 s | Crew access arm, escape and power status, engine chill, nine-engine layout, bell details, ignition, shock diamonds and vertical tower clearance |
 | Ascent | 110.2 s | Pitch-over, Max Q, cutoff, stage separation, vacuum engine, grid fins, landing legs and recovery |
 | Orbit | 51.8 s | Adapter, capsule and trunk separation, nosecone hinge and docking port |
+| Rendezvous | 72 s | Overnight jump, station-relative motion, Harmony, approach hold, soft and hard capture |
 
-The 31 cues include close-ups between mission milestones. Try **Shock diamonds**
-at 64 seconds in Countdown, then **Vacuum ignition** at 49 seconds in Ascent.
+The 40 cues include close-ups between mission milestones. Try **Shock diamonds**
+at 87.5 seconds in Countdown, then **Vacuum ignition** at 49 seconds in Ascent.
 Watch the bright cells in the first shot and the broad, fading fan in the
 second. The [ESA plume explainer](https://blogs.esa.int/cleanspace/2016/03/01/what-happens-in-a-rocket-plume/)
 describes how changing pressure affects exhaust expansion. Cell spacing,
 brightness and the fan profile are stylized to make that contrast legible.
 [SpaceX’s Dragon overview](https://www.spacex.com/vehicles/human-spaceflight/)
 describes the trunk’s solar panels and capsule escape system.
+
+Try **Engine layout** at 47.8 seconds. The inset shows the wider scene and
+outlines the camera view in gold. To add it to another presentation, open
+the timeline and use **Actions → Show scene inset** at the start of a close-up.
+Move the playhead to the wide shot and choose **Hide scene inset**.
+Press H during playback to hide all controls, including this inset.
 
 The amber mission clock interpolates between milestones at a variable rate.
 The smaller event stamp stays at the planned time of the last milestone.
@@ -60,6 +67,13 @@ and control indicators are illustrative. No individual Demo-2 gimbal traces
 were available in these sources. The bells use a neutral orientation in
 vehicle coordinates and the exhaust follows their axis. The panel and the
 animation do not provide measured flight telemetry.
+
+The last chapter jumps to May 31. It uses the final approach decision in
+[NASA’s rendezvous plan](https://www.nasa.gov/news-release/nasa-astronauts-launch-from-america-in-historic-test-flight-of-spacex-crew-dragon/)
+and the [station team’s docking report](https://www.nasa.gov/blogs/spacestation/2020/05/31/crew-dragon-docks-to-space-station/).
+Soft capture occurred at 10:16 a.m. EDT. Hard capture was complete at 10:27.
+The schematic shows all twelve hooks closed together at the end. Individual
+hook times and the intervening orbital manoeuvres are omitted.
 
 ## First keyframe
 
@@ -177,6 +191,7 @@ loops require zero shear on the first and last camera poses.
 | `group ID ID …` | Move all listed objects around the first object's center on a shared track. |
 | `wait ms` | Hold the current pose for a positive interval on the current track. |
 | `cue ms name` | Name a seek point. One cue per time. |
+| `locator ms on` / `locator ms off` | Show or hide a live view of the full slide and camera footprint. Starts hidden. |
 | `caption ms words` | Show a screen-space subtitle until another caption. Omit the words to clear it. |
 | `text ID ms words` | Replace a display label. Use a single line. Whitespace separates words and # starts a comment. |
 | `show ID ms` or `hide ID ms` | Switch display visibility. Start with a visible board object. |

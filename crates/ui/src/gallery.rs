@@ -134,6 +134,112 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> u
     count
 }
 
+/// Draw the sampled, unrotated scene with the inverse camera footprint.
+/// No extra clock or hit target competes with the presentation.
+pub fn scene_inset(ctx: &Context, stage: Aabb, elements: &[Element], corners: [Point; 4]) {
+    let view = ctx.content_rect();
+    let size = stage.size();
+    let w = if view.width() < 680. {
+        110.
+    } else {
+        (view.width() * 0.19).min(255.)
+    };
+    let k = (w / size.width).min(view.height() * 0.23 / size.height);
+    let offset = if view.width() < 1050. { 72. } else { 18. };
+    let rect = Align2::RIGHT_TOP.anchor_size(
+        view.right_top() + vec2(-18., offset),
+        vec2(size.width * k, size.height * k),
+    );
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Middle,
+        egui::Id::unique("scene inset"),
+    ));
+    painter.rect_filled(rect.expand(4.), 5., Color32::from_black_alpha(202));
+    painter.rect_filled(rect, 1., Color32::WHITE);
+    let px = |p: Point| rect.min + vec2(p.x - stage.min.x, p.y - stage.min.y) * k;
+    let cropped = painter.with_clip_rect(rect);
+    for e in elements {
+        preview_element(&cropped, e, k, &px);
+    }
+    let footprint = corners.map(px);
+    for (width, ink) in [
+        (3.5, Color32::from_black_alpha(150)),
+        (1.7, Color32::from_rgb(255, 195, 66)),
+    ] {
+        cropped.add(egui::Shape::closed_line(
+            footprint.to_vec(),
+            Stroke::new(width, ink),
+        ));
+    }
+}
+
+fn shaded_preview(
+    polygon: &[Point],
+    b: Aabb,
+    style: e6_render::lighting::Ramp,
+    project: &dyn Fn(Point) -> egui::Pos2,
+) -> egui::Mesh {
+    use e6_render::lighting::Axis;
+    let mut mesh = egui::Mesh::default();
+    let center = b.center();
+    if style.axis == Axis::Radius {
+        for ring in style.stops.windows(2) {
+            for i in 0..polygon.len() {
+                let n = mesh.vertices.len() as u32;
+                for &(k, c) in ring {
+                    for p in [polygon[i], polygon[(i + 1) % polygon.len()]] {
+                        mesh.colored_vertex(
+                            project(Point::new(
+                                center.x + (p.x - center.x) * k,
+                                center.y + (p.y - center.y) * k,
+                            )),
+                            rgb(c),
+                        );
+                    }
+                }
+                mesh.add_triangle(n, n + 1, n + 2);
+                mesh.add_triangle(n + 1, n + 3, n + 2);
+            }
+        }
+        return mesh;
+    }
+    let at = |p: Point| {
+        if style.axis == Axis::Across {
+            (p.x - b.min.x) / b.size().width
+        } else {
+            (p.y - b.min.y) / b.size().height
+        }
+    };
+    // Cut the convex path at every stop before interpolating vertex colors.
+    for pair in style.stops.windows(2) {
+        let mut points = polygon.to_vec();
+        for (t, dir) in [(pair[0].0, 1.), (pair[1].0, -1.)] {
+            let mut section = vec![];
+            for i in 0..points.len() {
+                let (p, q) = (points[i], points[(i + 1) % points.len()]);
+                let (u, v) = ((at(p) - t) * dir, (at(q) - t) * dir);
+                if u >= 0. {
+                    section.push(p);
+                }
+                if (u >= 0.) != (v >= 0.) {
+                    let f = u / (u - v);
+                    section.push(Point::new(p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f));
+                }
+            }
+            points = section;
+        }
+        let start = mesh.vertices.len() as u32;
+        for (i, p) in points.into_iter().enumerate() {
+            let f = ((at(p) - pair[0].0) / (pair[1].0 - pair[0].0)).clamp(0., 1.);
+            mesh.colored_vertex(project(p), rgb(pair[0].1).lerp_to_gamma(rgb(pair[1].1), f));
+            if i >= 2 {
+                mesh.add_triangle(start, start + i as u32 - 1, start + i as u32);
+            }
+        }
+    }
+    mesh
+}
+
 pub(super) fn preview_element(
     painter: &egui::Painter,
     e: &Element,
@@ -157,19 +263,24 @@ pub(super) fn preview_element(
         return;
     }
     if e.kind != ElementKind::Text && e.color >> 24 > 0 {
-        let points = e
-            .diagram
-            .form
-            .polygon(b)
-            .into_iter()
-            .map(|p| px(rotate_about(p, b.center(), e.rotation)))
-            .collect();
+        let polygon = e.diagram.form.polygon(b);
+        let project = |p| px(rotate_about(p, b.center(), e.rotation));
+        let fill = if let Some(ramp) = e6_render::lighting::ramp(e) {
+            painter.add(shaded_preview(&polygon, b, ramp, &project));
+            if e.stroke_width == 0. && e.text.is_empty() {
+                return;
+            }
+            Color32::TRANSPARENT
+        } else {
+            rgb(e.color)
+        };
+        let points = polygon.into_iter().map(project).collect();
         let stroke = if e.stroke_width > 0. {
             Stroke::new(0.65, rgb(e.stroke_color))
         } else {
             Stroke::NONE
         };
-        painter.add(egui::Shape::convex_polygon(points, rgb(e.color), stroke));
+        painter.add(egui::Shape::convex_polygon(points, fill, stroke));
     }
     if e.text.is_empty() || e.kind == ElementKind::Frame || area.width() < 5. {
         return;

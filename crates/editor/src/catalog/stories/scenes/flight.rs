@@ -1,6 +1,8 @@
 //! Demo-2. The clock labels follow NASA's May 30 launch plan. Screen positions,
 //! vehicle attitude and playback intervals are editorial illustrations.
+mod rendezvous;
 use super::*;
+use e6_scene::FillStyle;
 
 const INK: u32 = 0xff071626;
 const ICE: u32 = 0xffd5e5f3;
@@ -19,8 +21,8 @@ const PIVOT: (f32, f32) = (320., 274.);
 type Pose = (u32, f32, f32, f32, f32);
 const LIFTOFF: &[Pose] = &[
     (0, 1., 0., 0., 0.),
-    (59600, 1., 0., 0., 0.),
-    (85600, 0.44, 0., 0., -144.),
+    (83600, 1., 0., 0., 0.),
+    (109600, 0.44, 0., 0., -144.),
 ];
 const CLIMB: &[Pose] = &[
     (0, 0.44, 0., 0., -144.),
@@ -99,19 +101,19 @@ const COUNTDOWN: &[Event] = &[
         "Flight computer checks and tank pressurization begin.",
     ),
     (
-        47600,
+        71600,
         -45,
         "Go for launch",
         "The launch director clears Falcon 9 for flight.",
     ),
     (
-        53600,
+        77600,
         -3,
         "Ignition",
         "The engine controller starts the ignition sequence.",
     ),
     (
-        59600,
+        83600,
         0,
         "Liftoff",
         "Nine Merlin engines lift the stack from Kennedy.",
@@ -195,12 +197,13 @@ struct Shot<'a> {
 }
 impl Layout {
     pub(in crate::catalog) fn launch(&mut self) {
-        self.size = Size::new(3160., 562.5);
+        self.size = Size::new(4240., 562.5);
         let mut previous: Option<usize> = None;
         for (i, (name, events)) in [
             ("Countdown", COUNTDOWN),
             ("Ascent", ASCENT),
             ("Orbit", ORBIT),
+            ("Rendezvous", &[]),
         ]
         .into_iter()
         .enumerate()
@@ -219,14 +222,18 @@ impl Layout {
                 b,
                 script: format!("frame {}\nloop once\n", f + 1),
             };
-            match i {
-                0 => film.pad(),
-                1 => film.ascent(),
-                _ => film.orbit(),
+            if i == 3 {
+                film.rendezvous();
+            } else {
+                match i {
+                    0 => film.pad(),
+                    1 => film.ascent(),
+                    _ => film.orbit(),
+                }
+                film.panel(i, events);
+                film.camera(i);
+                film.commentary(i);
             }
-            film.panel(i, events);
-            film.camera(i);
-            film.commentary(i);
             film.layout.elements[f].script = film.script;
         }
     }
@@ -236,6 +243,17 @@ impl Shot<'_> {
     fn next(&self) -> usize {
         self.layout.elements.len() + 1
     }
+    fn light(&mut self, style: FillStyle) {
+        if let Some(e) = self.layout.elements.last_mut() {
+            e.diagram.fill_style = style;
+        }
+    }
+
+    fn shell(&mut self, x: f32, y: f32, w: f32, h: f32, color: u32) {
+        self.bar(x, y, w, h, color);
+        self.light(FillStyle::Cylinder);
+    }
+
     fn shape(&mut self, area: [f32; 4], form: Form, fill: u32, turn: f32) -> usize {
         let id = self.next();
         self.layout.mark(self.b, area, form, fill).rotation = turn.to_radians();
@@ -284,6 +302,13 @@ impl Shot<'_> {
     }
     fn atmosphere(&mut self, cluster: bool) {
         let w = if cluster { 31. } else { 8. };
+        self.shape(
+            [320. - w * 1.35, 440., w * 2.7, 112.],
+            Form::Ellipse,
+            0xafffa349,
+            0.,
+        );
+        self.light(FillStyle::Glow);
         // The hottest region is broken into shock cells at the exit,
         // followed by a turbulent, progressively dimmer mixing layer.
         for (k, h, c) in [
@@ -315,13 +340,14 @@ impl Shot<'_> {
                 self.shape(
                     [center - width * 0.5, y, width, 9.3],
                     Form::Diamond,
-                    0x9effedbd,
+                    0xcaffedbd,
                     0.,
                 );
+                self.light(FillStyle::Glow);
                 self.shape(
                     [center - width * 0.29, y + 1.35, width * 0.58, 6.6],
                     Form::Diamond,
-                    0xe6ffffff,
+                    0xa8ffffff,
                     0.,
                 );
             }
@@ -329,47 +355,39 @@ impl Shot<'_> {
     }
 
     fn expansion(&mut self, y: f32, width: f32, length: f32) {
-        // A trapezoid's inlet is 64% of its outlet. Joining successive
-        // strips at that ratio keeps both sides open as the gas fades.
-        for (layer, (span, reach, ink)) in [
-            (1., 1., 0x9db1fb),
-            (0.96, 0.93, 0xe29d9a),
-            (0.83, 0.85, 0xfbb16c),
-            (0.67, 0.74, 0xffd69a),
-            (0.51, 0.59, 0xffedcd),
-            (0.39, 0.45, 0xfff8ec),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut start = y;
-            let mut w = width * span;
-            for (j, alpha) in [0x5cu32, 0x39, 0x21, 0x10, 0x05].into_iter().enumerate() {
-                let h = length * reach * [0.067, 0.105, 0.164, 0.259, 0.405][j];
-                let end = w / 0.64;
-                let color = if layer == 0 && j == 0 {
-                    EXPANSION_LIP
-                } else {
-                    alpha << 24 | ink
-                };
-                self.shape(
-                    [320. - end * 0.5, start, end, h + 0.12],
-                    Form::Trapezoid,
-                    color,
-                    0.,
-                );
-                start += h;
-                w = end;
-            }
+        // A short expanding lip and a fan of overlapping jets. Opacity
+        // follows the local axis so there is no hard downstream boundary.
+        self.shape(
+            [320. - width / 1.28, y, width / 0.64, length * 0.28],
+            Form::Trapezoid,
+            EXPANSION_LIP,
+            0.,
+        );
+        self.light(FillStyle::Fade);
+        for j in -5..=5 {
+            let u = j as f32 / 5.;
+            let w = length * (1.46 - u.abs() * 0.32);
+            let h = length * (1. - u.abs() * 0.21);
+            self.shape(
+                [320. + u * width * 0.45 - w * 0.5, y, w, h],
+                Form::Triangle,
+                if j % 2 == 0 { 0x24ffbb89 } else { 0x16a8b7fc },
+                0.,
+            );
+            self.light(FillStyle::Fade);
         }
+        self.shape(
+            [320. - width * 1.5, y - 9., width * 3., length * 0.58],
+            Form::Ellipse,
+            0x80ffc596,
+            0.,
+        );
+        self.light(FillStyle::Glow);
     }
 
     fn booster(&mut self, landing: bool) {
-        self.bar(305., 183., 30., 271., WHITE);
-        self.bar(305., 183., 5., 269., SILVER);
-        self.bar(310., 183., 5., 269., ICE);
-        self.bar(331., 183., 4., 269., ICE);
-        self.bar(305., 183., 30., 36., INK);
+        self.shell(305., 183., 30., 271., 0xffe6edf2);
+        self.shell(305., 183., 30., 36., HULL);
         for y in [184.2, 186., 213., 216.] {
             self.bar(305., y, 30., 0.42, STEEL);
         }
@@ -393,7 +411,7 @@ impl Shot<'_> {
                 self.script.push_str(&format!("hide {leg} 93000\n"));
             }
         }
-        self.bar(303., 446., 34., 9., INK);
+        self.shell(303., 446., 34., 9., HULL);
         self.bar(304., 447., 32., 0.6, STEEL);
         for n in 0..12 {
             self.dot(305.5 + n as f32 * 2.6, 449., 0.54, SILVER);
@@ -474,6 +492,7 @@ impl Shot<'_> {
             HULL,
             0.,
         );
+        self.light(FillStyle::Cylinder);
         for j in 0..4 {
             let f = j as f32 / 4.;
             let span = w * (0.66 + 0.32 * f);
@@ -490,14 +509,12 @@ impl Shot<'_> {
     }
     fn upper(&mut self) {
         self.bell(320., 180., 22., 17., SILVER);
-        self.bar(305., 120., 30., 64., WHITE);
+        self.shell(305., 120., 30., 64., 0xffe6edf2);
         self.bar(306., 180., 28., 4., HULL);
         for i in 0..6 {
             self.bar(308. + i as f32 * 4.5, 181., 1., 2., STEEL);
         }
-        self.bar(305., 120., 5., 64., SILVER);
-        self.bar(310., 120., 6., 64., ICE);
-        self.bar(332., 120., 3., 64., ICE);
+        self.bar(308., 120., 1., 60., SILVER);
         for y in [124., 128., 177., 181.] {
             self.bar(305., y, 30., 1., SILVER);
         }
@@ -505,7 +522,7 @@ impl Shot<'_> {
         self.shape([311., 150., 18., 1.6], Form::Rectangle, PLUME, -35.);
     }
     fn dragon(&mut self) {
-        self.bar(305., 97., 30., 23., HULL);
+        self.shell(305., 97., 30., 23., HULL);
         for x in [306., 311., 316., 321., 326., 331.] {
             self.bar(x, 98., 1., 21., STEEL);
         }
@@ -513,6 +530,7 @@ impl Shot<'_> {
         self.bar(335., 96., 3., 24., WHITE);
         self.bar(304., 94., 32., 4., INK);
         self.shape([304., 71., 32., 23.], Form::Trapezoid, WHITE, 0.);
+        self.light(FillStyle::Cylinder);
         self.shape([305., 72., 6., 21.], Form::Rectangle, ICE, 13.);
         self.shape([310., 79., 20., 6.], Form::Rounded, INK, 0.);
         self.bar(319., 79., 2., 6., ICE);
@@ -534,16 +552,13 @@ impl Shot<'_> {
     }
     fn cap(&mut self) {
         self.shape([310., 63., 20., 10.], Form::Ellipse, ICE, 0.);
-        self.bar(310., 68., 20., 4., WHITE);
+        self.light(FillStyle::Cylinder);
+        self.shell(310., 68., 20., 4., WHITE);
     }
     fn pad(&mut self) {
         self.bar(0., 0., 648., 562.5, PAD);
-        for j in 0..44 {
-            let i = j as u32;
-            let sky =
-                u32::from_be_bytes([255, (35 + i * 2) as u8, (99 + i * 2) as u8, (154 + i) as u8]);
-            self.bar(0., j as f32 * 10., 648., 10.5, sky);
-        }
+        self.bar(0., 0., 648., 440., 0xff478fbd);
+        self.light(FillStyle::Shade);
         self.bar(0., 440., 648., 25., 0xff358da9);
         self.bar(0., 465., 648., 97.5, HULL);
         for j in 0..14 {
@@ -578,7 +593,7 @@ impl Shot<'_> {
             self.bar(x, y + 5., w, 4., ICE);
         }
         let systems = self.label([408., 45., 222., 36.], "GROUND SYSTEMS", 16., WHITE);
-        self.script.push_str(&format!("hide {systems} 59600\n"));
+        self.script.push_str(&format!("hide {systems} 83600\n"));
         for (j, (t, system)) in [
             (10600, "ESCAPE ARMED"),
             (15600, "STAGE 1 LOAD"),
@@ -586,7 +601,7 @@ impl Shot<'_> {
             (26600, "ENGINE CHILL"),
             (35000, "DRAGON POWER"),
             (43000, "FLIGHT CHECKS"),
-            (47600, "LAUNCH GO"),
+            (71600, "LAUNCH GO"),
         ]
         .into_iter()
         .enumerate()
@@ -595,7 +610,7 @@ impl Shot<'_> {
             let lamp = self.dot(419., y, 9., HULL);
             let name = self.label([428., y - 13., 197., 26.], system, 13., ICE);
             self.script.push_str(&format!(
-                "color {lamp} {t} {CYAN:X}\nhide {lamp} 59600\nhide {name} 59600\n"
+                "color {lamp} {t} {CYAN:X}\nhide {lamp} 83600\nhide {name} 83600\n"
             ));
         }
 
@@ -605,6 +620,7 @@ impl Shot<'_> {
             self.bar(x, 363., 4., 105., ICE);
         }
         self.shape([500., 332., 63., 39.], Form::Ellipse, WHITE, 0.);
+        self.light(FillStyle::Shade);
         self.bar(501., 350., 61., 4., SILVER);
         self.bar(173., 64., 8., 398., INK);
         self.bar(224., 64., 8., 398., INK);
@@ -630,7 +646,10 @@ impl Shot<'_> {
         self.shape([82., 461., 420., 78.], Form::Trapezoid, STEEL, 0.);
         self.bar(127., 456., 332., 12., INK);
         self.bar(275., 458., 90., 64., INK);
-        self.animate(fixed, &[(59600, 1., 0., 0., 0.), (85600, 0.44, 0., 0., 0.)]);
+        self.animate(
+            fixed,
+            &[(83600, 1., 0., 0., 0.), (109600, 0.44, 0., 0., 0.)],
+        );
         let arm = self.bar(232., 77., 72., 11., ICE);
         self.bar(233., 80., 68., 4., HULL);
         for j in 0..8 {
@@ -645,8 +664,8 @@ impl Shot<'_> {
                 (0, 1., 0., 0., 0.),
                 (3600, 1., 0., 0., 0.),
                 (9300, 0.64, 0., -58., 0.),
-                (59600, 0.64, 0., -58., 0.),
-                (85600, 0.2816, 0., 3.6, 214.2),
+                (83600, 0.64, 0., -58., 0.),
+                (109600, 0.2816, 0., 3.6, 214.2),
             ],
         );
         for j in 0..5 {
@@ -657,6 +676,7 @@ impl Shot<'_> {
                 0x88f9fcff,
                 0.,
             );
+            self.light(FillStyle::Glow);
             self.reveal(cloud, 26600 + j * 660);
             self.animate(
                 cloud,
@@ -674,14 +694,14 @@ impl Shot<'_> {
         }
         let plume = self.pivot();
         self.atmosphere(true);
-        self.reveal(plume, 53600);
+        self.reveal(plume, 77600);
         // Keep the first flash at the bell mouths before the jets fill in.
         for n in plume + 1..self.next() {
             let fill = self.layout.elements[n - 1].color;
             self.script.push_str(&format!(
-                "color {n} 53600 {:08X}\ncolor {n} {} {fill:08X}\n",
+                "color {n} 77600 {:08X}\ncolor {n} {} {fill:08X}\n",
                 fill & 0x3fffffff,
-                53800 + (n - plume) * 9
+                77800 + (n - plume) * 9
             ));
         }
         self.animate(plume, LIFTOFF);
@@ -695,8 +715,8 @@ impl Shot<'_> {
             let x = j as f32;
             let smoke = self.dot(
                 300. + x * 6.,
-                484.,
-                40. + x * 3.,
+                484. + 6. * (x * 1.8).cos(),
+                62. + x * 2.5,
                 [0xbbeaf1f7, 0xbbe3ebf2, 0xaac4d2de][j % 3],
             );
             for k in 0..6 {
@@ -704,19 +724,24 @@ impl Shot<'_> {
                 let r = 14. + 1.2 * x;
                 self.dot(
                     300. + x * 6. + r * angle.cos(),
-                    484. + r * angle.sin(),
-                    18. + x * 1.5 + (k % 2) as f32 * 4.,
+                    484. + 6. * (x * 1.8).cos() + r * angle.sin(),
+                    32. + x * 1.5 + (k % 2) as f32 * 4.,
                     if k > 3 { 0x9af3f8ff } else { 0x86b2c2d0 },
                 );
             }
-            self.reveal(smoke, 53600);
+            for puff in &mut self.layout.elements[smoke - 1..] {
+                puff.diagram.fill_style = FillStyle::Glow;
+            }
+            let start = 77600 + j as u32 * 310;
+            self.reveal(smoke, start);
             let dir = if j % 2 == 0 { -1. } else { 1. };
             self.animate(
                 smoke,
                 &[
-                    (53600, 0.01, 0., 0., 0.),
-                    (59800, 1.3, 0., dir * (35. + x * 6.), 0.),
-                    (85600, 2.4, 0., dir * (69. + x * 21.), -26. - x * 5.),
+                    (start, 0.3, 0., 0., 0.),
+                    (start + 2400, 0.82, 0., dir * (17. + x * 2.), 3.),
+                    (83800, 1.3, 0., dir * (35. + x * 6.), 0.),
+                    (109600, 2.4, 0., dir * (69. + x * 21.), -26. - x * 5.),
                 ],
             );
         }
@@ -776,6 +801,7 @@ impl Shot<'_> {
     fn ascent(&mut self) {
         self.space();
         let air = self.bar(0., 0., 648., 562.5, PAD);
+        self.light(FillStyle::Shade);
         for n in 0..=32u32 {
             let opacity = 255 * (32 - n) / 32;
             self.script.push_str(&format!(
@@ -887,15 +913,20 @@ impl Shot<'_> {
                 (37400, 7., 320., 100., true),
                 (42000, 8., 320., 92., false),
                 (43000, 1., 500., 281.25, true),
-                (50800, 6.5, 320., 445., true),
-                (53600, 7., 320., 455., false),
-                (58200, 5., 320., 443., false),
-                (59200, 1., 500., 281.25, true),
-                (63500, 4.7, 320., 431., true),
-                (66600, 4.5, 320., 412., false),
-                (69300, 4.1, 320., 375., false),
-                (69600, 1., 500., 281.25, true),
-                (85600, 1., 500., 281.25, false),
+                (47800, 5.55, 894., 405., true),
+                (55000, 5.95, 894., 405., false),
+                (56300, 12., 894., 403., false),
+                (63000, 14., 894., 403., false),
+                (64000, 1., 500., 281.25, true),
+                (74800, 6.5, 320., 445., true),
+                (77600, 7., 320., 455., false),
+                (82200, 5., 320., 443., false),
+                (83200, 1., 500., 281.25, true),
+                (87500, 4.7, 320., 431., true),
+                (90600, 4.5, 320., 412., false),
+                (93300, 4.1, 320., 375., false),
+                (93600, 1., 500., 281.25, true),
+                (109600, 1., 500., 281.25, false),
             ],
             1 => &[
                 (0, 1., 500., 281.25, false),
@@ -941,9 +972,11 @@ impl Shot<'_> {
             0 => &[
                 (28600, "Merlin bells"),
                 (37400, "Dragon trunk"),
-                (50800, "Engine bay"),
-                (63500, "Shock diamonds"),
-                (83600, "Tower clear"),
+                (47800, "Engine layout"),
+                (56300, "Center bell"),
+                (74800, "Engine bay"),
+                (87500, "Shock diamonds"),
+                (107600, "Tower clear"),
             ],
             1 => &[
                 (30200, "Engine cluster"),
@@ -954,6 +987,20 @@ impl Shot<'_> {
         };
         for (ms, name) in details {
             self.script.push_str(&format!("cue {ms} {name}\n"));
+        }
+        self.direct(cuts);
+    }
+
+    fn direct(&mut self, cuts: &[(u32, f32, f32, f32, bool)]) {
+        let mut close = false;
+        for &(t, scale, _, _, _) in cuts {
+            if close != (scale > 1.) {
+                close = !close;
+                self.script.push_str(&format!(
+                    "locator {t} {}\n",
+                    if close { "on" } else { "off" }
+                ));
+            }
         }
         self.script.push_str("camera\n");
         for &(t, scale, x, y, cut) in cuts {
@@ -994,24 +1041,33 @@ impl Shot<'_> {
                 ),
                 (43000, ""),
                 (
-                    50800,
-                    "Count the bells in this side view. Several overlap. Look end-on and there’s a ring of eight around one in the middle.",
+                    47800,
+                    "Here’s the view from below. Eight engines form the outer ring. The ninth sits in the middle.",
                 ),
                 (
-                    55600,
+                    56300,
+                    "The opening looks like a circle from here. From the side you can see how the bell flares outward.",
+                ),
+                (64000, ""),
+                (
+                    74800,
+                    "In this view the bells overlap. Watch the space below their rims.",
+                ),
+                (
+                    79600,
                     "The engines are running, but the rocket is still on the ground. Ignition and liftoff are separate events.",
                 ),
-                (60500, ""),
+                (84500, ""),
                 (
-                    63500,
+                    87500,
                     "See the bright diamonds? The supersonic exhaust expands and compresses as it meets the surrounding air.",
                 ),
-                (69600, ""),
+                (93600, ""),
                 (
-                    73600,
+                    97600,
                     "Use the tower as a ruler. The vehicle rises straight up while the camera pulls back.",
                 ),
-                (82200, ""),
+                (106200, ""),
             ],
             1 => &[
                 (
@@ -1136,7 +1192,7 @@ impl Shot<'_> {
         }
         if i == 0 {
             self.script
-                .push_str(&format!("timer {clock} 59600 85600 0 13\n"));
+                .push_str(&format!("timer {clock} 83600 109600 0 13\n"));
         }
         let stamp = self.label([675., 307., 300., 28.], "EVENT TIME", 13., CYAN);
         for &(t, seconds, name, copy) in events {
@@ -1194,18 +1250,57 @@ impl Shot<'_> {
     fn engines(&mut self, i: usize) {
         let x = 894.;
         let y = 403.;
+        if i == 0 {
+            for (d, c) in [(91., STEEL), (90., INK), (87., HULL), (85., INK)] {
+                self.dot(x, y, d, c);
+                self.light(FillStyle::Cylinder);
+            }
+            for n in 0..8 {
+                let a = (22.5 + n as f32 * 45.).to_radians();
+                self.shape(
+                    [x + 27. * a.cos() - 14., y + 27. * a.sin() - 0.7, 28., 1.4],
+                    Form::Rectangle,
+                    STEEL,
+                    a.to_degrees(),
+                );
+            }
+        }
         for n in (if i == 2 { 8 } else { 0 })..9 {
             let a = (n as f32 * 45.).to_radians();
             let r = if n == 8 { 0. } else { 31. };
+            if i == 0 {
+                let (u, v) = (x + r * a.sin(), y + r * a.cos());
+                for (d, c) in [
+                    (21., INK),
+                    (20., SILVER),
+                    (19.2, HULL),
+                    (18.1, STEEL),
+                    (17.3, INK),
+                    (14., HULL),
+                ] {
+                    self.dot(u, v, d, c);
+                    self.light(FillStyle::Cylinder);
+                }
+                for angle in 0..8 {
+                    let t = (angle as f32 * 45.).to_radians();
+                    self.dot(u + 9.75 * t.cos(), v + 9.75 * t.sin(), 0.55, ICE);
+                }
+            }
             let lamp = self.dot(
                 x + r * a.sin(),
                 y + r * a.cos(),
-                13.,
-                if i == 1 { FIRE } else { STEEL },
+                if i == 0 { 9. } else { 13. },
+                if i == 1 {
+                    FIRE
+                } else if i == 0 {
+                    0xff102031
+                } else {
+                    STEEL
+                },
             );
             if i == 0 {
                 self.script
-                    .push_str(&format!("color {lamp} 53600 {FIRE:X}\n"));
+                    .push_str(&format!("color {lamp} 77600 {FIRE:X}\n"));
             }
             if i == 1 {
                 self.script
@@ -1225,7 +1320,10 @@ impl Shot<'_> {
             15.,
             ICE,
         );
-        if i == 1 {
+        if i == 0 {
+            self.script
+                .push_str(&format!("hide {name} 47800\nshow {name} 64000\n"));
+        } else if i == 1 {
             self.script.push_str(&format!("text {name} 49000 M VAC\n"));
         }
     }
@@ -1303,7 +1401,7 @@ mod tests {
                         assert!(rim.bounds.center().y < top.bounds.center().y);
                     }
                 }
-                if i == 0 && ms == 64000 {
+                if i == 0 && ms == 88000 {
                     assert_eq!(
                         pose.iter()
                             .filter(|e| e.diagram.form == Form::Diamond && !e.hidden)

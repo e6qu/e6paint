@@ -198,6 +198,12 @@ the egui pass on one shared wgpu surface.
   the shell through `Result`. The document stores manual size and a separate
   auto-fit flag. A selection change patches only the requested text property.
   Hatch segments are clipped to convex shapes and shared with SVG.
+- **Shape lighting** in `render::lighting` maps the fill colour to five
+  object-relative gradient stops. Vello, SVG and the gallery mesh share
+  these stops. PNG export rasterizes the SVG.
+- **Scene inset** uses the sampled slide before the camera rotation and
+  shear. The UI projects the inverse viewport corners over a clipped
+  preview. A timed locator event controls visibility on seek and replay.
 - **Diagram templates** in `editor::templates` supply nodes and edges for both
   previews and insertion. The app creates a frame and resolves anchors to newly
   minted IDs before committing the edit. Playback interval and looping belong

@@ -107,6 +107,10 @@ pub enum FillStyle {
     Solid,
     Hatch,
     Crosshatch,
+    Cylinder,
+    Shade,
+    Glow,
+    Fade,
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]

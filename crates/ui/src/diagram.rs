@@ -988,11 +988,15 @@ pub fn fill_button(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, single: bool)
         ui.strong("Fill");
         if shape && single {
             use e6_scene::FillStyle;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (style, name) in [
                     (FillStyle::Solid, "Solid"),
                     (FillStyle::Hatch, "Hatch"),
                     (FillStyle::Crosshatch, "Crosshatch"),
+                    (FillStyle::Cylinder, "Cylinder"),
+                    (FillStyle::Shade, "Shade"),
+                    (FillStyle::Glow, "Glow"),
+                    (FillStyle::Fade, "Fade"),
                 ] {
                     if ui
                         .selectable_label(e.diagram.fill_style == style, name)

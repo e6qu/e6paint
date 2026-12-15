@@ -19,6 +19,7 @@ impl Timeline {
         }
         for (ms, event) in &self.events {
             out.push_str(&match event {
+                Action::Locator(on) => format!("locator {ms} {}\n", if *on { "on" } else { "off" }),
                 Action::Caption(label) => format!("caption {ms} {label}\n"),
                 Action::Cue(label) => format!("cue {ms} {label}\n"),
                 Action::Text(id, text) => format!("text {} {ms} {text}\n", id.raw()),
@@ -162,6 +163,9 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                         .ok_or("Use once, repeat, pingpong, dive or out")?
                 }
                 ["next", n] => next = Some(id(n)?),
+                ["locator", ms, state @ ("on" | "off")] => {
+                    events.push((time(ms)?, Action::Locator(*state == "on")))
+                }
                 ["caption", ms, words @ ..] => {
                     events.push((time(ms)?, Action::Caption(words.join(" "))))
                 }
