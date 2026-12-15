@@ -41,7 +41,10 @@ or frame tool to set the size. Right-click a selection for editing and stacking 
 Right-click blank space to add content or paste at the pointer.
 
 **Drawing** starts with Shapes (S), Sticky note (N) or Pen (P). Click the board
-to place a shape or note immediately. The horizontal toolbar offers variations.
+to place a shape or note immediately. Drag on the board to size a shape, or
+drag a tool from either toolbar to place one at the drop point. Clicks place
+160 × 100 shapes at ordinary zoom. At extreme zoom the displayed width stays
+between 40 and 320 logical pixels. The horizontal toolbar offers variations.
 Choose a shape, line or connector and click the pin on the right to keep it on
 the left toolbar. Click the pin again to remove it. Right-clicking an individual
 tool also gives you the pin action. The two looping arrows keep a shape or
@@ -50,7 +53,12 @@ constrain proportions or directions and Alt/Option to draw from the center. Clic
 a violet dot on a selected shape to grow the diagram. Drag the dot to another shape to
 connect them. Drag either end of a selected line to reconnect it. Ctrl/Cmd suppresses
 snapping. Double-click a shape or line, press Enter or F2, or start typing to label
-it. Select the line to change its route, stroke, end markers or label position.
+it. Single tool keys such as S and O still switch tools after placement. Press
+Enter first for a label that starts with a shortcut. Select a line to change its
+route, stroke, end markers or label position.
+
+If both fill and outline are hidden, open **Drawing style** in the top toolbar
+and choose **Restore outline** or a fill color. This keeps your other preferences.
 
 **Formatting** stays available as you type. Click the font size to choose Sans or Mono,
 size, alignment and text color. New sticky notes fit their text automatically.

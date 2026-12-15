@@ -30,12 +30,49 @@ fn symbol(p: &egui::Painter, r: Rect, form: Form, color: Color32) {
     ));
 }
 
-fn dropped(ui: &Ui, button: &Response) -> Option<egui::Pos2> {
-    let pos = button.interact_pointer_pos()?;
-    (button.drag_stopped()
-        && ui.ctx().content_rect().contains(pos)
-        && ui
-            .ctx()
+fn drag_id() -> egui::Id {
+    egui::Id::unique("pressed placement tool")
+}
+
+pub(super) fn begin_tool_frame(ctx: &egui::Context) {
+    if ctx.input(|i| i.pointer.primary_pressed() || i.key_pressed(egui::Key::Escape) || !i.focused)
+    {
+        ctx.data_mut(|d| d.remove::<egui::Id>(drag_id()));
+    }
+}
+
+pub(super) fn dropped(ui: &Ui, button: &Response) -> Option<egui::Pos2> {
+    // A quick drop can skip the frame in which egui would start a drag.
+    // Remember which widget actually received the press, including in popups.
+    let ctx = ui.ctx();
+    let (press, release) = ctx.input(|i| {
+        let sample = |down| {
+            i.events.iter().rev().find_map(|e| match e {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    ..
+                } if *pressed == down => Some(*pos),
+                _ => None,
+            })
+        };
+        (sample(true), sample(false))
+    });
+    if let Some(origin) = press
+        && button.enabled()
+        && button.interact_rect.contains(origin)
+        && ctx.layer_id_at(origin) == Some(button.layer_id)
+    {
+        ctx.data_mut(|d| d.insert_temp(drag_id(), button.id));
+    }
+    let pos = release?;
+    if ctx.data_mut(|d| d.get_temp::<egui::Id>(drag_id())) != Some(button.id) {
+        return None;
+    }
+    ctx.data_mut(|d| d.remove::<egui::Id>(drag_id()));
+    (ctx.content_rect().contains(pos)
+        && ctx
             .layer_id_at(pos)
             .is_none_or(|l| l.order == egui::Order::Background))
     .then_some(pos)
@@ -642,6 +679,20 @@ impl Shortcut {
 }
 
 fn options(ui: &mut Ui, chrome: &mut crate::Chrome) {
+    if !chrome.drawing.shape_visible() {
+        ui.colored_label(ui.visuals().warn_fg_color, "No fill or outline");
+        if ui.button("Restore outline").clicked() {
+            chrome.drawing.borderless = false;
+            let pen = &mut chrome.drawing.pen;
+            if pen.width == 0. {
+                pen.width = PenSettings::default().width;
+            }
+            if pen.color >> 24 == 0 {
+                pen.color = PenSettings::default().color;
+            }
+            ui.close();
+        }
+    }
     let previous = chrome.drawing.pen;
     crate::pen_settings(ui, &mut chrome.drawing.pen);
     if previous != chrome.drawing.pen {
@@ -730,6 +781,13 @@ pub(super) fn ribbon(
             rgb(chrome.drawing.pen.color),
         ),
     );
+    if matches!(active, Tool::Rect | Tool::Ellipse) && !chrome.drawing.shape_visible() {
+        let r = style.rect.shrink(5.);
+        ui.painter().line_segment(
+            [r.left_bottom(), r.right_top()],
+            Stroke::new(2., ui.visuals().error_fg_color),
+        );
+    }
     style_popup(&style).show(|ui| {
         ui.set_width(230.);
         options(ui, chrome);

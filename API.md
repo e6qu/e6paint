@@ -83,6 +83,13 @@ objects. Supply its ID to `board_label` and take another screenshot to verify.
 `board_pointer` also accepts `screen: true` for canvas gestures. Use the named
 operations for controls drawn over the canvas. Recapture after a camera change.
 
+For a quick shape or line drag, send `Press` and `Release` with their respective
+coordinates. `Move` samples are optional and the release sets the endpoint.
+A bare `Release` places a default-sized shape or line at that point. With
+`settings.repeat` enabled, send multiple pairs in one request. Undo removes
+one placement at a time. If both shape fill and outline are invisible, drawing
+returns an error. Set a visible `settings.pen` or `settings.fill` before retrying.
+
 ## Draw and present
 
 Run these calls in the local web app's console. Positions and pointer events

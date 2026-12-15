@@ -103,6 +103,29 @@ pub fn start_handle(
     Some(Vec::new())
 }
 
+fn endpoint(
+    elements: &[Element],
+    start: Point,
+    at: Point,
+    view: View,
+    anchor: Option<Anchor>,
+) -> (Point, Option<Anchor>) {
+    let mut target = at;
+    if view.shift {
+        let dx = at.x - start.x;
+        let dy = at.y - start.y;
+        if dy.abs() < dx.abs() * 0.4142 {
+            target.y = start.y;
+        } else if dx.abs() < dy.abs() * 0.4142 {
+            target.x = start.x;
+        } else {
+            let length = (dx.abs() + dy.abs()) * 0.5;
+            target = Point::new(start.x + length.copysign(dx), start.y + length.copysign(dy));
+        }
+    }
+    snap(elements, target, view, anchor.map(|a| a.id))
+}
+
 pub fn step(
     state: &mut GestureState,
     elements: &[Element],
@@ -111,6 +134,7 @@ pub fn step(
 ) -> Vec<Command> {
     match event {
         PointerEvent::Press { at } => {
+            state.press = Some(at);
             let (start, anchor) = snap(elements, at, view, None);
             state.draft = Some(Draft::Connector {
                 start,
@@ -127,34 +151,37 @@ pub fn step(
                 ..
             }) = &mut state.draft
             {
-                let mut target = at;
-                if view.shift {
-                    let dx = at.x - start.x;
-                    let dy = at.y - start.y;
-                    if dy.abs() < dx.abs() * 0.4142 {
-                        target.y = start.y;
-                    } else if dx.abs() < dy.abs() * 0.4142 {
-                        target.x = start.x;
-                    } else {
-                        let length = (dx.abs() + dy.abs()) * 0.5;
-                        target = Point::new(
-                            start.x + length.copysign(dx),
-                            start.y + length.copysign(dy),
-                        );
-                    }
-                }
-                (*end, anchors[1]) = snap(elements, target, view, anchors[0].map(|a| a.id));
+                (*end, anchors[1]) = endpoint(elements, *start, at, view, anchors[0]);
             }
         }
         PointerEvent::Release { at } => {
+            let press = state.press.take();
+            let stamp = |p: Point| {
+                (
+                    p,
+                    Point::new(p.x + crate::gesture::stamp_width(view.zoom), p.y),
+                    [None; 2],
+                    None,
+                )
+            };
             let (mut start, mut end, mut anchors, editing) = match state.draft.take() {
                 Some(Draft::Connector {
                     start,
-                    end,
-                    anchors,
+                    mut anchors,
                     editing,
-                }) => (start, end, anchors, editing),
-                None => (at, Point::new(at.x + 160., at.y), [None; 2], None),
+                    ..
+                }) => {
+                    if let Some(p) = press
+                        && distance(p, at) * view.zoom <= CLICK_SLOP_PX
+                    {
+                        stamp(p)
+                    } else {
+                        let (end, anchor) = endpoint(elements, start, at, view, anchors[0]);
+                        anchors[1] = anchor;
+                        (start, end, anchors, editing)
+                    }
+                }
+                None => stamp(at),
                 _ => return Vec::new(),
             };
             if distance(start, end) * view.zoom <= CLICK_SLOP_PX {

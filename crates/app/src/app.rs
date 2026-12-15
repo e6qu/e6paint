@@ -2371,6 +2371,40 @@ impl BoardApi {
             }
         }
         if self.editing.is_none() && !ctx.text_edit_focused() {
+            // Tool shortcuts own a single unmodified key. Shifted letters
+            // and composed text can still start a label on a selected shape.
+            let plain_key = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Text(s) => Some(s.chars().count()),
+                        _ => None,
+                    })
+                    .sum::<usize>()
+                    <= 1
+            });
+            for (key, t) in [
+                (Key::V, Tool::Select),
+                (Key::H, Tool::Pan),
+                (Key::P, Tool::Pen),
+                (Key::E, Tool::Eraser),
+                (Key::N, Tool::Sticky),
+                (Key::T, Tool::Text),
+                (Key::S, Tool::Rect),
+                (Key::O, Tool::Ellipse),
+                (Key::L, Tool::Line),
+                (Key::F, Tool::Frame),
+                (Key::C, Tool::Comment),
+                (Key::A, Tool::Connector),
+            ] {
+                if plain_key
+                    && Self::key_pressed_with_modifiers(ctx, key).is_some_and(|m| m.is_none())
+                {
+                    self.send(BoardCommand::Panel { tab: None });
+                    self.run_hud_command(HudCommand::Tool(t));
+                    return;
+                }
+            }
             if self.selection.len() == 1
                 && self.gesture.tool == Tool::Select
                 && let Some(id) = self.doc.with_elements(|elements| {
@@ -2405,28 +2439,6 @@ impl BoardApi {
                     if !typed.is_empty() {
                         self.send(BoardCommand::Label { id, text: typed });
                     }
-                    return;
-                }
-            }
-            for (key, t) in [
-                (Key::V, Tool::Select),
-                (Key::H, Tool::Pan),
-                (Key::P, Tool::Pen),
-                (Key::E, Tool::Eraser),
-                (Key::N, Tool::Sticky),
-                (Key::T, Tool::Text),
-                (Key::S, Tool::Rect),
-                (Key::O, Tool::Ellipse),
-                (Key::L, Tool::Line),
-                (Key::F, Tool::Frame),
-                (Key::C, Tool::Comment),
-                (Key::A, Tool::Connector),
-            ] {
-                if Self::key_pressed_with_modifiers(ctx, key)
-                    .is_some_and(|m| !m.ctrl && !m.command && !m.alt)
-                {
-                    self.send(BoardCommand::Panel { tab: None });
-                    self.run_hud_command(HudCommand::Tool(t));
                     return;
                 }
             }
@@ -3068,10 +3080,96 @@ impl BoardApi {
             .map(|pos| self.camera.screen_to_world(viewport.local_pixels(pos)))
     }
 
+    /// egui can receive a press, movement and release between two paints.
+    /// Its drag response never starts in that case. Use the ordered samples
+    /// for drawing, and only capture a press that started on the canvas.
+    fn draw_samples(&mut self, response: &egui::Response, viewport: CanvasViewport) {
+        use egui::{Event, PointerButton};
+        use gesture::PointerEvent::{Move, Press, Release};
+        let ctx = &response.ctx;
+        let (samples, mods) = ctx.input(|i| {
+            let samples = i
+                .events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Event::PointerButton {
+                            button: PointerButton::Primary,
+                            ..
+                        } | Event::PointerMoved(_)
+                            | Event::PointerGone
+                            | Event::WindowFocused(false)
+                    )
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            (samples, i.modifiers)
+        });
+        let mut captured = self.gesture.draft.is_some();
+        let mut events = Vec::new();
+        let pointer = |events, m: egui::Modifiers| BoardCommand::Pointer {
+            events,
+            screen: true,
+            shift: m.shift,
+            free: m.ctrl || m.command,
+            centered: m.alt,
+        };
+        for event in samples {
+            match event {
+                Event::PointerButton {
+                    pos, pressed: true, ..
+                } if response.interact_rect.contains(pos)
+                    && ctx
+                        .layer_id_at(pos)
+                        .is_none_or(|layer| layer == response.layer_id) =>
+                {
+                    captured = true;
+                    events.push(Press {
+                        at: viewport.local_pixels(pos),
+                    });
+                }
+                Event::PointerMoved(pos) if captured => {
+                    events.push(Move {
+                        at: viewport.local_pixels(pos),
+                    });
+                }
+                Event::PointerButton {
+                    pos,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } if captured => {
+                    captured = false;
+                    events.push(Release {
+                        at: viewport.local_pixels(pos),
+                    });
+                    // Each release owns its modifiers, even when another
+                    // gesture begins before the next paint.
+                    self.send(pointer(std::mem::take(&mut events), modifiers));
+                    if self.gesture.tool == Tool::Select {
+                        return;
+                    }
+                }
+                Event::PointerGone | Event::WindowFocused(false) if captured => {
+                    self.send(BoardCommand::Shortcut {
+                        action: e6_editor::shortcut::ShortcutAction::CancelGesture,
+                    });
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if !events.is_empty() {
+            self.send(pointer(events, mods));
+        }
+    }
+
     fn handle_canvas_gesture(&mut self, response: &egui::Response, viewport: CanvasViewport) {
         let primary = egui::PointerButton::Primary;
         let middle = egui::PointerButton::Middle;
-        let wants_pan = self.gesture.tool == Tool::Pan || self.space_held(&response.ctx);
+        let wants_pan = self.gesture.tool == Tool::Pan
+            || (self.gesture.draft.is_none() && self.space_held(&response.ctx));
         if response.drag_started_by(egui::PointerButton::Secondary)
             || response.drag_started_by(middle)
             || (response.drag_started_by(primary) && wants_pan)
@@ -3107,6 +3205,17 @@ impl BoardApi {
         if let Some(pos) = self.chrome.dropped_at.take() {
             let at = self.camera.screen_to_world(viewport.local_pixels(pos));
             events.push(gesture::PointerEvent::Release { at });
+        } else if matches!(
+            self.gesture.tool,
+            Tool::Rect | Tool::Ellipse | Tool::Line | Tool::Connector | Tool::Frame | Tool::Pen
+        ) {
+            if !wants_pan
+                && !self.chrome.keyboard_busy()
+                && !egui::Popup::is_any_open(&response.ctx)
+            {
+                self.draw_samples(response, viewport);
+            }
+            return;
         } else if response.double_clicked_by(primary)
             && !wants_pan
             && self.gesture.tool == Tool::Select
@@ -4251,6 +4360,7 @@ impl BoardApi {
         let elements = if response.clicked()
             || response.dragged()
             || response.drag_stopped()
+            || ui.input(|i| i.pointer.primary_released())
             || command != HudCommand::None
         {
             self.doc.elements()
