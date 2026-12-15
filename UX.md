@@ -4,6 +4,20 @@ The primary user is a workshop facilitator who collects ideas, maps decisions
 and presents them without leaving the board. The test case is a sprint
 retrospective with three frames, twelve notes and a release decision diagram.
 
+## From the first gesture to the next task
+
+Keep the object and the pointer together. The violet handles mark actions on the selection.
+A small readout follows a drag and explains connection handles on hover. It accepts no input.
+The top strip stays in place and the canvas keeps focus.
+
+| Journey | Friction observed | Check |
+| --- | --- | --- |
+| Sketch and refine | Fast moves, handle drags and drops disappeared between paints. | Draw backwards, move, resize and drag the violet dot onto a second node. Check both anchors without visiting a menu. |
+| Capture a thought | Dragging a note, comment or text tool did nothing. | Click for the default size or drag to size, then type immediately. Enter commits a note. |
+| Leave a repeated tool | Escape still left the next drawing tool in repeat mode. | Escape, choose Select or tap the active rail tool. The next single placement selects its result. Exit a presentation with the editing camera restored and no armed drawing tool. |
+| Edit on a narrow board | The selected note could run beyond the edge. The text icon disappeared once it had content. | At 390 pixels wide, enter a note near the lower right. Pan once on entry to expose it, retain zoom and world coordinates, and keep the text icon available for another edit. |
+| Recover a hidden style | Turning off both fill and border left a blank result. | Use Drawing style to restore the previous outline or pick a visible fill. No invisible item is added to history. |
+
 ## Journey review
 
 | Journey | Friction observed | Design and verification |

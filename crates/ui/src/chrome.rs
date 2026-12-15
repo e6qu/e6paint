@@ -915,7 +915,11 @@ impl Chrome {
                                         self.panel = None;
                                     }
                                     if let Some(t) = tool {
-                                        *cmd = HudCommand::Tool(t);
+                                        *cmd = HudCommand::Tool(if t == active {
+                                            Tool::Select
+                                        } else {
+                                            t
+                                        });
                                     }
                                 }
                                 if icon == Icon::Shapes {
@@ -1775,7 +1779,7 @@ fn freehand(ui: &mut Ui, pen: &mut PenSettings, view: &BoardView<'_>, cmd: &mut 
         ui.allocate_ui(vec2(182., 34.), |ui| pen_colors(ui, pen));
         ui.separator();
     }
-    let room = (ui.ctx().content_rect().width() - 172.) / PEN_WIDTHS.len() as f32;
+    let room = (ui.ctx().content_rect().width() - 216.) / PEN_WIDTHS.len() as f32;
     width_samples(ui, pen, room.clamp(20., 36.));
     if wide {
         pen_width(ui, pen);

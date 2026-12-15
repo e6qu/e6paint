@@ -106,3 +106,83 @@ test("restore the outline when saved styles would make a shape invisible", async
   expect(state.elements).toHaveLength(1);
   expect(state.elements[0].stroke.width).toBe(7);
 });
+
+test("move, resize and connect in quick succession without picking another tool", async ({ page }) => {
+  await page.keyboard.press("s");
+  await quickDrag(page, 300, 220, 500, 340);
+  await quickDrag(page, 400, 280, 610, 390);
+  expect((await read(page)).elements[0].bounds.min).toEqual({ x: 510, y: 330 });
+  await quickDrag(page, 710, 450, 740, 490);
+  expect((await read(page)).elements[0].bounds.max).toEqual({ x: 740, y: 490 });
+  await page.keyboard.press("o");
+  await quickDrag(page, 900, 330, 1100, 490);
+  await quickDrag(page, 881, 410, 740, 410);
+  const { elements } = await read(page);
+  expect(elements).toHaveLength(3);
+  expect(elements[2].diagram.anchors.map(a => a.id)).toEqual([elements[1].id, elements[0].id]);
+});
+
+test("exit repeat mode once, size a note and type immediately", async ({ page }) => {
+  await page.keyboard.press("s");
+  await waitForFrame(page);
+  await page.mouse.move(944, 90);
+  await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
+  await page.mouse.click(944, 90);
+  await expect.poll(async () => (await read(page)).settings.repeat).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).settings.repeat).toBe(false);
+  await page.keyboard.press("s");
+  await page.mouse.click(300, 310);
+  await expect.poll(async () => (await read(page)).tool).toBe("Select");
+  await page.keyboard.press("n");
+  await quickDrag(page, 780, 500, 520, 300);
+  const note = (await read(page)).elements[1];
+  expect(note.bounds).toEqual({ min: { x: 520, y: 300 }, max: { x: 780, y: 500 } });
+  await expect.poll(async () => (await read(page)).editing).toBe(note.id);
+  await page.keyboard.type("Ship it");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await read(page)).elements[1].text).toBe("Ship it");
+  await page.mouse.click(37, 350);
+  await expect.poll(async () => (await read(page)).tool).toBe("Rect");
+  await page.mouse.click(37, 350);
+  await expect.poll(async () => (await read(page)).tool).toBe("Select");
+});
+
+test("phone editing reveals the note without moving it or changing zoom", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 740 });
+  await expect.poll(async () => (await read(page)).view.viewport.width).toBe(390);
+  await send(page, { op: "view", center: { x: 195, y: 370 }, zoom: 1 });
+  await page.keyboard.press("n");
+  await expect.poll(async () => (await read(page)).tool).toBe("Sticky");
+  await page.mouse.click(280, 540);
+  await expect.poll(async () => (await read(page)).editing).not.toBeNull();
+  await page.keyboard.type("Next step");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await read(page)).editing).toBeNull();
+  const { view, elements: [note] } = await read(page);
+  expect(note.bounds.min).toEqual({ x: 280, y: 540 });
+  expect(note.text).toBe("Next step");
+  expect(view.zoom).toBe(1);
+  expect(view.world.max.x - note.bounds.max.x).toBeGreaterThanOrEqual(10);
+  expect(view.world.max.y - note.bounds.max.y).toBeGreaterThanOrEqual(65);
+});
+
+test("returning from presentation restores the camera with no drawing tool armed", async ({ page }) => {
+  await page.keyboard.press("f");
+  await quickDrag(page, 180, 160, 780, 560);
+  await page.keyboard.press("s");
+  await send(page, { op: "settings", repeat: true, reduced_motion: true });
+  const before = await read(page);
+  expect(before.tool).toBe("Rect");
+  await send(page, { op: "toolbar", command: "Present" });
+  await expect.poll(async () => (await read(page)).presentation.index).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).presentation.index).toBeNull();
+  const after = await read(page);
+  expect(after.tool).toBe("Select");
+  expect(after.settings.repeat).toBe(false);
+  expect(after.view.center).toEqual(before.view.center);
+  expect(after.view.zoom).toBe(before.view.zoom);
+  await page.mouse.click(1000, 545);
+  expect((await read(page)).elements).toEqual(before.elements);
+});

@@ -48,7 +48,9 @@ between 40 and 320 logical pixels. The horizontal toolbar offers variations.
 Choose a shape, line or connector and click the pin on the right to keep it on
 the left toolbar. Click the pin again to remove it. Right-clicking an individual
 tool also gives you the pin action. The two looping arrows keep a shape or
-connector active for repeated placements. Hold Shift to
+connector active for repeated placements. Escape or clicking the active rail
+tool returns to selection and ends repeat mode. Drag to size a note, comment
+or text box and start typing as soon as you release. Hold Shift to
 constrain proportions or directions and Alt/Option to draw from the center. Click
 a violet dot on a selected shape to grow the diagram. Drag the dot to another shape to
 connect them. Drag either end of a selected line to reconnect it. Ctrl/Cmd suppresses

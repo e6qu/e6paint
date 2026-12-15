@@ -658,7 +658,11 @@ impl Shortcut {
         let drop = dropped(ui, &b);
         if b.clicked() || drop.is_some() {
             chrome.dropped_at = drop;
-            self.choose(chrome, cmd);
+            if rail && on && drop.is_none() {
+                *cmd = HudCommand::Tool(Tool::Select);
+            } else {
+                self.choose(chrome, cmd);
+            }
         }
         b.context_menu(|ui| {
             if ui.button(self.pin_label(chrome)).clicked() {
@@ -953,20 +957,19 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
         });
     }
     if e.can_label() {
-        if (!compact || e.text.is_empty())
-            && glyph(
-                ui,
-                Icon::Tool(Tool::Text),
-                if e.text.is_empty() {
-                    "Add label"
-                } else {
-                    "Edit text"
-                },
-                false,
-                32.,
-            )
-            .on_hover_text("Enter")
-            .clicked()
+        if glyph(
+            ui,
+            Icon::Tool(Tool::Text),
+            if e.text.is_empty() {
+                "Add label"
+            } else {
+                "Edit text"
+            },
+            false,
+            32.,
+        )
+        .on_hover_text("Enter")
+        .clicked()
         {
             *cmd = HudCommand::EditLabel(e.id);
         }

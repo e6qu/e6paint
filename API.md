@@ -87,7 +87,10 @@ For a quick shape or line drag, send `Press` and `Release` with their respective
 coordinates. `Move` samples are optional and the release sets the endpoint.
 A bare `Release` places a default-sized shape or line at that point. With
 `settings.repeat` enabled, send multiple pairs in one request. Undo removes
-one placement at a time. If both shape fill and outline are invisible, drawing
+one placement at a time. Cancel or switch to Select to end repeat mode.
+For selection drags the release point also completes a move, resize or marquee.
+Dragging a sticky, comment or text box sets its bounds and enters text editing.
+If both shape fill and outline are invisible, drawing
 returns an error. Set a visible `settings.pen` or `settings.fill` before retrying.
 
 ## Draw and present
