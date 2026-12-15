@@ -156,6 +156,7 @@ pub struct BoardApi {
     deck: Option<String>,
     angle: f32,
     steps: std::collections::VecDeque<e6_scene::CameraStep>,
+    scripted_history: Vec<story::ScriptedView>,
     laps: u64,
     auto_play: Option<Instant>,
     playback_seconds: u32,
@@ -318,6 +319,7 @@ impl BoardApi {
             deck: None,
             angle: 0.,
             steps: Default::default(),
+            scripted_history: Default::default(),
             laps: 0,
             auto_play: None,
             playback_seconds: 5,
@@ -754,13 +756,14 @@ impl BoardApi {
     }
 
     fn presentation_frames(&self) -> Vec<Element> {
+        self.frames_in_deck(self.deck.as_deref())
+    }
+
+    fn frames_in_deck(&self, deck: Option<&str>) -> Vec<Element> {
         let mut frames = self.doc.frames();
         frames.retain(|e| {
             !e.hidden
-                && self
-                    .deck
-                    .as_ref()
-                    .is_none_or(|key| e6_editor::catalog::story_key(e).as_ref() == Some(key))
+                && deck.is_none_or(|key| e6_editor::catalog::story_key(e).as_deref() == Some(key))
         });
         frames.sort_by_key(|e| e.diagram.order.unwrap_or(u32::MAX));
         frames
@@ -793,6 +796,7 @@ impl BoardApi {
 
     fn show_overview(&mut self) {
         self.steps.clear();
+        self.scripted_history.clear();
         let Some(bounds) = self
             .presentation_frames()
             .iter()
@@ -825,6 +829,11 @@ impl BoardApi {
         }
         let index = index.min(frames.len() - 1);
         self.steps.clear();
+        self.scripted_history.clear();
+        self.show_slide(index, &frames, viewport);
+    }
+
+    fn show_slide(&mut self, index: usize, frames: &[Element], viewport: Size) {
         self.previous_view.get_or_insert(self.camera);
         self.present = Some(index);
         self.context_at = None;
@@ -832,8 +841,14 @@ impl BoardApi {
         if self.auto_play.is_some() {
             self.auto_play = Some(Instant::now())
         }
-        let to = self.slide_camera(frames[index].bounds, viewport);
-        self.fly_to(to);
+        let frame = &frames[index];
+        if self.ultra() {
+            let step = e6_editor::catalog::looping_camera_step(index, frame.id, self.art());
+            let to = self.camera_for_step(frame.bounds, viewport, step);
+            self.fly_to_pose(to, step.rotation.to_radians(), PRESENT_TWEEN);
+        } else {
+            self.fly_to(self.slide_camera(frame.bounds, viewport));
+        }
     }
 
     fn slide_camera(&self, bounds: Aabb, viewport: Size) -> Camera {
@@ -859,17 +874,21 @@ impl BoardApi {
     }
 
     fn fly_to(&mut self, to: Camera) {
-        if self.chrome.reduced_motion {
+        self.fly_to_pose(to, 0., PRESENT_TWEEN);
+    }
+
+    fn fly_to_pose(&mut self, to: Camera, angle: f32, duration: Duration) {
+        if self.chrome.reduced_motion || duration.is_zero() {
             self.camera = to;
-            self.angle = 0.;
+            self.angle = angle;
             self.camera_tween = None;
             return;
         }
         self.camera_tween = Some(CameraTween {
-            duration: PRESENT_TWEEN,
+            duration,
             linear: false,
             from_angle: self.angle,
-            to_angle: 0.,
+            to_angle: angle,
             rebase: None,
             from: self.camera,
             to,
@@ -883,6 +902,7 @@ impl BoardApi {
         self.deck = None;
         self.angle = 0.;
         self.steps.clear();
+        self.scripted_history.clear();
         self.laps = 0;
         self.present = None;
         self.camera_tween = None;
@@ -988,10 +1008,12 @@ impl BoardApi {
             && ((self.art() && !self.chrome.reduced_motion)
                 || start.elapsed() >= Duration::from_secs(u64::from(self.playback_seconds)))
         {
-            if i + 1 < self.presentation_frames().len() {
+            let frames = self.presentation_frames();
+            if i + 1 < frames.len() {
                 self.present_at(i + 1, self.last_viewport);
-            } else if let Some(target) = self.portal(&self.presentation_frames()) {
-                self.dive(target);
+            } else if let Some(target) = self.portal(&frames) {
+                self.scripted_history.clear();
+                self.dive(&frames, target);
             } else if self.playback_repeat {
                 self.present_at(0, self.last_viewport);
             } else {
@@ -1068,6 +1090,7 @@ impl BoardApi {
         self.deck = None;
         self.angle = 0.;
         self.steps.clear();
+        self.scripted_history.clear();
         self.laps = 0;
         self.present = None;
         self.overview = false;
@@ -1198,6 +1221,9 @@ impl BoardApi {
             }
             HudCommand::SaveButton => self.fail("Use set_button to configure a button"),
             HudCommand::PlayButton(id) => self.send(BoardCommand::ActivateButton { id }),
+            HudCommand::PreviousSlide => self.send(BoardCommand::Navigate {
+                direction: Navigation::Previous,
+            }),
             HudCommand::NextSlide => self.send(BoardCommand::Navigate {
                 direction: Navigation::Next,
             }),

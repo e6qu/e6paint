@@ -45,8 +45,8 @@ impl BoardApi {
         })
     }
 
-    pub(super) fn dive(&mut self, portal: Aabb) {
-        self.present_at(0, self.last_viewport);
+    pub(super) fn dive(&mut self, frames: &[Element], portal: Aabb) {
+        self.show_slide(0, frames, self.last_viewport);
         let destination = self.slide_camera(portal, self.last_viewport);
         if let Some(tween) = &mut self.camera_tween {
             // Fly through a live miniature. Swap to the full-size original at
@@ -129,7 +129,52 @@ impl BoardApi {
     }
 }
 
+pub(super) struct ScriptedView {
+    camera: Camera,
+    angle: f32,
+    deck: Option<String>,
+    frame: Option<ElementId>,
+    overview: bool,
+    laps: u64,
+}
+
 impl BoardApi {
+    pub(super) fn camera_for_step(
+        &self,
+        bounds: Aabb,
+        viewport: Size,
+        step: e6_scene::CameraStep,
+    ) -> Camera {
+        let mut to = self.slide_camera(bounds, viewport);
+        to.zoom_at(
+            Point::new(viewport.width * 0.5, viewport.height * 0.5),
+            step.zoom,
+        );
+        to.origin.x += step.translation.x * bounds.size().width;
+        to.origin.y += step.translation.y * bounds.size().height;
+        to
+    }
+
+    pub(super) fn rewind_scripted_move(&mut self) -> bool {
+        let Some(view) = self.scripted_history.pop() else {
+            return false;
+        };
+        self.steps.clear();
+        self.auto_play = None;
+        self.deck = view.deck;
+        self.present = view
+            .frame
+            .and_then(|id| self.presentation_frames().iter().position(|f| f.id == id));
+        self.overview = view.overview && self.present.is_some();
+        self.laps = view.laps;
+        self.context_at = None;
+        if self.present.is_none() {
+            self.previous_view = None;
+        }
+        self.fly_to_pose(view.camera, view.angle, PRESENT_TWEEN);
+        true
+    }
+
     pub(super) fn check_steps(&self, steps: &[e6_scene::CameraStep]) -> Result<(), String> {
         e6_scene::CameraStep::validate(steps)?;
         for s in steps {
@@ -142,51 +187,50 @@ impl BoardApi {
     }
     pub(super) fn run_steps(&mut self) -> Result<(), String> {
         while let Some(step) = self.steps.pop_front() {
+            let frames = self.presentation_frames();
+            let start = ScriptedView {
+                camera: self.camera,
+                angle: self.angle,
+                deck: self.deck.clone(),
+                frame: self.present.and_then(|i| frames.get(i).map(|f| f.id)),
+                overview: self.overview,
+                laps: self.laps,
+            };
             // A plain jump from the final layer to the root follows the same
             // inward path as Next. Custom poses keep their requested camera.
             if self.ultra()
                 && self.steps.is_empty()
                 && step == e6_scene::CameraStep::fit(step.target)
+                && self.present == frames.len().checked_sub(1)
+                && frames.first().is_some_and(|f| f.id == step.target)
+                && let Some(portal) = self.portal(&frames)
             {
-                let frames = self.presentation_frames();
-                if self.present == frames.len().checked_sub(1)
-                    && frames.first().is_some_and(|f| f.id == step.target)
-                    && let Some(portal) = self.portal(&frames)
-                {
-                    self.dive(portal);
-                    break;
-                }
+                self.scripted_history.push(start);
+                self.dive(&frames, portal);
+                break;
             }
             let frame = self.element(step.target)?;
             let key = story_key(&frame);
+            let index = self
+                .frames_in_deck(key.as_deref())
+                .iter()
+                .position(|f| f.id == step.target)
+                .ok_or("Button target is no longer visible")?;
             if key != self.deck {
                 self.laps = 0;
             }
             self.deck = key;
-            let index = self
-                .presentation_frames()
-                .iter()
-                .position(|f| f.id == step.target)
-                .ok_or("Button target is no longer visible")?;
+            self.scripted_history.push(start);
             self.present = Some(index);
             self.overview = false;
             self.context_at = None;
-            let v = self.last_viewport;
-            let mut to = self.slide_camera(frame.bounds, v);
-            to.zoom_at(Point::new(v.width * 0.5, v.height * 0.5), step.zoom);
-            to.origin.x += step.translation.x * frame.bounds.size().width;
-            to.origin.y += step.translation.y * frame.bounds.size().height;
-            let angle = step.rotation.to_radians();
-            if self.chrome.reduced_motion || step.duration_ms == 0 {
-                self.camera_tween = None;
-                self.camera = to;
-                self.angle = angle;
-            } else {
-                self.fly_to(to);
-                if let Some(t) = &mut self.camera_tween {
-                    t.to_angle = angle;
-                    t.duration = Duration::from_millis(step.duration_ms.into());
-                }
+            let to = self.camera_for_step(frame.bounds, self.last_viewport, step);
+            self.fly_to_pose(
+                to,
+                step.rotation.to_radians(),
+                Duration::from_millis(step.duration_ms.into()),
+            );
+            if self.camera_tween.is_some() {
                 break;
             }
         }

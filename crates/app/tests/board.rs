@@ -619,6 +619,128 @@ fn independent_paths_nested_navigation_and_loop_rebase() -> TestResult<()> {
 }
 
 #[test]
+fn showcase_pans_and_turns_and_returns_to_its_first_pose() -> TestResult<()> {
+    for template in ["UltraZoom", "InfiniteArt"] {
+        let mut api = BoardApi::empty();
+        run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+        run(
+            &mut api,
+            json!({"op":"insert_template","template":template,"present":true}),
+        )?;
+        let root = run(&mut api, json!({"op":"read"}))?;
+        let first_id = root["presentation"]["path"][1].clone();
+        let first_bounds = snapshot(&mut api)?
+            .elements()
+            .into_iter()
+            .find(|e| json!(e.id) == first_id)
+            .ok_or("missing second frame")?
+            .bounds;
+        run(&mut api, json!({"op":"navigate","direction":"next"}))?;
+        let first = run(&mut api, json!({"op":"read"}))?;
+        let center_x = first["view"]["center"]["x"]
+            .as_f64()
+            .ok_or("missing center")?;
+        let horizontal_pan =
+            (center_x - f64::from(first_bounds.center().x)) / f64::from(first_bounds.size().width);
+        assert!(horizontal_pan < -0.02);
+        run(&mut api, json!({"op":"navigate","direction":"next"}))?;
+        let second = run(&mut api, json!({"op":"read"}))?;
+        let first_angle = first["presentation"]["rotation"]
+            .as_f64()
+            .ok_or("missing rotation")?;
+        let second_angle = second["presentation"]["rotation"]
+            .as_f64()
+            .ok_or("missing rotation")?;
+        assert!(first_angle * second_angle < 0.);
+        run(&mut api, json!({"op":"toolbar","command":"PreviousSlide"}))?;
+        assert_eq!(run(&mut api, json!({"op":"read"}))?["view"], first["view"]);
+        run(&mut api, json!({"op":"navigate","direction":"last"}))?;
+        let last = run(&mut api, json!({"op":"read"}))?;
+        if template == "UltraZoom" {
+            let button = snapshot(&mut api)?
+                .elements()
+                .into_iter()
+                .find(|e| e.text == "Into orbit   +")
+                .ok_or("missing loop action")?;
+            run(&mut api, json!({"op":"activate_button","id":button.id}))?;
+        } else {
+            run(&mut api, json!({"op":"navigate","direction":"next"}))?;
+        }
+        let looped = run(&mut api, json!({"op":"read"}))?;
+        assert_eq!(looped["view"], root["view"]);
+        assert_eq!(
+            looped["presentation"]["rotation"],
+            root["presentation"]["rotation"]
+        );
+        run(&mut api, json!({"op":"toolbar","command":"PreviousSlide"}))?;
+        let back = run(&mut api, json!({"op":"read"}))?;
+        assert_eq!(back["view"], last["view"]);
+        assert_eq!(back["presentation"]["laps"], 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn back_rewinds_scripted_poses_before_returning_to_the_board() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let deck = run(&mut api, json!({"op":"insert_template","template":"Pitch"}))?;
+    let board = run(&mut api, json!({"op":"read"}))?;
+    let button = snapshot(&mut api)?
+        .elements()
+        .into_iter()
+        .find(|e| !e.button.is_empty())
+        .ok_or("missing pitch button")?;
+    run(
+        &mut api,
+        json!({"op":"set_button","id":button.id,"steps":[
+            {"target":deck["frames"][0],"zoom":1.0,"rotation":8,"translation":{"x":0.04,"y":0.0},"duration_ms":0},
+            {"target":deck["frames"][1],"zoom":1.0,"rotation":-16,"translation":{"x":0.0,"y":0.05},"duration_ms":0}
+        ]}),
+    )?;
+    run(&mut api, json!({"op":"activate_button","id":button.id}))?;
+    run(&mut api, json!({"op":"toolbar","command":"PreviousSlide"}))?;
+    let first = run(&mut api, json!({"op":"read"}))?;
+    let angle = first["presentation"]["rotation"]
+        .as_f64()
+        .ok_or("missing rotation")?;
+    assert!((angle - 8.).abs() < 0.001);
+    assert_eq!(first["presentation"]["index"], 0);
+    run(&mut api, json!({"op":"toolbar","command":"PreviousSlide"}))?;
+    let back = run(&mut api, json!({"op":"read"}))?;
+    assert!(back["presentation"]["index"].is_null());
+    assert_eq!(back["view"], board["view"]);
+
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"BeginPresentation":0}}),
+    )?;
+    let slide = run(&mut api, json!({"op":"read"}))?;
+    run(
+        &mut api,
+        json!({"op":"set_button","id":button.id,"steps":[
+            {"target":deck["frames"][1],"zoom":1.0,"rotation":-16,"translation":{"x":0.0,"y":0.05},"duration_ms":10000},
+            {"target":deck["frames"][2],"zoom":1.0,"rotation":0,"translation":{"x":0.0,"y":0.0},"duration_ms":0}
+        ]}),
+    )?;
+    run(&mut api, json!({"op":"settings","reduced_motion":false}))?;
+    run(&mut api, json!({"op":"activate_button","id":button.id}))?;
+    let running = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(running["presentation"]["index"], 1);
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    run(&mut api, json!({"op":"toolbar","command":"PreviousSlide"}))?;
+    let rewound = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(rewound["presentation"]["index"], 0);
+    assert_eq!(rewound["view"], slide["view"]);
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"ExitPresentation"}),
+    )?;
+    assert_eq!(run(&mut api, json!({"op":"read"}))?["view"], board["view"]);
+    Ok(())
+}
+
+#[test]
 fn scripted_buttons_persist_validate_before_playback_and_restore_the_view() -> TestResult<()> {
     let mut api = BoardApi::empty();
     run(&mut api, json!({"op":"settings","reduced_motion":true}))?;

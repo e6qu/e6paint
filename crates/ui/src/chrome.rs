@@ -1720,8 +1720,16 @@ pub fn presentation(
                 {
                     cmd = HudCommand::ParentSlide;
                 }
-                if glyph(ui, Icon::Back, "Previous frame", false, 32.).clicked() {
-                    cmd = HudCommand::BeginPresentation(index.saturating_sub(1));
+                if glyph(
+                    ui,
+                    Icon::Back,
+                    "Previous slide or scripted move",
+                    false,
+                    32.,
+                )
+                .clicked()
+                {
+                    cmd = HudCommand::PreviousSlide;
                 }
                 ui.menu_button(format!("{} / {}", index + 1, count), |ui| {
                     ui.strong("Jump to frame");
@@ -1785,7 +1793,12 @@ pub fn presentation(
                         };
                     }
                 });
-                if glyph(ui, Icon::Close, "Exit presentation", false, 32.).clicked() {
+                let back = if ctx.content_rect().width() > 560. {
+                    ui.button("Back to board")
+                } else {
+                    glyph(ui, Icon::Close, "Back to board", false, 32.)
+                };
+                if back.clicked() {
                     cmd = HudCommand::ExitPresentation;
                 }
             });

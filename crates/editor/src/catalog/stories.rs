@@ -8,6 +8,36 @@ pub fn art_inset(b: Aabb) -> Aabb {
 
 pub const ULTRA: &str = "story:ultra";
 
+pub fn looping_camera_step(index: usize, target: ElementId, art: bool) -> CameraStep {
+    let offsets = if art {
+        [
+            (0., 0., 0.),
+            (-0.06, 0.02, 19.),
+            (0.035, -0.07, -12.),
+            (0.07, 0.015, 26.),
+            (-0.025, 0.055, 9.),
+            (-0.055, -0.035, -18.),
+        ]
+    } else {
+        [
+            (0., 0., 0.),
+            (-0.035, 0.025, -7.),
+            (0.045, -0.028, 12.),
+            (0.025, 0.04, 4.),
+            (-0.045, 0.012, -11.),
+            (0.035, -0.04, 8.),
+        ]
+    };
+    let (x, y, angle) = offsets[index % offsets.len()];
+    let mut step = CameraStep::fit(target);
+    step.translation = Point::new(x, y);
+    step.rotation = angle;
+    if index != 0 && !art {
+        step.zoom = 0.90;
+    }
+    step
+}
+
 pub fn inset(b: Aabb) -> Aabb {
     let k = b.size().width / 1000.;
     rect(b.min.x + 544. * k, b.min.y + 169. * k, 400. * k, 225. * k)
@@ -265,7 +295,7 @@ impl Layout {
                 self.elements.len() as u64 + 1
             });
             if let Some(e) = self.elements.last_mut() {
-                e.button = vec![CameraStep::fit(next)];
+                e.button = vec![looping_camera_step((i + 1) % scenes.len(), next, false)];
             }
             b = inset(b);
         }

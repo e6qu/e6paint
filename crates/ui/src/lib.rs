@@ -186,6 +186,7 @@ pub enum HudCommand {
     CreatePresentation,
     ReleasePresentation,
     NextSlide,
+    PreviousSlide,
     #[serde(skip)]
     SaveButton,
     PlayButton(ElementId),

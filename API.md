@@ -121,7 +121,7 @@ await send({op: "toolbar", command: "Fit"})
 | Move the camera | `{"op":"view","center":{"x":100,"y":100},"zoom":2}` |
 | Step through a presentation | `{"op":"navigate","direction":"next"}` also accepts `parent`, `previous`, `first` and `last` |
 | Reorder a frame | `{"op":"toolbar","command":{"OrderFrame":[7,-1]}}` moves frame ID 7 one step earlier |
-| Present | Create elements of kind `Frame`. Use `{"op":"toolbar","command":{"BeginPresentation":0}}` with a zero-based path index. String commands include `Overview`, `AutoPlay` and `ExitPresentation`. |
+| Present | Create elements of kind `Frame`. Use `{"op":"toolbar","command":{"BeginPresentation":0}}` with a zero-based path index. String commands include `Overview`, `AutoPlay`, `PreviousSlide` and `ExitPresentation`. `PreviousSlide` and `previous` rewind scripted camera moves before stepping through the slide path. |
 | Import | Send `image` with `base64` PNG or JPEG bytes, or `code` with `source`, `mermaid` and `expand` |
 | Export | `{"op":"export","format":"svg"}` returns `svg`. Formats `png` and `snapshot` return `base64`. Format `json` returns the document dump. |
 

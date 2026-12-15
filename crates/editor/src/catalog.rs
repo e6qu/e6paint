@@ -8,7 +8,7 @@ use e6_scene::{
 
 mod agile;
 mod stories;
-pub use stories::{ULTRA, art_inset, inset};
+pub use stories::{ULTRA, art_inset, inset, looping_camera_step};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -136,12 +136,10 @@ impl Preset {
             Self::Kanban => "Move individual cards from backlog to done.",
             Self::Workflow => "Map peer review, revisions and release.",
             Self::Bpmn => "Route an invoice through an exclusive approval gateway.",
-            Self::InfiniteArt => "Play a continuous dive through six layers of botanical art.",
+            Self::InfiniteArt => "Drift and turn through six layers of botanical art.",
             Self::Pitch => "Present four scenes in sequence, from problem to pilot.",
             Self::TopicMap => "Start with a map. Click a topic to dive in, then zoom back out.",
-            Self::UltraZoom => {
-                "Step inside six nested scenes and zoom through the last one to start again."
-            }
+            Self::UltraZoom => "Pan and turn through six nested scenes, then dive back into orbit.",
             Self::Flowchart => "Branch at a decision with two labeled paths.",
             Self::MindMap => "Explore four connected ideas around a central theme.",
             Self::OrgChart => "Map a team lead and three reporting lines.",

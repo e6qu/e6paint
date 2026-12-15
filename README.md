@@ -100,9 +100,12 @@ independently of their stacking order. Home opens the overview. Click a frame to
 fly there or use End to reach the last frame. Left and Right step through the path.
 Page Up and Page Down also step through frames. Click the counter to jump by
 name. Space and Enter advance. The clock sets playback speed and looping.
-Play starts at five seconds per frame by default. Pan and zoom to explore
-a detail. Escape or Exit restores the working camera. Reduce motion in the zoom
-menu switches to instant transitions.
+Play starts at five seconds per frame by default. Ultrazoom and Infinite Art
+vary the camera's pan and rotation as you dive through a loop.
+Use Back to return to the start of the current scripted move, then step back
+through earlier moves. Outside a script, Back goes to the previous slide.
+Pan and zoom to explore a detail. Back to board or Escape restores the working
+camera. Reduce motion in the zoom menu switches to instant transitions.
 
 **Collaboration** runs in the web app. Share creates a relay room and copies the edit
 link. Only the creator can copy a separate view-only link. URLs contain access tokens.

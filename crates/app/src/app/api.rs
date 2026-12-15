@@ -337,6 +337,7 @@ impl BoardApi {
                             | H::BeginPresentation(_)
                             | H::ParentSlide
                             | H::NextSlide
+                            | H::PreviousSlide
                             | H::PlayButton(_)
                             | H::Overview
                             | H::ExitPresentation
@@ -555,6 +556,12 @@ impl BoardApi {
                 return Ok(json!({"matches":matches}));
             }
             Navigate { direction } => {
+                if matches!(direction, Navigation::Previous) {
+                    self.auto_play = None;
+                    if self.rewind_scripted_move() {
+                        return Ok(Value::Null);
+                    }
+                }
                 let index = self.present.ok_or("Start a presentation first")?;
                 let frames = self.presentation_frames();
                 let count = frames.len();
@@ -572,7 +579,10 @@ impl BoardApi {
                             && index + 1 == count
                             && self.portal(&frames).is_some() =>
                     {
-                        self.dive(self.portal(&frames).ok_or("Missing ultrazoom target")?);
+                        let portal = self.portal(&frames).ok_or("Missing ultrazoom target")?;
+                        self.steps.clear();
+                        self.scripted_history.clear();
+                        self.dive(&frames, portal);
                         return Ok(Value::Null);
                     }
                     Navigation::First => 0,
@@ -580,6 +590,10 @@ impl BoardApi {
                     Navigation::Next if self.overview => index,
                     Navigation::Next if index + 1 < count => index + 1,
                     Navigation::Previous if index > 0 => index - 1,
+                    Navigation::Previous if !self.overview && count > 1 && self.laps > 0 => {
+                        self.laps -= 1;
+                        count - 1
+                    }
                     _ => return Ok(Value::Null),
                 };
                 return self.dispatch(Toolbar {
