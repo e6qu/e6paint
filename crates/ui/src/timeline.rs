@@ -6,12 +6,16 @@ use super::{
     motion::framing,
     *,
 };
-use e6_editor::animation::{Key, Mode, Timeline, Track, compile};
-use e6_scene::{CameraStep, Easing, Point};
+use e6_editor::animation::{Action, Key, Mode, Timeline, Track, compile};
+use e6_scene::{Aabb, CameraStep, Easing, Point};
 use egui::{Align2, Color32, FontId, Rect, Stroke, Ui, vec2};
 use web_time::Instant;
 
-const EXAMPLES: [(&str, &str); 2] = [
+const EXAMPLES: [(&str, &str); 3] = [
+    (
+        "Reveal with cues",
+        "camera\ncue 0 Overview\nwait 800\ncue 800 Detail\nafter 1600 2 0 0.18 0 out\nwait 1200\ncue 3600 Return\nafter 1200 1 0 0 0",
+    ),
     (
         "Orbit",
         "loop pingpong\ncamera\nat 0 1 0 0 0\nlet beat 500\nrepeat 8\n  after beat 1.4 (i+1)*45 sin(i*45)*0.12 cos(i*45)*0.12 linear\nend",
@@ -31,6 +35,8 @@ pub(super) struct Studio {
     clock: Option<Instant>,
     start_ms: u32,
     drag: Option<(usize, usize, u32)>,
+    event_label: String,
+    tint: [u8; 3],
 }
 impl Studio {
     pub(super) fn new(moves: &[CameraStep], source: &str, code: bool) -> Self {
@@ -54,9 +60,14 @@ impl Studio {
                 });
             }
             Timeline {
+                events: vec![],
                 frame: s.target,
                 mode: Mode::Once,
-                tracks: vec![Track { object: None, keys }],
+                tracks: vec![Track {
+                    object: None,
+                    members: vec![],
+                    keys,
+                }],
                 next: None,
             }
             .source()
@@ -65,6 +76,7 @@ impl Studio {
         };
         Self {
             source: text,
+            tint: [78, 107, 225],
             code,
             ..Default::default()
         }
@@ -74,7 +86,11 @@ impl Studio {
     pub(super) fn select_object(&mut self, id: ElementId) {
         match e6_editor::animation::parse(&self.source) {
             Ok(clip) => {
-                if let Some(i) = clip.tracks.iter().position(|t| t.object == Some(id)) {
+                if let Some(i) = clip
+                    .tracks
+                    .iter()
+                    .position(|t| t.objects().any(|member| member == id))
+                {
                     self.track = i;
                     self.ms = clip.tracks[i].keys.last().map_or(0, |k| k.ms);
                 } else {
@@ -149,7 +165,7 @@ impl Studio {
                 line.contains('#')
                     || match words.next() {
                         Some("at") => words.take(5).any(|s| s.parse::<f32>().is_err()),
-                        Some("let" | "repeat" | "after") => true,
+                        Some("let" | "repeat" | "after" | "wait") => true,
                         _ => false,
                     }
             });
@@ -222,6 +238,16 @@ impl Studio {
     fn editor(&mut self, ui: &mut Ui, view: &BoardView<'_>, narrow: bool) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Script");
+            let taken =
+                compile(&self.source).is_ok_and(|clip| clip.cues().any(|(t, _)| t == self.ms));
+            if ui
+                .add_enabled(!taken, egui::Button::new("+ Cue"))
+                .on_disabled_hover_text("The playhead already has a cue")
+                .on_hover_text("Append a named stop at the playhead")
+                .clicked()
+            {
+                self.source.push_str(&format!("\ncue {} Scene\n", self.ms));
+            }
             ui.menu_button("Element IDs", |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(280.)
@@ -263,6 +289,8 @@ impl Studio {
             ui.label(
                 "loop once, repeat, pingpong, dive or out. Use next ID to link another slide.",
             );
+            ui.monospace("group 2 3 4\nwait 500\nafter 900 1 45 0 0\ncue 500 Reveal\nshow 2 500\ntext 3 500 Ready\ncolor 4 500 55DDAA\ntimer 5 0 3000 -3 0");
+            ui.label("Groups pivot on the first ID. Use show or hide with an ID and time.");
             ui.label("Use let, repeat and end. The loop counter i starts at zero. sin and cos take degrees.");
         };
         let width = ui.available_width();
@@ -295,7 +323,10 @@ impl Studio {
                 ui.vertical(&mut input);
                 ui.vertical(|ui| {
                     ui.set_width(268.);
-                    help(ui);
+                    egui::ScrollArea::vertical()
+                        .id_salt("syntax")
+                        .max_height(410.)
+                        .show(ui, help);
                 });
             });
         }
@@ -409,6 +440,10 @@ impl Studio {
             {
                 self.clock = None
             }
+            if let Some(t) = cue_picker(ui, clip, self.ms) {
+                self.ms = t;
+                self.clock = None;
+            }
             ui.add_enabled_ui(!protected, |ui| {
                 let lane = &mut clip.tracks[self.track];
                 if glyph(ui, Icon::Plus, "Add keyframe at playhead", false, 30.).clicked() {
@@ -445,13 +480,16 @@ impl Studio {
                                     .button(format!("{}   {}", e.id.raw(), layer_name(e)))
                                     .clicked()
                                 {
-                                    if let Some(i) =
-                                        clip.tracks.iter().position(|t| t.object == Some(e.id))
+                                    if let Some(i) = clip
+                                        .tracks
+                                        .iter()
+                                        .position(|t| t.objects().any(|member| member == e.id))
                                     {
                                         self.track = i
                                     } else {
                                         self.track = clip.tracks.len();
                                         clip.tracks.push(Track {
+                                            members: vec![],
                                             object: Some(e.id),
                                             keys: vec![
                                                 Key::ZERO,
@@ -470,9 +508,161 @@ impl Studio {
                             }
                         });
                 });
+                ui.menu_button("Actions", |ui| {
+                    self.clock = None;
+                    self.actions(ui, clip, view, frame.bounds);
+                })
+                .response
+                .on_hover_text("Add a cue or change the selected object at this time");
             });
         });
         self.lanes(ui, clip, view, protected);
+    }
+    fn actions(&mut self, ui: &mut Ui, clip: &mut Timeline, view: &BoardView<'_>, frame: Aabb) {
+        ui.set_width(232.);
+        ui.strong(format!("At {:.2} s", self.ms as f32 / 1000.));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.event_label)
+                .hint_text("Cue name or new text")
+                .char_limit(180),
+        );
+        let label = self.event_label.trim();
+        let valid = !label.is_empty() && !label.contains(['#', '\n', '\r']);
+        let mut add = None;
+        if ui
+            .add_enabled(valid, egui::Button::new("Set cue"))
+            .clicked()
+        {
+            add = Some(Action::Cue(label.to_owned()));
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(valid, egui::Button::new("Set caption"))
+                .clicked()
+            {
+                add = Some(Action::Caption(label.to_owned()));
+            }
+            if ui.button("End caption").clicked() {
+                add = Some(Action::Caption(String::new()));
+            }
+        });
+        let locating = clip.locator(self.ms);
+        if ui
+            .button(if locating {
+                "Hide scene inset"
+            } else {
+                "Show scene inset"
+            })
+            .clicked()
+        {
+            add = Some(Action::Locator(!locating));
+        }
+        let lane = &clip.tracks[self.track];
+        if let Some(id) = lane.object {
+            ui.separator();
+            ui.add(egui::Label::new(name(view, id)).truncate());
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(valid, egui::Button::new("Set text"))
+                    .clicked()
+                {
+                    add = Some(Action::Text(id, label.to_owned()));
+                }
+                for (title, v) in [("Show", true), ("Hide", false)] {
+                    if ui.button(title).clicked() {
+                        add = Some(Action::Visible(id, v));
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.color_edit_button_srgb(&mut self.tint);
+                if ui.button("Set color").clicked() {
+                    let [r, g, b] = self.tint;
+                    add = Some(Action::Color(id, u32::from_be_bytes([255, r, g, b])));
+                }
+            });
+            ui.menu_button("Move together", |ui| {
+                ui.weak("Rotate around the selected object");
+                egui::ScrollArea::vertical()
+                    .max_height(225.)
+                    .show(ui, |ui| {
+                        for e in view.elements.iter().filter(|e| {
+                            e.id != id
+                                && !e.hidden
+                                && e.kind != ElementKind::Frame
+                                && e.diagram.anchors == [None; 2]
+                                && frame.contains(e.bounds.center())
+                        }) {
+                            let included = clip.tracks[self.track].members.contains(&e.id);
+                            if !included
+                                && clip.tracks.iter().any(|t| t.objects().any(|o| o == e.id))
+                            {
+                                continue;
+                            }
+                            if ui
+                                .selectable_label(
+                                    included,
+                                    format!("{}   {}", e.id.raw(), layer_name(e)),
+                                )
+                                .clicked()
+                            {
+                                let members = &mut clip.tracks[self.track].members;
+                                if included {
+                                    members.retain(|m| *m != e.id);
+                                } else {
+                                    members.push(e.id);
+                                }
+                            }
+                        }
+                    });
+            });
+        } else {
+            ui.weak("Select an object track for text, visibility, color and grouping.");
+        }
+        if let Some(action) = add {
+            clip.events
+                .retain(|(ms, a)| *ms != self.ms || !a.same_channel(&action));
+            clip.events.push((self.ms, action));
+            clip.events.sort_by_key(|e| e.0);
+            self.event_label.clear();
+            ui.close();
+        }
+        let mut remove = None;
+        egui::ScrollArea::vertical()
+            .id_salt("actions at playhead")
+            .max_height(139.)
+            .show(ui, |ui| {
+                for (i, (_, action)) in clip
+                    .events
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.0 == self.ms)
+                {
+                    let label = match action {
+                        Action::Caption(s) if s.is_empty() => "End caption".into(),
+                        Action::Caption(s) => format!("Caption · {s}"),
+                        Action::Locator(v) => {
+                            format!("Scene inset · {}", if *v { "On" } else { "Off" })
+                        }
+                        Action::Cue(s) => format!("Cue · {s}"),
+                        Action::Text(id, s) => format!("{} · {s}", id.raw()),
+                        Action::Visible(id, v) => {
+                            format!("{} · {}", id.raw(), if *v { "Show" } else { "Hide" })
+                        }
+                        Action::Color(id, c) => format!("{} · {c:08X}", id.raw()),
+                        Action::Timer { target, .. } => format!("{} · Timer", target.raw()),
+                    };
+                    ui.horizontal(|ui| {
+                        if glyph(ui, Icon::Trash, "Remove timed action", false, 26.).clicked() {
+                            remove = Some(i);
+                        }
+                        ui.add(egui::Label::new(label).truncate());
+                    });
+                }
+            });
+        if let Some(i) = remove {
+            clip.events.remove(i);
+        }
     }
     fn properties(&mut self, ui: &mut Ui, clip: &mut Timeline, view: &BoardView<'_>) {
         ui.horizontal(|ui| {
@@ -492,6 +682,7 @@ impl Studio {
                             if mode.recursive() {
                                 let duration = clip.duration().max(4000);
                                 let mut track = Track {
+                                    members: vec![],
                                     object: None,
                                     keys: vec![
                                         Key::ZERO,
@@ -648,6 +839,10 @@ impl Studio {
                 ui.visuals().text_color(),
             );
         }
+        for (ms, _) in clip.cues() {
+            ui.painter()
+                .circle_filled(egui::pos2(x(ms), r.bottom() - 2.), 3., ACCENT);
+        }
         let ruler = ui.interact(
             r,
             ui.scope_id().with("ruler"),
@@ -667,9 +862,11 @@ impl Studio {
                     let (r, row) =
                         ui.allocate_exact_size(vec2(width, 33.), egui::Sense::click_and_drag());
                     let y = r.center().y;
-                    let title = t
-                        .object
-                        .map_or_else(|| "Camera".into(), |id| name(view, id));
+                    let title = match t.object {
+                        None => "Camera".into(),
+                        Some(id) if t.members.is_empty() => name(view, id),
+                        Some(id) => format!("Group ({}) · {}", t.members.len() + 1, name(view, id)),
+                    };
                     row.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::Role::Button,
@@ -780,12 +977,70 @@ fn insert(t: &mut Track, key: Key) {
         Err(i) => t.keys.insert(i, key),
     }
 }
+fn cue_picker(ui: &mut Ui, clip: &Timeline, ms: u32) -> Option<u32> {
+    clip.cues().next()?;
+    let active = clip.cues().rfind(|(t, _)| *t <= ms);
+    let mut seek = None;
+    let narrow = ui.ctx().content_rect().width() < 580.;
+    egui::ComboBox::from_id_salt("cue jump")
+        .width(if narrow { 58. } else { 144. })
+        .height(365.)
+        .truncate()
+        .selected_text(if narrow {
+            "Cues"
+        } else {
+            active.map_or("Cues", |(_, s)| s)
+        })
+        .show_ui(ui, |ui| {
+            for (t, label) in clip.cues() {
+                if ui
+                    .selectable_label(
+                        Some((t, label)) == active,
+                        format!("{:05.2} s    {label}", t as f32 / 1000.),
+                    )
+                    .clicked()
+                {
+                    seek = Some(t);
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Jump to a cue and pause");
+    seek
+}
+
 pub fn animation_controls(
     ctx: &egui::Context,
     ms: u32,
-    duration: u32,
+    clip: &Timeline,
     running: bool,
 ) -> HudCommand {
+    let duration = clip.duration();
+    if let Some(text) = clip.caption(ms) {
+        // Keep the text in screen space, out of the hit-test tree. Camera
+        // close-ups can go through several orders of magnitude in one shot.
+        let bounds = ctx.content_rect();
+        let size = if bounds.width() < 600. { 15. } else { 18. };
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Middle,
+            egui::Id::unique("animation captions"),
+        ));
+        let galley = painter.layout(
+            text.to_owned(),
+            FontId::proportional(size),
+            Color32::WHITE,
+            (bounds.width() - 62.).clamp(100., 647.),
+        );
+        let rect = Align2::CENTER_BOTTOM
+            .anchor_size(bounds.center_bottom() - vec2(0., 87.), galley.size());
+        painter.rect_filled(
+            rect.expand2(vec2(14., 8.)),
+            6.,
+            Color32::from_rgba_unmultiplied(4, 14, 26, 235),
+        );
+        painter.galley(rect.min, galley, Color32::WHITE);
+    }
     let mut cmd = HudCommand::None;
     bar(
         ctx,
@@ -809,8 +1064,15 @@ pub fn animation_controls(
                     };
                 }
                 let mut t = ms;
-                ui.spacing_mut().slider_width =
-                    (ctx.content_rect().width() - 210.).clamp(80., 290.);
+                let available = ctx.content_rect().width();
+                let extra = if clip.cues().next().is_none() {
+                    0.
+                } else if available < 580. {
+                    72.
+                } else {
+                    160.
+                };
+                ui.spacing_mut().slider_width = (available - 210. - extra).clamp(55., 290.);
                 if ui
                     .add(egui::Slider::new(&mut t, 0..=duration).show_value(false))
                     .changed()
@@ -820,11 +1082,21 @@ pub fn animation_controls(
                         playing: false,
                     };
                 }
-                ui.monospace(format!(
-                    "{:.2} / {:.2} s",
-                    ms as f32 / 1000.,
-                    duration as f32 / 1000.
-                ));
+                if available < 375. {
+                    ui.monospace(format!("{:.1}s", ms as f32 / 1000.));
+                } else {
+                    ui.monospace(format!(
+                        "{:.2} / {:.2} s",
+                        ms as f32 / 1000.,
+                        duration as f32 / 1000.
+                    ));
+                }
+                if let Some(time) = cue_picker(ui, clip, ms) {
+                    cmd = HudCommand::Animation {
+                        time_ms: Some(time),
+                        playing: false,
+                    };
+                }
             });
         },
     );
@@ -843,20 +1115,22 @@ fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::A
         let mut comment = false;
         for token in line.split_inclusive(char::is_whitespace) {
             comment |= token.contains('#');
-            let color = if comment {
-                Color32::from_rgb(170, 178, 205)
-            } else {
-                match token.trim() {
-                    "frame" | "camera" | "object" | "next" => Color32::from_rgb(174, 242, 231),
-                    "at" | "after" | "let" | "loop" | "repeat" | "end" => {
-                        Color32::from_rgb(198, 180, 255)
+            let color =
+                if comment {
+                    Color32::from_rgb(170, 178, 205)
+                } else {
+                    match token.trim() {
+                        "frame" | "camera" | "object" | "group" | "next" => {
+                            Color32::from_rgb(174, 242, 231)
+                        }
+                        "at" | "after" | "cue" | "locator" | "caption" | "wait" | "timer"
+                        | "show" | "hide" | "text" | "color" | "let" | "loop" | "repeat"
+                        | "end" => Color32::from_rgb(198, 180, 255),
+                        "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong"
+                        | "dive" => Color32::from_rgb(255, 215, 129),
+                        _ => Color32::WHITE,
                     }
-                    "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong" | "dive" => {
-                        Color32::from_rgb(255, 215, 129)
-                    }
-                    _ => Color32::WHITE,
-                }
-            };
+                };
             job.append(
                 token,
                 0.,

@@ -5,26 +5,239 @@ use super::{
     *,
 };
 use e6_editor::catalog::{Preset, Scheme};
-use e6_scene::{Point, geom::rotate_about};
+use e6_scene::{Aabb, Point, geom::rotate_about};
 use egui::{Align2, Color32, Context, FontId, Rect, Sense, Stroke, Ui, vec2};
 
-fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme) {
+struct Cover {
+    layout: e6_editor::catalog::Layout,
+    pages: Vec<(Aabb, Option<e6_editor::animation::Timeline>)>,
+}
+
+impl Cover {
+    fn new(t: Preset, scheme: Scheme) -> Result<Self, String> {
+        let layout = t.build(scheme);
+        let mut pages = vec![];
+        for frame in layout
+            .elements
+            .iter()
+            .filter(|e| e6_editor::catalog::story_key(e).is_some())
+        {
+            let clip = if frame.script.is_empty() {
+                None
+            } else {
+                Some(e6_editor::animation::compile(&frame.script)?)
+            };
+            pages.push((frame.bounds, clip));
+        }
+        Ok(Self { layout, pages })
+    }
+}
+
+// Scrub under the pointer without starting another clock or touching the board.
+fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> usize {
     if !ui.is_rect_visible(r) {
-        return;
+        return 0;
     }
     let key = egui::Id::unique("template preview").with((t.title(), scheme.name()));
-    let l = ui.ctx().data_mut(|cache| {
+    let data = ui.ctx().data_mut(|cache| {
         cache
-            .get_temp_mut_or_insert_with(key, || std::sync::Arc::new(t.build(scheme)))
+            .get_temp_mut_or_insert_with(key, || std::sync::Arc::new(Cover::new(t, scheme)))
             .clone()
     });
-    let scale = (r.width() / l.size.width).min(r.height() / l.size.height);
-    let start = r.center() - vec2(l.size.width, l.size.height) * scale * 0.5;
-    let px = |p: Point| start + vec2(p.x, p.y) * scale;
     let painter = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    for e in &l.elements {
-        preview_element(&painter, e, scale, &px);
+    let cover = match data.as_ref() {
+        Ok(c) => c,
+        Err(e) => {
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                e,
+                FontId::proportional(12.),
+                ui.visuals().error_fg_color,
+            );
+            return 0;
+        }
+    };
+    let count = cover.pages.len();
+    let at = scrub.unwrap_or(0.) * count as f32;
+    let page = (at as usize).min(count.saturating_sub(1));
+    let current = cover.pages.get(page);
+    let bounds = current.map_or_else(
+        || Aabb::from_min_size(Point::ZERO, cover.layout.size),
+        |p| p.0,
+    );
+    let size = bounds.size();
+    let scale = (r.width() / size.width).min(r.height() / size.height);
+    let center = bounds.center();
+    let crop = Rect::from_center_size(r.center(), vec2(size.width, size.height) * scale);
+    let painter = painter.with_clip_rect(crop.intersect(painter.clip_rect()));
+    let mut sample = std::borrow::Cow::Borrowed(cover.layout.elements.as_slice());
+    let mut camera = e6_editor::animation::Key::ZERO;
+    if let Some((_, Some(clip))) = current {
+        let fraction = if scrub.is_some() {
+            at - page as f32
+        } else if t == Preset::LaunchSequence || clip.mode.recursive() {
+            0.
+        } else {
+            1.
+        };
+        let ms = (fraction * clip.duration() as f32) as u32;
+        let mut objects = sample
+            .iter()
+            .filter(|e| bounds.contains(e.bounds.center()))
+            .cloned()
+            .collect::<Vec<_>>();
+        clip.transform(ms, bounds, &mut objects);
+        sample = std::borrow::Cow::Owned(objects);
+        camera = clip.camera(ms);
     }
+    let zoom = scale * camera.scale;
+    let px = |p: Point| {
+        let v = vec2(
+            p.x - center.x - camera.offset.x * size.width,
+            p.y - center.y - camera.offset.y * size.height,
+        ) * zoom;
+        r.center() + egui::emath::Rot2::from_angle(camera.turn.to_radians()) * v
+    };
+    for e in sample.iter() {
+        preview_element(&painter, e, zoom, &px);
+    }
+    if let Some((_, Some(clip))) = current
+        && let Some(portal) = clip.portal(bounds)
+    {
+        let zoom_ratio = portal.size().width / size.width;
+        for depth in 1..=3 {
+            let k = zoom_ratio.powi(depth);
+            let origin = portal.center();
+            for e in sample.iter() {
+                preview_element(&painter, e, zoom * k, &|p| {
+                    px(Point::new(
+                        origin.x + (p.x - center.x) * k,
+                        origin.y + (p.y - center.y) * k,
+                    ))
+                });
+            }
+        }
+    }
+    if let Some(frac) = scrub
+        && count > 0
+    {
+        painter.rect_filled(
+            Rect::from_min_size(
+                crop.left_bottom() - vec2(0., 3.),
+                vec2(frac * crop.width(), 3.),
+            ),
+            0.,
+            ACCENT,
+        );
+    }
+    count
+}
+
+/// Draw the sampled, unrotated scene with the inverse camera footprint.
+/// No extra clock or hit target competes with the presentation.
+pub fn scene_inset(ctx: &Context, stage: Aabb, elements: &[Element], corners: [Point; 4]) {
+    let view = ctx.content_rect();
+    let size = stage.size();
+    let w = if view.width() < 680. {
+        110.
+    } else {
+        (view.width() * 0.19).min(255.)
+    };
+    let k = (w / size.width).min(view.height() * 0.23 / size.height);
+    let offset = if view.width() < 1050. { 72. } else { 18. };
+    let rect = Align2::RIGHT_TOP.anchor_size(
+        view.right_top() + vec2(-18., offset),
+        vec2(size.width * k, size.height * k),
+    );
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Middle,
+        egui::Id::unique("scene inset"),
+    ));
+    painter.rect_filled(rect.expand(4.), 5., Color32::from_black_alpha(202));
+    painter.rect_filled(rect, 1., Color32::WHITE);
+    let px = |p: Point| rect.min + vec2(p.x - stage.min.x, p.y - stage.min.y) * k;
+    let cropped = painter.with_clip_rect(rect);
+    for e in elements {
+        preview_element(&cropped, e, k, &px);
+    }
+    let footprint = corners.map(px);
+    for (width, ink) in [
+        (3.5, Color32::from_black_alpha(150)),
+        (1.7, Color32::from_rgb(255, 195, 66)),
+    ] {
+        cropped.add(egui::Shape::closed_line(
+            footprint.to_vec(),
+            Stroke::new(width, ink),
+        ));
+    }
+}
+
+fn shaded_preview(
+    polygon: &[Point],
+    b: Aabb,
+    style: e6_render::lighting::Ramp,
+    project: &dyn Fn(Point) -> egui::Pos2,
+) -> egui::Mesh {
+    use e6_render::lighting::Axis;
+    let mut mesh = egui::Mesh::default();
+    let center = b.center();
+    if style.axis == Axis::Radius {
+        for ring in style.stops.windows(2) {
+            for i in 0..polygon.len() {
+                let n = mesh.vertices.len() as u32;
+                for &(k, c) in ring {
+                    for p in [polygon[i], polygon[(i + 1) % polygon.len()]] {
+                        mesh.colored_vertex(
+                            project(Point::new(
+                                center.x + (p.x - center.x) * k,
+                                center.y + (p.y - center.y) * k,
+                            )),
+                            rgb(c),
+                        );
+                    }
+                }
+                mesh.add_triangle(n, n + 1, n + 2);
+                mesh.add_triangle(n + 1, n + 3, n + 2);
+            }
+        }
+        return mesh;
+    }
+    let at = |p: Point| {
+        if style.axis == Axis::Across {
+            (p.x - b.min.x) / b.size().width
+        } else {
+            (p.y - b.min.y) / b.size().height
+        }
+    };
+    // Cut the convex path at every stop before interpolating vertex colors.
+    for pair in style.stops.windows(2) {
+        let mut points = polygon.to_vec();
+        for (t, dir) in [(pair[0].0, 1.), (pair[1].0, -1.)] {
+            let mut section = vec![];
+            for i in 0..points.len() {
+                let (p, q) = (points[i], points[(i + 1) % points.len()]);
+                let (u, v) = ((at(p) - t) * dir, (at(q) - t) * dir);
+                if u >= 0. {
+                    section.push(p);
+                }
+                if (u >= 0.) != (v >= 0.) {
+                    let f = u / (u - v);
+                    section.push(Point::new(p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f));
+                }
+            }
+            points = section;
+        }
+        let start = mesh.vertices.len() as u32;
+        for (i, p) in points.into_iter().enumerate() {
+            let f = ((at(p) - pair[0].0) / (pair[1].0 - pair[0].0)).clamp(0., 1.);
+            mesh.colored_vertex(project(p), rgb(pair[0].1).lerp_to_gamma(rgb(pair[1].1), f));
+            if i >= 2 {
+                mesh.add_triangle(start, start + i as u32 - 1, start + i as u32);
+            }
+        }
+    }
+    mesh
 }
 
 pub(super) fn preview_element(
@@ -50,19 +263,24 @@ pub(super) fn preview_element(
         return;
     }
     if e.kind != ElementKind::Text && e.color >> 24 > 0 {
-        let points = e
-            .diagram
-            .form
-            .polygon(b)
-            .into_iter()
-            .map(|p| px(rotate_about(p, b.center(), e.rotation)))
-            .collect();
+        let polygon = e.diagram.form.polygon(b);
+        let project = |p| px(rotate_about(p, b.center(), e.rotation));
+        let fill = if let Some(ramp) = e6_render::lighting::ramp(e) {
+            painter.add(shaded_preview(&polygon, b, ramp, &project));
+            if e.stroke_width == 0. && e.text.is_empty() {
+                return;
+            }
+            Color32::TRANSPARENT
+        } else {
+            rgb(e.color)
+        };
+        let points = polygon.into_iter().map(project).collect();
         let stroke = if e.stroke_width > 0. {
             Stroke::new(0.65, rgb(e.stroke_color))
         } else {
             Stroke::NONE
         };
-        painter.add(egui::Shape::convex_polygon(points, rgb(e.color), stroke));
+        painter.add(egui::Shape::convex_polygon(points, fill, stroke));
     }
     if e.text.is_empty() || e.kind == ElementKind::Frame || area.width() < 5. {
         return;
@@ -105,7 +323,7 @@ fn action(ui: &Ui, r: Rect, label: &str) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, cmd: &mut HudCommand) {
+fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: &mut HudCommand) {
     let h = width * 0.51;
     let (r, _) = ui.allocate_exact_size(vec2(width, h + 40.), Sense::hover());
     let image = Rect::from_min_size(r.min, vec2(width, h));
@@ -129,7 +347,22 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, cmd: &mut HudCommand
     };
     ui.painter()
         .rect_filled(image, 9., ui.visuals().faint_bg_color);
-    preview(ui, image.shrink(5.), t, scheme);
+    let scrub = if story && !reduced && pick.hovered() {
+        pick.hover_pos()
+            .map(|pos| ((pos.x - image.left()) / image.width()).clamp(0., 1.))
+    } else {
+        None
+    };
+    let count = preview(ui, image.shrink(3.), t, scheme, scrub);
+    if count > 1 && width > 206. {
+        ui.painter().text(
+            play.left_center() - vec2(9., 0.),
+            Align2::RIGHT_CENTER,
+            format!("{count} slides"),
+            FontId::proportional(11.),
+            ui.visuals().weak_text_color(),
+        );
+    }
     ui.painter()
         .rect_stroke(r, 9., border, egui::StrokeKind::Inside);
     ui.painter().text(
@@ -190,7 +423,7 @@ impl Chrome {
                 let (r, _) = ui.allocate_exact_size(vec2(49., 32.), Sense::hover());
                 let a = action(ui, r, &format!("Browse {}", t.title()))
                     .on_hover_text(format!("{} · Browse templates", t.title()));
-                preview(ui, r.shrink(1.), t, self.scheme);
+                preview(ui, r.shrink(1.), t, self.scheme, None);
                 if a.hovered() {
                     ui.painter().rect_stroke(
                         r,
@@ -394,7 +627,7 @@ impl Chrome {
                         for row in items.chunks(cols) {
                             ui.horizontal(|ui| {
                                 for t in row {
-                                    tile(ui, card, *t, self.scheme, cmd);
+                                    tile(ui, card, *t, self.scheme, self.reduced_motion,cmd);
                                 }
                             });
                         }

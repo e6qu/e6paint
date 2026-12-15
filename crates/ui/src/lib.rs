@@ -13,6 +13,7 @@ mod chrome;
 mod decks;
 mod diagram;
 mod gallery;
+pub use gallery::scene_inset;
 mod icons;
 mod motion;
 mod scenes;

@@ -17,11 +17,38 @@ impl Timeline {
         if let Some(id) = self.next {
             out.push_str(&format!("next {}\n", id.raw()))
         }
+        for (ms, event) in &self.events {
+            out.push_str(&match event {
+                Action::Locator(on) => format!("locator {ms} {}\n", if *on { "on" } else { "off" }),
+                Action::Caption(label) => format!("caption {ms} {label}\n"),
+                Action::Cue(label) => format!("cue {ms} {label}\n"),
+                Action::Text(id, text) => format!("text {} {ms} {text}\n", id.raw()),
+                Action::Visible(id, v) => {
+                    format!("{} {} {ms}\n", if *v { "show" } else { "hide" }, id.raw())
+                }
+                Action::Timer {
+                    target,
+                    end,
+                    from,
+                    to,
+                } => format!("timer {} {ms} {end} {from} {to}\n", target.raw()),
+                Action::Color(id, c) => format!("color {} {ms} {c:08X}\n", id.raw()),
+            });
+        }
         for t in &self.tracks {
-            out.push_str(&t.object.map_or_else(
-                || "\ncamera\n".into(),
-                |id| format!("\nobject {}\n", id.raw()),
-            ));
+            match t.object {
+                None => out.push_str("\ncamera\n"),
+                Some(id) if t.members.is_empty() => {
+                    out.push_str(&format!("\nobject {}\n", id.raw()))
+                }
+                Some(_) => {
+                    out.push_str("\ngroup");
+                    for id in t.objects() {
+                        out.push_str(&format!(" {}", id.raw()));
+                    }
+                    out.push('\n');
+                }
+            }
             for k in &t.keys {
                 let curve = match k.easing {
                     Easing::Linear => "linear",
@@ -48,20 +75,36 @@ impl Timeline {
 pub fn remap(source: &str, lookup: impl Fn(ElementId) -> Option<ElementId>) -> String {
     let mut out = String::new();
     for line in source.split_inclusive('\n') {
-        let mut words = line
-            .split('#')
-            .next()
-            .into_iter()
-            .flat_map(str::split_whitespace);
-        if matches!(words.next(), Some("frame" | "object" | "next"))
-            && let Some(number) = words.next()
-            && let Ok(id) = number.parse::<u64>()
-            && let Some(new) = lookup(ElementId::from_raw(id))
-        {
-            out.push_str(&line.replacen(number, &new.raw().to_string(), 1));
-        } else {
-            out.push_str(line)
+        let (code, comment) = line.split_at(line.find('#').unwrap_or(line.len()));
+        let mut remaining = None;
+        for word in code.split_inclusive(char::is_whitespace) {
+            let token = word.trim_end();
+            if !token.is_empty() {
+                match &mut remaining {
+                    None => {
+                        remaining = Some(match token {
+                            "frame" | "object" | "next" | "text" | "hide" | "show" | "color"
+                            | "timer" => 1,
+                            "group" => usize::MAX,
+                            _ => 0,
+                        })
+                    }
+                    Some(n) if *n > 0 => {
+                        *n -= 1;
+                        if let Ok(id) = token.parse::<u64>()
+                            && let Some(new) = lookup(ElementId::from_raw(id))
+                        {
+                            out.push_str(&new.raw().to_string());
+                            out.push_str(&word[token.len()..]);
+                            continue;
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+            out.push_str(word);
         }
+        out.push_str(comment);
     }
     out
 }
@@ -71,6 +114,8 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
         return Err("Keep scripts under 32 KiB".into());
     }
     let mut stage = None;
+    let mut events = Vec::new();
+    let mut actors = std::collections::BTreeSet::new();
     let mut tracks: Vec<Track> = Vec::new();
     let mut mode = Mode::Once;
     let mut next = None;
@@ -85,6 +130,7 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
     let lines = source.lines().collect::<Vec<_>>();
     let mut pc = 0;
     let mut budget = 4096;
+    let mut labels = 0;
     while let Some(line) = lines.get(pc) {
         pc += 1;
         if budget == 0 {
@@ -117,7 +163,64 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                         .ok_or("Use once, repeat, pingpong, dive or out")?
                 }
                 ["next", n] => next = Some(id(n)?),
-                ["camera"] | ["object", _] => {
+                ["locator", ms, state @ ("on" | "off")] => {
+                    events.push((time(ms)?, Action::Locator(*state == "on")))
+                }
+                ["caption", ms, words @ ..] => {
+                    events.push((time(ms)?, Action::Caption(words.join(" "))))
+                }
+                ["cue", ms, label @ ..] if !label.is_empty() => {
+                    let ms = time(ms)?;
+                    if events
+                        .iter()
+                        .any(|(t, a)| *t == ms && matches!(a, Action::Cue(_)))
+                    {
+                        return Err("Use one cue per timestamp".into());
+                    }
+                    events.push((ms, Action::Cue(label.join(" "))));
+                }
+                ["text", target, ms, label @ ..] if !label.is_empty() => {
+                    events.push((time(ms)?, Action::Text(id(target)?, label.join(" "))));
+                }
+                [op @ ("show" | "hide"), target, ms] => {
+                    events.push((time(ms)?, Action::Visible(id(target)?, *op == "show")));
+                }
+                ["timer", target, start, end, from, to] => {
+                    let (start, end) = (time(start)?, time(end)?);
+                    let seconds = |n: &str| -> Result<i32, String> {
+                        let value = value(n)?;
+                        if value.fract() != 0. || value.abs() > 86400. {
+                            return Err("Use whole seconds within one day".into());
+                        }
+                        Ok(value as i32)
+                    };
+                    if end <= start {
+                        return Err("Timer end must follow start".into());
+                    }
+                    events.push((
+                        start,
+                        Action::Timer {
+                            target: id(target)?,
+                            end,
+                            from: seconds(from)?,
+                            to: seconds(to)?,
+                        },
+                    ));
+                }
+                ["color", target, ms, hex] => {
+                    if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                        return Err("Use hexadecimal digits".into());
+                    }
+                    let color =
+                        u32::from_str_radix(hex, 16).map_err(|_| "Use RRGGBB or AARRGGBB hex")?;
+                    let color = match hex.len() {
+                        6 => color | 0xff000000,
+                        8 => color,
+                        _ => return Err("Use RRGGBB or AARRGGBB hex".into()),
+                    };
+                    events.push((time(ms)?, Action::Color(id(target)?, color)));
+                }
+                ["camera"] | ["object", _] | ["group", _, _, ..] => {
                     let object = words.get(1).map(|s| id(s)).transpose()?;
                     if tracks.len() >= 32 {
                         return Err("Use at most 32 tracks".into());
@@ -125,8 +228,25 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                     if tracks.iter().any(|t| t.object == object) {
                         return Err("Track already defined".into());
                     }
+                    let members = words
+                        .iter()
+                        .skip(2)
+                        .map(|s| id(s))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    for actor in object.iter().chain(&members) {
+                        if !actors.insert(*actor) {
+                            return Err(format!(
+                                "Object {} already belongs to a track",
+                                actor.raw()
+                            ));
+                        }
+                        if actors.len() > 1024 {
+                            return Err("Use at most 1024 moving objects".into());
+                        }
+                    }
                     tracks.push(Track {
                         object,
+                        members,
                         keys: vec![],
                     });
                 }
@@ -155,6 +275,18 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                     } else {
                         vars.remove("i");
                     }
+                }
+                ["wait", delay] => {
+                    let t = tracks.last_mut().ok_or("Start a track before wait")?;
+                    let mut key = t.keys.last().copied().unwrap_or(Key::ZERO);
+                    let delay = time(delay)?;
+                    key.ms += delay;
+                    if delay == 0 || !key.valid() {
+                        return Err("Wait must advance the track within 600000 ms".into());
+                    }
+                    key.easing = Easing::Hold;
+                    t.keys.push(key);
+                    count += 1;
                 }
                 [op @ ("at" | "after"), ms, scale, turn, x, y, tail @ ..] => {
                     let t = tracks
@@ -199,30 +331,45 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                         );
                     }
                     count += 1;
-                    if count > 512 {
-                        return Err("Use at most 512 keys".into());
-                    }
                     t.keys.push(k);
                 }
                 _ => {
-                    return Err(
-                        "Expected frame, loop, next, camera, object, at, after, let, repeat or end"
-                            .into(),
-                    );
+                    return Err("Check track, key, cue or action syntax".into());
                 }
             }
             Ok(())
         };
 
         run().map_err(|e| format!("Line {line_num} · {e}"))?;
+        if matches!(words.first(), Some(&"text" | &"cue" | &"caption")) {
+            labels += line.len();
+            if labels > 32768 {
+                return Err(format!("Line {line_num} · Expanded labels exceed 32 KiB"));
+            }
+        }
+        if count > 512 || events.len() > 512 {
+            return Err(format!(
+                "Line {line_num} · Use at most 512 keys and 512 events"
+            ));
+        }
     }
     if repeat.is_some() {
         return Err("Close repeat with end".into());
     }
+    // Event-only programs have a stationary camera lane in the visual editor.
+    if tracks.is_empty() && !events.is_empty() {
+        tracks.push(Track {
+            object: None,
+            members: Vec::new(),
+            keys: vec![Key::ZERO],
+        });
+    }
     if tracks.is_empty() || tracks.iter().any(|t| t.keys.is_empty()) {
         return Err("Add a key on every track".into());
     }
+    events.sort_by_key(|e| e.0);
     let clip = Timeline {
+        events,
         frame: stage.ok_or("Specify a frame ID")?,
         tracks,
         mode,

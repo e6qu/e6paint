@@ -198,6 +198,12 @@ the egui pass on one shared wgpu surface.
   the shell through `Result`. The document stores manual size and a separate
   auto-fit flag. A selection change patches only the requested text property.
   Hatch segments are clipped to convex shapes and shared with SVG.
+- **Shape lighting** in `render::lighting` maps the fill colour to five
+  object-relative gradient stops. Vello, SVG and the gallery mesh share
+  these stops. PNG export rasterizes the SVG.
+- **Scene inset** uses the sampled slide before the camera rotation and
+  shear. The UI projects the inverse viewport corners over a clipped
+  preview. A timed locator event controls visibility on seek and replay.
 - **Diagram templates** in `editor::templates` supply nodes and edges for both
   previews and insertion. The app creates a frame and resolves anchors to newly
   minted IDs before committing the edit. Playback interval and looping belong
@@ -241,11 +247,20 @@ the other representation in the same commit. The editor compiler expands a
 bounded sequence of arithmetic and timed instructions into parallel tracks.
 IDs use integer parsing and are remapped independently of expressions during
 template insertion and duplication. Rendering samples the same absolute time
-for every track. Display copies receive transforms and updated connector ports
+for every track. Object groups use the first member's original center as a
+pivot. Tracks are disjoint, so no transform depends on traversal order.
+The compiler sorts timed actions stably and checks their targets against the
+same frame. A seek reapplies actions up to the requested time to fresh display
+copies. Cues, timers and event-only scripts share the same bounded clock,
+and the transport publishes cue timestamps and the sampled caption to remote
+clients. The player draws captions in screen space above the transport.
+They do not receive camera transforms or become clickable board objects.
+Display copies receive transforms and updated connector ports
 before camera rotation. The document, undo log and collaboration stream stay
 unchanged during playback. Repeated zoom projects the stage at nested scales,
 with bounded copies and a clock that wraps. A linked scene starts on a later
-tick so cycles consume no recursive stack. Navigation stores at most 32 prior
+tick so cycles consume no recursive stack. The player carries overshoot
+up to one destination clip duration to avoid accumulating frame delays. Navigation stores at most 32 prior
 animation poses. Source errors reach the author before save or preview.
 
 Presentation membership lives on frames. The navigator and the API derive

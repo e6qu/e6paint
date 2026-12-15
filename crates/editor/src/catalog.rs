@@ -161,7 +161,7 @@ impl Preset {
         match self {
             Self::OceanExplorer => "Ocean explorer",
             Self::StageCues => "Stage cues",
-            Self::LaunchSequence => "Launch sequence",
+            Self::LaunchSequence => "Falcon 9 launch",
             Self::Storyboard => "Storyboard",
             Self::Cutscene => "Cutscene",
             Self::LinkedAnimation => "Linked animation",
@@ -197,7 +197,7 @@ impl Preset {
             Self::OceanExplorer => "Choose a dive, explore a habitat and return to the surface.",
             Self::StageCues => "Trigger a spin, bounce or close-up from the stage.",
             Self::LaunchSequence => {
-                "Follow the countdown, lift-off and orbit in three linked scenes."
+                "Follow Demo-2 from pad 39A to docking. Inspect ignition, staging and recovery."
             }
             Self::Storyboard => "Plan a wide shot, a detail and a reveal with camera transitions.",
             Self::Cutscene => "A sunrise title sequence with camera, type and sun tracks.",
@@ -223,7 +223,10 @@ impl Preset {
             return true;
         }
         let keywords = match self {
-            Self::Cutscene | Self::LinkedAnimation | Self::LaunchSequence => {
+            Self::LaunchSequence => {
+                "keyframes cinematic motion scene animation automatic rocket sequence spacex flight nasa script cues"
+            }
+            Self::Cutscene | Self::LinkedAnimation => {
                 "keyframes cinematic motion scene animation automatic"
             }
             Self::StageCues => "buttons triggers scripts animation interactive",

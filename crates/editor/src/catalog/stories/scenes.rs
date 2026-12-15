@@ -1,5 +1,6 @@
 //! Playable examples built from ordinary frames, editable marks and local IDs.
 use super::*;
+mod flight;
 
 const NIGHT: u32 = 0xff101936;
 const WHITE: u32 = 0xfffafbff;
@@ -65,6 +66,23 @@ impl Layout {
             {
                 self.disc(b, (cx, cy), r, p.fills[j % 4]);
             }
+            for j in 0..17 {
+                let x = 550. + ((j * 163) % 422) as f32;
+                let h = 23. + ((j * 73 + j * j * 9) % 81) as f32;
+                self.mark(
+                    b,
+                    [x, 562. - h, 14., h],
+                    Form::Rounded,
+                    if j % 2 == 0 { 0xff158789 } else { 0xff2eaaa4 },
+                );
+                self.mark(
+                    b,
+                    [x - 9., 563. - h, 13., h * 0.7],
+                    Form::Ellipse,
+                    0xff38b6af,
+                )
+                .rotation = -0.41;
+            }
             if i == 2 {
                 for j in 0..6 {
                     let x = 673. + j as f32 * 36.;
@@ -76,7 +94,18 @@ impl Layout {
                     );
                 }
                 self.mark(b, [618., 137., 310., 177.], Form::Ellipse, p.fills[0]);
+                for j in 0..4 {
+                    self.mark(
+                        b,
+                        [637. + j as f32 * 50., 245., 74., 71.],
+                        Form::Ellipse,
+                        p.fills[0],
+                    );
+                }
                 self.disc(b, (718., 226.), 28., WHITE);
+                self.disc(b, (714., 227.), 14., NIGHT);
+                self.disc(b, (790., 226.), 28., WHITE);
+                self.disc(b, (786., 227.), 14., NIGHT);
             } else {
                 for (j, (x, y, w)) in [(623., 186., 244.), (737., 318., 142.), (681., 119., 94.)]
                     .into_iter()
@@ -156,86 +185,6 @@ impl Layout {
         }
     }
 
-    pub(in crate::catalog) fn launch(&mut self) {
-        self.size = Size::new(3160., 562.5);
-        let p = self.paint;
-        let mut previous: Option<usize> = None;
-        for (i, title) in ["Countdown", "Lift-off", "Orbit"].into_iter().enumerate() {
-            let b = rect(i as f32 * 1080., 0., 1000., 562.5);
-            let f = self.elements.len();
-            self.slide("story:launch", b, title, NIGHT);
-            if let Some(last) = previous {
-                self.elements[last]
-                    .script
-                    .push_str(&format!("next {}\n", f + 1));
-            }
-            previous = Some(f);
-            for n in 0..24 {
-                self.disc(
-                    b,
-                    (
-                        490. + ((n * 107) % 492) as f32,
-                        32. + ((n * 73) % 488) as f32,
-                    ),
-                    if n % 4 == 0 { 6. } else { 3. },
-                    WHITE,
-                );
-            }
-            self.caption(
-                b,
-                [34., 100., 525., 46.],
-                [
-                    "T − 03   /   IGNITION",
-                    "T + 00   /   ASCENT",
-                    "T + 90   /   ARRIVAL",
-                ][i],
-                18.,
-                p.fills[1],
-            );
-            self.caption(b, [25., 157., 644., 137.], title, 80., WHITE);
-            self.caption(
-                b,
-                [40., 301., 433., 100.],
-                [
-                    "All systems ready.",
-                    "Clear of the tower.",
-                    "One lap every 90 minutes.",
-                ][i],
-                27.,
-                WHITE,
-            );
-            self.disc(b, (746., 290.), 360., 0xff263666);
-            self.disc(b, (746., 290.), 289., NIGHT);
-            let obj = if i == 2 {
-                self.disc(b, (746., 290.), 189., p.fills[1]);
-                self.disc(b, (776., 265.), 95., p.fills[0]);
-                self.mark(b, [710., 83., 72., 72.], Form::Diamond, p.fills[2])
-                    .id
-            } else {
-                self.mark(b, [721., 333., 50., 110.], Form::Diamond, p.fills[3]);
-                self.mark(b, [655., 244., 182., 127.], Form::Triangle, p.fills[0]);
-                self.mark(b, [702., 164., 88., 202.], Form::Ellipse, WHITE);
-                self.mark(b, [719., 214., 54., 54.], Form::Ellipse, p.accent)
-                    .id
-            };
-            let motion = if i == 2 {
-                format!(
-                    "object {}\nat 0 1 0 0 0\nat 850 1 90 0.18 0.30\nat 1700 1 180 0 0.61\nat 2550 1 270 -0.18 0.30\nat 3400 1 360 0 0",
-                    obj.raw()
-                )
-            } else if i == 1 {
-                "camera\nat 0 1 0 0 0\nat 1800 2.25 -14 0.24 -0.1 in\nat 2500 2.6 0 0.24 -0.07 out"
-                    .into()
-            } else {
-                format!(
-                    "object {}\nat 0 1 0 0 0\nrepeat 3\nafter 500 1.3 0 0 0\nafter 500 1 0 0 0\nend",
-                    obj.raw()
-                )
-            };
-            self.elements[f].script = format!("frame {}\nloop once\n{motion}\n", f + 1);
-        }
-    }
-
     pub(in crate::catalog) fn storyboard(&mut self) {
         let p = self.paint;
         self.size = Size::new(3160., 562.5);
@@ -284,6 +233,27 @@ impl Layout {
                     NIGHT,
                 );
                 self.disc(b, (x, y + r), 2. * r, p.fills[2 + j % 2]);
+                self.mark(
+                    b,
+                    [x - 0.58 * r, y, r * 1.16, 2. * r],
+                    Form::Ellipse,
+                    p.fills[3 - j % 2],
+                );
+                self.mark(
+                    b,
+                    [x - 0.24 * r, y, r * 0.48, 2. * r],
+                    Form::Ellipse,
+                    p.fills[2 + j % 2],
+                );
+                for side in [-1., 1.] {
+                    self.mark(
+                        b,
+                        [x + side * 0.22 * r, y + 1.87 * r, 2., r * 0.32],
+                        Form::Rectangle,
+                        NIGHT,
+                    )
+                    .rotation = side * 0.41;
+                }
             }
             self.caption(b, [39., 443., 920., 85.], note, 28., p.ink);
         }

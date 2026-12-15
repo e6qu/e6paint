@@ -78,9 +78,13 @@ impl Key {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub object: Option<ElementId>,
+    pub members: Vec<ElementId>,
     pub keys: Vec<Key>,
 }
 impl Track {
+    pub fn objects(&self) -> impl Iterator<Item = ElementId> + '_ {
+        self.object.into_iter().chain(self.members.iter().copied())
+    }
     pub fn sample(&self, ms: u32) -> Key {
         let n = self.keys.partition_point(|k| k.ms <= ms);
         let a = if n == 0 { Key::ZERO } else { self.keys[n - 1] };
@@ -103,7 +107,43 @@ impl Track {
     }
 }
 #[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Cue(String),
+    Caption(String),
+    Locator(bool),
+    Text(ElementId, String),
+    Visible(ElementId, bool),
+    Color(ElementId, u32),
+    Timer {
+        target: ElementId,
+        end: u32,
+        from: i32,
+        to: i32,
+    },
+}
+impl Action {
+    /// Events on the same property replace one another at the playhead.
+    pub fn same_channel(&self, other: &Self) -> bool {
+        self.target() == other.target()
+            && (std::mem::discriminant(self) == std::mem::discriminant(other)
+                || matches!(
+                    (self, other),
+                    (Self::Text(..), Self::Timer { .. }) | (Self::Timer { .. }, Self::Text(..))
+                ))
+    }
+
+    fn target(&self) -> Option<ElementId> {
+        match self {
+            Self::Cue(_) | Self::Caption(_) | Self::Locator(_) => None,
+            Self::Timer { target, .. } => Some(*target),
+            Self::Text(id, _) | Self::Visible(id, _) | Self::Color(id, _) => Some(*id),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Timeline {
+    pub events: Vec<(u32, Action)>,
     pub frame: ElementId,
     pub tracks: Vec<Track>,
     pub mode: Mode,
@@ -111,11 +151,47 @@ pub struct Timeline {
 }
 
 impl Timeline {
+    pub fn locator(&self, ms: u32) -> bool {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|(t, a)| match a {
+                Action::Locator(on) if *t <= ms => Some(*on),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+    pub fn caption(&self, ms: u32) -> Option<&str> {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|(t, a)| match a {
+                Action::Caption(text) if *t <= ms => Some(text.as_str()),
+                _ => None,
+            })
+            .filter(|s| !s.is_empty())
+    }
+    pub fn cues(&self) -> impl DoubleEndedIterator<Item = (u32, &str)> {
+        self.events.iter().filter_map(|(ms, a)| match a {
+            Action::Cue(label) => Some((*ms, label.as_str())),
+            _ => None,
+        })
+    }
+    pub fn objects(&self) -> impl Iterator<Item = ElementId> + '_ {
+        self.tracks
+            .iter()
+            .flat_map(Track::objects)
+            .chain(self.events.iter().filter_map(|(_, a)| a.target()))
+    }
     pub fn duration(&self) -> u32 {
         self.tracks
             .iter()
             .flat_map(|t| t.keys.last())
             .map(|k| k.ms)
+            .chain(self.events.iter().map(|(ms, a)| match a {
+                Action::Timer { end, .. } => *end,
+                _ => *ms,
+            }))
             .max()
             .unwrap_or(0)
     }
@@ -150,18 +226,16 @@ impl Timeline {
         {
             return Err("Next must name a slide".into());
         }
-        for track in &self.tracks {
-            if let Some(id) = track.object {
-                let e = find(id)?;
-                if e.kind == ElementKind::Frame
-                    || !frame.bounds.contains(e.bounds.center())
-                    || e.diagram.anchors.iter().any(Option::is_some)
-                {
-                    return Err(format!(
-                        "Choose an object inside this frame for track {}",
-                        id.raw()
-                    ));
-                }
+        for id in self.objects().collect::<std::collections::BTreeSet<_>>() {
+            let e = find(id)?;
+            if e.kind == ElementKind::Frame
+                || !frame.bounds.contains(e.bounds.center())
+                || e.diagram.anchors.iter().any(Option::is_some)
+            {
+                return Err(format!(
+                    "Choose an object inside this frame for track {}",
+                    id.raw()
+                ));
             }
         }
         Ok(())
@@ -169,16 +243,37 @@ impl Timeline {
     /// Transform display copies only. Callers resolve connector ports after
     /// sampling all tracks so a link sees both endpoints at the same instant.
     pub fn transform(&self, ms: u32, stage: Aabb, elements: &mut [Element]) {
+        if self.events.is_empty() && self.tracks.iter().all(|t| t.object.is_none()) {
+            return;
+        }
+        let index = elements
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.id, i))
+            .collect::<std::collections::BTreeMap<_, _>>();
         let size = stage.size();
         for t in &self.tracks {
-            let Some(id) = t.object else { continue };
+            let Some(&leader) = t.object.as_ref().and_then(|id| index.get(id)) else {
+                continue;
+            };
+            let pivot = elements[leader].bounds.center();
             let k = t.sample(ms);
-            for e in elements.iter_mut().filter(|e| e.id == id) {
+            let radians = k.turn.to_radians();
+            for id in t.objects() {
+                let Some(&i) = index.get(&id) else { continue };
+                let e = &mut elements[i];
                 let c = e.bounds.center();
+                // Geometry stays local. The renderer applies each member's
+                // rotation about its own center after the group orbit.
+                let orbit = e6_scene::geom::rotate_about(c, pivot, radians);
                 let p = |v: Point| {
                     Point::new(
-                        c.x + (v.x - c.x) * k.scale + k.offset.x * size.width,
-                        c.y + (v.y - c.y) * k.scale + k.offset.y * size.height,
+                        pivot.x
+                            + ((orbit.x - pivot.x) + (v.x - c.x)) * k.scale
+                            + k.offset.x * size.width,
+                        pivot.y
+                            + ((orbit.y - pivot.y) + (v.y - c.y)) * k.scale
+                            + k.offset.y * size.height,
                     )
                 };
                 e.bounds = Aabb {
@@ -190,7 +285,27 @@ impl Timeline {
                 }
                 e.font_size *= k.scale;
                 e.stroke_width *= k.scale;
-                e.rotation += k.turn.to_radians();
+                e.rotation += radians;
+            }
+        }
+        // A seek starts with the original display list, even in reverse.
+        for (start, action) in self.events.iter().take_while(|(at, _)| *at <= ms) {
+            let Some(&i) = action.target().and_then(|id| index.get(&id)) else {
+                continue;
+            };
+            let e = &mut elements[i];
+            match action {
+                Action::Text(_, text) => e.text.clone_from(text),
+                Action::Visible(_, visible) => e.hidden = !*visible,
+                Action::Color(_, color) => e.color = *color,
+                Action::Timer { end, from, to, .. } => {
+                    let elapsed = ms.min(*end) - start;
+                    let delta = i64::from(to - from) * i64::from(elapsed);
+                    let seconds = i64::from(*from) + delta.div_euclid(i64::from(end - start));
+                    let sign = if seconds < 0 { "−" } else { "+" };
+                    e.text = format!("{sign}{:02}:{:02}", seconds.abs() / 60, seconds.abs() % 60);
+                }
+                Action::Cue(_) | Action::Caption(_) | Action::Locator(_) => {}
             }
         }
     }
@@ -218,6 +333,107 @@ impl Timeline {
 mod tests {
     use super::*;
     type Test = Result<(), String>;
+    #[test]
+    fn assembled_motion_and_events_seek_from_the_board() -> Test {
+        let clip = compile(
+            "frame 1\ngroup 2 3\nwait 500\nafter 500 2 90 0.1 0\ncue 1000 Arrive here\ncue 0 Start\nhide 3 0\nshow 3 1000\ntext 3 1000 Docked\ncolor 3 1000 FFC046\ntimer 2 0 2000 -2 2",
+        )?;
+        assert_eq!(
+            clip.cues().collect::<Vec<_>>(),
+            [(0, "Start"), (1000, "Arrive here")]
+        );
+        assert_eq!(clip.duration(), 2000);
+        assert_eq!(compile(&clip.source())?, clip);
+        let stage = Aabb::from_min_size(Point::ZERO, e6_scene::Size::new(500., 300.));
+        let element = |id, x| {
+            Element::new(
+                ElementId::from_raw(id),
+                ElementKind::Rect,
+                Aabb::from_min_size(Point::new(x, 95.), e6_scene::Size::new(10., 10.)),
+                0,
+            )
+        };
+        let base = [
+            Element::new(clip.frame, ElementKind::Frame, stage, 0),
+            element(2, 95.),
+            element(3, 115.),
+        ];
+        clip.check(Some(clip.frame), &base)?;
+        let sample = |ms| {
+            let mut items = base.clone();
+            clip.transform(ms, stage, &mut items);
+            items
+        };
+        let at = sample(1000);
+        assert_eq!(at[1].text, "+00:00");
+        assert_eq!(at[2].bounds.center(), Point::new(150., 140.));
+        assert_eq!(at[2].text, "Docked");
+        assert_eq!(at[2].color, 0xffffc046);
+        assert!(!at[2].hidden);
+        let early = sample(499);
+        assert_eq!(early[1].text, "−00:02");
+        assert_eq!(early[2].bounds, base[2].bounds);
+        assert!(early[2].hidden);
+        assert!(early[2].text.is_empty());
+        assert_eq!(sample(2000)[1].text, "+00:02");
+        assert!(compile("frame 1\nhide 33 0")?.check(None, &base).is_err());
+        Ok(())
+    }
+    #[test]
+    fn actions_can_stand_alone_and_rebind_only_handles() -> Test {
+        let text = " frame 1\n  group  2\t3 4#3\nwait 300\ntext 4 200 4 3\nshow 3 3\nhide 2 4\ncolor 3 2 123456\ntimer 2 0 500 3 4";
+        let new = remap(text, |id| Some(ElementId::from_raw(id.raw() + 10)));
+        assert_eq!(
+            new,
+            " frame 11\n  group  12\t13 14#3\nwait 300\ntext 14 200 4 3\nshow 13 3\nhide 12 4\ncolor 13 2 123456\ntimer 12 0 500 3 4"
+        );
+        let clip = compile("frame 1\nlet beat 300\nrepeat 3\ncolor 2 i*beat ff0000\nend")?;
+        assert_eq!(clip.duration(), 600);
+        assert_eq!(clip, compile(&clip.source())?);
+        Ok(())
+    }
+    #[test]
+    fn malformed_events_and_duplicate_members_are_rejected() -> Test {
+        for action in [
+            "group 2 2\nwait 1",
+            "group 2 3\nwait 1\nobject 3\nwait 3",
+            "hide 2 -1",
+            "timer 2 500 500 0 4",
+            "timer 2 0 1000 0 86401",
+            "cue 5 X\ncue 5 Y",
+            "text 2 100",
+            "color 2 500 +FFFFF",
+            "camera\nwait 0",
+            "repeat 256\nshow 3 i\nhide 3 i+1\nend\ntext 3 0 Hello",
+        ] {
+            assert!(compile(&format!("frame 1\n{action}")).is_err(), "{action}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn locator_seeks_backwards_and_roundtrips() -> Test {
+        let clip = compile("frame 9\nlocator 300 off\nlocator 100 on")?;
+        let restored = compile(&clip.source())?;
+        assert!(!restored.locator(300));
+        assert!(restored.locator(299));
+        assert!(restored.locator(100));
+        assert!(!restored.locator(99));
+        assert!(compile("frame 9\nlocator 100 toggle").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn captions_are_camera_independent_and_seekable() -> Test {
+        let clip =
+            compile("frame 9\ncaption 300\ncaption 100 Follow the arm\ncaption 200 Second angle")?;
+        assert_eq!(clip.caption(300), None);
+        assert_eq!(clip.caption(225), Some("Second angle"));
+        assert_eq!(clip.caption(100), Some("Follow the arm"));
+        assert_eq!(clip.caption(0), None);
+        assert_eq!(clip, compile(&clip.source())?);
+        Ok(())
+    }
     #[test]
     fn expressions_expand_to_independent_absolute_lanes() -> Test {
         let clip = compile(

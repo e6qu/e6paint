@@ -500,7 +500,7 @@ impl BoardApi {
             CheckScript { source, id } => {
                 let clip = self.validate_script(id, &source)?;
                 return Ok(
-                    json!({"duration_ms":clip.duration(),"tracks":clip.tracks.len(),"source":clip.source()}),
+                    json!({"duration_ms":clip.duration(),"cues":super::animation::cues(&clip),"events":clip.events.len(),"tracks":clip.tracks.len(),"source":clip.source()}),
                 );
             }
             PreviewScript { source, time_ms } => {

@@ -1147,9 +1147,9 @@ fn page_scenes_track_independent_decks_hidden_targets_and_undo() -> TestResult<(
     )?;
     let list = json!({"op":"scenes"});
     let page = run(&mut api, list.clone())?;
-    assert_eq!(page["scenes"], 7);
-    assert_eq!(page["triggers"], 10);
-    assert_eq!(page["scripts"], 6);
+    assert_eq!(page["scenes"], 8);
+    assert_eq!(page["triggers"], 11);
+    assert_eq!(page["scripts"], 7);
     assert_eq!(page["issues"], 0);
     let entries = page["entries"].as_array().ok_or("missing entries")?;
     let find = |name: &str| {
@@ -1351,5 +1351,68 @@ fn skewed_camera_projects_labels_and_pointer_hits_and_rewinds() -> TestResult<()
         -0.25
     );
     assert!(e6_editor::animation::compile("frame 1\ncamera\nat 1 1 0 0 0 shear 3").is_err());
+    Ok(())
+}
+
+#[test]
+fn flight_cues_remap_on_insertion_and_seek_without_document_changes() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    make(&mut api, "Rect", 60)?;
+    let result = run(
+        &mut api,
+        json!({"op":"insert_template","template":"LaunchSequence","present":true}),
+    )?;
+    let original = run(&mut api, json!({"op":"read"}))?;
+    let active = &original["presentation"]["animation"];
+    assert_eq!(active["cue"], "Crew access");
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Animation":{"time_ms":88000,"playing":false}}}),
+    )?;
+    let mach = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(mach["presentation"]["animation"]["cue"], "Shock diamonds");
+    assert!(
+        mach["presentation"]["animation"]["caption"]
+            .as_str()
+            .is_some_and(|s| s.contains("supersonic"))
+    );
+    assert_eq!(active["playing"], false);
+    assert_eq!(active["next"], result["frames"][1]);
+    let frames = result["frames"].as_array().ok_or("missing frames")?;
+    assert_eq!(frames.len(), 4);
+    for (frame, count) in frames.iter().zip([17, 11, 5, 7]) {
+        let element = original["elements"]
+            .as_array()
+            .ok_or("missing elements")?
+            .iter()
+            .find(|e| e["id"] == *frame)
+            .ok_or("missing slide")?;
+        let report = run(
+            &mut api,
+            json!({"op":"check_script","id":frame,"source":element["script"]}),
+        )?;
+        assert_eq!(
+            report["cues"].as_array().ok_or("missing stops")?.len(),
+            count
+        );
+        run(
+            &mut api,
+            json!({"op":"check_script","id":frame,"source":report["source"]}),
+        )?;
+    }
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Animation":{"time_ms":83600,"playing":false}}}),
+    )?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["presentation"]["animation"]["cue"],
+        "Liftoff"
+    );
+    run(&mut api, json!({"op":"navigate","direction":"previous"}))?;
+    let rewound = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(rewound["presentation"]["animation"]["cue"], "Ignition");
+    assert_eq!(rewound["presentation"]["animation"]["time_ms"], 77600);
+    assert_eq!(original["elements"], rewound["elements"]);
     Ok(())
 }

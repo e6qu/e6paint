@@ -164,3 +164,37 @@ test("filter the template gallery by keyboard and insert the result", async ({pa
   await page.keyboard.press("Shift+Enter");
   await expect.poll(async () => (await read(page)).presentation.animation?.duration_ms).toBe(5000);
 });
+
+test("seek by flight cue and reopen the same paused scene", async ({ page }) => {
+  await open(page);
+  await send(page, { op: "settings", reduced_motion: true });
+  await send(page, { op: "insert_template", template: "LaunchSequence", present: true });
+  const animation = async () => (await read(page)).presentation.animation;
+  expect(await animation()).toMatchObject({ cue: "Crew access", time_ms: 0, playing: false });
+  await waitForFrame(page);
+  await click(page, 910, 36);
+  await click(page, 915, 168);
+  await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 20600, playing: false });
+  await expect.poll(() => new URL(page.url()).hash).toBe("#demo/launch-sequence/iris/slide/1/time/20600");
+  await page.reload();
+  await page.waitForFunction(() => window.e6paint?.command !== undefined);
+  await expect.poll(animation).toMatchObject({ cue: "Upper stage", time_ms: 20600, playing: false });
+  await seek(page, 88000);
+  expect(await animation()).toMatchObject({ cue: "Shock diamonds", locator: true });
+  await seek(page, 83600);
+  expect((await animation()).locator).toBe(false);
+  expect((await animation()).cue).toBe("Liftoff");
+  await send(page, { op: "navigate", direction: "previous" });
+  expect(await animation()).toMatchObject({ cue: "Ignition", time_ms: 77600 });
+  for (let i = 0; i < 3; i++) {
+    await send(page, { op: "navigate", direction: "next" });
+    await waitForFrame(page);
+  }
+  await seek(page, 61000);
+  await expect.poll(() => new URL(page.url()).hash).toBe("#demo/launch-sequence/iris/slide/4/time/61000");
+  await page.reload();
+  await page.waitForFunction(() => window.e6paint?.command !== undefined);
+  await expect.poll(animation).toMatchObject({ cue: "Hard capture", time_ms: 61000, playing: false, locator: false });
+  await send(page, { op: "navigate", direction: "previous" });
+  expect(await animation()).toMatchObject({ cue: "Contact", time_ms: 49500, locator: true });
+});

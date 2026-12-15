@@ -4,8 +4,10 @@ use e6_scene::{Element, ElementKind, FillStyle, Point};
 
 pub fn segments(e: &Element) -> Vec<[Point; 2]> {
     let mut result = Vec::new();
-    if e.diagram.fill_style == FillStyle::Solid
-        || e.color >> 24 == 0
+    if !matches!(
+        e.diagram.fill_style,
+        FillStyle::Hatch | FillStyle::Crosshatch
+    ) || e.color >> 24 == 0
         || !matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse)
     {
         return result;

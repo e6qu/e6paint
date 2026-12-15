@@ -4369,6 +4369,18 @@ impl BoardApi {
             }
             let mut elements = elements;
             self.filter_slide(&mut elements);
+            if !self.hide_controls
+                && !self.overview
+                && let Some(animation) = &self.animation
+                && animation.clip.locator(animation.ms)
+                && let Some(stage) = elements.iter().find(|e| e.id == animation.clip.frame)
+            {
+                let bounds = self.camera.viewport_aabb(viewport.size());
+                let (lo, hi) = (bounds.min, bounds.max);
+                let corners = [lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y)]
+                    .map(|p| self.unturn(p));
+                e6_ui::scene_inset(ui.ctx(), stage.bounds, &elements, corners);
+            }
             self.turn_scene(&mut elements);
             if let Some(pos) = response.hover_pos() {
                 let display = self.camera.screen_to_world(viewport.local_pixels(pos));
@@ -4436,8 +4448,7 @@ impl BoardApi {
                     }
                 }
                 if let Some(a) = &self.animation {
-                    let action =
-                        e6_ui::animation_controls(ui.ctx(), a.ms, a.duration(), a.running());
+                    let action = e6_ui::animation_controls(ui.ctx(), a.ms, &a.clip, a.running());
                     self.run_hud_command(action);
                 }
                 let c = e6_ui::presentation(
