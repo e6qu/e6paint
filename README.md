@@ -110,6 +110,30 @@ name to rename the entire deck. The pen beside **Slides** renames one slide.
   On a custom deck with two or more slides, enable **∞**. Advancing past the
   last slide zooms through a miniature of the first and starts the next lap.
 
+## Project to a TV or second display
+
+On the website, choose the **cast icon** at the top right or **Share → Project
+to a display**. During a presentation, use the cast icon beside Overview. On very
+narrow screens it lives in **Playback settings**.
+
+- **TV or projector** opens the browser’s [device picker](https://developer.chrome.com/blog/present-web-pages-to-secondary-attached-displays/).
+  Use HTTPS or localhost. Support depends on the browser and the receiver.
+- **Audience window** opens a clean view. Move it to a connected display.
+  Press **F**, double-click, or use the full-screen icon. Allow pop-ups for
+  the site if prompted. For Chromecast, use [Chrome’s Cast command](https://support.google.com/chrome/answer/3228332)
+  in the audience window and choose the tab source.
+
+Keep the original tab visible. Use it to draw, pan, zoom, navigate slides
+or scrub an animation. Viewers see the current board view and scripted
+captions. Toolbars, selection handles, collaborator cursors and camera insets
+stay on your screen. The audience view uses browser fonts and SVG rendering,
+so type and sketch effects can differ slightly.
+
+Choose the active cast icon and **Stop projecting** to disconnect.
+Projection started during playback ends when you leave the presentation.
+Projection started from the board continues when you return to editing.
+Closing the audience window or leaving the site ends the session.
+
 ## Interactive presentations
 
 Press the play icon on a presentation tile to insert it and start presenting.

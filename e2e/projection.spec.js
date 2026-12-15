@@ -1,0 +1,156 @@
+const { test, expect } = require("@playwright/test");
+const { collector, waitPainted, waitForFrame } = require("./helpers");
+
+test.use({
+  viewport: { width: 1360, height: 840 },
+  launchOptions: { headless: false, args: ["--enable-unsafe-webgpu", "--force-device-scale-factor=1"] },
+});
+
+const send = (page, request) => page.evaluate(cmd => window.e6paint.command(cmd), request);
+const toolbar = (page, command) => send(page, { op: "toolbar", command });
+const status = async page => (await send(page, {op:"read"})).projection;
+const seek = (page, time_ms) => toolbar(page, {Animation:{time_ms, playing:false}});
+
+async function start(page) {
+  const consoleLines = collector(page);
+  await page.goto("/?demo=1");
+  await waitPainted(page, consoleLines);
+  await send(page, {op:"settings", reduced_motion:true});
+  await send(page, {op:"insert_template", template:"LaunchSequence", present:true});
+  await seek(page, 51000);
+  await waitForFrame(page);
+}
+
+async function sample(canvas) {
+  return canvas.evaluate(el => {
+    const g = el.getContext("2d");
+    return [0.12,0.28,0.5,0.7].map(x =>
+      Array.from(g.getImageData(el.width*x, el.height*0.42, 1, 1).data));
+  });
+}
+
+test("project a slide, seek on the presenter and leave without showing the editor", async ({page}) => {
+  await start(page);
+  await page.mouse.click(518, 801, {delay:80});
+  await expect(page.getByRole("dialog")).toBeVisible();
+  const windowOpened = page.waitForEvent("popup");
+  await page.getByRole("button", {name:/Audience window/}).click();
+  const tv = await windowOpened;
+  await expect(tv.locator("figcaption")).toContainText("Eight engines");
+  await expect.poll(() => status(page)).toBe("window");
+  const canvas = tv.locator("canvas");
+  const before = await sample(canvas);
+  await seek(page, 0);
+  await expect(tv.locator("figcaption")).toBeEmpty();
+  expect(await sample(canvas)).not.toEqual(before);
+  await tv.keyboard.press("f");
+  await expect.poll(() => tv.evaluate(() => !!document.fullscreenElement)).toBe(true);
+  await tv.keyboard.press("f");
+  await expect.poll(() => tv.evaluate(() => !!document.fullscreenElement)).toBe(false);
+  await toolbar(page,"ExitPresentation");
+  await expect.poll(() => tv.isClosed()).toBe(true);
+  await expect.poll(() => status(page)).toBe("off");
+});
+
+test("project from the board and recover from blocked and closed windows", async ({page}) => {
+  await start(page);
+  await toolbar(page,"ExitPresentation");
+  await waitForFrame(page);
+  await page.mouse.click(1020,36,{delay:80});
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.evaluate(() => { window.savedOpen = window.open; window.open = () => null; });
+  const button = page.getByRole("button", {name:/Audience window/});
+  await button.click();
+  await expect(page.locator("#projection [role=status]")).toContainText("Allow pop-ups");
+  await page.evaluate(() => {window.open = window.savedOpen;});
+  const windowOpened = page.waitForEvent("popup");
+  await button.click();
+  const tv = await windowOpened;
+  await expect.poll(() => status(page)).toBe("window");
+  await tv.close();
+  await expect.poll(() => status(page)).toBe("off");
+});
+
+// Only discovery and the physical transport are simulated. Exercise the
+// shipped receiver page, JPEG encoder, packet boundaries and acknowledgements.
+test("a device receives pixels and captions, then stops on command", async ({page}) => {
+  await page.addInitScript(() => {
+    if (window === window.top) {
+      window.PresentationRequest = class {
+        constructor(url) { this.url = url; }
+        async start() {
+          const channel = new MessageChannel();
+          const sender = channel.port1;
+          sender.state = "connected";
+          sender.send = data => {
+            if (typeof data !== "string") {
+              if (data.byteLength > 32768) throw new Error("Packet too large");
+              window.chunks = (window.chunks || 0) + 1;
+            }
+            sender.postMessage(data);
+          };
+          sender.terminate = () => { sender.close(); window.ended = true; };
+          const frame = document.createElement("iframe");
+          frame.onload = () => frame.contentWindow.postMessage("connect", location.origin, [channel.port2]);
+          frame.src = this.url;
+          frame.hidden = true;
+          document.body.append(frame);
+          return sender;
+        }
+      };
+    } else {
+      const connectionList = new Promise(resolve => {
+        window.addEventListener("message", event => {
+          if (event.data !== "connect" || event.source !== window.parent) return;
+          const link = event.ports[0];
+          link.state = "connected";
+          link.send = data => link.postMessage(data);
+          resolve({connections:[link]});
+        });
+      });
+      Object.defineProperty(navigator, "presentation", {value:{
+        receiver:{connectionList},
+      }});
+    }
+  });
+  await start(page);
+  await toolbar(page,"Project");
+  await page.getByRole("button", {name:/TV or projector/}).click();
+  const receiver = page.frameLocator("iframe");
+  await expect(receiver.locator("figcaption")).toContainText("Eight engines");
+  await expect.poll(() => status(page)).toBe("device");
+  const before = await sample(receiver.locator("canvas"));
+  expect(await page.evaluate(() => window.chunks)).toBeGreaterThan(1);
+  await seek(page, 88000);
+  await expect(receiver.locator("figcaption")).toContainText("supersonic");
+  expect(await sample(receiver.locator("canvas"))).not.toEqual(before);
+  await toolbar(page, "StopProjection");
+  await expect.poll(() => status(page)).toBe("off");
+  expect(await page.evaluate(() => window.ended)).toBe(true);
+});
+
+test("the board still opens when the display picker fails to load", async ({page}) => {
+  await page.route("**/display/controller.js", route => route.abort());
+  await start(page);
+  expect(await status(page)).toBe("unavailable");
+  await expect(toolbar(page, "Project")).rejects.toThrow(/display picker failed to load/);
+  await seek(page, 0);
+  expect((await send(page, {op:"read"})).presentation.animation.cue).toBe("Crew access");
+});
+
+test("an unavailable TV leaves a usable window choice and Escape keeps the slide", async ({page}) => {
+  await page.addInitScript(() => {
+    window.PresentationRequest = class {
+      async start() { throw new DOMException("Unavailable", "NotFoundError"); }
+    };
+  });
+  await start(page);
+  await page.setViewportSize({width:390,height:770});
+  await toolbar(page,"Project");
+  await page.getByRole("button", {name:/TV or projector/}).click();
+  await expect(page.locator("#projection [role=status]")).toContainText("No compatible display");
+  await expect(page.getByRole("button", {name:/Audience window/})).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => status(page)).toBe("off");
+  expect((await send(page, {op:"read"})).presentation.index).toBe(0);
+});

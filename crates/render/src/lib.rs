@@ -816,9 +816,26 @@ fn svg_document(
             -shear * view.center().y
         ));
     }
+    // Projection samples the viewport repeatedly. Avoid encoding distant
+    // images and gradients. Lines and labels can extend beyond their bounds.
+    let skew_margin = shear.abs() * view.size().height * 0.5;
     for element in elements {
         if element.hidden {
             continue;
+        }
+        if viewport.is_some()
+            && element.text.is_empty()
+            && element.points.is_empty()
+            && !element.is_line()
+        {
+            let pad = element.stroke_width * 2.;
+            let region = Aabb {
+                min: Point::new(view.min.x - pad - skew_margin, view.min.y - pad),
+                max: Point::new(view.max.x + pad + skew_margin, view.max.y + pad),
+            };
+            if !rotated_region_aabb(element).intersects(region) {
+                continue;
+            }
         }
         let fill = if let Some(ramp) = lighting::ramp(element) {
             ramp.svg(&mut out)
@@ -1231,6 +1248,25 @@ mod svg_tests {
                 assert!(mid.alpha() > 120 && left.alpha() < 32 && bottom.alpha() < 32);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn viewport_culls_distant_art_but_keeps_skewed_edges() -> Result<(), String> {
+        let mut shape = element(1, ElementKind::Rect);
+        shape.bounds = Aabb::from_min_size(Point::new(109., 0.), Size::new(10., 10.));
+        shape.color = 0xff12_3456;
+        shape.stroke_width = 0.;
+        let mut far = shape.clone();
+        far.bounds = Aabb::from_min_size(Point::new(900., 0.), Size::new(10., 10.));
+        far.color = 0xff65_4321;
+        let art = [shape, far];
+        let size = Size::new(100., 100.);
+        let camera = Camera::default();
+        assert!(!viewport_svg(&art, &camera, size)?.contains("#123456"));
+        let skew = skewed_viewport_svg(&art, &camera, size, false, 0.5)?;
+        assert!(skew.contains("#123456") && !skew.contains("#654321"));
+        assert!(export_svg(&art, "all")?.contains("#654321"));
         Ok(())
     }
 

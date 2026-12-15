@@ -23,6 +23,23 @@ fn snapshot(api: &mut BoardApi) -> TestResult<BoardDoc> {
     )?)?)
 }
 #[test]
+fn projection_requires_a_browser() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["projection"],
+        "unavailable"
+    );
+    for command in ["Project", "StopProjection"] {
+        let request = serde_json::from_value(json!({"op":"toolbar","command":command}))?;
+        assert!(
+            api.execute(request)
+                .is_err_and(|e| e.contains("live e6paint browser"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn bound_arrows_follow_geometry_detach_and_duplicate() -> TestResult<()> {
     let mut api = BoardApi::empty();
     let a = make(&mut api, "Rect", 0)?;

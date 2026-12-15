@@ -152,8 +152,15 @@ Text formatting applies to the whole label. Partial-word rich text would
 need a separate document representation for styled spans. Manually sized labels scale on resize and only reflow on typing. Auto fit also adjusts the size as you type. The diagram
 starters are freely editable graphs. They do not automatically rearrange
 siblings when a node is added. The autoplay interval belongs to the current session. Authored move durations
-travel with the document. Presenter-only speaker notes and a second display are still open
-journeys.
+travel with the document. Presenter-only speaker notes remain an open journey.
+
+## Project a workshop
+
+| Journey | Interaction to check |
+| --- | --- |
+| Present on a TV | Choose the cast icon next to Overview. Select a display, then jump between two animation cues. Check the picture and caption on the receiver while the timeline stays on the laptop. Leaving playback must end this session before the editor appears. |
+| Draw for a room | Open the audience window from Share. Move it onto the second display, press F and draw on the board. Open a menu, then pan the camera. The board moves on both displays and menus stay private. Close the window and check that the cast icon resets. |
+| Recover from a blocked connection | Deny pop-ups or cancel the device chooser. Check for an explanation and another chance to choose a destination. Escape dismisses the picker and keeps the slide open. |
 
 ## Preview, direct and share a film
 

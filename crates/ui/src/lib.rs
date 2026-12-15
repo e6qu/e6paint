@@ -171,6 +171,8 @@ pub enum HudCommand {
     Rename,
     ExitPresentation,
     TogglePresentationControls,
+    Project,
+    StopProjection,
     BackToMain,
     Overview,
     AutoPlay,
