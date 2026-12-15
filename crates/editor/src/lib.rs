@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod connection;
 pub mod gesture;
 pub mod resize;
+pub mod scenes;
 pub mod shortcut;
 pub mod templates;
 

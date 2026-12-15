@@ -35,6 +35,8 @@ pub enum Navigation {
 pub enum BoardCommand {
     /// Inspect elements, selection, editing state, camera, tools and presentation path.
     Read {},
+    /// Inspect every scene, click target, entry action, script and broken link on the page.
+    Scenes {},
     /// List editable template IDs, purposes, frame counts and available color schemes.
     Templates {
         #[serde(default)]
@@ -324,6 +326,7 @@ impl BoardApi {
             && !matches!(
                 command,
                 Read {}
+                    | Scenes {}
                     | Templates { .. }
                     | ActivateButton { .. }
                     | PreviewMoves { .. }
@@ -334,7 +337,13 @@ impl BoardApi {
                     | Navigate { .. }
                     | Search { .. }
                     | Panel {
-                        tab: None | Some(DrawerTab::Help | DrawerTab::Comments | DrawerTab::Layers)
+                        tab: None
+                            | Some(
+                                DrawerTab::Help
+                                    | DrawerTab::Comments
+                                    | DrawerTab::Layers
+                                    | DrawerTab::Scenes
+                            )
                     }
                     | Timer { .. }
                     | Settings {
@@ -471,6 +480,12 @@ impl BoardApi {
         use BoardCommand::*;
         match command {
             Read {} => return Ok(self.state()),
+            Scenes {} => {
+                return self.doc.with_elements(|es| {
+                    serde_json::to_value(e6_editor::scenes::inventory(es))
+                        .map_err(|e| e.to_string())
+                });
+            }
             CheckScript { source, id } => {
                 let clip = self.validate_script(id, &source)?;
                 return Ok(

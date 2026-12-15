@@ -139,6 +139,29 @@ Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
 data. Browser PNG exports use the raster worker.
 
+## Inspect a page
+
+Use `{"op":"scenes"}`, `e6-app scenes` or the MCP tool `board_scenes` with
+`{}` to inspect the whole board, including other decks. Open the visual panel
+with `{"op":"panel","tab":"Scenes"}`. The query is read-only and available to
+viewers. It returns counts and a single `entries` array. The counts overlap.
+
+- `scenes` counts all frames. A visible frame has a zero-based `index` in the
+  full page order. Use it with toolbar `BeginPresentation` from the board.
+- `triggers` counts objects with a saved action. A frame runs it on `enter`.
+  A button runs it on `click` via `activate_button` with the entry's `id`.
+  `source_frame` identifies where the button lives. `targets` lists camera
+  destinations in order or the stage of a script.
+- `scripts` counts scripted entries. Inspect `duration_ms`, `keys`, `tracks`,
+  `objects`, `mode` and the optional automatic handoff `next`. Match the
+  entry's `id` against `read.elements` for source code or detailed camera steps.
+- `issues` counts entries with a validation error in `issue`. Hidden sources
+  remain listed. Hidden targets cannot play. Use `read.presentation` to track
+  the active deck and playhead while rehearsing.
+
+The scene template IDs are `OceanExplorer`, `StageCues`, `LaunchSequence`
+and `Storyboard`. Query `templates` with `"query":"scenes"` for this category.
+
 ## Templates and camera buttons
 
 Use `e6-app call '{"op":"templates"}'` to list layouts, schemes and frame

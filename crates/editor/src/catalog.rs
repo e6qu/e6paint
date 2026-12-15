@@ -25,6 +25,10 @@ pub enum Preset {
     Cutscene,
     LinkedAnimation,
     InfiniteZoom,
+    OceanExplorer,
+    StageCues,
+    LaunchSequence,
+    Storyboard,
     Standup,
     Flowchart,
     MindMap,
@@ -95,8 +99,17 @@ impl Scheme {
     }
 }
 
+pub const CATEGORIES: [&str; 6] = [
+    "All",
+    "Presentations",
+    "Animation",
+    "Scenes",
+    "Agile",
+    "Diagrams",
+];
+
 impl Preset {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 20] = [
         Self::UltraZoom,
         Self::TopicMap,
         Self::Pitch,
@@ -104,6 +117,10 @@ impl Preset {
         Self::Cutscene,
         Self::LinkedAnimation,
         Self::InfiniteZoom,
+        Self::OceanExplorer,
+        Self::StageCues,
+        Self::LaunchSequence,
+        Self::Storyboard,
         Self::Standup,
         Self::Retrospective,
         Self::SprintPlanning,
@@ -117,6 +134,10 @@ impl Preset {
     /// Stable URL segments, independent of gallery copy or display order.
     pub fn slug(self) -> &'static str {
         match self {
+            Self::OceanExplorer => "ocean-explorer",
+            Self::StageCues => "stage-cues",
+            Self::LaunchSequence => "launch-sequence",
+            Self::Storyboard => "storyboard",
             Self::Cutscene => "cutscene",
             Self::LinkedAnimation => "linked-animation",
             Self::InfiniteZoom => "infinite-zoom",
@@ -138,6 +159,10 @@ impl Preset {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::OceanExplorer => "Ocean explorer",
+            Self::StageCues => "Stage cues",
+            Self::LaunchSequence => "Launch sequence",
+            Self::Storyboard => "Storyboard",
             Self::Cutscene => "Cutscene",
             Self::LinkedAnimation => "Linked animation",
             Self::InfiniteZoom => "Infinite zoom",
@@ -159,6 +184,9 @@ impl Preset {
     pub fn category(self) -> &'static str {
         match self {
             Self::Standup | Self::Retrospective | Self::SprintPlanning | Self::Kanban => "Agile",
+            Self::OceanExplorer | Self::StageCues | Self::LaunchSequence | Self::Storyboard => {
+                "Scenes"
+            }
             Self::Cutscene | Self::LinkedAnimation | Self::InfiniteZoom => "Animation",
             Self::InfiniteArt | Self::Pitch | Self::TopicMap | Self::UltraZoom => "Presentations",
             _ => "Diagrams",
@@ -166,6 +194,12 @@ impl Preset {
     }
     pub fn description(self) -> &'static str {
         match self {
+            Self::OceanExplorer => "Choose a dive, explore a habitat and return to the surface.",
+            Self::StageCues => "Trigger a spin, bounce or close-up from the stage.",
+            Self::LaunchSequence => {
+                "Follow the countdown, lift-off and orbit in three linked scenes."
+            }
+            Self::Storyboard => "Plan a wide shot, a detail and a reveal with camera transitions.",
             Self::Cutscene => "A sunrise title sequence with camera, type and sun tracks.",
             Self::LinkedAnimation => "Follow a signal across three automatically linked slides.",
             Self::InfiniteZoom => "Dive through a repeating geometric composition.",
@@ -189,7 +223,12 @@ impl Preset {
             return true;
         }
         let keywords = match self {
-            Self::Cutscene | Self::LinkedAnimation => "keyframes cinematic motion",
+            Self::Cutscene | Self::LinkedAnimation | Self::LaunchSequence => {
+                "keyframes cinematic motion scene animation automatic"
+            }
+            Self::StageCues => "buttons triggers scripts animation interactive",
+            Self::OceanExplorer => "buttons triggers interactive branching presentation",
+            Self::Storyboard => "film script shots planning presentation",
             Self::UltraZoom | Self::TopicMap | Self::InfiniteZoom | Self::InfiniteArt => {
                 "prezi presentation zoom"
             }
@@ -222,6 +261,10 @@ impl Preset {
                 l.agile(self)
             }
             Self::Workflow | Self::Bpmn => l.process(self),
+            Self::OceanExplorer => l.ocean(),
+            Self::StageCues => l.cues(),
+            Self::LaunchSequence => l.launch(),
+            Self::Storyboard => l.storyboard(),
             Self::Cutscene => l.cutscene(),
             Self::LinkedAnimation => l.relay(),
             Self::InfiniteZoom => l.tunnel(),

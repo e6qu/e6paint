@@ -73,7 +73,7 @@ solid, dashed, dotted and dash-dot previews. New objects remember your formattin
 choices, including stroke width. Reset drawing defaults in the main menu keeps
 your pins. Resizing a selection scales its text without changing those defaults.
 
-**Templates** previews 16 editable layouts in Iris, Coast, Citrus and Midnight.
+**Templates** previews 20 editable layouts in Iris, Coast, Citrus and Midnight.
 Choose a tile to insert beside your work. Undo removes the whole insertion.
 Use Ctrl/Cmd + F in the gallery to search by task, layout or category.
 Enter inserts the first match. Shift + Enter presents it. The swatches
@@ -93,6 +93,10 @@ Press the play icon on a presentation tile to insert it and start presenting.
 
 | Template | How to explore |
 | --- | --- |
+| Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
+| Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |
+| Launch sequence | Watch the countdown, lift-off and orbit play in sequence. |
+| Storyboard | Edit three shots and their camera transitions before presenting. |
 | Cutscene | Open the sunrise scene to animate the title, sun and camera on independent tracks. |
 | Linked animation | Follow a signal across three slides with automatic handoffs. |
 | Infinite zoom | Dive through a repeating geometric scene. Select Infinite out in the timeline to reverse it. |
@@ -100,6 +104,11 @@ Press the play icon on a presentation tile to insert it and start presenting.
 | Zoomable topics | Click a topic to enter it. Click **Map** or press ↑ to return to its parent. |
 | Ultrazoom | Travel from orbit to a cell. On the last slide, click the miniature or press → to dive into the first slide again. |
 | Infinite garden | Watch a continuous loop of six editable floral patterns. Pause to explore. Reduce motion starts it paused. |
+
+Open the **Scenes** clapperboard at the top right to find scenes and actions across
+the page. Click a name to locate it, the pen to edit, or Play to
+test it. The counts filter scenes, triggers and scripts. Select an active count
+again to show everything. The gallery icon opens the four scene templates.
 
 Each insertion has its own presentation path. Use **Presentations** in the top
 right to switch between them after exiting a talk. To group your own frames,

@@ -1401,7 +1401,14 @@ impl BoardApi {
                         Some(DrawerTab::Layers | DrawerTab::Comments)
                     ) && !self.chrome.search.trim().is_empty()
                         && viewport.width >= 620. * self.pixels_per_point;
-                    let space = if search {
+                    let space = if self.chrome.panel == Some(DrawerTab::Scenes)
+                        && viewport.width >= 700. * self.pixels_per_point
+                    {
+                        Size::new(
+                            viewport.width - 372. * self.pixels_per_point,
+                            viewport.height,
+                        )
+                    } else if search {
                         Size::new(
                             viewport.width - 292. * self.pixels_per_point,
                             viewport.height,
@@ -4521,7 +4528,10 @@ impl BoardApi {
             });
         }
         if response.drag_started() || response.clicked() {
-            if !matches!(self.chrome.panel, Some(DrawerTab::Code | DrawerTab::Layers)) {
+            let tracking =
+                self.chrome.panel == Some(DrawerTab::Scenes) && viewport.rect.width() >= 700.;
+            if !tracking && !matches!(self.chrome.panel, Some(DrawerTab::Code | DrawerTab::Layers))
+            {
                 self.send(BoardCommand::Panel { tab: None });
             }
             if self.editing.is_some() {

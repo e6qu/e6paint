@@ -94,6 +94,15 @@ Repeat and ping-pong follow [Web Animations playback directions](https://develop
 | Hand off between scenes | Pause Linked animation on its second slide. Open the link in a fresh tab and verify the playhead. |
 | Resume a meeting | Escape restores the board view, including ordinary selection, drawing and presentation tools. |
 
+## Managing a page of scenes
+
+| Journey | Friction observed | Check |
+| --- | --- | --- |
+| Find a cue | The presentation picker listed only deck starts. | Open Scenes and filter the entire page without entering a presentation. Find two Surface buttons by their source scenes. |
+| Rehearse a change | Testing an action required locating a shape and opening its menu. | Play the row directly, exit and open its editor. Rehearsal leaves the stored action unchanged. |
+| Diagnose a missing target | A hidden destination only surfaced during playback. | Hide a linked frame, filter by the issue count, then undo and check that playback is available. |
+| Choose a starting point | An author had to wire even a simple branching story from scratch. | Open the template grid from Scenes. Insert Ocean explorer and test both return paths. |
+
 ## Finding and reusing work
 
 | Journey | Friction observed | Check |

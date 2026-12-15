@@ -1,4 +1,5 @@
 //! The story layouts use a 1000 × 562.5 design grid at each scale.
+mod scenes;
 use super::*;
 use e6_scene::CameraStep;
 

@@ -14,6 +14,7 @@ mod diagram;
 mod gallery;
 mod icons;
 mod motion;
+mod scenes;
 mod timeline;
 pub use chrome::*;
 pub use diagram::{Pins, Shortcut};
@@ -323,6 +324,7 @@ pub enum DrawerTab {
     Tools,
     Help,
     Layers,
+    Scenes,
     Code,
 }
 

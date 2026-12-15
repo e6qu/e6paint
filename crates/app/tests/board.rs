@@ -588,7 +588,7 @@ fn navigate_and_search_match_the_presentation_path() -> TestResult<()> {
 fn catalog_inserts_editable_objects_as_one_undo_unit() -> TestResult<()> {
     let list = run(&mut BoardApi::empty(), json!({"op":"templates"}))?;
     let templates = list["templates"].as_array().ok_or("missing catalog")?;
-    assert_eq!(templates.len(), 16);
+    assert_eq!(templates.len(), 20);
     assert_eq!(
         list["schemes"].as_array().ok_or("missing schemes")?.len(),
         4
@@ -1126,5 +1126,77 @@ fn duplicated_slide_rebinds_its_object_tracks_and_undo_removes_the_whole_copy() 
     )?;
     run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
     assert_eq!(snapshot(&mut api)?.elements(), before);
+    Ok(())
+}
+
+#[test]
+fn page_scenes_track_independent_decks_hidden_targets_and_undo() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let ocean = run(
+        &mut api,
+        json!({"op":"insert_template","template":"OceanExplorer"}),
+    )?;
+    let cues = run(
+        &mut api,
+        json!({"op":"insert_template","template":"StageCues"}),
+    )?;
+    let launch = run(
+        &mut api,
+        json!({"op":"insert_template","template":"LaunchSequence"}),
+    )?;
+    let list = json!({"op":"scenes"});
+    let page = run(&mut api, list.clone())?;
+    assert_eq!(page["scenes"], 7);
+    assert_eq!(page["triggers"], 10);
+    assert_eq!(page["scripts"], 6);
+    assert_eq!(page["issues"], 0);
+    let entries = page["entries"].as_array().ok_or("missing entries")?;
+    let find = |name: &str| {
+        entries
+            .iter()
+            .find(|e| e["name"] == name)
+            .ok_or("missing scene or trigger")
+    };
+    let reef = find("Reef")?;
+    assert_eq!(reef["targets"][0], ocean["frames"][1]);
+    assert_eq!(reef["source_frame"], ocean["frames"][0]);
+    assert_eq!(find("Countdown")?["next"], launch["frames"][1]);
+    let spin = find("Spin")?;
+    assert_eq!(spin["duration_ms"], 1550);
+    assert_eq!(
+        spin["objects"]
+            .as_array()
+            .ok_or("missing object tracks")?
+            .len(),
+        1
+    );
+    assert_eq!(spin["targets"][0], cues["frames"][0]);
+    assert_eq!(spin["event"], "click");
+    for (button, deck) in [(reef, &ocean), (spin, &cues)] {
+        run(&mut api, json!({"op":"activate_button","id":button["id"]}))?;
+        let state = run(&mut api, json!({"op":"read"}))?;
+        assert_eq!(state["presentation"]["path"], deck["frames"]);
+        assert_eq!(run(&mut api, list.clone())?, page);
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":"ExitPresentation"}),
+        )?;
+    }
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Panel":{"ToggleHidden":ocean["frames"][1]}}}),
+    )?;
+    let hidden = run(&mut api, list.clone())?;
+    assert_eq!(hidden["issues"], 1);
+    assert!(
+        hidden["entries"]
+            .as_array()
+            .ok_or("missing rows")?
+            .iter()
+            .any(|e| e["id"] == reef["id"] && e["issue"].is_string())
+    );
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(run(&mut api, list)?, page);
     Ok(())
 }

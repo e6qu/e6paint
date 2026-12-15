@@ -97,7 +97,7 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, cmd: &mut HudCommand
     let (r, _) = ui.allocate_exact_size(vec2(width, h + 40.), Sense::hover());
     let image = Rect::from_min_size(r.min, vec2(width, h));
     let caption = Rect::from_min_max(image.left_bottom(), r.max);
-    let story = matches!(t.category(), "Presentations" | "Animation");
+    let story = matches!(t.category(), "Presentations" | "Animation" | "Scenes");
     let play = Rect::from_center_size(caption.right_center() - vec2(20., 0.), vec2(32., 32.));
     let pick = action(ui, image, t.title()).on_hover_text(t.description());
     let name = action(
@@ -248,7 +248,7 @@ impl Chrome {
         let width = (size.x - 64.).clamp(210., 992.);
         let cols = ((width + 12.) / 202.).floor().clamp(1., 4.) as usize;
         let card = (width + 12.) / cols as f32 - 12.;
-        let compact = width < 720.;
+        let compact = width < 830.;
         let header_footer = if compact { 232. } else { 186. };
         let height = (size.y - header_footer).max(100.).min(if cols == 4 {
             3. * (card * 0.51 + 40.) + 24.
@@ -281,7 +281,7 @@ impl Chrome {
                 }
                 ui.add_space(6.);
                 ui.horizontal(|ui| {
-                    let categories = ["All", "Presentations", "Animation", "Agile", "Diagrams"];
+                    let categories = e6_editor::catalog::CATEGORIES;
                     if self.category.is_empty() {
                         self.category = "All";
                     }

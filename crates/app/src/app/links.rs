@@ -1,7 +1,7 @@
 //! Only catalog coordinates and document handles go into URLs. A browser history
 //! entry also remembers the exact local copy, which is not part of a shared URL.
 use super::*;
-use e6_editor::catalog::{Preset, Scheme};
+use e6_editor::catalog::{CATEGORIES, Preset, Scheme};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,8 +35,6 @@ struct Route {
     pose: Option<Pose>,
     time: Option<u32>,
 }
-
-const CATEGORIES: [&str; 5] = ["All", "Presentations", "Animation", "Agile", "Diagrams"];
 
 fn scheme(name: &str) -> Result<Scheme, String> {
     Scheme::ALL

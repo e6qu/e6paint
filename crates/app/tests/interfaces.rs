@@ -211,6 +211,18 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
     );
     let template = invoke("board_insert_template", json!({"template":"Cutscene"}))?;
     let id = template["structuredContent"]["frames"][0].clone();
+    let inventory = invoke("board_scenes", json!({}))?;
+    assert_eq!(inventory["structuredContent"]["scripts"], 1);
+    let list = cli().arg("scenes").arg("{}").output()?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&list.stdout)?,
+        inventory["structuredContent"]
+    );
     let script = format!("frame {id}\ncamera\nat 2000 4 360 0 0 linear");
     let checked = invoke("board_check_script", json!({"id":id,"source":script}))?;
     assert_eq!(checked["structuredContent"]["duration_ms"], 2000);

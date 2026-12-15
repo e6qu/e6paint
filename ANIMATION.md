@@ -1,5 +1,24 @@
 # Animate a board
 
+## Find and test an action
+
+Open the clapperboard in the top right. Use the template grid in its header
+to insert **Stage cues**. Reopen **Scenes** and choose **Scripts**. Each row
+shows when its action starts and how long it runs. Play **Spin**, press Escape,
+then edit the same row to change the keyframes or code. In **Launch sequence**,
+the arrow in a script row names the next scene. In **Ocean explorer**, search
+for “Surface” to find the return buttons for both dives.
+
+To add a trigger, select a shape or label on a board with a frame. Open
+**Scenes** and click **+** in the header to choose its camera moves or script.
+On a wide screen you can keep the list open while selecting objects.
+
+The panel lists frames from every presentation and any buttons outside them.
+**Triggers** includes both entrance actions and clickable buttons. **Scripts**
+shows the subset written as animation programs. If the panel reports an issue,
+click the count to isolate the broken actions. Edit a target or unhide the
+missing scene in Layers, then check the panel again.
+
 ## First keyframe
 
 1. Insert **Cutscene** from **Templates → Animation**. Select the outer frame
