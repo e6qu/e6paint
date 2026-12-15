@@ -598,6 +598,12 @@ test("template gallery launches independent decks and interactive zoom paths", a
   expect(pitch).toHaveLength(4);
   await click(280,647);
   await expect.poll(slide).toBe(1);
+  await click(674,801);
+  await expect.poll(async () => Math.round((await read()).presentation.rotation)).toBe(10);
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(slide).toBe(0);
+  await click(876,801);
+  await expect.poll(async () => (await read()).panel).toBe("Library");
   await page.keyboard.press("Escape");
   await expect.poll(slide).toBeNull();
   const map = await api({op:"insert_template", template:"TopicMap",scheme:"Coast",present:true});

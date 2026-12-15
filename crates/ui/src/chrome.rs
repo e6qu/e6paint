@@ -1793,13 +1793,9 @@ pub fn presentation(
                         };
                     }
                 });
-                let back = if ctx.content_rect().width() > 560. {
-                    ui.button("Back to board")
-                } else {
-                    glyph(ui, Icon::Close, "Back to board", false, 32.)
-                };
-                if back.clicked() {
-                    cmd = HudCommand::ExitPresentation;
+                ui.separator();
+                if glyph(ui, Icon::Home, "Back to main page", false, 32.).clicked() {
+                    cmd = HudCommand::BackToMain;
                 }
             });
         },

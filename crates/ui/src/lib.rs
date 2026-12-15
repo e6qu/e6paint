@@ -163,6 +163,7 @@ pub enum HudCommand {
     Code(CodeAction),
     Rename,
     ExitPresentation,
+    BackToMain,
     Overview,
     AutoPlay,
     Playback {

@@ -104,8 +104,10 @@ Play starts at five seconds per frame by default. Ultrazoom and Infinite Art
 vary the camera's pan and rotation as you dive through a loop.
 Use Back to return to the start of the current scripted move, then step back
 through earlier moves. Outside a script, Back goes to the previous slide.
-Pan and zoom to explore a detail. Back to board or Escape restores the working
-camera. Reduce motion in the zoom menu switches to instant transitions.
+Pan and zoom to explore a detail. The house icon returns to the main page
+(the gallery in the temporary demo, the board in the editor). Escape always
+restores the board view. Reduce motion in the zoom menu switches to instant
+transitions.
 
 **Collaboration** runs in the web app. Share creates a relay room and copies the edit
 link. Only the creator can copy a separate view-only link. URLs contain access tokens.

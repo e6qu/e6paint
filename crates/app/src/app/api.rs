@@ -264,7 +264,7 @@ impl BoardApi {
                 "path": self.presentation_frames().iter().map(|e|e.id).collect::<Vec<_>>(),
                 "seconds": self.playback_seconds, "repeat":self.playback_repeat,
                 "parent": self.present.and_then(|i|parent_of(&self.presentation_frames(),i)),
-                "deck":self.deck, "rotation":self.angle.to_degrees(), "steps_remaining":self.steps.len(), "ultrazoom":self.ultra(),"laps":self.laps,
+                "deck":self.deck, "rotation":self.angle.to_degrees(), "steps_remaining":self.steps.len(), "scripted_history":self.scripted_history.len(), "ultrazoom":self.ultra(),"laps":self.laps,
                 "index": self.present, "overview": self.overview, "playing": self.auto_play.is_some()
             },
             "settings": {
@@ -341,6 +341,7 @@ impl BoardApi {
                             | H::PlayButton(_)
                             | H::Overview
                             | H::ExitPresentation
+                            | H::BackToMain
                             | H::Playback { .. }
                             | H::AutoPlay
                             | H::ActualSize

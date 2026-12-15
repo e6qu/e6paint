@@ -157,6 +157,11 @@ custom frames. Toolbar `Present` uses the selected frame. In a presentation,
 `parent` is the enclosing frame index, or null. `laps` counts zoom wraps.
 `rotation` is in degrees. `steps_remaining` counts queued moves after the
 current one. Check `view.transitioning` for motion in progress.
+`presentation.scripted_history` counts previous poses available to Back.
+Toolbar `PreviousSlide` interrupts the current script and rewinds one move,
+then steps through slides once that history is empty. Toolbar `BackToMain`
+returns to the gallery in the temporary demo and to the board elsewhere.
+Toolbar `ExitPresentation` always returns to the board.
 
 Steps are absolute target poses. Zoom is 0.1–16 times the target fit, bounded
 by the board camera. Rotation is clockwise from −720 to 720 degrees. The camera

@@ -1214,6 +1214,12 @@ impl BoardApi {
                 self.chrome.panel = None;
                 self.apply_tool(tool);
             }
+            HudCommand::BackToMain => {
+                self.exit_present();
+                if self.demo {
+                    self.chrome.panel = Some(DrawerTab::Library);
+                }
+            }
             HudCommand::ExitPresentation => self.exit_present(),
             HudCommand::BeginPresentation(i) => {
                 self.end_editing();
