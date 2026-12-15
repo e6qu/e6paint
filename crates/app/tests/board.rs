@@ -974,3 +974,105 @@ fn linked_templates_do_not_cross_decks_and_button_scripts_can_be_removed() -> Te
     assert!(run(&mut api, json!({"op":"activate_button","id":id})).is_err());
     Ok(())
 }
+
+#[test]
+fn agile_counts_follow_cards_across_moves_visibility_and_history() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let result = run(&mut api, json!({"op":"templates","query":"Agile tasks"}))?;
+    assert_eq!(result["templates"][0]["template"], "Kanban");
+    run(
+        &mut api,
+        json!({"op":"insert_template","template":"Kanban"}),
+    )?;
+    let doc = snapshot(&mut api)?;
+    let elements = doc.elements();
+    let card = elements
+        .iter()
+        .find(|e| e.text == "Help center")
+        .ok_or("Missing card")?;
+    let target = elements
+        .iter()
+        .find(|e| e.text == "Filter by owner")
+        .ok_or("Missing target")?;
+    let counts = |api: &mut BoardApi| -> TestResult<Vec<String>> {
+        let elements = snapshot(api)?.elements();
+        let mut labels = Vec::new();
+        let state = run(api, json!({"op":"read"}))?;
+        for (i, e) in elements.iter().enumerate() {
+            if e.provenance
+                .as_deref()
+                .is_some_and(|s| s.starts_with("template:count:"))
+            {
+                assert_eq!(state["elements"][i]["text"], e.text);
+                labels.push(e.text.clone());
+            }
+        }
+        Ok(labels)
+    };
+    assert_eq!(counts(&mut api)?, ["3", "2", "1", "2"]);
+    run(
+        &mut api,
+        json!({"op":"geometry","id":card.id,"bounds":target.bounds}),
+    )?;
+    assert_eq!(counts(&mut api)?, ["2", "3", "1", "2"]);
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Panel":{"ToggleHidden":card.id}}}),
+    )?;
+    assert_eq!(counts(&mut api)?, ["2", "2", "1", "2"]);
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(counts(&mut api)?, ["2", "3", "1", "2"]);
+    let badge = elements
+        .iter()
+        .find(|e| e.text == "3")
+        .ok_or("Missing count")?;
+    run(&mut api, json!({"op":"label","id":badge.id,"text":"WIP"}))?;
+    assert_eq!(counts(&mut api)?, ["3", "1", "2"]);
+    assert!(
+        snapshot(&mut api)?
+            .elements()
+            .iter()
+            .any(|e| e.text == "WIP")
+    );
+    Ok(())
+}
+
+#[test]
+fn duplicated_slide_rebinds_its_object_tracks_and_undo_removes_the_whole_copy() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(
+        &mut api,
+        json!({"op":"insert_template","template":"Cutscene"}),
+    )?;
+    let before = snapshot(&mut api)?.elements();
+    let result = run(&mut api, json!({"op":"toolbar","command":"Duplicate"}))?;
+    let all = snapshot(&mut api)?.elements();
+    assert_eq!(all.len(), before.len() * 2);
+    let cloned = &all[before.len()..];
+    let frame = cloned.first().ok_or("Missing duplicated slide")?;
+    assert_eq!(result["selection"], json!([frame.id]));
+    assert!(frame.bounds.min.x > before[0].bounds.max.x);
+    assert_ne!(frame.script, before[0].script);
+    let check = run(
+        &mut api,
+        json!({"op":"check_script","id":frame.id,"source":frame.script}),
+    )?;
+    assert_eq!(check["tracks"], 3);
+    let key = format!("el_{}", frame.id.raw());
+    assert!(
+        cloned
+            .iter()
+            .skip(1)
+            .all(|e| e.frame.as_ref() == Some(&key))
+    );
+    run(&mut api, json!({"op":"toolbar","command":"Present"}))?;
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["presentation"]["animation"]["frame"], json!(frame.id));
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"ExitPresentation"}),
+    )?;
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(snapshot(&mut api)?.elements(), before);
+    Ok(())
+}

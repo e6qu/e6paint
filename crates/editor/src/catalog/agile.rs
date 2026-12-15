@@ -67,6 +67,7 @@ impl Layout {
             let x = 48. + i as f32 * (width + 16.);
             let color = p.fills[i % 4];
             let h = self.add(Kind::Rect, rect(x, 158., width, 58.), color);
+            h.provenance = Some(format!("template:lane:{i}"));
             h.diagram.form = Form::Rounded;
             h.diagram.typography.align = TextAlign::Left;
             h.diagram.label_color = Some(0xff191f40);
@@ -115,6 +116,7 @@ impl Layout {
                 rect(x + width - 49., 170., 34., 34.),
                 0xff191f40,
             );
+            badge.provenance = Some(format!("template:count:{i}"));
             badge.text = items.len().to_string();
             badge.font_size = 16.;
             badge.diagram.label_color = Some(0xffffffff);

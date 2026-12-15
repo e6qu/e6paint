@@ -35,6 +35,7 @@ pub enum Icon {
     Play,
     Motion,
     Timeline,
+    Search,
     Close,
     Home,
     Back,
@@ -78,6 +79,10 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Search => {
+            circle(10., 10., 7.);
+            path(&[(15., 15.), (21., 21.)]);
+        }
         Icon::Timeline => {
             for (x, y) in [(7., 6.), (16., 12.), (10., 18.)] {
                 path(&[(2., y), (x - 3., y)]);

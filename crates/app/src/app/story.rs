@@ -182,7 +182,8 @@ impl BoardApi {
         }
         if self.animation.is_some() {
             self.camera_tween = None;
-            self.sample_pose();
+            self.camera = view.camera;
+            self.angle = view.angle;
         } else {
             self.fly_to_pose(view.camera, view.angle, PRESENT_TWEEN);
         }
@@ -234,10 +235,10 @@ impl BoardApi {
         self.run_steps()
     }
     pub(super) fn run_steps(&mut self) -> Result<(), String> {
-        self.animation = None;
         while let Some(step) = self.steps.pop_front() {
             let frames = self.presentation_frames();
             let start = self.scripted_view(&frames);
+            self.animation = None;
             let frame = self.element(step.target)?;
             let key = story_key(&frame);
             let index = self

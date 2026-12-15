@@ -88,12 +88,14 @@ impl Route {
             }
             _ => return Err("Incomplete board link".into()),
         };
-        let mut time = None;
+        let (time, tail) = match tail {
+            ["time", ms, rest @ ..] if matches!(target, Target::Slide(_)) => (
+                Some(ms.parse::<u32>().map_err(|_| "Invalid playhead time")?),
+                rest,
+            ),
+            _ => (None, tail),
+        };
         let pose = match tail {
-            ["time", ms] if matches!(target, Target::Slide(_)) => {
-                time = Some(ms.parse::<u32>().map_err(|_| "Invalid playhead time")?);
-                None
-            }
             [] => None,
             ["at", x, y, z, angle] if matches!(target, Target::Slide(_)) => {
                 let num = |n: &str| {
@@ -307,7 +309,13 @@ impl BoardApi {
     // Center and zoom are relative to the frame, so the same link fits a
     // different viewport or a template inserted at another world coordinate.
     fn link_pose(&self) -> Option<Pose> {
-        if self.overview || self.auto_play.is_some() || self.animation.is_some() {
+        if self.overview
+            || self.auto_play.is_some()
+            || self
+                .animation
+                .as_ref()
+                .is_some_and(|a| !a.inspecting || !a.saved_slide)
+        {
             return None;
         }
         let index = self.present?;
@@ -326,7 +334,8 @@ impl BoardApi {
             .map_or((self.camera, self.angle), |t| {
                 (t.rebase.unwrap_or(t.to), t.to_angle)
             });
-        if (camera.origin.x - normal.origin.x).abs() * camera.zoom < 0.01
+        if self.animation.is_none()
+            && (camera.origin.x - normal.origin.x).abs() * camera.zoom < 0.01
             && (camera.origin.y - normal.origin.y).abs() * camera.zoom < 0.01
             && (camera.zoom - normal.zoom).abs() < 0.00001
             && (angle - step.rotation.to_radians()).abs() < 0.00001
@@ -624,6 +633,7 @@ impl BoardApi {
                     self.control_animation(Some(t), false)?;
                 }
                 if let Some(p) = route.pose {
+                    self.inspect_view();
                     let b = e.bounds;
                     let v = self.last_viewport;
                     let zoom = (self.slide_camera(b, v).zoom * p.scale).clamp(MIN_ZOOM, MAX_ZOOM);

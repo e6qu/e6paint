@@ -194,85 +194,190 @@ impl Chrome {
         });
     }
 
+    fn template_field(&mut self, ui: &mut Ui, width: f32) -> bool {
+        let id = egui::Id::unique("template search");
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let enter = ui.memory(|m| m.has_focus(id)) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if !self.template_search.is_empty()
+            && glyph(ui, Icon::Close, "Clear filter", false, 26.).clicked()
+        {
+            self.template_search.clear();
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let clear = !self.template_search.is_empty();
+        let fill = ui.visuals().widgets.inactive.weak_bg_fill;
+        egui::Frame::new()
+            .fill(fill)
+            .corner_radius(8.)
+            .inner_margin(2)
+            .show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(width - if clear { 30. } else { 0. }, 26.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.;
+                        if glyph(
+                            ui,
+                            Icon::Search,
+                            "Find a template   Ctrl / Cmd + F",
+                            false,
+                            26.,
+                        )
+                        .clicked()
+                        {
+                            ui.memory_mut(|m| m.request_focus(id));
+                        }
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.template_search)
+                                .id(id)
+                                .frame(egui::Frame::NONE)
+                                .desired_width(width - if clear { 60. } else { 30. })
+                                .hint_text("Find a template"),
+                        )
+                        .on_hover_text("Enter to insert the first match · Shift+Enter to present");
+                    },
+                );
+            });
+        enter
+    }
+
     pub(super) fn gallery(&mut self, ctx: &Context, cmd: &mut HudCommand) {
         let size = ctx.content_rect().size();
         let width = (size.x - 64.).clamp(210., 992.);
         let cols = ((width + 12.) / 202.).floor().clamp(1., 4.) as usize;
         let card = (width + 12.) / cols as f32 - 12.;
+        let compact = width < 720.;
+        let header_footer = if compact { 232. } else { 186. };
+        let height = (size.y - header_footer).max(100.).min(if cols == 4 {
+            3. * (card * 0.51 + 40.) + 24.
+        } else {
+            size.y
+        });
+        // Keep the search target stationary as results shrink to one row.
+        let top = ((size.y - height - header_footer) * 0.5).max(8.);
         let mut close = false;
         let id = egui::Id::unique("templates");
         let modal = egui::Modal::new(id)
-            .area(egui::Modal::default_area(id).default_size(vec2(width + 38., size.y)))
+            .area(egui::Modal::default_area(id).anchor(Align2::CENTER_TOP,vec2(0.,top)).default_size(vec2(width + 38., size.y)))
             .frame(surface(ctx, 18))
             .show(ctx, |ui| {
                 ui.set_width(width);
+                let mut submit = false;
                 ui.horizontal(|ui| {
                     ui.heading("Templates");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = glyph(ui, Icon::Close, "Close templates", false, 30.).clicked();
-                        if width > 580. {
-                            ui.weak("Choose a layout to edit or press play to present");
+                        if !compact {
+                            submit = self.template_field(ui, 260.);
                         }
                     });
                 });
+                if compact {
+                    ui.horizontal(|ui| {
+                        submit = self.template_field(ui, width - 46.);
+                    });
+                }
                 ui.add_space(6.);
-                ui.horizontal_wrapped(|ui| {
-                    for label in ["All", "Presentations", "Animation", "Agile", "Diagrams"] {
-                        if ui
-                            .selectable_label(
-                                self.category == label
-                                    || (label == "All" && self.category.is_empty()),
-                                label,
-                            )
-                            .clicked()
-                        {
-                            self.category = label;
+                ui.horizontal(|ui| {
+                    let categories = ["All", "Presentations", "Animation", "Agile", "Diagrams"];
+                    if self.category.is_empty() {
+                        self.category = "All";
+                    }
+                    if compact {
+                        egui::ComboBox::from_id_salt("gallery category")
+                            .width((width - 144.).clamp(64., 155.))
+                            .selected_text(self.category)
+                            .show_ui(ui, |ui| {
+                                for label in categories {
+                                    ui.selectable_value(&mut self.category, label, label);
+                                }
+                            });
+                    } else {
+                        for label in categories {
+                            ui.selectable_value(&mut self.category, label, label);
                         }
                     }
-                    ui.add_space(10.);
-                    for scheme in Scheme::ALL {
-                        let selected = scheme == self.scheme;
-                        let swatch = scheme.palette();
-                        let button = egui::Button::new(egui::RichText::new(scheme.name()).color(
-                            if selected {
-                                Color32::WHITE
-                            } else {
-                                rgb(swatch.accent)
-                            },
-                        ))
-                        .fill(if selected {
-                            rgb(swatch.accent)
-                        } else {
-                            rgb(0xfff5_f6fa)
-                        });
-                        let response = ui.add(button);
-                        if response.clicked() {
-                            self.scheme = scheme;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = if compact { 2. } else { 6. };
+                        for scheme in Scheme::ALL.into_iter().rev() {
+                            let selected = scheme == self.scheme;
+                            let swatch = scheme.palette();
+                            let (r, _) = ui.allocate_exact_size(
+                                vec2(if compact { 28. } else { 55. }, 32.),
+                                Sense::hover(),
+                            );
+                            let choice = action(ui, r, scheme.name()).on_hover_text(scheme.name());
+                            let p = ui.painter();
+                            let strip = r.shrink2(vec2(3., 5.));
+                            p.rect_filled(strip, 6., rgb(swatch.accent));
+                            let radius = if compact { 3. } else { 5. };
+                            for (i, color) in swatch.fills[..3].iter().enumerate() {
+                                p.circle_filled(
+                                    strip.center() + vec2((i as f32 - 1.) * radius * 1.7, 0.),
+                                    radius,
+                                    rgb(*color),
+                                );
+                            }
+                            if selected || choice.hovered() || choice.has_focus() {
+                                p.rect_stroke(
+                                    r,
+                                    8.,
+                                    Stroke::new(
+                                        2.,
+                                        if selected {
+                                            ui.visuals().strong_text_color()
+                                        } else {
+                                            ACCENT
+                                        },
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            if choice.clicked() {
+                                self.scheme = scheme;
+                            }
                         }
-                    }
+                        if !compact {
+                            ui.label(self.scheme.name());
+                        }
+                    });
                 });
                 ui.add_space(12.);
                 let items: Vec<_> = Preset::ALL
                     .into_iter()
+                    .filter(|t| t.matches(&self.template_search))
                     .filter(|t| {
                         self.category.is_empty()
                             || self.category == "All"
                             || self.category == t.category()
                     })
                     .collect();
+                if submit && let Some(&template) = items.first() {
+                    *cmd = HudCommand::UseTemplate {
+                        template,
+                        scheme: self.scheme,
+                        present: ui.input(|i| i.events.iter().any(|e| matches!(e,
+                            egui::Event::Key { key: egui::Key::Enter, pressed:true, modifiers, .. } if modifiers.shift))),
+                    };
+                }
                 egui::ScrollArea::vertical()
-                    .id_salt(self.category)
-                    .max_height(
-                        (size.y - if width < 600. { 232. } else { 186. })
-                            .max(100.)
-                            .min(if cols == 4 {
-                                3. * (card * 0.51 + 40.) + 24.
-                            } else {
-                                size.y
-                            }),
-                    )
+                    .auto_shrink([false, true])
+                    .id_salt((self.category, !self.template_search.is_empty()))
+                    .max_height(height)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = vec2(12., 12.);
+                        if items.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.add_space(28.);
+                                ui.strong("No matching templates");
+                                if ui.button("Show all templates").clicked() {
+                                    self.template_search.clear();
+                                    self.category = "All";
+                                }
+                            });
+                        }
                         for row in items.chunks(cols) {
                             ui.horizontal(|ui| {
                                 for t in row {
@@ -308,6 +413,7 @@ impl Chrome {
         if close || modal.should_close() || !matches!(cmd, HudCommand::None) {
             self.panel = None;
             self.category = "";
+            self.template_search.clear();
         }
     }
 

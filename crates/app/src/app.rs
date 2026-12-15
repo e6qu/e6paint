@@ -152,6 +152,7 @@ struct Renderer {
 /// One board controller shared by native, browser and headless hosts.
 pub struct BoardApi {
     overview: bool,
+    hide_controls: bool,
     deck: Option<String>,
     angle: f32,
     steps: std::collections::VecDeque<e6_scene::CameraStep>,
@@ -322,6 +323,7 @@ impl BoardApi {
             pending_capture: None,
             command_error: None,
             overview: false,
+            hide_controls: false,
             deck: None,
             angle: 0.,
             steps: Default::default(),
@@ -940,6 +942,7 @@ impl BoardApi {
     fn exit_present(&mut self) {
         self.auto_play = None;
         self.overview = false;
+        self.hide_controls = false;
         self.deck = None;
         self.angle = 0.;
         self.animation = None;
@@ -964,9 +967,17 @@ impl BoardApi {
             return false;
         }
         if index >= count || viewport != self.last_viewport {
+            let previous_size = self.last_viewport;
             self.last_viewport = viewport;
             if self.animation.is_some() && index < count {
-                self.sample_pose();
+                if self.animation.as_ref().is_some_and(|a| a.inspecting) {
+                    self.camera.pan_by(Point::new(
+                        (viewport.width - previous_size.width) * 0.5,
+                        (viewport.height - previous_size.height) * 0.5,
+                    ));
+                } else {
+                    self.sample_pose();
+                }
             } else if self.overview {
                 self.present = Some(index.min(count - 1));
                 self.show_overview();
@@ -975,6 +986,10 @@ impl BoardApi {
             }
         }
         if egui::Popup::is_any_open(ctx) {
+            return true;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::H)) {
+            self.run_hud_command(HudCommand::TogglePresentationControls);
             return true;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
@@ -987,6 +1002,16 @@ impl BoardApi {
             self.send(BoardCommand::Navigate {
                 direction: Navigation::Last,
             });
+        }
+        if let Some(a) = &self.animation
+            && !self.chrome.reduced_motion
+            && ctx.input(|i| i.key_pressed(egui::Key::Space))
+        {
+            self.run_hud_command(HudCommand::Animation {
+                time_ms: None,
+                playing: !a.running(),
+            });
+            return true;
         }
         let (next, prev, exit) = ctx.input(|input| {
             (
@@ -1155,6 +1180,7 @@ impl BoardApi {
         self.laps = 0;
         self.present = None;
         self.overview = false;
+        self.hide_controls = false;
         self.auto_play = None;
         self.playback_seconds = 5;
         self.playback_repeat = false;
@@ -1307,6 +1333,7 @@ impl BoardApi {
                 }
             }
             HudCommand::ExitPresentation => self.exit_present(),
+            HudCommand::TogglePresentationControls => self.hide_controls = !self.hide_controls,
             HudCommand::BeginPresentation(i) => {
                 self.end_editing();
                 self.begin_path(i);
@@ -1333,10 +1360,13 @@ impl BoardApi {
                 scheme,
                 present,
             }),
-            HudCommand::Zoom(factor) => self.camera.zoom_at(
-                Point::new(viewport.width / 2., viewport.height / 2.),
-                factor,
-            ),
+            HudCommand::Zoom(factor) => {
+                self.inspect_view();
+                self.camera.zoom_at(
+                    Point::new(viewport.width / 2., viewport.height / 2.),
+                    factor,
+                );
+            }
             HudCommand::ActualSize => {
                 self.run_hud_command(HudCommand::Zoom(self.pixels_per_point / self.camera.zoom))
             }
@@ -1358,12 +1388,26 @@ impl BoardApi {
             },
             HudCommand::Focus(id) => {
                 if let Some(e) = self.doc.elements().iter().find(|e| e.id == id && !e.hidden) {
+                    self.inspect_view();
                     self.apply_tool(Tool::Select);
                     self.selection.set([id]);
-                    self.camera = Self::camera_fit(e.bounds, viewport);
+                    let search = matches!(
+                        self.chrome.panel,
+                        Some(DrawerTab::Layers | DrawerTab::Comments)
+                    ) && !self.chrome.search.trim().is_empty()
+                        && viewport.width >= 620. * self.pixels_per_point;
+                    let space = if search {
+                        Size::new(
+                            viewport.width - 292. * self.pixels_per_point,
+                            viewport.height,
+                        )
+                    } else {
+                        viewport
+                    };
+                    self.camera = Self::camera_fit(e.bounds, space);
                     if e.kind != ElementKind::Frame && self.camera.zoom > 2. {
                         self.camera.zoom_at(
-                            Point::new(viewport.width / 2., viewport.height / 2.),
+                            Point::new(space.width / 2., space.height / 2.),
                             2. / self.camera.zoom,
                         );
                     }
@@ -2364,14 +2408,6 @@ impl BoardApi {
                     return;
                 }
             }
-            if let Some(mods) = Self::key_pressed_with_modifiers(ctx, Key::F)
-                && (mods.ctrl || mods.command)
-            {
-                self.send(BoardCommand::Panel {
-                    tab: Some(DrawerTab::Layers),
-                });
-                return;
-            }
             for (key, t) in [
                 (Key::V, Tool::Select),
                 (Key::H, Tool::Pan),
@@ -2544,7 +2580,7 @@ impl BoardApi {
                 self.last_nudge = Some(Instant::now());
             }
             ShortcutAction::DuplicateSelection => self.duplicate_selection(),
-            ShortcutAction::CopySelection => self.copy_selection(),
+            ShortcutAction::CopySelection => self.clipboard = self.copy_set(),
             ShortcutAction::CutSelection => {
                 self.copy_selection();
                 self.delete_selection();
@@ -2753,15 +2789,63 @@ impl BoardApi {
         self.dirty = true;
     }
 
-    /// Duplicate every selected element, offset by 24 pt, and select the copies.
-    fn duplicate_selection(&mut self) {
-        let elements = self
-            .doc
-            .elements()
-            .into_iter()
-            .filter(|e| self.selection.contains(e.id))
+    fn copy_set(&self) -> Vec<Element> {
+        let elements = self.doc.elements();
+        let roots: Vec<_> = elements
+            .iter()
+            .filter(|e| e.kind == ElementKind::Frame && self.selection.contains(e.id))
+            .map(|e| e.bounds)
             .collect();
-        self.duplicate_elements(elements, Point::new(24., 24.));
+        if roots.is_empty() {
+            return elements
+                .into_iter()
+                .filter(|e| self.selection.contains(e.id))
+                .collect();
+        }
+        let frames: std::collections::HashSet<_> = elements
+            .iter()
+            .filter(|e| {
+                e.kind == ElementKind::Frame
+                    && (self.selection.contains(e.id)
+                        || roots
+                            .iter()
+                            .any(|b| e6_editor::catalog::inside(*b, e.bounds)))
+            })
+            .map(|e| format!("el_{}", e.id.raw()))
+            .collect();
+        elements
+            .into_iter()
+            .filter(|e| {
+                self.selection.contains(e.id)
+                    || (e.kind == ElementKind::Frame
+                        && frames.contains(&format!("el_{}", e.id.raw())))
+                    || e.frame.as_ref().is_some_and(|id| frames.contains(id))
+            })
+            .collect()
+    }
+
+    fn duplicate_selection(&mut self) {
+        self.paste_beside(self.copy_set());
+    }
+
+    fn paste_beside(&mut self, elements: Vec<Element>) {
+        if elements.iter().any(|e| e.kind == ElementKind::Frame)
+            && let Some(bounds) = elements.iter().map(|e| e.bounds).reduce(Aabb::union)
+        {
+            // Keep a cloned slide outside the original. Overlapping copies
+            // would render both sets of objects on the same presentation path.
+            let right = self.doc.with_elements(|es| {
+                es.iter()
+                    .map(|e| e.bounds.max.x)
+                    .fold(bounds.max.x, f32::max)
+            });
+            let offset = Point::new(right + 96. - bounds.min.x, 0.);
+            let area = Aabb::from_min_size(Point::new(right + 96., bounds.min.y), bounds.size());
+            self.duplicate_elements(elements, offset);
+            self.fly_to(Self::camera_fit(area, self.last_viewport));
+        } else {
+            self.duplicate_elements(elements, Point::new(24., 24.));
+        }
     }
 
     fn duplicate_elements(&mut self, mut elements: Vec<Element>, offset: Point) {
@@ -2795,7 +2879,33 @@ impl BoardApi {
                 Err(err) => return self.fail(err),
             }
         }
+        let frames: std::collections::HashMap<_, _> = elements
+            .iter()
+            .filter(|e| e.kind == ElementKind::Frame)
+            .filter_map(|e| ids.get(&e.id).map(|id| (format!("el_{}", e.id.raw()), *id)))
+            .collect();
+        let mut groups = std::collections::HashMap::<String, Vec<ElementId>>::new();
         for e in &mut elements {
+            if let Some(&id) = ids.get(&e.id) {
+                if let Some(new_parent) = e.frame.as_ref().and_then(|key| frames.get(key))
+                    && let Err(err) = self.doc.attach_copy(id, *new_parent)
+                {
+                    return self.fail(err);
+                }
+                if let Some(group) = &e.group {
+                    groups.entry(group.clone()).or_default().push(id);
+                }
+                if e.hidden
+                    && let Err(err) = self.doc.set_hidden(id, true)
+                {
+                    return self.fail(err);
+                }
+                if e.locked
+                    && let Err(err) = self.doc.set_locked(id, true)
+                {
+                    return self.fail(err);
+                }
+            }
             if let Some(path) = e.diagram.presentation
                 && let Some(&new) = ids.get(&path)
                 && let Some(&id) = ids.get(&e.id)
@@ -2842,12 +2952,22 @@ impl BoardApi {
                 }
             }
         }
+        for group in groups.values().filter(|g| g.len() > 1) {
+            if let Err(err) = self.doc.group(group) {
+                return self.fail(err);
+            }
+        }
         if !ids.is_empty() {
             self.doc.commit();
             self.dirty = true;
             self.selection.set(
                 elements
                     .iter()
+                    .filter(|e| {
+                        !e.hidden
+                            && !e.locked
+                            && e.frame.as_ref().is_none_or(|key| !frames.contains_key(key))
+                    })
                     .filter_map(|e| ids.get(&e.id).copied())
                     .collect::<Vec<_>>(),
             );
@@ -2884,7 +3004,10 @@ impl BoardApi {
         if self.clipboard.is_empty() {
             return;
         }
-        self.duplicate_elements(self.clipboard.clone(), Point::new(24., 24.));
+        self.paste_beside(self.clipboard.clone());
+        if self.clipboard.iter().any(|e| e.kind == ElementKind::Frame) {
+            return;
+        }
         // Cascade: the next paste offsets from this one.
         for element in &mut self.clipboard {
             element.bounds = Aabb::from_min_size(
@@ -2909,6 +3032,11 @@ impl BoardApi {
         else {
             return false;
         };
+        if element.kind == ElementKind::Frame {
+            self.selection.set([element.id]);
+            self.duplicate_elements(self.copy_set(), Point::ZERO);
+            return true;
+        }
         let mut spec = ElementSpec::of(element);
         spec.diagram.anchors = [None; 2];
         spec.diagram.order = None;
@@ -3888,10 +4016,15 @@ impl BoardApi {
                             });
                         }
                     }
+                } else if self.hide_controls && response.clicked() {
+                    self.run_hud_command(HudCommand::TogglePresentationControls);
                 }
             }
 
             self.paint(renderer, ui, viewport, &elements, None);
+            if self.hide_controls {
+                return;
+            }
             if let Some(index) = self.present {
                 let frames = self.presentation_frames();
                 if self.overview {
@@ -3965,6 +4098,18 @@ impl BoardApi {
         if self.hud.title.is_empty() {
             self.hud.title = "Untitled board".into();
         }
+        if !self.chrome.keyboard_busy()
+            && Self::key_pressed_with_modifiers(ui.ctx(), egui::Key::F)
+                .is_some_and(|mods| mods.ctrl || mods.command)
+        {
+            self.end_editing();
+            self.send(BoardCommand::Search {
+                query: String::new(),
+                comments: false,
+                open: true,
+            });
+            self.chrome.focus_search = true;
+        }
         let available = HudAvailability {
             can_undo: self.doc.can_undo(),
             can_redo: self.doc.can_redo(),
@@ -4006,6 +4151,7 @@ impl BoardApi {
         // Widgets edit a draft for the duration of a frame. Only the API applies it.
         let popup_open = egui::Popup::is_any_open(ui.ctx());
         let controls = self.chrome.controls;
+        let was_busy = self.chrome.keyboard_busy();
         let command = self.chrome.draw(
             ui.ctx(),
             &BoardView {
@@ -4056,7 +4202,7 @@ impl BoardApi {
         }
         self.run_hud_command(command);
         if !read_only {
-            if !self.chrome.keyboard_busy() {
+            if !was_busy && !self.chrome.keyboard_busy() {
                 self.handle_shortcuts(ui.ctx());
             }
         } else {

@@ -74,11 +74,21 @@ Repeat and ping-pong follow [Web Animations playback directions](https://develop
 
 | Journey | Check |
 | --- | --- |
-| Describe progress | Insert a Kanban board and move an individual card. Color headers and count badges distinguish lanes. Counts are editable starting labels. |
+| Describe progress | Insert a Kanban board and move an individual card. Color headers and count badges distinguish lanes. Move a card across the header boundary to update both counts. Editing the count directly makes it a manual label. |
 | Time an entrance | Select the sun track in Cutscene, scrub to the arrival key and drag the sun. Other tracks keep their timing. |
 | Program a variation | Enter a repeat block in Code. Inspect the timeline and return to the original source. Only explicit expansion replaces the program. |
 | Hand off between scenes | Pause Linked animation on its second slide. Open the link in a fresh tab and verify the playhead. |
 | Resume a meeting | Escape restores the board view, including ordinary selection, drawing and presentation tools. |
+
+## Finding and reusing work
+
+| Journey | Friction observed | Check |
+| --- | --- | --- |
+| Find a decision | Typing after Cmd/Ctrl + F replaced the selected frame title. The search field moved as the result list shrank. | Pin the field at the top. Cycle through visible results with Enter and Shift + Enter. Keep the selection clear of the panel and close with Escape. |
+| Pick a starting point | Categories and palette names wrapped together on a phone. | Use a compact category picker and four miniature palettes. Search for “daily scrum” and use Enter to insert or Shift + Enter to present. |
+| Reuse an animated slide | Duplicating the frame left the artwork and track targets behind. | Duplicate Cutscene, play the copy and undo once. Check that the source is unchanged. |
+| Answer a question mid-scene | Panning dropped the animation and snapped objects back to their original positions. | Freeze the current poses, explore a detail, reopen the link in a fresh tab, then press Space to continue. |
+| Show the artwork | Controls covered some of the image. | Use H or the playback menu to hide them. Tap empty space to restore them. |
 
 ## Layout
 

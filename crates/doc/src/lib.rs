@@ -30,6 +30,66 @@ use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 #[derive(Debug, Clone, Default)]
 pub struct BoardState {
     pub elements: Vec<Element>,
+    lanes_dirty: bool,
+}
+
+impl BoardState {
+    // Counts belong to the read model. Writing them to Loro would create
+    // extra undo steps and conflicting values on concurrent card moves.
+    fn resolve_lanes(&mut self) {
+        if !std::mem::take(&mut self.lanes_dirty) || !self.elements.iter().any(is_counter) {
+            return;
+        }
+        let mut lanes = HashMap::<&str, Vec<(&str, Aabb, usize)>>::new();
+        for e in &self.elements {
+            if let Some(frame) = e.frame.as_deref()
+                && let Some(lane) = e
+                    .provenance
+                    .as_deref()
+                    .and_then(|p| p.strip_prefix("template:lane:"))
+            {
+                lanes.entry(frame).or_default().push((lane, e.bounds, 0));
+            }
+        }
+        for e in &self.elements {
+            if e.kind != ElementKind::Sticky || e.hidden {
+                continue;
+            }
+            if let Some(columns) = e.frame.as_deref().and_then(|id| lanes.get_mut(id)) {
+                let p = e.bounds.center();
+                if let Some((_, _, n)) = columns
+                    .iter_mut()
+                    .find(|(_, b, _)| p.x >= b.min.x && p.x < b.max.x && p.y >= b.max.y)
+                {
+                    *n += 1;
+                }
+            }
+        }
+        let updates: Vec<_> = self
+            .elements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                let key = e.provenance.as_deref()?.strip_prefix("template:count:")?;
+                let count = e
+                    .frame
+                    .as_deref()
+                    .and_then(|frame| lanes.get(frame))
+                    .and_then(|cols| cols.iter().find(|(k, _, _)| *k == key))
+                    .map_or(0, |(_, _, n)| *n);
+                Some((i, count))
+            })
+            .collect();
+        for (index, n) in updates {
+            self.elements[index].text = n.to_string();
+        }
+    }
+}
+
+fn is_counter(e: &Element) -> bool {
+    e.provenance
+        .as_deref()
+        .is_some_and(|p| p.starts_with("template:count:"))
 }
 
 fn write_button(map: &LoroMap, steps: &[CameraStep]) -> Result<(), DocError> {
@@ -343,10 +403,7 @@ impl BoardDoc {
 
     /// Materialized elements in paint order (cheap clone).
     pub fn elements(&self) -> Vec<Element> {
-        self.state
-            .lock()
-            .map(|state| state.elements.clone())
-            .unwrap_or_default()
+        self.with_elements(<[Element]>::to_vec)
     }
 
     /// Run `f` against the read model without cloning it — the hot-path
@@ -354,7 +411,10 @@ impl BoardDoc {
     /// full element-vector copy on every call.
     pub fn with_elements<R>(&self, f: impl FnOnce(&[Element]) -> R) -> R {
         match self.state.lock() {
-            Ok(state) => f(&state.elements),
+            Ok(mut state) => {
+                state.resolve_lanes();
+                f(&state.elements)
+            }
             // A poisoned lock is surfaced by the cloning accessor; here the
             // closure still runs, over an empty slice.
             Err(_) => f(&[]),
@@ -568,6 +628,7 @@ impl BoardDoc {
         self.state
             .lock()
             .map(|mut state| {
+                state.lanes_dirty = true;
                 state.elements.push(Element {
                     id,
                     kind: spec.kind,
@@ -703,6 +764,7 @@ impl BoardDoc {
         slot.bounds = bounds;
         slot.points = points;
         let changed = slot.is_node().then_some(id);
+        state.lanes_dirty = true;
         resolve_links(&mut state.elements, changed);
         Ok(())
     }
@@ -811,14 +873,20 @@ impl BoardDoc {
         let key = id_key(id);
         let element = self.element_container(&key)?;
         element.insert("text", text)?;
-        self.state
+        let mut state = self
+            .state
             .lock()
-            .map(|mut state| {
-                if let Some(slot) = state.elements.iter_mut().find(|e| e.id == id) {
-                    slot.text = text.to_owned();
-                }
-            })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let slot = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        if is_counter(slot) {
+            element.insert("prov", "template")?;
+            slot.provenance = Some("template".into());
+        }
+        slot.text = text.to_owned();
         Ok(())
     }
 
@@ -961,9 +1029,24 @@ impl BoardDoc {
         self.doc.get_map("elements").delete(&key)?;
         self.state
             .lock()
-            .map(|mut state| state.elements.retain(|e| e.id != id))
+            .map(|mut state| {
+                state.lanes_dirty = true;
+                state.elements.retain(|e| e.id != id)
+            })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
         Ok(())
+    }
+
+    /// Frame membership of a pasted scene follows the source even when
+    /// drawing order puts a member before its frame or inside a nested one.
+    pub fn attach_copy(&self, id: ElementId, parent: ElementId) -> Result<(), DocError> {
+        if !self.with_elements(|es| {
+            es.iter()
+                .any(|e| e.id == parent && e.kind == ElementKind::Frame)
+        }) {
+            return Err(DocError::Corrupt("Missing parent frame for copy".into()));
+        }
+        self.set_frame_tag(id, Some(&id_key(parent)))
     }
 
     /// Set (or clear) an element's frame membership tag, keeping the read model
@@ -979,6 +1062,7 @@ impl BoardDoc {
             .map(|mut state| {
                 if let Some(slot) = state.elements.iter_mut().find(|e| e.id == id) {
                     slot.frame = frame.map(|key| key.to_owned());
+                    state.lanes_dirty = true;
                 }
             })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
@@ -1053,6 +1137,7 @@ impl BoardDoc {
             .map(|mut state| {
                 if let Some(slot) = state.elements.iter_mut().find(|e| e.id == id) {
                     slot.hidden = hidden;
+                    state.lanes_dirty = true;
                 }
             })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
@@ -1157,10 +1242,11 @@ impl BoardDoc {
 
     /// Lossy pretty JSON dump of the materialized board (for grepping and git exports).
     pub fn json_dump(&self) -> Result<String, DocError> {
-        let state = self
+        let mut state = self
             .state
             .lock()
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        state.resolve_lanes();
         let dump = serde_json::to_string_pretty(&DumpBoard::new(&state, &self.title()))
             .map_err(|err| DocError::Loro(err.to_string()))?;
         Ok(dump)
@@ -1191,7 +1277,10 @@ impl BoardDoc {
         resolve_links(&mut ordered, None);
         self.state
             .lock()
-            .map(|mut state| state.elements = ordered)
+            .map(|mut state| {
+                state.lanes_dirty = true;
+                state.elements = ordered;
+            })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
         Ok(())
     }

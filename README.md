@@ -65,9 +65,17 @@ your pins. Resizing a selection scales its text without changing those defaults.
 
 **Templates** previews 16 editable layouts in Iris, Coast, Citrus and Midnight.
 Choose a tile to insert beside your work. Undo removes the whole insertion.
+Use Ctrl/Cmd + F in the gallery to search by task, layout or category.
+Enter inserts the first match. Shift + Enter presents it. The swatches
+preview all four color schemes on the actual layouts.
 The gallery includes a daily standup, a retrospective, sprint planning, a Kanban board, a review
 workflow, a BPMN approval example, a flowchart, a mind map and an org chart.
 **Diagrams** keeps the three quick diagram starters. See the [journey review](UX.md).
+
+New Agile boards count visible stickies by the position of each card's
+center beneath a column header. Move a card into another lane to update
+both badges. Editing a badge turns it into a manual label. Older boards
+keep their original labels.
 
 ## Interactive presentations
 
@@ -127,7 +135,9 @@ layers. Use the up and down buttons in the presentation path to reorder frames
 independently of their stacking order. Home opens the overview. Click a frame to
 fly there or use End to reach the last frame. Left and Right step through the path.
 Page Up and Page Down also step through frames. Click the counter to jump by
-name. Space and Enter advance. The clock sets playback speed and looping.
+name. Enter advances. Space plays or pauses an animation and advances ordinary slides.
+The clock sets playback speed and looping. Press H or use **Hide controls**
+in the clock menu for a clean view. Press H again or tap an empty area to restore the controls.
 Play starts at five seconds per frame by default. Ultrazoom and Infinite Art
 vary the camera's pan and rotation as you dive through a loop.
 Use Back to return to the start of the current scripted move, then step back
@@ -206,7 +216,11 @@ access control, stateless MCP requests and examples.
 - Ctrl/Cmd + C/X/V copies, cuts or pastes board objects. Ctrl/Cmd + A selects all
   visible unlocked objects. Ctrl/Cmd + D duplicates, G groups, Shift + G ungroups,
   Z undoes and Shift + Z redoes. R rotates 15°. Brackets change stacking order.
-- Ctrl/Cmd + F opens board search. Ctrl/Cmd + Enter expands diagram code.
+- Copy or duplicate a frame to include its members and nested slides. Paste
+  places the copy beside the board. Cut and Delete act only on selected objects.
+- Ctrl/Cmd + F focuses board search. Enter and Shift + Enter cycle through
+  visible matches on desktop. Escape closes the results.
+  Ctrl/Cmd + Enter expands diagram code.
   Ctrl/Cmd + E exports SVG and Ctrl/Cmd + Shift + E exports PNG.
 
 ## Workspace

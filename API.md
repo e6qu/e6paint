@@ -132,7 +132,9 @@ data. Browser PNG exports use the raster worker.
 ## Templates and camera buttons
 
 Use `e6-app call '{"op":"templates"}'` to list layouts, schemes and frame
-counts. The same operations are available through HTTP, the browser and the
+counts. Add a `query` to match all terms against the layout title, category,
+description and task keywords. For example, `{"op":"templates","query":"daily scrum"}`
+returns Daily standup. The same operations are available through HTTP, the browser and the
 MCP tools `board_templates`, `board_insert_template`, `board_preview_moves`, `board_set_button` and
 `board_activate_button`. MCP named tools omit the `op` field.
 
@@ -243,7 +245,14 @@ frame widths and heights, scale relative to frame fit, and clockwise rotation.
 
 Paused slide animations use `/time/MILLISECONDS` after the slide number.
 For example, `?demo=1#demo/linked-animation/iris/slide/2/time/1200` opens
-the second scene at 1.2 seconds.
+the second scene at 1.2 seconds. For a closer look, use `pan`, `zoom` or
+`view`. The app pauses the scene, sets `presentation.animation.inspecting`
+and appends the relative `/at/…` camera after the paused time. Seek or
+resume to return to the authored track.
+
+During a presentation, `{"op":"toolbar","command":"TogglePresentationControls"}`
+toggles both sets of controls. Check `presentation.controls_hidden` in
+`read`. This setting resets on exit.
 
 A room link from `room_link` uses `#board/element/ID`, `#board/slide/ID` or
 `#board/overview/ID` with document IDs. Access still depends on the token in
