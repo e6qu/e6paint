@@ -753,7 +753,7 @@ impl Shot<'_> {
                 (9500, 5., 372., 250., false),
                 (12500, 4.2, 331., 250., false),
                 (12800, 1., 500., 281.25, true),
-                (17700, 5., 565., 250., true),
+                (15900, 5., 565., 250., true),
                 (21500, 5.5, 584., 238., false),
                 (24400, 4.6, 570., 238., false),
                 (24900, 1., 500., 281.25, true),
@@ -771,7 +771,7 @@ impl Shot<'_> {
                 (32400, "Grid fins"),
                 (46500, "Leg deployment"),
             ],
-            _ => &[(7350, "Stage adapter"), (17700, "Docking port")],
+            _ => &[(7350, "Stage adapter"), (15900, "Docking port")],
         };
         for (ms, name) in details {
             self.script.push_str(&format!("cue {ms} {name}\n"));
@@ -921,6 +921,20 @@ impl Shot<'_> {
 mod tests {
     use super::*;
     use crate::animation::compile;
+
+    #[test]
+    fn every_shot_has_time_to_read_its_cue() -> Result<(), String> {
+        let layout = Preset::LaunchSequence.build(Scheme::Iris);
+        for frame in layout.elements.iter().filter(|e| e.kind == Kind::Frame) {
+            let clip = compile(&frame.script)?;
+            let mut end = clip.duration();
+            for (ms, name) in clip.cues().rev() {
+                assert!(end - ms >= 1000, "{name} lasts less than a second");
+                end = ms;
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn exhaust_stays_on_the_illustrated_bell_axis_and_the_pad_exit_is_vertical()
