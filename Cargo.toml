@@ -68,7 +68,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 # PNG export: SVG rasterization (pure Rust, wasm-compatible).
 resvg = "0.51"
 base64 = "0.22.1"
-epaint_default_fonts = "0.37.0"
+epaint_default_fonts = "0.38.0"
 ttf-parser = "=0.25.1"
 unicode-segmentation = "=1.13.3"
 
