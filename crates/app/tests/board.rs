@@ -1480,27 +1480,80 @@ fn tutorial_uses_real_clips_and_keeps_practice_off_the_board() -> TestResult<()>
     let mut action = |a: Value| run(&mut api, json!({"op":"tutorial","action":a}));
     let start = action(json!({"kind":"open"}))?;
     assert_eq!(start["lesson"], 1);
-    assert_eq!(start["animation"]["playing"], false);
+    assert_eq!(start["source"], "");
+    assert_eq!(start["elements"], json!([]));
+    assert!(start["animation"].is_null());
+    assert!(start["example"].is_null());
     assert!(action(json!({"kind":"select","lesson":0})).is_err());
+    assert!(action(json!({"kind":"write"})).is_err());
+    let frame = json!({"kind":"frame","fill":0xff252653_u32});
+    let draw = json!({"kind":"draw","shape":"ellipse","fill":0xfffeaa22_u32,"x":200,"y":200,"width":120,"height":120});
+    assert!(action(draw.clone()).is_err());
+    action(frame.clone())?;
+    let mut bad = draw.clone();
+    bad["width"] = json!(-1);
+    assert!(action(bad).is_err());
+    action(draw.clone())?;
+    action(json!({"kind":"undo"}))?;
+    assert!(action(json!({"kind":"write"})).is_err());
+    let mut label = draw.clone();
+    label["shape"] = json!("label");
+    label["text"] = json!("Ready");
+    action(label)?;
+    let first = action(draw.clone())?;
+    let id = first["elements"][2]["id"].clone();
+    assert_ne!(id, 2);
+    action(json!({"kind":"move","id":id,"x":460,"y":180}))?;
+    assert_eq!(action(json!({"kind":"write"}))?["source"], "");
     assert!(action(json!({"kind":"run","source":"frame 1\ncamera\nat 0 0 0 0 0"})).is_err());
-    assert!(action(json!({"kind":"run","source":"frame 1\nobject 6\nwait 500"})).is_err());
-    assert_eq!(action(json!({"kind":"reset"}))?["source"], start["example"]);
+    assert!(action(json!({"kind":"run","source":"frame 1\nobject 999\nwait 500"})).is_err());
+    let script = format!("frame 1\nobject {id}\nafter 900 1 0 0 -0.3");
+    assert_eq!(
+        action(json!({"kind":"run","source":script}))?["solved"],
+        true
+    );
+    assert_eq!(action(json!({"kind":"reset"}))?["source"], "");
+    assert_eq!(
+        action(json!({"kind":"select","lesson":8}))?["building"],
+        true
+    );
+    action(draw.clone())?;
     for n in 1..=17 {
-        let example = action(json!({"kind":"select","lesson":n}))?;
-        let answer = action(json!({"kind":"answer"}))?;
-        assert_ne!(example["source"], answer["source"]);
-        let checked = action(json!({"kind":"run","source":answer["source"]}))?;
+        let mut lesson = action(json!({"kind":"select","lesson":n}))?;
+        assert_eq!(lesson["source"], "");
+        assert!(lesson["animation"].is_null());
+        if n == 17 {
+            assert_eq!(lesson["building"], true);
+            action(frame.clone())?;
+            assert!(action(json!({"kind":"write"})).is_err());
+            action(draw.clone())?;
+            lesson = action(json!({"kind":"write"}))?;
+        }
+        let checked = action(json!({"kind":"run","source":lesson["example"]}))?;
         assert_eq!(checked["completed"][n - 1], true);
         let d = &checked["animation"]["duration_ms"];
         let end = action(json!({"kind":"seek","time_ms":d}))?;
         assert_eq!(&end["animation"]["time_ms"], d);
     }
-    assert_eq!(action(json!({"kind":"follow"}))?["animation"]["frame"], 6);
+    let linked = action(json!({"kind":"follow"}))?;
+    assert_eq!(linked["frame"], linked["elements"][4]["id"]);
     assert_eq!(action(json!({"kind":"replay"}))?["animation"]["frame"], 1);
     let closed = action(json!({"kind":"close"}))?;
     assert_eq!(closed["open"], false);
-    assert_eq!(action(json!({"kind":"open"}))?["lesson"], 17);
-    action(json!({"kind":"close"}))?;
     assert_eq!(run(&mut api, json!({"op":"read"}))?, before);
+    run(&mut api, json!({"op":"tutorial","action":{"kind":"open"}}))?;
+    run(&mut api, json!({"op":"tutorial","action":{"kind":"keep"}}))?;
+    let board = snapshot(&mut api)?;
+    let frames = board.frames();
+    assert_eq!(frames.len(), 2);
+    let clip = e6_editor::animation::compile(&frames[0].script)?;
+    assert_eq!(clip.frame, frames[0].id);
+    assert_eq!(clip.next, Some(frames[1].id));
+    clip.check(Some(clip.frame), &board.elements())?;
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["elements"],
+        before["elements"]
+    );
     Ok(())
 }

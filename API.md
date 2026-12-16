@@ -283,18 +283,34 @@ shows live playback and supports editor screenshots.
 
 | Action kind | Extra fields and result |
 | --- | --- |
-| `read` | Get the lesson list, current section, instructions, task, example, editable source, completion flags and animation state. Reading leaves the course closed if it was closed. |
-| `open`, `close` | Resume the current lesson or return to the board. |
-| `select` | `lesson` from 1 through 17 opens the exercise and restores its draft. |
-| `run` | `source` replaces the draft. A valid script starts a preview. The response includes `solved` for the latest check. Errors keep the draft available for correction. |
-| `reset`, `answer` | Replace the current draft with its published example or solution. Run the draft to check it. |
+| `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. The example uses your actual IDs once the scene is ready. |
+| `open`, `close` | Resume practice or return to the board. |
+| `select` | `lesson` from 1 through 17 restores that draft. Fresh drafts are empty. Nothing runs automatically. |
+| `frame` | Choose an opaque ARGB `fill` to create a 960 × 540 frame. Up to two frames fit in the workshop. |
+| `build` | Edit the first or second frame by ordinal `frame` (1 or 2). |
+| `draw` | Supply `shape` (ellipse, rect, triangle or label), `fill`, `x`, `y`, `width` and `height`. For labels also supply `text`. |
+| `move` | Move an object by `id` to `x`, `y`. Drawing and moving use the top left corner relative to the active frame. Returned bounds use board coordinates. |
+| `undo` | Undo the last practice drawing change. |
+| `write` | Open the editor once the required objects exist. |
+| `run` | Supply `source` to preview and check the goal. Errors keep the draft available for correction. |
+| `reset` | Clear the current script. Read the example separately. The former `answer` action has been removed. |
 | `play`, `pause`, `replay` | Resume, pause or restart the last valid run. |
 | `seek` | `time_ms` samples the active scene and pauses it. |
-| `follow` | Open the linked scene, including when reduced motion prevents automatic advance. |
+| `follow` | Open the linked frame, including when reduced motion prevents automatic advance. |
+| `keep` | Insert a copy of the scene and current previewed script on the actual board as one edit. Requires write access. |
 
-Use the [practice IDs](TUTORIAL.md) in this isolated stage. Board operations
-such as `read` and `set_script` still address your actual board. Closing a
-lesson retains drafts and progress in memory. A new host starts fresh.
+After opening the course on an empty practice document, send these commands
+one at a time. Use the returned element IDs for the script if they differ.
+
+```json
+{"op":"tutorial","action":{"kind":"frame","fill":4280624723}}
+{"op":"tutorial","action":{"kind":"draw","shape":"ellipse","x":400,"y":320,"width":120,"height":120,"fill":4294950212}}
+{"op":"tutorial","action":{"kind":"write"}}
+{"op":"tutorial","action":{"kind":"run","source":"frame 1\nobject 2\nafter 1800 1 0 0 -0.3"}}
+```
+
+Only `keep` copies your work onto the board. Closing a lesson retains
+practice artwork, drafts and progress in memory. A new host starts fresh.
 
 ## Animation programs
 

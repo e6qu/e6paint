@@ -4401,7 +4401,12 @@ impl BoardApi {
         #[cfg(target_arch = "wasm32")]
         self.follow_address(viewport.size());
         if let Some(course) = self.tutorial.as_mut().filter(|t| t.open) {
-            course.show(ui, renderer);
+            if let Some(action) = course.show(ui, renderer)
+                && let Err(message) = self.apply_lesson(action)
+                && self.tutorial.is_none()
+            {
+                self.fail(message);
+            }
             return;
         }
         let elements = self.doc.elements();

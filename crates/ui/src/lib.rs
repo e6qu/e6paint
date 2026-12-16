@@ -18,11 +18,11 @@ mod icons;
 mod motion;
 mod scenes;
 mod timeline;
-mod tutorial;
+pub mod tutorial;
 pub use chrome::*;
 pub use diagram::{Pins, Shortcut};
 pub use timeline::animation_controls;
-pub use tutorial::{LessonAction, LessonView};
+pub use tutorial::{Drawing, LessonAction, LessonView, Workshop};
 
 pub use canvas::CanvasViewport;
 

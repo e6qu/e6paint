@@ -102,11 +102,14 @@ lets a phone user compare edits with the result.
 
 | Journey | Check |
 | --- | --- |
-| First zoom | Click the book, change 1.5 to 2 and run. Scrub to the end and check the zoom on the camera track on desktop. |
+| Build a scene | Open the book. Verify there is no artwork or playback. Create a frame, drag out a shape, select it by ID and move it. |
+| First movement | Open the empty editor. Type the frame and object instructions on separate lines. Enter a movement using a different duration, run it and scrub the object track. |
+| Expand the scene | Visit the group, label and linked-scene lessons. Create each missing element and verify that the guide uses its ID. |
+| Keep the result | Preview, keep on board, verify the script refers to the copied artwork and undo the insertion in one step. |
 | Correct a mistake | Enter a zero scale. Check the line number, fix the value, run again and keep the result when changing lessons. |
 | Return to an existing project | Start from an open animation draft, rehearse a lesson and press Escape. Verify the draft, board elements and working camera survive. |
 | Learn without autoplay | Enable reduced motion. Seek to a cue, use the linked scene arrow and replay at the initial pose. |
-| Share an exercise | Open the lesson URL in a fresh browser. Verify that only the published exercise loads. |
+| Share an exercise | Open the lesson URL in a fresh browser. Verify that it asks you to build the scene from scratch. |
 
 ## Authoring a presentation
 

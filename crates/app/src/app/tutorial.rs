@@ -1,8 +1,7 @@
-//! Practice has its own document, camera and clock. Only the host paints it,
-//! so it never enters autosave, collaboration, projection or navigation history.
+//! Practice owns a private document and playhead. Only Keep inserts into the host board.
 use super::*;
-use e6_editor::tutorial::{Lesson, lessons};
-use e6_ui::{LessonAction, LessonView};
+use e6_editor::tutorial::{Lesson, Scene as Practice, Step, lessons};
+use e6_ui::{Drawing, LessonAction, LessonView, Workshop};
 use serde_json::{Value, json};
 
 pub(super) struct Course {
@@ -12,6 +11,8 @@ pub(super) struct Course {
     completed: Vec<bool>,
     pub(super) current: usize,
     pub(super) open: bool,
+    building: bool,
+    tools: Workshop,
     last_run: String,
     feedback: Option<Result<bool, String>>,
 }
@@ -21,27 +22,78 @@ impl Course {
         let lessons = lessons()?;
         let mut stage = BoardApi::empty();
         stage.inline_stage = true;
-        build_stage(&stage.doc)?;
         Ok(Self {
             stage,
-            drafts: lessons.iter().map(|l| l.example.to_owned()).collect(),
+            drafts: vec![String::new(); lessons.len()],
             completed: vec![false; lessons.len()],
             lessons,
             current: 0,
             open: false,
+            building: true,
+            tools: Workshop::default(),
             last_run: String::new(),
             feedback: None,
         })
     }
 
-    fn run(&mut self, source: &str, check: bool) -> Result<(), String> {
-        let clip = self
-            .stage
-            .validate_script(Some(ElementId::from_raw(1)), source)?;
-        if clip.next == Some(clip.frame) {
-            return Err("Use next 6 to visit Daybreak, or loop repeat to replay this scene".into());
+    fn needs(&self) -> Option<Step> {
+        self.stage
+            .doc
+            .with_elements(|es| Practice::inspect(es, self.lessons[self.current].goal).needs)
+    }
+
+    fn edit(&mut self, building: bool, index: usize) {
+        self.building = building;
+        self.stage.animation = None;
+        self.stage.present = Some(index);
+        self.feedback = None;
+        self.last_run.clear();
+        self.tools.selected = None;
+        self.tools.drawing = match self.needs() {
+            Some(Step::Label) => Some(Drawing::Label),
+            Some(Step::Shape | Step::Partner | Step::Artwork) => Some(Drawing::Ellipse),
+            _ => None,
+        };
+    }
+
+    fn select(&mut self, n: usize) -> Result<(), String> {
+        self.lessons.get(n).ok_or("Unknown lesson number")?;
+        self.current = n;
+        self.open = true;
+        let need = self.needs();
+        self.edit(need.is_some(), usize::from(need == Some(Step::Artwork)));
+        Ok(())
+    }
+
+    fn run(&mut self, source: &str) -> Result<(), String> {
+        if let Some(step) = self.needs() {
+            return Err(step.prompt().into());
         }
-        let solved = clip == self.lessons[self.current].goal;
+        let frames = self.stage.doc.frames();
+        let first = frames.first().ok_or("Create a frame first")?;
+        if self.current == 0 {
+            let code: Vec<_> = source
+                .lines()
+                .filter_map(|line| line.split('#').next()?.split_whitespace().next())
+                .collect();
+            if code.is_empty() {
+                return Err(format!(
+                    "Start with frame {} on the first line. Press Enter to see the next instruction.",
+                    first.id.raw()
+                ));
+            }
+            if code == ["frame"] {
+                return Err("Now add object and the number of your shape on a new line.".into());
+            }
+            if code == ["frame", "object"] {
+                return Err("Add a movement on line 3. Start with after and give time, size, turn, X and Y.".into());
+            }
+        }
+        let clip = self.stage.validate_script(Some(first.id), source)?;
+        if clip.next == Some(clip.frame) {
+            return Err("Use next with a different frame, or loop repeat to start again".into());
+        }
+        let solved = self.lessons[self.current].goal.achieved(&clip, source);
         let at = self
             .stage
             .chrome
@@ -49,23 +101,10 @@ impl Course {
             .then(|| clip.mode.position(0, clip.duration()));
         self.stage.scripted_history.clear();
         self.stage.start_animation(clip, at)?;
-        self.last_run = source.to_owned();
-        self.feedback = check.then_some(Ok(solved));
-        self.completed[self.current] |= solved && check;
-        Ok(())
-    }
-
-    fn select(&mut self, n: usize) -> Result<(), String> {
-        let example = self.lessons.get(n).ok_or("Unknown lesson number")?.example;
-        self.current = n;
-        self.open = true;
-        let draft = self.drafts[n].clone();
-        if let Err(message) = self.run(&draft, false) {
-            // Keep an unfinished draft editable with the published example visible.
-            self.run(example, false)?;
-            self.stage.control_animation(None, false)?;
-            self.feedback = Some(Err(message));
-        }
+        self.building = false;
+        self.last_run = source.into();
+        self.completed[self.current] |= solved;
+        self.feedback = Some(Ok(solved));
         Ok(())
     }
 
@@ -76,10 +115,36 @@ impl Course {
         }
     }
 
+    fn frame(&self) -> Result<Element, String> {
+        self.stage
+            .doc
+            .frames()
+            .get(self.stage.present.ok_or("Choose a frame first")?)
+            .cloned()
+            .ok_or_else(|| "Create a frame first".into())
+    }
+
+    fn insert(&mut self, spec: ElementSpec, index: usize) -> Result<(), String> {
+        if spec.color >> 24 != 255 {
+            return Err("Choose an opaque color".into());
+        }
+        let id = self.stage.doc.insert_element(&spec).map_err(api::error)?;
+        self.stage.doc.commit();
+        self.edit(true, index);
+        if spec.kind != ElementKind::Frame {
+            self.tools.selected = Some(id);
+            self.tools.drawing = None;
+        }
+        Ok(())
+    }
+
     fn apply(&mut self, action: LessonAction) -> Result<(), String> {
         use LessonAction::*;
         match action {
-            Open => self.select(self.current),
+            Open => {
+                self.open = true;
+                Ok(())
+            }
             Select { lesson } => self.select(lesson.checked_sub(1).ok_or("Lessons start at 1")?),
             Read => Ok(()),
             Close => {
@@ -87,26 +152,127 @@ impl Course {
                 Ok(())
             }
             _ if !self.open => Err("Open the tutorial first".into()),
+            Frame { fill } => {
+                let index = self.stage.doc.frames().len();
+                if index >= 2 {
+                    return Err("The workshop fits two frames".into());
+                }
+                let bounds = Aabb::from_min_size(
+                    Point::new(index as f32 * 1200., 0.),
+                    Size::new(960., 540.),
+                );
+                self.insert(ElementSpec::simple(ElementKind::Frame, bounds, fill), index)?;
+                if self.tools.fill == fill {
+                    self.tools.fill = if fill == 0xff252653 {
+                        0xffffbd44
+                    } else {
+                        0xff252653
+                    };
+                }
+                Ok(())
+            }
+            Build { frame } => {
+                if frame == 0 || frame > self.stage.doc.frames().len() {
+                    return Err("Choose an existing frame number".into());
+                }
+                self.edit(true, frame - 1);
+                Ok(())
+            }
+            Draw {
+                shape,
+                fill,
+                x,
+                y,
+                width,
+                height,
+                text,
+            } => {
+                let frame = self.frame()?;
+                let bounds = placed(&frame, x, y, Size::new(width, height))?;
+                let kind = match shape {
+                    Drawing::Rect | Drawing::Triangle => ElementKind::Rect,
+                    Drawing::Ellipse => ElementKind::Ellipse,
+                    Drawing::Label => ElementKind::Text,
+                };
+                let mut spec = ElementSpec::simple(kind, bounds, fill);
+                if shape == Drawing::Triangle {
+                    spec.diagram.form = Form::Triangle;
+                }
+                if shape == Drawing::Label {
+                    let words = text.trim();
+                    if words.is_empty() || words.chars().count() > 60 {
+                        return Err("Type a label of 1 to 60 characters".into());
+                    }
+                    spec = spec.with_text(words.into(), (height * 0.52).min(42.));
+                }
+                self.insert(spec, self.stage.present.ok_or("Choose a frame first")?)
+            }
+            Move { id, x, y } => {
+                let frame = self.frame()?;
+                let item = self.stage.element(id)?;
+                if item.kind == ElementKind::Frame || !frame.bounds.contains(item.bounds.center()) {
+                    return Err("Choose an object in this frame".into());
+                }
+                let bounds = placed(&frame, x, y, item.bounds.size())?;
+                self.stage
+                    .doc
+                    .set_geometry(id, bounds)
+                    .map_err(api::error)?;
+                self.stage.doc.commit();
+                self.edit(true, self.stage.present.ok_or("Choose a frame first")?);
+                self.tools.selected = Some(id);
+                Ok(())
+            }
+            Undo => {
+                if !self.stage.doc.undo().map_err(api::error)? {
+                    return Err("Nothing to undo".into());
+                }
+                let index = self
+                    .stage
+                    .present
+                    .unwrap_or_default()
+                    .min(self.stage.doc.frames().len().saturating_sub(1));
+                self.edit(true, index);
+                Ok(())
+            }
+            Write => {
+                if let Some(step) = self.needs() {
+                    return Err(step.prompt().into());
+                }
+                self.edit(false, 0);
+                Ok(())
+            }
             Run { source } => {
                 if source.len() > 32768 {
                     return Err("Keep scripts under 32 KiB".into());
                 }
                 self.drafts[self.current] = source.clone();
-                self.run(&source, true)
+                self.run(&source)
             }
-            Reset | Answer => {
-                let lesson = &self.lessons[self.current];
-                self.drafts[self.current] = if matches!(action, Reset) {
-                    lesson.example.to_owned()
-                } else {
-                    lesson.answer.clone()
-                };
+            Reset => {
+                self.drafts[self.current].clear();
                 self.select(self.current)
+            }
+            Edited => {
+                self.feedback = None;
+                if let Some(a) = &mut self.stage.animation {
+                    a.pause()
+                }
+                Ok(())
             }
             Seek { time_ms } => self.stage.control_animation(Some(time_ms), false),
             Pause => self.stage.control_animation(None, false),
             Play => self.stage.control_animation(None, true),
-            Replay => self.run(&self.last_run.clone(), false),
+            Replay => {
+                if self.last_run.is_empty() {
+                    return Err("Run a script before replaying".into());
+                }
+                self.run(&self.last_run.clone())?;
+                if self.last_run != self.drafts[self.current] {
+                    self.feedback = None
+                }
+                Ok(())
+            }
             Follow => {
                 let id = self
                     .stage
@@ -114,11 +280,18 @@ impl Course {
                     .as_ref()
                     .and_then(|a| a.clip.next)
                     .ok_or("No linked scene")?;
-                let e = self.stage.element(id)?;
-                let clip = self.stage.validate_script(Some(id), &e.script)?;
-                self.stage
-                    .start_animation(clip, self.stage.chrome.reduced_motion.then_some(0))
+                let index = self
+                    .stage
+                    .doc
+                    .frames()
+                    .iter()
+                    .position(|e| e.id == id)
+                    .ok_or("Missing destination")?;
+                self.stage.animation = None;
+                self.stage.present = Some(index);
+                Ok(())
             }
+            Keep => Err("Keep requires a host board".into()),
         }
     }
 
@@ -131,17 +304,20 @@ impl Course {
 
     fn state(&self) -> Value {
         let l = &self.lessons[self.current];
+        let elements = self.stage.doc.elements();
+        let scene = Practice::inspect(&elements, l.goal);
         json!({"open":self.open,"lesson":self.current+1,"section":l.section,"title":l.title,
-            "intro":l.intro,"task":l.task,"source":self.drafts[self.current],"example":l.example,
+            "intro":l.intro,"task":l.task,"watch":l.watch,"source":self.drafts[self.current],"example":scene.example(l),
+            "building":self.building,"required":scene.needs.map(Step::prompt),"frame":self.stage.present.and_then(|i|scene.frames.get(i)).map(|f|f.id),
+            "elements":elements.iter().map(|e|json!({"id":e.id,"name":e6_ui::tutorial::name(e),"bounds":e.bounds,"fill":e.color,"text":e.text})).collect::<Vec<_>>(),
             "solved":self.feedback.as_ref().and_then(|r|r.as_ref().ok()),"error":self.feedback.as_ref().and_then(|r|r.as_ref().err()),
             "completed":self.completed,"animation":self.stage.animation.as_ref().map(animation::Animation::state),
             "lessons":self.lessons.iter().map(|l|json!({"section":l.section,"title":l.title})).collect::<Vec<_>>()})
     }
 
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, renderer: &Renderer) {
-        let Some(a) = &self.stage.animation else {
-            return;
-        };
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, renderer: &Renderer) -> Option<LessonAction> {
+        let mut objects = self.stage.doc.elements();
+        let a = self.stage.animation.as_ref();
         let view = LessonView {
             lessons: &self.lessons,
             current: self.current,
@@ -149,23 +325,33 @@ impl Course {
             draft: &mut self.drafts[self.current],
             last_run: &self.last_run,
             feedback: self.feedback.as_ref(),
-            clip: &a.clip,
-            ms: a.ms,
-            playing: a.running(),
+            clip: a.map(|a| &a.clip),
+            ms: a.map_or(0, |a| a.ms),
+            playing: a.is_some_and(|a| a.running()),
             reduced: self.stage.chrome.reduced_motion,
+            scene: Practice::inspect(&objects, self.lessons[self.current].goal),
+            elements: &objects,
+            building: self.building,
+            tools: &mut self.tools,
+            index: self.stage.present.unwrap_or_default(),
         };
         let (rect, action) = view.show(ui);
-        if matches!(action, Some(LessonAction::Pause)) && self.drafts[self.current] != self.last_run
-        {
-            self.feedback = None;
-        }
         let stage = &mut self.stage;
         let viewport = CanvasViewport::new(rect, ui.ctx().pixels_per_point());
-        if viewport.rect.is_positive() {
+        if viewport.rect.is_positive() && !objects.is_empty() {
             stage.pixels_per_point = viewport.pixels_per_point;
             stage.last_viewport = viewport.size();
+            if stage.animation.is_none() {
+                if let Some(index) = stage.present
+                    && let Some(frame) = stage.doc.frames().get(index)
+                {
+                    stage.camera = stage.slide_camera(frame.bounds, viewport.size());
+                }
+                stage.angle = 0.;
+                stage.shear = 0.;
+                stage.camera_tween = None;
+            }
             stage.sample_pose();
-            let mut objects = stage.doc.elements();
             stage.filter_slide(&mut objects);
             if let Some(a) = &stage.animation
                 && a.clip.locator(a.ms)
@@ -183,112 +369,81 @@ impl Course {
                 self.feedback = Some(Err(message));
             }
         }
-        if let Some(action) = action
-            && let Err(message) = self.apply(action)
-        {
-            self.feedback = Some(Err(message));
-        }
+        action
     }
+}
+
+fn placed(frame: &Element, x: f32, y: f32, size: Size) -> Result<Aabb, String> {
+    let bounds = Aabb::checked_from_min_size(
+        Point::new(frame.bounds.min.x + x, frame.bounds.min.y + y),
+        size,
+    )
+    .ok_or("Use a positive width and height")?;
+    if !(size.width >= 8.
+        && size.height >= 8.
+        && frame.bounds.contains(bounds.min)
+        && frame.bounds.contains(bounds.max))
+    {
+        return Err(
+            "Keep the whole object inside the frame and at least 8 units wide and tall".into(),
+        );
+    }
+    Ok(bounds)
 }
 
 impl BoardApi {
     pub(super) fn tutorial(&mut self, action: LessonAction) -> Result<Value, String> {
+        self.apply_lesson(action)?;
+        self.tutorial
+            .as_ref()
+            .map(|course| course.state())
+            .ok_or_else(|| "Tutorial unavailable".into())
+    }
+
+    pub(super) fn apply_lesson(&mut self, action: LessonAction) -> Result<(), String> {
+        let result = self.lesson_action(action);
+        if let Err(message) = &result
+            && let Some(course) = &mut self.tutorial
+        {
+            course.feedback = Some(Err(message.clone()));
+        }
+        result
+    }
+
+    fn lesson_action(&mut self, action: LessonAction) -> Result<(), String> {
         if self.tutorial.is_none() {
             self.tutorial = Some(Box::new(Course::new()?));
         }
         let course = self.tutorial.as_mut().ok_or("Tutorial unavailable")?;
         course.stage.chrome.reduced_motion = self.chrome.reduced_motion;
-        if let Err(message) = course.apply(action) {
-            course.feedback = Some(Err(message.clone()));
-            return Err(message);
-        }
-        Ok(course.state())
-    }
-}
-
-fn build_stage(doc: &BoardDoc) -> Result<(), String> {
-    use ElementKind::{Ellipse, Frame, Rect, Text};
-    let shape = |kind, x, y, w, h, ink| {
-        ElementSpec::simple(
-            kind,
-            Aabb::from_min_size(Point::new(x, y), Size::new(w, h)),
-            ink,
-        )
-    };
-    let insert = |spec: ElementSpec| doc.insert_element(&spec).map_err(api::error);
-    let label = |x, y, w, text: &str, size| {
-        let mut spec = shape(Text, x, y, w, size * 1.6, 0xfffcf4da).with_text(text.into(), size);
-        spec.diagram.typography.family = e6_scene::Family::Mono;
-        spec
-    };
-    // These local IDs are the printed exercises' vocabulary.
-    let first = insert(shape(Frame, 0., 0., 960., 540., 0xff202656))?;
-    let sun = insert(shape(Ellipse, 376., 166., 208., 208., 0xffffbc54))?;
-    let moon = insert(shape(Ellipse, 690., 159., 60., 60., 0xff8ce6d7))?;
-    let title = insert(label(44., 37., 400., "Afterglow", 34.))?;
-    let clock = insert(label(742., 39., 190., "+00:00", 30.))?;
-    let second = insert(shape(Frame, 1200., 0., 960., 540., 0xff733e78))?;
-    if [first, sun, moon, title, clock, second].map(ElementId::raw) != [1, 2, 3, 4, 5, 6] {
-        return Err("Tutorial stage IDs do not match the guide".into());
-    }
-    insert(shape(Ellipse, 1540., 88., 280., 280., 0xffffde8e))?;
-    insert(label(1244., 37., 600., "Daybreak", 34.))?;
-    for offset in [0., 1200.] {
-        for i in 0..44 {
-            let x = (i * 173 % 918 + 20) as f32;
-            let y = (i * 71 % 214 + 94) as f32;
-            if (x - 480.).abs() < 115. || (x - 720.).abs() < 40. {
-                continue;
+        if matches!(action, LessonAction::Keep) {
+            #[cfg(target_arch = "wasm32")]
+            if self.collab.as_ref().is_some_and(|s| s.read_only) {
+                return Err("Viewers cannot add a scene to the board".into());
             }
-            let d = if i % 6 == 0 { 5. } else { 2.5 };
-            insert(shape(Ellipse, offset + x, y, d, d, 0xffc7cdef))?;
-        }
-        for r in [151., 190., 231.] {
-            insert(
-                shape(Ellipse, offset + 480. - r, 270. - r, 2. * r, 2. * r, 0)
-                    .outlined(0x4562ccec, 1.3),
-            )?;
-        }
-        for (x, y, w, ink) in [
-            (0., 176., 340., 0xff5753a4),
-            (600., 212., 360., 0xff5753a4),
-            (116., 235., 296., 0xff8070c5),
-            (686., 168., 270., 0xff8070c5),
-            (0., 240., 240., 0xff373b82),
-            (512., 274., 360., 0xff373b82),
-        ] {
-            let mut peak = shape(Rect, offset + x, y, w, 396. - y, ink);
-            peak.diagram.form = Form::Triangle;
-            insert(peak)?;
-        }
-        insert(shape(Rect, offset, 372., 960., 168., 0xff101938))?;
-        for i in 0..15 {
-            let w = (178 - i * 9) as f32;
-            let x = offset + 480. - w / 2. + (i * 31 % 37) as f32 - 18.;
-            insert(shape(
-                Rect,
-                x,
-                374. + i as f32 * 10.,
-                w,
-                4.,
-                if i % 2 == 0 { 0xffffb85f } else { 0xfffe8270 },
-            ))?;
-        }
-        for i in 0..27 {
-            let x = (i * 157 % 875 + 10) as f32;
-            if (x - 470.).abs() > 140. {
-                insert(shape(
-                    Rect,
-                    offset + x,
-                    (i * 71 % 143 + 383) as f32,
-                    54.,
-                    2.,
-                    0xff46539c,
-                ))?;
+            if !course.open
+                || course.building
+                || course.last_run.is_empty()
+                || course.last_run != course.drafts[course.current]
+            {
+                return Err("Run your current draft before keeping it".into());
             }
+            let mut elements = course.stage.doc.elements();
+            let first = elements.first_mut().ok_or("Missing workshop frame")?;
+            first.script = course.last_run.clone();
+            let size = elements
+                .iter()
+                .map(|e| e.bounds)
+                .reduce(Aabb::union)
+                .ok_or("Missing artwork")?
+                .size();
+            self.insert_layout(elements, size, None, self.chrome.scheme, false)?;
+            self.tutorial
+                .as_mut()
+                .ok_or("Tutorial unavailable")?
+                .close();
+            return Ok(());
         }
+        course.apply(action)
     }
-    doc.set_script(second,"frame 6\ncamera\nat 0 1.8 0 0 0\nafter 2500 1 0 0 0 out\ncaption 0 A new scene\ncaption 2500").map_err(api::error)?;
-    doc.commit();
-    Ok(())
 }

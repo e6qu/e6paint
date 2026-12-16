@@ -274,14 +274,16 @@ tick so cycles consume no recursive stack. The player carries overshoot
 up to one destination clip duration to avoid accumulating frame delays. Navigation stores at most 32 prior
 animation poses. Source errors reach the author before save or preview.
 
-The practice canvas reads examples and exercise substitutions from
-`TUTORIAL.md` at build time. The editor parses the embedded lessons and
-compiles answer timelines. Checking a draft compares its compiled tracks
-and events with that timeline. A separate local board controller owns the
-practice scene, camera and playhead. It uses the same validation, playback,
-display transforms and renderer as a presentation. Only the outer controller
-drains storage, collaboration and external commands. The lesson number is
-portable in a demo URL. Source edits and progress stay in the current session.
+The tutorial embeds the instructions and read-only examples in
+`TUTORIAL.md`. A separate local controller owns an initially empty
+document, camera, playhead and per-lesson drafts. The editor identifies
+the elements needed for each lesson, remaps example handles to learner
+artwork and checks motion, events and language constructs. The host uses
+the same document operations, compiler, validation, playback and renderer
+as a presentation. Only an explicit Keep command copies a checked scene
+to the board. It goes through template placement and handle remapping as
+one undoable edit. The URL carries the lesson number. Drafts, practice
+artwork and progress last for the current session.
 
 Presentation membership lives on frames. The navigator and the API derive
 the same list from stable custom membership IDs and template provenance.
