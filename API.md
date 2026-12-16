@@ -270,6 +270,32 @@ Targets must be visible frames. A removed target causes activation to fail.
 Use `screenshot` with scope `editor` on a live host for the settled scripted
 pose or a sample of autoplay. Scope `viewport` samples the current clean view.
 
+## Interactive lessons
+
+Use the `tutorial` operation, the `board_tutorial` MCP tool or the
+`e6-app tutorial` CLI subcommand with the same action object. Select a lesson
+by its one-based number. Keep requests on the same host. The browser bridge
+shows live playback and supports editor screenshots.
+
+```json
+{"op":"tutorial","action":{"kind":"select","lesson":1}}
+```
+
+| Action kind | Extra fields and result |
+| --- | --- |
+| `read` | Get the lesson list, current section, instructions, task, example, editable source, completion flags and animation state. Reading leaves the course closed if it was closed. |
+| `open`, `close` | Resume the current lesson or return to the board. |
+| `select` | `lesson` from 1 through 17 opens the exercise and restores its draft. |
+| `run` | `source` replaces the draft. A valid script starts a preview. The response includes `solved` for the latest check. Errors keep the draft available for correction. |
+| `reset`, `answer` | Replace the current draft with its published example or solution. Run the draft to check it. |
+| `play`, `pause`, `replay` | Resume, pause or restart the last valid run. |
+| `seek` | `time_ms` samples the active scene and pauses it. |
+| `follow` | Open the linked scene, including when reduced motion prevents automatic advance. |
+
+Use the [practice IDs](TUTORIAL.md) in this isolated stage. Board operations
+such as `read` and `set_script` still address your actual board. Closing a
+lesson retains drafts and progress in memory. A new host starts fresh.
+
 ## Animation programs
 
 Use the [animation language](ANIMATION.md) for a single scene and write

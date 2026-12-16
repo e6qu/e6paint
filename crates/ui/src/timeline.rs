@@ -133,6 +133,7 @@ impl Studio {
                 if ui.selectable_label(self.code, "Code").clicked() {
                     self.code = true
                 }
+                super::tutorial::launch(ui, cmd);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = glyph(ui, Icon::Close, "Cancel", false, 30.).clicked();
                     if !narrow && let Some(e) = view.elements.iter().find(|e| e.id == id) {
@@ -1103,7 +1104,11 @@ pub fn animation_controls(
     cmd
 }
 
-fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::Arc<egui::Galley> {
+pub(super) fn code_layout(
+    ui: &Ui,
+    buf: &dyn egui::TextBuffer,
+    _width: f32,
+) -> std::sync::Arc<egui::Galley> {
     let id = ui.scope_id().with("script highlighting");
     if let Some(g) = ui.data(|d| d.get_temp::<std::sync::Arc<egui::Galley>>(id))
         && g.text() == buf.as_str()
@@ -1115,22 +1120,22 @@ fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::A
         let mut comment = false;
         for token in line.split_inclusive(char::is_whitespace) {
             comment |= token.contains('#');
-            let color =
-                if comment {
-                    Color32::from_rgb(170, 178, 205)
-                } else {
-                    match token.trim() {
-                        "frame" | "camera" | "object" | "group" | "next" => {
-                            Color32::from_rgb(174, 242, 231)
-                        }
-                        "at" | "after" | "cue" | "locator" | "caption" | "wait" | "timer"
-                        | "show" | "hide" | "text" | "color" | "let" | "loop" | "repeat"
-                        | "end" => Color32::from_rgb(198, 180, 255),
-                        "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong"
-                        | "dive" => Color32::from_rgb(255, 215, 129),
-                        _ => Color32::WHITE,
+            let color = if comment {
+                Color32::from_rgb(170, 178, 205)
+            } else {
+                match token.trim() {
+                    "frame" | "camera" | "object" | "group" | "next" => {
+                        Color32::from_rgb(174, 242, 231)
                     }
-                };
+                    "at" | "after" | "cue" | "locator" | "caption" | "wait" | "timer" | "show"
+                    | "hide" | "text" | "color" | "let" | "loop" | "repeat" | "end" => {
+                        Color32::from_rgb(198, 180, 255)
+                    }
+                    "shear" | "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong"
+                    | "dive" => Color32::from_rgb(255, 215, 129),
+                    _ => Color32::WHITE,
+                }
+            };
             job.append(
                 token,
                 0.,

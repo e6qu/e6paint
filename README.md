@@ -16,6 +16,16 @@ the live app, canvas only (WebGPU required).
 temporary board. Export work you want to keep before leaving the demo. In the
 regular editor, open **Templates** to add the same layouts to your saved board.
 
+## Learn animation
+
+[Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
+or click the book beside Templates. On small screens the book is inside
+Templates. Practice on a private canvas and edit the script while watching
+the scene. Choose any of the five sections from the lesson menu. The 17
+lessons lead from a single zoom to a film with two linked scenes.
+
+[Written lessons and answers](TUTORIAL.md) · [Language reference](ANIMATION.md#reference) · [Practice API](API.md#interactive-lessons)
+
 ## The board
 
 e6paint is an infinite whiteboard for native desktops and WebGPU browsers. The same
@@ -31,7 +41,7 @@ before closing that session. An explicit reset replaces the local board.
 | --- | --- |
 | Top left | Click the title to rename. The branching icon opens Diagrams. Open the three-dot menu to find content, change the view, toggle sketch outlines, export SVG, PNG or JSON, or reset a local board after confirmation. |
 | Left | Select objects, insert a template, place a sticky or text, draw shapes and lines, sketch, erase, add frames, stamp symbols or leave a comment. More tools opens image upload and the mol diagram editor. Undo and redo sit below the tools. |
-| Top center | Change shape, fill, border, routing, arrowheads, labels and type size. Arrange, rotate, group, lock, duplicate or delete. A locked object can be selected in Layers to unlock it. |
+| Top center | With nothing selected, open Templates or the animation tutorial on wide screens. Change shape, fill, border, routing, arrowheads, labels and type size. Arrange, rotate, group, lock, duplicate or delete. A locked object can be selected in Layers to unlock it. |
 | Top right | Arrange presentations, manage scenes and triggers, start a local timer, browse comments, see participants, present frames or share the board. Compact screens keep Present and Share visible. |
 | Bottom right | Switch to Hand, open the minimap, browse frames and layers, zoom, fit the board and open keyboard help. Click the percentage to toggle the minimap, grid and reduced motion or return to 100%. |
 
@@ -251,6 +261,15 @@ npm run test:e2e    # Playwright e2e against the live wasm app (boots trunk serv
 On desktop, set `E6PAINT_BOARD_DIR` to a separate directory to work on a different
 local board. That directory holds `board.e6p` and the exported files. The default
 location remains the e6paint folder in the platform cache.
+
+### Publishing the demo
+
+The [Pages workflow](.github/workflows/pages.yml) builds main with
+`/e6paint/` as the public asset path. Each build attempt uploads a uniquely
+named site archive. A separate deployment job checks that the current run
+lists that exact artifact ID before publishing. If visibility times out,
+inspect the run's artifacts and retry the failed job while the archive is
+available. Rerun the whole workflow if the artifact has expired.
 
 ## Board API, CLI and MCP
 

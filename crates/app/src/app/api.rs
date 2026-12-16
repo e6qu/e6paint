@@ -37,6 +37,8 @@ pub enum BoardCommand {
     Read {},
     /// Inspect every scene, click target, entry action, script and broken link on the page.
     Scenes {},
+    /// Open, practice or inspect an animation lesson on a separate canvas.
+    Tutorial { action: e6_ui::LessonAction },
     /// List named presentations with their slide order, world bounds and zoom loops.
     Presentations {},
     /// Create, name, arrange and edit a presentation. Any member slide identifies its deck.
@@ -332,6 +334,7 @@ impl BoardApi {
                 command,
                 Read {}
                     | Scenes {}
+                    | Tutorial { .. }
                     | Presentations {}
                     | Deck {
                         action: e6_editor::decks::Action::Fit { .. }
@@ -372,7 +375,8 @@ impl BoardApi {
                     | Pan { .. }
                     | Zoom { .. }
                     | Toolbar {
-                        command: H::Fit
+                        command: H::Tutorial
+                            | H::Fit
                             | H::Present
                             | H::BeginPresentation(_)
                             | H::ParentSlide
@@ -492,6 +496,7 @@ impl BoardApi {
         use BoardCommand::*;
         match command {
             Read {} => return Ok(self.state()),
+            Tutorial { action } => return self.tutorial(action),
             Presentations {} => return Ok(json!({"presentations":self.decks()})),
             Deck { action } => return self.edit_deck(action),
             Scenes {} => {

@@ -1,4 +1,4 @@
-//! Only catalog coordinates and document handles go into URLs. A browser history
+//! Only lesson numbers, catalog coordinates and document handles go into URLs. A browser history
 //! entry also remembers the exact local copy, which is not part of a shared URL.
 use super::*;
 use e6_editor::catalog::{CATEGORIES, Preset, Scheme};
@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
+    Lesson(usize),
     Gallery(&'static str, Scheme),
     Welcome,
     Template(Preset, Scheme),
@@ -137,6 +138,7 @@ impl Route {
             Source::Template(t, palette) => {
                 format!("#demo/{}/{}", t.slug(), palette.name().to_ascii_lowercase())
             }
+            Source::Lesson(n) => format!("#demo/lesson/{n}"),
             Source::Welcome => "#demo/welcome".into(),
             Source::Board => "#board".into(),
         };
@@ -365,6 +367,21 @@ impl BoardApi {
     }
 
     fn location_route(&self) -> Option<(Route, Option<ElementId>)> {
+        if let Some(course) = self
+            .tutorial
+            .as_ref()
+            .filter(|c| c.open && !self.room_first && self.collab.is_none())
+        {
+            return Some((
+                Route {
+                    source: Source::Lesson(course.current + 1),
+                    target: Target::Canvas,
+                    pose: None,
+                    time: None,
+                },
+                None,
+            ));
+        }
         if self.chrome.panel == Some(DrawerTab::Library)
             && self.present.is_none()
             && self.collab.is_none()
@@ -526,10 +543,23 @@ impl BoardApi {
             return;
         }
         self.last_viewport = viewport;
-        let reduced = self.chrome.reduced_motion;
-        self.chrome.reduced_motion = true;
-        let result = self.restore_route(&hash);
-        self.chrome.reduced_motion = reduced;
+        let result = if let Some(n) = hash.strip_prefix("#demo/lesson/") {
+            n.parse::<usize>()
+                .map_err(|_| "Invalid lesson number".to_owned())
+                .and_then(|lesson| {
+                    self.tutorial(e6_ui::LessonAction::Select { lesson })
+                        .map(|_| ())
+                })
+        } else {
+            if let Some(course) = self.tutorial.as_mut().filter(|t| t.open) {
+                course.close();
+            }
+            let reduced = self.chrome.reduced_motion;
+            self.chrome.reduced_motion = true;
+            let result = self.restore_route(&hash);
+            self.chrome.reduced_motion = reduced;
+            result
+        };
         if let Err(e) = result {
             self.notify(format!("Could not open this link. {e}"));
             if self.demo {

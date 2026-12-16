@@ -283,6 +283,9 @@ impl Chrome {
                                     Filter::Issues
                                 };
                             }
+                            if ui.available_width() >= 32. {
+                                super::tutorial::launch(ui, cmd);
+                            }
                         });
                     });
                     if page.issues == 0 && self.scenes.filter == Filter::Issues {

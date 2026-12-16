@@ -13,14 +13,16 @@ mod chrome;
 mod decks;
 mod diagram;
 mod gallery;
-pub use gallery::scene_inset;
+pub use gallery::{inset_in, scene_inset};
 mod icons;
 mod motion;
 mod scenes;
 mod timeline;
+mod tutorial;
 pub use chrome::*;
 pub use diagram::{Pins, Shortcut};
 pub use timeline::animation_controls;
+pub use tutorial::{LessonAction, LessonView};
 
 pub use canvas::CanvasViewport;
 
@@ -165,6 +167,7 @@ impl TextChange {
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub enum HudCommand {
     None,
+    Tutorial,
     Tool(Tool),
     Panel(PanelAction),
     Code(CodeAction),

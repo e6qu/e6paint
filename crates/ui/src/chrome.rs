@@ -491,6 +491,10 @@ impl Chrome {
                     if !view.read_only && ui.button("Reset drawing defaults").clicked() {
                         self.reset_defaults();
                     }
+                    if ui.button("Animation tutorial").clicked() {
+                        cmd = HudCommand::Tutorial;
+                        ui.close();
+                    }
                     if ui.button("Keyboard shortcuts").clicked() {
                         self.panel = Some(DrawerTab::Help);
                     }
@@ -738,7 +742,7 @@ impl Chrome {
                 "gallery previews",
                 Align2::CENTER_TOP,
                 vec2(40., 12.),
-                |ui| self.showcase(ui),
+                |ui| self.showcase(ui, &mut cmd),
             );
         }
         self.button_dialog(ctx, view, &mut cmd);

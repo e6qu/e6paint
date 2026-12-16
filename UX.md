@@ -94,6 +94,20 @@ Repeat and ping-pong follow [Web Animations playback directions](https://develop
 | Hand off between scenes | Pause Linked animation on its second slide. Open the link in a fresh tab and verify the playhead. |
 | Resume a meeting | Escape restores the board view, including ordinary selection, drawing and presentation tools. |
 
+## Learning animation
+
+The book beside Templates, the scene panel and the timeline open the same
+practice canvas. Keeping the scene visible while the instructions scroll
+lets a phone user compare edits with the result.
+
+| Journey | Check |
+| --- | --- |
+| First zoom | Click the book, change 1.5 to 2 and run. Scrub to the end and check the zoom on the camera track on desktop. |
+| Correct a mistake | Enter a zero scale. Check the line number, fix the value, run again and keep the result when changing lessons. |
+| Return to an existing project | Start from an open animation draft, rehearse a lesson and press Escape. Verify the draft, board elements and working camera survive. |
+| Learn without autoplay | Enable reduced motion. Seek to a cue, use the linked scene arrow and replay at the initial pose. |
+| Share an exercise | Open the lesson URL in a fresh browser. Verify that only the published exercise loads. |
+
 ## Authoring a presentation
 
 | Journey | Friction observed | Check |

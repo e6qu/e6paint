@@ -198,3 +198,62 @@ test("seek by flight cue and reopen the same paused scene", async ({ page }) => 
   await send(page, { op: "navigate", direction: "previous" });
   expect(await animation()).toMatchObject({ cue: "Contact", time_ms: 49500, locator: true });
 });
+
+const practice = (page, kind, options = {}) =>
+  send(page, {op: "tutorial", action: {kind, ...options}});
+
+test("animation tutorial opens beside Templates, checks a real edit and returns to the board", async ({page}) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await waitForFrame(page);
+  const board = await read(page);
+  await click(page, 635, 34);
+  await expect(page).toHaveURL(/#demo\/lesson\/1$/);
+  const start = await practice(page, "read");
+  expect(start.lessons).toHaveLength(17);
+  expect(start.animation.duration_ms).toBe(3000);
+  await click(page, 998, 343);
+  await page.keyboard.press(modKey + "+a");
+  await page.keyboard.type("frame 1\ncamera\nat 0 0 0 0 0");
+  await click(page, 912, 261);
+  await expect.poll(async () => (await practice(page, "read")).error).toMatch(/Line 3/);
+  await click(page, 973, 339);
+  await page.keyboard.press(modKey + "+a");
+  await page.keyboard.type(start.example.replace("1.5", "2"));
+  await waitForFrame(page);
+  await page.keyboard.press(modKey + "+Enter");
+  await expect.poll(async () => (await practice(page, "read")).solved).toBe(true);
+  await click(page, 1293, 27);
+  await expect(page).toHaveURL(/#demo\/lesson\/2$/);
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(async () => (await practice(page, "read")).source).toBe(start.example.replace("1.5", "2"));
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await practice(page, "read")).open).toBe(false);
+  expect((await read(page)).elements).toEqual(board.elements);
+  expect((await read(page)).view).toEqual(board.view);
+});
+
+test("tutorial links start the requested lesson on a phone and allow reduced motion practice", async ({page}) => {
+  await page.setViewportSize({width:390,height:740});
+  await open(page, "/#demo/lesson/16");
+  const lesson = await practice(page, "read");
+  expect(lesson.lesson).toBe(16);
+  expect(lesson.animation.mode).toBe("dive");
+  await send(page, {op:"settings",reduced_motion:true});
+  await click(page, 318, 28);
+  await expect(page).toHaveURL(/#demo\/lesson\/17$/);
+  await page.setViewportSize({width:360,height:720});
+  await waitForFrame(page);
+  await click(page, 253, 28);
+  await expect(page).toHaveURL(/#demo\/lesson\/16$/);
+  await click(page, 289, 28);
+  await expect(page).toHaveURL(/#demo\/lesson\/17$/);
+  const answer = await practice(page, "answer");
+  expect(answer.animation.playing).toBe(false);
+  expect(answer.animation.next).toBe(6);
+  await practice(page, "seek", {time_ms:3500});
+  await expect.poll(async () => (await practice(page, "read")).animation.cue).toBe("Horizon");
+  expect((await practice(page, "follow")).animation.frame).toBe(6);
+  await click(page, 331, 28);
+  await expect.poll(async () => (await practice(page, "read")).open).toBe(false);
+});

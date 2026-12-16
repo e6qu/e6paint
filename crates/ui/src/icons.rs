@@ -29,6 +29,8 @@ pub enum Icon {
     Redo,
     Layers,
     Map,
+    Book,
+    Bulb,
     Help,
     Fit,
     Plus,
@@ -87,6 +89,27 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Book => {
+            path(&[
+                (12., 6.),
+                (8., 4.),
+                (2., 4.),
+                (2., 18.),
+                (8., 18.),
+                (12., 20.),
+                (16., 18.),
+                (22., 18.),
+                (22., 4.),
+                (16., 4.),
+                (12., 6.),
+                (12., 20.),
+            ]);
+        }
+        Icon::Bulb => {
+            circle(12., 9., 6.);
+            path(&[(9., 17.), (15., 17.)]);
+            path(&[(10., 20.), (14., 20.)]);
+        }
         Icon::Lock(on) => {
             rect(5., 10., 14., 11.);
             path(&[

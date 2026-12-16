@@ -7,24 +7,24 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
+    outputs:
+      artifact_name: ${{ env.PAGES_ARTIFACT }}
+      artifact_id: ${{ steps.upload.outputs.artifact_id }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          targets: wasm32-unknown-unknown
+          target: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Install trunk and the wasm-bindgen CLI (the raster worker)
         run: |
@@ -35,9 +35,46 @@ jobs:
         # hashed asset references resolve.
         run: trunk build --release --public-url /e6paint/
         working-directory: crates/app
-      - name: Deploy (the canvas is the page)
+      - name: Upload Pages site
+        id: upload
         uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ env.PAGES_ARTIFACT }}
           path: crates/app/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Finalization can precede visibility in the workflow's artifact list.
+      - name: Wait for this build's Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ needs.build.outputs.artifact_name }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        shell: bash
+        run: |
+          : "${ARTIFACT_NAME:?Missing Pages artifact name}" "${ARTIFACT_ID:?Missing Pages artifact ID}"
+          for delay in 0 2 4 8 16 32; do
+            sleep "$delay"
+            visible=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT_NAME" \
+              --jq '.artifacts[] | select(.expired == false) | .id')
+            if [[ "$visible" == "$ARTIFACT_ID" ]]; then
+              echo "Pages artifact $ARTIFACT_ID is available."
+              exit 0
+            fi
+            echo "Waiting for $ARTIFACT_NAME ($ARTIFACT_ID) in run $GITHUB_RUN_ID"
+          done
+          echo "::error::Pages artifact $ARTIFACT_ID did not become visible in run $GITHUB_RUN_ID"
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact_name }}
