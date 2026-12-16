@@ -219,9 +219,11 @@ test("the browser API and canvas share diagram edits, navigation and playback", 
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   ));
   await page.mouse.click(604, 267);
-  await expect.poll(async () => (await read()).editing).not.toBeNull();
-  const note = await element((await read()).editing);
-  expect(note.kind).toBe("Sticky");
+  await expect.poll(async () => (await read()).elements.length).toBe(state.elements.length + 1);
+  const placed = await read();
+  expect(placed.editing).toBeNull();
+  const note = await element(placed.selection[0]);
+  expect(note).toMatchObject({ kind: "Sticky", text: "" });
   expect(note.bounds.min).toEqual({ x: 8870, y: -70 });
 });
 
@@ -438,6 +440,9 @@ test("one-click tools place objects and a pinned arrow survives reload", async (
   await call({ op: "view", center: { x: 6000, y: 500 }, zoom: 1 });
   await place(350, "Rect", 350, 300, "Rect");
   const note = await place(268, "Sticky", 780, 360, "Sticky");
+  expect(note.text).toBe("");
+  expect((await read()).editing).toBeNull();
+  await page.keyboard.press("Enter");
   await expect.poll(async () => (await read()).editing).toBe(note.id);
   await page.keyboard.type("Pinned tools");
   await page.keyboard.press("Escape");

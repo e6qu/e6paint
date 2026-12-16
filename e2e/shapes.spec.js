@@ -122,7 +122,7 @@ test("move, resize and connect in quick succession without picking another tool"
   expect(elements[2].diagram.anchors.map(a => a.id)).toEqual([elements[1].id, elements[0].id]);
 });
 
-test("exit repeat mode once, size a note and type immediately", async ({ page }) => {
+test("exit repeat mode, size a blank note and edit on double-click", async ({ page }) => {
   await page.keyboard.press("s");
   await waitForFrame(page);
   await page.mouse.move(944, 90);
@@ -138,6 +138,9 @@ test("exit repeat mode once, size a note and type immediately", async ({ page })
   await quickDrag(page, 780, 500, 520, 300);
   const note = (await read(page)).elements[1];
   expect(note.bounds).toEqual({ min: { x: 520, y: 300 }, max: { x: 780, y: 500 } });
+  expect(note.text).toBe("");
+  expect(await read(page)).toMatchObject({ editing: null, tool: "Select", selection: [note.id] });
+  await page.mouse.dblclick(640, 380, { delay: 75 });
   await expect.poll(async () => (await read(page)).editing).toBe(note.id);
   await page.keyboard.type("Ship it");
   await page.keyboard.press("Enter");
@@ -148,6 +151,25 @@ test("exit repeat mode once, size a note and type immediately", async ({ page })
   await expect.poll(async () => (await read(page)).tool).toBe("Select");
 });
 
+test("place multiple blank notes without dismissing a text editor", async ({ page }) => {
+  await page.mouse.dblclick(320, 250, { delay: 75 });
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  await page.keyboard.press("n");
+  await expect.poll(async () => (await read(page)).tool).toBe("Sticky");
+  await page.mouse.click(700, 250);
+  await expect.poll(async () => (await read(page)).elements.length).toBe(2);
+  const state = await read(page);
+  expect(state.editing).toBeNull();
+  for (const note of state.elements) {
+    expect(note).toMatchObject({ kind: "Sticky", text: "" });
+    expect(note.bounds.max.x - note.bounds.min.x).toBe(180);
+    expect(note.bounds.max.y - note.bounds.min.y).toBe(180);
+  }
+  await quickDrag(page, 400, 330, 480, 430);
+  expect((await read(page)).elements[0].bounds.min).toEqual({ x: 400, y: 350 });
+  expect((await read(page)).editing).toBeNull();
+});
+
 test("phone editing reveals the note without moving it or changing zoom", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 740 });
   await expect.poll(async () => (await read(page)).view.viewport.width).toBe(390);
@@ -155,6 +177,9 @@ test("phone editing reveals the note without moving it or changing zoom", async 
   await page.keyboard.press("n");
   await expect.poll(async () => (await read(page)).tool).toBe("Sticky");
   await page.mouse.click(280, 540);
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  expect(await read(page)).toMatchObject({ editing: null, view: { center: { x: 195, y: 370 } } });
+  await page.keyboard.press("Enter");
   await expect.poll(async () => (await read(page)).editing).not.toBeNull();
   await page.keyboard.type("Next step");
   await page.keyboard.press("Enter");
