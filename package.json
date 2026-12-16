@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "test:e2e": "cargo build -p e6-relay -p e6-app && PLAYWRIGHT_BROWSERS_PATH=$PWD/.playwright-browsers playwright test",
-    "pw:install": "PLAYWRIGHT_BROWSERS_PATH=$PWD/.playwright-browsers playwright install chromium"
+    "test:mobile": "PLAYWRIGHT_BROWSERS_PATH=$PWD/.playwright-browsers playwright test -c playwright.mobile.config.js",
+    "pw:install": "PLAYWRIGHT_BROWSERS_PATH=$PWD/.playwright-browsers playwright install chromium firefox"
   },
   "keywords": [],
   "author": "",

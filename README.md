@@ -3,7 +3,7 @@
 [![CI](https://github.com/e6qu/e6paint/actions/workflows/ci.yml/badge.svg)](https://github.com/e6qu/e6paint/actions/workflows/ci.yml)
 
 Draw diagrams, run a workshop or turn an infinite whiteboard into a zoomable
-presentation. Use the same board editor in a WebGPU browser or on your desktop.
+presentation. Use the editor in a browser with WebGL 2 or on your desktop.
 You can also edit a board from the command line, an HTTP client or an AI agent.
 
 **[Open the board](https://e6qu.github.io/e6paint/)** · [Quickstart](docs/quickstart.md) · [Board guide](UX.md) · [Terminology](docs/terminology.md)

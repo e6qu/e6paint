@@ -21,6 +21,10 @@ pub(super) struct Course {
 }
 
 impl Course {
+    pub(super) fn running(&self) -> bool {
+        self.open && self.stage.in_motion()
+    }
+
     fn new() -> Result<Self, String> {
         let lessons = lessons()?;
         let mut stage = BoardApi::empty();

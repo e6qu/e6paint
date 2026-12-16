@@ -183,7 +183,8 @@ impl LessonView<'_> {
     ) {
         use LessonAction::*;
         ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 9.;
+        let short = ui.ctx().content_rect().height() < 480.;
+        ui.spacing_mut().item_spacing.y = if short { 4. } else { 9. };
         let step = self.scene.needs;
         let phase = match step {
             Some(Step::Frame) => "1   /   FRAME",
@@ -199,8 +200,8 @@ impl LessonView<'_> {
         );
         if creating {
             if frame.is_none() {
-                ui.label(RichText::new("A scene is a frame and the objects you put inside it. Each object stays separate so you can move it on its own.").size(16.));
-                ui.label("The frame sets the edges of your shot. Choose a background, then create the frame.");
+                ui.label(RichText::new("A scene is a frame and the objects inside it. You can move each object separately.").size(if short {14.} else {16.}));
+                ui.label("Choose a background for your first frame.");
             } else {
                 ui.label("Your first scene is ready. Make a destination for the camera, then draw what the audience will see there.");
             }

@@ -2,12 +2,13 @@
 //!
 //! This shell crate owns every impure boundary: GPU, window, DOM, and storage. Core logic
 //! stays in the core crates.
-//! The GPU callback and egui overlays share one viewport for board rendering and input.
+//! The scene renderer and egui overlays share one viewport for board rendering and input.
 //! HTTP, MCP, CLI and browser requests use the board controller. Live hosts schedule
 //! editor screenshots on the next settled frame. Headless views use the SVG rasterizer.
 
 pub mod app;
 pub mod collab_ws;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod gfx;
 pub mod storage;
 

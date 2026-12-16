@@ -23,7 +23,6 @@ const modKey = os.platform() === "darwin" ? "Meta" : "Control";
 const test_fixed = test.extend({
   browser: async ({ playwright }, use) => {
     const instance = await playwright.chromium.launch({
-      args: ["--enable-unsafe-webgpu"],
       headless: false,
     });
     await use(instance);

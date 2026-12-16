@@ -20,7 +20,7 @@ web app can open a separate room document synchronized through a relay.
 | D6 | One-way diagram expansion | Reapplying source regenerates elements. Canvas edits do not rewrite source. |
 | D7 | 10,000-element performance target | Measure rendering separately from layout and GPU time. |
 | D8 | Local storage and optional rooms | Opening a room isolates its data from the local board. |
-| D9 | Vello on wgpu | The web editor requires WebGPU. |
+| D9 | Native Vello on wgpu, web egui meshes on WebGL 2 | Each target has one renderer. |
 | D10 | egui controls | The UI and board share a GPU surface. |
 | D11 | Rust layout | The layout provider consumes parsed diagram data. |
 | D12 | `.e6p` snapshots | SVG, PNG and JSON serve as exports. |
@@ -149,10 +149,17 @@ can be outstanding. The receiver acknowledges it after painting. A slow
 display skips intermediate animation poses and leaves the presenter’s
 clock in charge. The browser owns destination selection. The presentation
 path, room links and document never store a display target. The receiver
-runs without WebGPU or an editor instance.
+displays the projected SVG without an editor instance.
 
-Each frame follows `doc → scene cache → culled, LOD-filtered display list → Vello pass` composed with
-the egui pass on one shared wgpu surface.
+Both targets cull scene objects against the camera and share shape geometry,
+line markers, hatch clipping and label layout. Native composes the Vello and
+egui passes on one wgpu surface. The [web renderer](crates/ui/src/web_renderer.rs)
+submits the scene and controls together through egui and WebGL 2. It clips
+dashed paths before expanding them and caches uploaded image textures.
+
+Animation, camera motion and pending screenshots request successive frames.
+At rest, a 150 ms poll handles external changes such as room traffic or a
+changed URL. Browser API calls wake the editor when commands arrive.
 
 - **Canvas viewport** — the camera uses physical pixels relative to the canvas. The shell
   rounds the canvas edges to match the GPU callback and uses that viewport for pointer
@@ -179,7 +186,7 @@ the egui pass on one shared wgpu surface.
   auto-fit flag. A selection change patches only the requested text property.
   Hatch segments are clipped to convex shapes and shared with SVG.
 - **Shape lighting** in `render::lighting` maps the fill color to five
-  object-relative gradient stops. Vello, SVG and the gallery mesh share
+  object-relative gradient stops. Vello, SVG and the web and gallery meshes share
   these stops. PNG export rasterizes the SVG.
 - **Scene inset** uses the sampled slide before the camera rotation and
   shear. The UI projects the inverse viewport corners over a clipped
@@ -192,7 +199,7 @@ the egui pass on one shared wgpu surface.
   the renderer skips the element. Below 12 px it draws a placeholder. Larger
   elements receive full detail. See [lod_for](crates/render/src/lib.rs).
 - **Sketch mode** perturbs rendered outlines while preserving stored geometry.
-- **Text** — egui draws a rotated label overlay above Vello. Text being edited is drawn once by the inline editor.
+- **Text** — egui draws rotated labels above the scene. Text being edited is drawn once by the inline editor.
 - **Export** — the SVG writer serializes scene objects. PNG uses resvg in a dedicated web worker or in-process on native.
   The web raster buffer is capped at 256 MiB. SVG embeds uploaded PNG and JPEG data.
   The rasterizer loads the same Ubuntu Light font bundled with egui. JSON is a lossy scene dump for inspection (D12).
@@ -302,8 +309,9 @@ compiler and operate on existing objects.
 
 ## 8. Rendering backends
 
-The interactive editor needs a wgpu surface. Failure to acquire a compatible
-adapter or render state stops startup. The web editor requires WebGPU.
+Native startup requires a wgpu surface and compatible adapter. The browser
+requires a WebGL 2 context. The startup panel reports load and graphics
+failures and offers a reload action.
 Offscreen viewport capture and PNG export use the SVG rasterizer. A headless
 host can render a viewport without an editor surface. See the
 [screenshot scopes](API.md#see-the-current-board).

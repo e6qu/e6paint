@@ -1,4 +1,4 @@
-//! Scene → Vello display list, standalone SVG and rasterized PNG.
+//! Shared scene geometry, Vello display lists, standalone SVG and rasterized PNG.
 //!
 //! The shell owns GPU resources and the interactive label overlay. SVG carries
 //! text and uploaded images so the export worker needs no access to the board.
@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-mod hatch;
+pub mod hatch;
 pub mod label;
 pub mod lcg;
 pub mod lighting;
@@ -40,7 +40,7 @@ pub enum Lod {
     Full,
 }
 
-fn lod_for(camera: &Camera, bounds: Aabb) -> Lod {
+pub fn lod_for(camera: &Camera, bounds: Aabb) -> Lod {
     let size = bounds.size();
     let screen_max = (size.width.max(size.height)) * camera.zoom;
     if screen_max < 2.0 {
@@ -230,7 +230,11 @@ pub fn build_display_list_themed(
             }
             ElementKind::Sector => {
                 // Slice geometry arrives as a polygon in element points; fill it closed.
-                let mut polygon: Vec<Point> = element.points.clone();
+                let mut polygon: Vec<Point> = element
+                    .points
+                    .iter()
+                    .map(|&p| camera.world_to_screen(p))
+                    .collect();
                 if let Some(first) = polygon.first().copied() {
                     polygon.push(first);
                 }
@@ -347,7 +351,7 @@ fn closed_path(points: Vec<Point>) -> BezPath {
 
 /// Subdivide every edge and jitter interior vertices perpendicular to it — the
 /// hand-drawn look. Deterministic per seed; corners stay anchored.
-fn rough_polygon(points: Vec<Point>, seed: u64, amplitude: f64) -> Vec<Point> {
+pub fn rough_polygon(points: Vec<Point>, seed: u64, amplitude: f64) -> Vec<Point> {
     let count = points.len();
     if count < 2 {
         return points;
@@ -362,7 +366,8 @@ fn rough_polygon(points: Vec<Point>, seed: u64, amplitude: f64) -> Vec<Point> {
         if length < 1.0 {
             continue;
         }
-        let steps = (length / 26.0).ceil().max(1.0) as usize;
+        // Extreme zoom can put the opposite corner millions of pixels offscreen.
+        let steps = (length / 26.0).ceil().clamp(1.0, 1024.0) as usize;
         let mut rng = Lcg::from_seed(seed ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (nx, ny) = (-dy / length, dx / length);
         for step in 1..steps {
@@ -438,7 +443,7 @@ fn line_stroke(pattern: Pattern, width: f64) -> Stroke {
     }
 }
 
-fn markers(element: &Element, path: &[Point]) -> Vec<(Tip, Vec<Point>)> {
+pub fn markers(element: &Element, path: &[Point]) -> Vec<(Tip, Vec<Point>)> {
     let mut shapes = Vec::new();
     if path.len() < 2 {
         return shapes;
@@ -546,7 +551,7 @@ fn element_transform(camera: &Camera, element: &Element) -> Affine {
 }
 
 /// World-space AABB of the rotated bounds (for culling and hover).
-fn rotated_region_aabb(element: &Element) -> Aabb {
+pub fn rotated_region_aabb(element: &Element) -> Aabb {
     if element.rotation == 0.0 {
         return element.bounds;
     }
@@ -1032,7 +1037,7 @@ pub struct Raster {
 }
 
 /// CPU-render the visible world region into RGBA pixels — the view-only fallback for
-/// environments without WebGPU, and the same path PNG export uses. Deterministic.
+/// environments without a GPU, and the same path PNG export uses. Deterministic.
 pub fn rasterize_view(
     elements: &[Element],
     camera: &Camera,

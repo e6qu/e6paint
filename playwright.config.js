@@ -13,15 +13,10 @@ module.exports = {
   workers: 1,
   use: {
     baseURL: "http://127.0.0.1:4173",
-    // Headless Chromium needs explicit opt-in for WebGPU, which the app
-    // requires (it refuses to start without a GPU surface).
-    launchOptions: {
-      args: ["--enable-unsafe-webgpu"],
-    },
   },
   webServer: [
     {
-      command: "trunk serve --port 4173",
+      command: "NO_COLOR=true trunk serve --port 4173",
       cwd: "crates/app",
       url: "http://127.0.0.1:4173",
       reuseExistingServer: true,

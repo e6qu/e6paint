@@ -14,6 +14,18 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 | Top right | Open Presentations or Scenes, present, project, start a timer, view comments and participants, share, change theme or reset local state. |
 | Bottom right | Pan, open the minimap or layers, fit the board and check shortcuts. Click the zoom percentage for grid and motion settings. |
 
+## Use a touchscreen
+
+Tap a tool and then tap the canvas to place an object. Drag with one finger
+to draw or move a selection. Use two fingers to pan and pinch to zoom, even
+with a drawing tool selected.
+
+In [Templates](https://e6qu.github.io/e6paint/?demo=1), use the play icon
+to present or tap a preview to edit. Tap a topic or scripted button to follow
+its path. The bottom arrows move between slides and the house returns to the
+board. On an animated slide, use the top bar to pause, resume or scrub. Pinch
+to pause for a closer look. Resume to follow the scripted camera again.
+
 ## Draw and connect
 
 - **Place once.** Click a tool, then the board. You can also drag a tool

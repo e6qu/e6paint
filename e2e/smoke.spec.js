@@ -16,6 +16,7 @@ test("app boots, paints the canvas, and stays quiet in the console", async ({
 
   // The app logs this only after egui has actually run a frame.
   await waitPainted(page, consoleLines);
+  await expect(page.locator("#startup")).toBeHidden();
 
   // The app fails loudly by contract; any of these in the console is a defect.
   const problems = consoleLines.filter(
@@ -23,7 +24,8 @@ test("app boots, paints the canvas, and stays quiet in the console", async ({
       t.startsWith("error:") ||
       t.includes("panicked") ||
       t.includes("refusing to start") ||
-      t.includes("WebGPU")
+      t.startsWith("pageerror:") ||
+      t.includes("failed to start eframe")
   );
   expect(problems, `console problems: ${problems.join(" | ")}`).toEqual([]);
 });

@@ -703,7 +703,7 @@ impl BoardApi {
                         .filter_map(|id| self.element(*id).ok().map(|f| f.bounds))
                         .reduce(Aabb::union)
                 }) {
-                    self.camera = self.slide_camera(b, self.last_viewport);
+                    self.camera = self.template_camera(b, self.last_viewport);
                 }
                 self.selection.set([id]);
             }

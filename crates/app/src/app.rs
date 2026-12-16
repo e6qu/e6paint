@@ -12,15 +12,19 @@ use web_time::{Duration, Instant};
 use e6_collab::{self, Backoff, ClientIdentity, Outbox, SendThrottle, frame, presence_json};
 use e6_doc::{BoardDoc, ElementSpec};
 use e6_editor::{Selection, Tool, gesture, resize};
+#[cfg(not(target_arch = "wasm32"))]
 use e6_render::build_display_list_themed;
 use e6_scene::{
     Aabb, Camera, Element, ElementId, ElementKind, MAX_ZOOM, MIN_ZOOM, Point, Size, welcome_board,
 };
 use e6_scene::{Anchor, Form, Route, Side, Tip};
+#[cfg(target_arch = "wasm32")]
+use e6_ui::WebRenderer as Renderer;
 use e6_ui::{
     BoardView, CanvasViewport, Chrome, DrawerTab, HudAvailability, HudCommand, HudState,
     draw_canvas_text,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use vello::Scene;
 mod animation;
 mod api;
@@ -36,6 +40,7 @@ mod tutorial;
 pub use api::{BoardCommand, ExportFormat, Navigation, ProjectionAction, Target};
 pub use capture::ScreenshotScope;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::gfx::{FrameJob, Gfx, VelloCallback};
 use crate::storage;
 
@@ -150,6 +155,7 @@ pub struct E6App {
     inbox: Option<crate::server::Inbox>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Renderer {
     gfx: Arc<Mutex<Gfx>>,
     frame_job: Arc<Mutex<Option<FrameJob>>>,
@@ -215,6 +221,7 @@ pub struct BoardApi {
     #[cfg(target_arch = "wasm32")]
     relay_http_base: String,
     fitted: bool,
+    template_fit: Option<(Aabb, Camera)>,
     chrome: Chrome,
     last_preferences: Option<preferences::Preferences>,
     previous_view: Option<Camera>,
@@ -226,6 +233,7 @@ pub struct BoardApi {
     /// Retain the origin until egui takes ownership or a quick drag ends.
     pending_press: Option<egui::Pos2>,
     wheel_on_canvas: bool,
+    pinching: bool,
     /// Dot grid on/off (the canvas dots are a visual aid, not content).
     show_grid: bool,
     /// A committed gesture is not yet autosaved.
@@ -267,18 +275,25 @@ pub struct BoardApi {
 
 impl E6App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
-        // eframe paints through wgpu only (glow is not enabled), so a missing render
-        // state means startup already failed upstream; refuse loudly rather than
-        // degrade into a canvas that could never be drawn.
-        let render_state = cc
-            .wgpu_render_state
-            .as_ref()
-            .ok_or_else(|| "eframe wgpu render state unavailable; refusing to start".to_owned())?;
-        let gfx = Arc::new(Mutex::new(Gfx::new(
-            &render_state.device,
-            render_state.target_format,
-        )));
+        #[cfg(target_arch = "wasm32")]
+        let renderer = Renderer::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let renderer = {
+            let render_state = cc.wgpu_render_state.as_ref().ok_or_else(|| {
+                "eframe wgpu render state unavailable; refusing to start".to_owned()
+            })?;
+            let gfx = Arc::new(Mutex::new(Gfx::new(
+                &render_state.device,
+                render_state.target_format,
+            )));
+            Renderer {
+                gfx,
+                frame_job: Arc::new(Mutex::new(None)),
+            }
+        };
         e6_ui::configure(&cc.egui_ctx);
+        #[cfg(target_arch = "wasm32")]
+        api::install_wake(cc.egui_ctx.clone());
         let mut app = BoardApi::empty();
         if let Err(err) = app.restore_defaults() {
             app.fail(format!("Could not restore drawing defaults: {err}"));
@@ -315,10 +330,7 @@ impl E6App {
             api: app,
             #[cfg(target_arch = "wasm32")]
             context: cc.egui_ctx.clone(),
-            renderer: Renderer {
-                gfx,
-                frame_job: Arc::new(Mutex::new(None)),
-            },
+            renderer,
             #[cfg(not(target_arch = "wasm32"))]
             inbox: None,
         })
@@ -389,6 +401,7 @@ impl BoardApi {
             #[cfg(target_arch = "wasm32")]
             relay_http_base: RELAY_HTTP_BASE.to_owned(),
             fitted: false,
+            template_fit: None,
             chrome: Chrome::default(),
             last_preferences: Some(preferences::Preferences::default()),
             previous_view: None,
@@ -397,6 +410,7 @@ impl BoardApi {
             pan_drag: false,
             pending_press: None,
             wheel_on_canvas: false,
+            pinching: false,
             show_grid: true,
             dirty: false,
             restore_error: None,
@@ -2777,6 +2791,45 @@ impl BoardApi {
     }
 
     /// Wheel pans the hovered canvas. Pinch or command-wheel zooms at the pointer.
+    /// One touch can already have started a draft when the second arrives.
+    /// Keep ownership through the final release, including a synthesized click.
+    fn pinch(&mut self, response: &egui::Response, viewport: CanvasViewport) -> bool {
+        let (touch, down) = response.ctx.input(|i| (i.multi_touch(), i.any_touches()));
+        if !self.pinching
+            && let Some(t) = touch
+            && viewport.rect.contains(t.center_pos)
+            && response.ctx.layer_id_at(t.center_pos) == Some(response.layer_id)
+        {
+            self.pinching = true;
+            self.pending_press = None;
+            self.pan_drag = false;
+            for command in gesture::cancel(&mut self.gesture) {
+                if !matches!(command, gesture::Command::ClearSelection) {
+                    self.apply_command(command);
+                }
+            }
+        }
+        if !self.pinching {
+            return false;
+        }
+        self.pinching = down;
+        if let Some(t) = touch {
+            let d = t.translation_delta * viewport.pixels_per_point;
+            if d.is_finite() && d != egui::Vec2::ZERO {
+                self.send(BoardCommand::Pan {
+                    delta: Point::new(d.x, d.y),
+                });
+            }
+            if t.zoom_delta.is_finite() && t.zoom_delta > 0. && t.zoom_delta != 1. {
+                self.send(BoardCommand::Zoom {
+                    at: viewport.local_pixels(t.center_pos),
+                    factor: t.zoom_delta,
+                });
+            }
+        }
+        true
+    }
+
     fn handle_camera_input(&mut self, response: &egui::Response, viewport: CanvasViewport) {
         // Smoothed wheel events outlive their source. A fit command or a scroll
         // inside a flyout must never leak residual motion into the next view.
@@ -2793,7 +2846,7 @@ impl BoardApi {
         let pointer = viewport.local_pixels(pos);
         let (scroll, zoom_delta, zoom_modifier) = response.ctx.input(|input| {
             (
-                if self.wheel_on_canvas || input.multi_touch().is_some() {
+                if self.wheel_on_canvas {
                     input.translation_delta()
                 } else {
                     egui::Vec2::ZERO
@@ -3865,7 +3918,6 @@ impl BoardApi {
             return;
         }
         let painter = ui.painter_at(viewport.rect);
-        let mut scene = Scene::new();
         if self.chrome.dark {
             e6_render::dark_palette(elements.to_mut());
         }
@@ -3879,49 +3931,67 @@ impl BoardApi {
                 self.shear,
             ));
         }
-        let stats = if self.shear != 0. {
-            e6_render::build_skewed_view(
-                &mut scene,
-                &self.camera,
-                size,
-                &elements,
-                self.doc.sketch(),
-                self.chrome.dark,
-                self.shear,
-            )
-        } else {
-            build_display_list_themed(
-                &mut scene,
-                &self.camera,
-                size,
-                &elements,
-                self.doc.sketch(),
-                self.show_grid && self.present.is_none(),
-                self.chrome.dark,
-            )
-        };
-        self.hud.zoom = self.camera.zoom / viewport.pixels_per_point;
-        self.hud.visible_elements = stats.visible;
-
-        let job = FrameJob {
-            scene,
-            dark: self.chrome.dark,
-            width: size.width as u32,
-            height: size.height as u32,
-        };
-        match renderer.frame_job.lock() {
-            Ok(mut slot) => *slot = Some(job),
-            Err(poisoned) => log::error!("frame job mutex poisoned: {poisoned}"),
-        }
-
-        let callback = eframe::egui_wgpu::Callback::new_paint_callback(
-            viewport.rect,
-            VelloCallback {
-                gfx: renderer.gfx.clone(),
-                job: renderer.frame_job.clone(),
+        #[cfg(target_arch = "wasm32")]
+        let visible = renderer.paint(
+            &painter,
+            viewport,
+            &self.camera,
+            &elements,
+            e6_ui::WebStyle {
+                sketch: self.doc.sketch(),
+                grid: self.show_grid && self.present.is_none(),
+                dark: self.chrome.dark,
+                shear: self.shear,
             },
         );
-        painter.add(callback);
+        #[cfg(not(target_arch = "wasm32"))]
+        let visible = {
+            let mut scene = Scene::new();
+            let stats = if self.shear != 0. {
+                e6_render::build_skewed_view(
+                    &mut scene,
+                    &self.camera,
+                    size,
+                    &elements,
+                    self.doc.sketch(),
+                    self.chrome.dark,
+                    self.shear,
+                )
+            } else {
+                build_display_list_themed(
+                    &mut scene,
+                    &self.camera,
+                    size,
+                    &elements,
+                    self.doc.sketch(),
+                    self.show_grid && self.present.is_none(),
+                    self.chrome.dark,
+                )
+            };
+
+            let job = FrameJob {
+                scene,
+                dark: self.chrome.dark,
+                width: size.width as u32,
+                height: size.height as u32,
+            };
+            match renderer.frame_job.lock() {
+                Ok(mut slot) => *slot = Some(job),
+                Err(poisoned) => log::error!("frame job mutex poisoned: {poisoned}"),
+            }
+
+            let callback = eframe::egui_wgpu::Callback::new_paint_callback(
+                viewport.rect,
+                VelloCallback {
+                    gfx: renderer.gfx.clone(),
+                    job: renderer.frame_job.clone(),
+                },
+            );
+            painter.add(callback);
+            stats.visible
+        };
+        self.hud.zoom = self.camera.zoom / viewport.pixels_per_point;
+        self.hud.visible_elements = visible;
         if let Err(err) = draw_canvas_text(
             &painter,
             &self.camera,
@@ -4211,6 +4281,9 @@ impl eframe::App for E6App {
             self.api.chrome.projecting = projection::active();
         }
         self.api.board_ui(ui, &self.renderer);
+        if self.api.in_motion() || self.api.pending_capture.is_some() {
+            ui.ctx().request_repaint();
+        }
         #[cfg(target_arch = "wasm32")]
         self.api.publish_address();
         self.api.submit_capture(ui.ctx());
@@ -4221,8 +4294,19 @@ impl eframe::App for E6App {
     }
 }
 impl BoardApi {
+    fn in_motion(&self) -> bool {
+        self.camera_tween.is_some()
+            || self.animation.as_ref().is_some_and(|a| a.running())
+            || self
+                .tutorial
+                .as_ref()
+                .is_some_and(|course| course.running())
+    }
+
     fn board_ui(&mut self, ui: &mut egui::Ui, renderer: &Renderer) {
-        ui.ctx().request_repaint();
+        // The relay, address bar and asynchronous file operations can change
+        // without pointer input. Poll them slowly while the board is still.
+        ui.ctx().request_repaint_after(Duration::from_millis(150));
         let now = Instant::now();
         if let Some(last) = self.last_frame {
             let delta_ms = now.duration_since(last).as_secs_f32() * 1000.0;
@@ -4429,8 +4513,11 @@ impl BoardApi {
                 egui::Id::unique("presentation_canvas"),
                 egui::Sense::click_and_drag(),
             );
-            self.handle_camera_input(&response, viewport);
-            if response.dragged() {
+            let pinching = self.pinch(&response, viewport);
+            if !pinching {
+                self.handle_camera_input(&response, viewport);
+            }
+            if !pinching && response.dragged() {
                 let d = response.drag_delta() * viewport.pixels_per_point;
                 self.send(BoardCommand::Pan {
                     delta: Point::new(d.x, d.y),
@@ -4451,7 +4538,11 @@ impl BoardApi {
                 e6_ui::scene_inset(ui.ctx(), stage.bounds, &elements, corners);
             }
             self.turn_scene(&mut elements);
-            if let Some(pos) = response.hover_pos() {
+            if !pinching
+                && let Some(pos) = response
+                    .interact_pointer_pos()
+                    .or_else(|| response.hover_pos())
+            {
                 let display = self.camera.screen_to_world(viewport.local_pixels(pos));
                 let p = self.unturn(display);
                 let frames = self.presentation_frames();
@@ -4539,10 +4630,19 @@ impl BoardApi {
             return;
         }
         if self.fitted && self.last_viewport != viewport.size() {
-            self.camera.pan_by(Point::new(
-                (viewport.size().width - self.last_viewport.width) / 2.,
-                (viewport.size().height - self.last_viewport.height) / 2.,
-            ));
+            // Refit an untouched template on rotation. Once the user has
+            // navigated, preserve their zoom and world-space center instead.
+            if let Some((bounds, fit)) = self.template_fit.take()
+                && self.camera_tween.as_ref().map_or(self.camera, |t| t.to) == fit
+            {
+                self.camera_tween = None;
+                self.camera = self.template_camera(bounds, viewport.size());
+            } else {
+                self.camera.pan_by(Point::new(
+                    (viewport.size().width - self.last_viewport.width) / 2.,
+                    (viewport.size().height - self.last_viewport.height) / 2.,
+                ));
+            }
         }
         self.last_viewport = viewport.size();
         if !self.fitted {
@@ -4739,11 +4839,13 @@ impl BoardApi {
                 self.send(BoardCommand::FinishEditing {});
             }
         }
-        if !read_only {
-            self.context_menu(&response, viewport, &elements);
+        if !self.pinch(&response, viewport) {
+            if !read_only {
+                self.context_menu(&response, viewport, &elements);
+            }
+            self.handle_camera_input(&response, viewport);
+            self.handle_canvas_gesture(&response, viewport);
         }
-        self.handle_camera_input(&response, viewport);
-        self.handle_canvas_gesture(&response, viewport);
         let elements = if response.clicked()
             || response.dragged()
             || response.drag_stopped()

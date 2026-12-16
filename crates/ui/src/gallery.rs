@@ -183,7 +183,7 @@ pub fn inset_in(
     }
 }
 
-fn shaded_preview(
+pub(super) fn shaded_preview(
     polygon: &[Point],
     b: Aabb,
     style: e6_render::lighting::Ramp,
@@ -268,7 +268,7 @@ pub(super) fn preview_element(
     if e.is_line() {
         painter.add(egui::Shape::line(
             e.path().iter().copied().map(px).collect(),
-            Stroke::new(1., rgb(e.color)),
+            Stroke::new(1., rgb(e.stroke_color)),
         ));
         return;
     }
@@ -339,7 +339,11 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: 
     let image = Rect::from_min_size(r.min, vec2(width, h));
     let caption = Rect::from_min_max(image.left_bottom(), r.max);
     let story = matches!(t.category(), "Presentations" | "Animation" | "Scenes");
-    let play = Rect::from_center_size(caption.right_center() - vec2(20., 0.), vec2(32., 32.));
+    let touch = ui.ctx().input(|i| i.has_touch_screen());
+    let play = Rect::from_center_size(
+        caption.right_center() - vec2(20., 0.),
+        egui::Vec2::splat(if touch { 40. } else { 32. }),
+    );
     let pick = action(ui, image, t.title()).on_hover_text(t.description());
     let name = action(
         ui,
@@ -357,14 +361,23 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: 
     };
     ui.painter()
         .rect_filled(image, 9., ui.visuals().faint_bg_color);
-    let scrub = if story && !reduced && pick.hovered() {
+    let scrub = if story && !touch && !reduced && pick.hovered() {
         pick.hover_pos()
             .map(|pos| ((pos.x - image.left()) / image.width()).clamp(0., 1.))
     } else {
         None
     };
     let count = preview(ui, image.shrink(3.), t, scheme, scrub);
-    if count > 1 && width > 206. {
+    ui.painter()
+        .rect_stroke(r, 9., border, egui::StrokeKind::Inside);
+    let title = ui.painter().text(
+        caption.left_center() + vec2(11., 0.),
+        Align2::LEFT_CENTER,
+        t.title(),
+        FontId::proportional(14.),
+        ui.visuals().strong_text_color(),
+    );
+    if count > 1 && play.left() - title.right() > 62. {
         ui.painter().text(
             play.left_center() - vec2(9., 0.),
             Align2::RIGHT_CENTER,
@@ -373,15 +386,6 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: 
             ui.visuals().weak_text_color(),
         );
     }
-    ui.painter()
-        .rect_stroke(r, 9., border, egui::StrokeKind::Inside);
-    ui.painter().text(
-        caption.left_center() + vec2(11., 0.),
-        Align2::LEFT_CENTER,
-        t.title(),
-        FontId::proportional(14.),
-        ui.visuals().strong_text_color(),
-    );
     if pick.clicked() || name.clicked() {
         *cmd = HudCommand::UseTemplate {
             template: t,
@@ -506,7 +510,14 @@ impl Chrome {
         let cols = ((width + 12.) / 202.).floor().clamp(1., 4.) as usize;
         let card = (width + 12.) / cols as f32 - 12.;
         let compact = width < 830.;
-        let header_footer = if compact { 232. } else { 186. };
+        let short = size.y < 460. && width >= 440.;
+        let header_footer = if short {
+            132.
+        } else if compact {
+            232.
+        } else {
+            186.
+        };
         let height = (size.y - header_footer).max(100.).min(if cols == 4 {
             3. * (card * 0.51 + 40.) + 24.
         } else {
@@ -527,12 +538,12 @@ impl Chrome {
                     super::tutorial::launch(ui,cmd);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = glyph(ui, Icon::Close, "Close templates", false, 30.).clicked();
-                        if !compact {
-                            submit = self.template_field(ui, 260.);
+                        if !compact || short {
+                            submit = self.template_field(ui, (width - 228.).min(260.));
                         }
                     });
                 });
-                if compact {
+                if compact && !short {
                     ui.horizontal(|ui| {
                         submit = self.template_field(ui, width - 46.);
                     });
@@ -644,9 +655,10 @@ impl Chrome {
                             });
                         }
                     });
+                if short { return; }
                 ui.add_space(10.);
                 ui.horizontal_wrapped(|ui| {
-                    ui.weak("Objects");
+                    if width >= 270. { ui.weak("Objects"); }
                     for (entry, icon, label) in [
                         (
                             LibraryEntry::Sticky,

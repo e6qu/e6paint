@@ -1,6 +1,6 @@
 [package]
 name = "e6-app"
-description = "e6paint application shell: eframe + egui + Vello on native and web"
+description = "e6paint application shell: eframe + egui + Vello on native, WebGL 2 on web"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -25,12 +25,12 @@ e6-layout.workspace = true
 e6-editor.workspace = true
 e6-render.workspace = true
 e6-ui.workspace = true
-eframe.workspace = true
 egui.workspace = true
 vello.workspace = true
 log.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { workspace = true, features = ["default"] }
 env_logger.workspace = true
 axum.workspace = true
 tokio.workspace = true
@@ -39,6 +39,7 @@ dirs.workspace = true
 rfd.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { workspace = true, features = ["glow", "default_fonts", "web_screen_reader"] }
 console_error_panic_hook.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true

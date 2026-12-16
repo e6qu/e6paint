@@ -14,7 +14,7 @@ from the repository root.
   on Ubuntu. Rustup reads [rust-toolchain.toml](rust-toolchain.toml) here
   and installs Rust 1.98.1, rustfmt, Clippy and the WebAssembly target.
 - For the web build, install Trunk and the matching wasm-bindgen CLI with
-  `make install-tools`. Use a WebGPU browser to run the editor.
+  `make install-tools`. Use a browser with WebGL 2 to run the editor.
 - For browser tests, install Node.js with npm. The
   [lockfile](package-lock.json) pins Playwright. The native tests need
   permission to bind loopback ports.
@@ -130,6 +130,21 @@ Stop unrelated servers first. The test relay writes `target/e2e-relay.log`
 and `target/e2e-relay.db`. To isolate a failure, try
 `npm run test:e2e -- --grep tutorial --headed`. If Chromium is missing,
 run `npm run pw:install` from the repository root.
+
+### Mobile browser checks
+
+Install Google Chrome locally. `npm run pw:install` downloads Chromium and
+Playwright Firefox. Run `npm run test:mobile` with a graphical session.
+It serves a release build on port 4180. The [mobile suite](e2e/demos.mobile.js)
+opens every template with WebGPU disabled, checks rendered pixels after
+rotation, taps through a presentation, tests pinch gestures and checks startup
+errors. Chrome uses DevTools touch points. Firefox receives DOM touch events.
+
+These are desktop engines with phone-sized viewports. For Android verification,
+open the deployed gallery on a phone in both Chrome and Firefox. Check rotation
+during playback, two-finger pan and zoom, text editing with the keyboard open,
+and returning from the background. Record the device, browser version and any
+graphics errors with the results.
 
 ### Dependency audit
 

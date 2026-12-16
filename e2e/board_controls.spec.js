@@ -5,7 +5,7 @@ test.use({
   viewport: { width: 1360, height: 840 },
   launchOptions: {
     headless: false,
-    args: ["--enable-unsafe-webgpu", "--force-device-scale-factor=1"],
+    args: ["--force-device-scale-factor=1"],
   },
 });
 

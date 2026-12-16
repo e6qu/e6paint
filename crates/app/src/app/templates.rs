@@ -121,15 +121,7 @@ impl BoardApi {
         self.selection.set([root]);
         self.fitted = true;
         let v = self.last_viewport;
-        let area = Size::new(
-            (v.width - 160. * self.pixels_per_point).max(v.width * 0.6),
-            (v.height - 288. * self.pixels_per_point).max(v.height * 0.5),
-        );
-        let mut camera = Self::camera_fit(Aabb::from_min_size(origin, size), area);
-        camera.pan_by(Point::new(
-            (v.width - area.width) * 0.5,
-            (v.height - area.height) * 0.5 + 24. * self.pixels_per_point,
-        ));
+        let camera = self.template_camera(Aabb::from_min_size(origin, size), v);
         if present {
             self.camera = camera;
             let start = self
@@ -145,5 +137,26 @@ impl BoardApi {
             self.fly_to(camera);
         }
         Ok(frames)
+    }
+
+    pub(super) fn template_camera(&mut self, bounds: Aabb, viewport: Size) -> Camera {
+        let scale = self.pixels_per_point;
+        let small = viewport.width < 740. * scale || viewport.height < 460. * scale;
+        let (left, right, top, bottom) = if small {
+            (68., 8., 118., 66.)
+        } else {
+            (80., 80., 168., 120.)
+        };
+        let area = Size::new(
+            (viewport.width - (left + right) * scale).max(viewport.width * 0.6),
+            (viewport.height - (top + bottom) * scale).max(viewport.height * 0.4),
+        );
+        let mut camera = Self::camera_fit(bounds, area);
+        camera.pan_by(Point::new(
+            (viewport.width - area.width + (left - right) * scale) * 0.5,
+            (viewport.height - area.height + (top - bottom) * scale) * 0.5,
+        ));
+        self.template_fit = Some((bounds, camera));
+        camera
     }
 }
