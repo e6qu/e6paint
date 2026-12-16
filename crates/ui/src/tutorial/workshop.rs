@@ -231,7 +231,7 @@ impl LessonView<'_> {
             }
         } else if let Some(frame) = frame {
             if step.is_none() {
-                ui.label("Every object has a number called an ID. Your script uses these numbers to choose what moves.");
+                ui.label("Names start with @. Click a name below to change it. Type @ in your script to choose what moves.");
                 if primary(ui, "Write a script").clicked() {
                     *action = Some(Write);
                 }
@@ -247,7 +247,7 @@ impl LessonView<'_> {
                 ui.horizontal(|ui| {
                     for (i, f) in self.scene.frames.iter().enumerate() {
                         if ui
-                            .selectable_label(i == self.index, format!("Frame {}", f.id.raw()))
+                            .selectable_label(i == self.index, f.reference())
                             .clicked()
                         {
                             *action = Some(Build { frame: i + 1 });
@@ -286,7 +286,7 @@ impl LessonView<'_> {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(14., 14.), Sense::hover());
                     ui.painter().rect_filled(r, 3., rgb(e.color));
-                    let title = format!("{}    ·    ID {}", name(e), e.id.raw());
+                    let title = name(e);
                     if e.id == frame.id {
                         ui.label(title);
                     } else if ui
@@ -296,6 +296,14 @@ impl LessonView<'_> {
                         self.tools.selected = Some(e.id);
                         self.tools.drawing = None;
                     }
+                    let rename = ui.button(e.reference()).on_hover_text("Rename in scripts");
+                    egui::Popup::menu(&rename)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            if let Some(name) = crate::reference_editor(ui, e) {
+                                *action = Some(Rename { id: e.id, name });
+                            }
+                        });
                     if !e.text.is_empty() {
                         ui.add(egui::Label::new(&e.text).truncate());
                     }

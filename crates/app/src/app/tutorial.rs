@@ -79,11 +79,11 @@ impl Course {
             if code.is_empty() {
                 return Err(format!(
                     "Start with frame {} on the first line. Press Enter to see the next instruction.",
-                    first.id.raw()
+                    first.reference()
                 ));
             }
             if code == ["frame"] {
-                return Err("Now add object and the number of your shape on a new line.".into());
+                return Err("Now add object and the @name of your shape on a new line.".into());
             }
             if code == ["frame", "object"] {
                 return Err("Add a movement on line 3. Start with after and give time, size, turn, X and Y.".into());
@@ -129,6 +129,15 @@ impl Course {
             return Err("Choose an opaque color".into());
         }
         let id = self.stage.doc.insert_element(&spec).map_err(api::error)?;
+        let base = match spec.kind {
+            ElementKind::Frame if index == 0 => "stage",
+            ElementKind::Frame => "destination",
+            ElementKind::Ellipse => "circle",
+            ElementKind::Text => "label",
+            _ if spec.diagram.form == e6_scene::Form::Triangle => "triangle",
+            _ => "rectangle",
+        };
+        self.stage.doc.assign_alias(id, base).map_err(api::error)?;
         self.stage.doc.commit();
         self.edit(true, index);
         if spec.kind != ElementKind::Frame {
@@ -136,6 +145,19 @@ impl Course {
             self.tools.drawing = None;
         }
         Ok(())
+    }
+
+    fn update_drafts(&mut self, before: &[Element]) {
+        let after = self.stage.doc.elements();
+        for draft in &mut self.drafts {
+            *draft = e6_editor::animation::rewrite_refs(draft, |token, _| {
+                let old = before.iter().find(|e| e.reference() == token)?;
+                after
+                    .iter()
+                    .find(|e| e.id == old.id)
+                    .map(Element::reference)
+            });
+        }
     }
 
     fn apply(&mut self, action: LessonAction) -> Result<(), String> {
@@ -223,10 +245,19 @@ impl Course {
                 self.tools.selected = Some(id);
                 Ok(())
             }
+            Rename { id, name } => {
+                let before = self.stage.doc.elements();
+                self.stage.execute(BoardCommand::NameElement { id, name })?;
+                self.update_drafts(&before);
+                self.edit(true, self.stage.present.unwrap_or_default());
+                Ok(())
+            }
             Undo => {
+                let before = self.stage.doc.elements();
                 if !self.stage.doc.undo().map_err(api::error)? {
                     return Err("Nothing to undo".into());
                 }
+                self.update_drafts(&before);
                 let index = self
                     .stage
                     .present
@@ -310,7 +341,7 @@ impl Course {
             "intro":l.intro,"task":l.task,"watch":l.watch,"source":self.drafts[self.current],"example":scene.remap(l.example),
             "syntax":l.syntax,"location":l.location,"replace": [l.target.start,l.target.end],"edit":scene.remap(l.edit),
             "building":self.building,"required":scene.needs.map(Step::prompt),"frame":self.stage.present.and_then(|i|scene.frames.get(i)).map(|f|f.id),
-            "elements":elements.iter().map(|e|json!({"id":e.id,"name":e6_ui::tutorial::name(e),"bounds":e.bounds,"fill":e.color,"text":e.text})).collect::<Vec<_>>(),
+            "elements":elements.iter().map(|e|json!({"id":e.id,"reference":e.reference(),"name":e6_ui::tutorial::name(e),"bounds":e.bounds,"fill":e.color,"text":e.text})).collect::<Vec<_>>(),
             "solved":self.feedback.as_ref().and_then(|r|r.as_ref().ok()),"error":self.feedback.as_ref().and_then(|r|r.as_ref().err()),
             "completed":self.completed,"animation":self.stage.animation.as_ref().map(animation::Animation::state),
             "lessons":self.lessons.iter().map(|l|json!({"section":l.section,"title":l.title})).collect::<Vec<_>>()})
@@ -430,8 +461,9 @@ impl BoardApi {
                 return Err("Run your current draft before keeping it".into());
             }
             let mut elements = course.stage.doc.elements();
+            let source = e6_editor::animation::resolve(&course.last_run, &elements)?;
             let first = elements.first_mut().ok_or("Missing workshop frame")?;
-            first.script = course.last_run.clone();
+            first.script = source;
             let size = elements
                 .iter()
                 .map(|e| e.bounds)

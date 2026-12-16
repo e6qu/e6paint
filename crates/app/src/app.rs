@@ -4640,6 +4640,9 @@ impl BoardApi {
         if draft.panel != controls.panel {
             self.send(BoardCommand::Panel { tab: draft.panel });
         }
+        if let Some((id, name)) = self.chrome.name_edit.take() {
+            self.send(BoardCommand::NameElement { id, name });
+        }
         if let Some(action) = self.chrome.deck_action.take()
             && let Err(e) = self.execute(BoardCommand::Deck { action })
         {

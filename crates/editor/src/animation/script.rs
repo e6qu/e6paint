@@ -73,8 +73,17 @@ impl Timeline {
 }
 
 pub fn remap(source: &str, lookup: impl Fn(ElementId) -> Option<ElementId>) -> String {
+    rewrite_refs(source, |token, _| {
+        let id = ElementId::from_raw(token.parse().ok()?);
+        lookup(id).map(|id| id.raw().to_string())
+    })
+}
+
+/// Translate only reference operands. Keep the author's comments, literal labels,
+/// spacing and numeric expressions byte-for-byte, even in unfinished drafts.
+pub fn rewrite_refs(source: &str, mut lookup: impl FnMut(&str, usize) -> Option<String>) -> String {
     let mut out = String::new();
-    for line in source.split_inclusive('\n') {
+    for (index, line) in source.split_inclusive('\n').enumerate() {
         let (code, comment) = line.split_at(line.find('#').unwrap_or(line.len()));
         let mut remaining = None;
         for word in code.split_inclusive(char::is_whitespace) {
@@ -91,10 +100,8 @@ pub fn remap(source: &str, lookup: impl Fn(ElementId) -> Option<ElementId>) -> S
                     }
                     Some(n) if *n > 0 => {
                         *n -= 1;
-                        if let Ok(id) = token.parse::<u64>()
-                            && let Some(new) = lookup(ElementId::from_raw(id))
-                        {
-                            out.push_str(&new.raw().to_string());
+                        if let Some(new) = lookup(token, index + 1) {
+                            out.push_str(&new);
                             out.push_str(&word[token.len()..]);
                             continue;
                         }
@@ -107,6 +114,55 @@ pub fn remap(source: &str, lookup: impl Fn(ElementId) -> Option<ElementId>) -> S
         out.push_str(comment);
     }
     out
+}
+
+/// Bind names before validation and storage. Duplicate names can arrive
+/// concurrently from peers and must never select an arbitrary object.
+pub fn resolve(source: &str, elements: &[Element]) -> Result<String, String> {
+    if source.len() > 32768 {
+        return Err("Keep scripts under 32 KiB".into());
+    }
+    if !source.contains('@') {
+        return Ok(source.to_owned());
+    }
+    let mut names = BTreeMap::new();
+    for e in elements {
+        names
+            .entry(e.reference())
+            .and_modify(|v| *v = None)
+            .or_insert(Some(e.id));
+    }
+    let mut error = None;
+    let bound = rewrite_refs(source, |word, line| {
+        if !word.starts_with('@') || error.is_some() {
+            return None;
+        }
+        match names.get(word) {
+            Some(Some(id)) => return Some(id.raw().to_string()),
+            Some(None) => {
+                error = Some(format!(
+                    "Line {line}: {word} matches multiple objects. Rename one in Layers."
+                ))
+            }
+            None => {
+                error = Some(format!(
+                    "Line {line}: Unknown name {word}. Type @ to choose an object."
+                ))
+            }
+        }
+        None
+    });
+    error.map_or(Ok(bound), Err)
+}
+
+pub fn named(source: &str, elements: &[Element]) -> String {
+    rewrite_refs(source, |token, _| {
+        let raw = token.parse::<u64>().ok()?;
+        elements
+            .iter()
+            .find(|e| e.id.raw() == raw)
+            .map(Element::reference)
+    })
 }
 
 pub fn parse(source: &str) -> Result<Timeline, String> {
@@ -125,7 +181,7 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
     let id = |s: &str| {
         s.parse::<u64>()
             .map(ElementId::from_raw)
-            .map_err(|_| "Expected an element ID".to_string())
+            .map_err(|_| "Expected an @name or element ID".to_string())
     };
     let lines = source.lines().collect::<Vec<_>>();
     let mut pc = 0;
@@ -370,7 +426,7 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
     events.sort_by_key(|e| e.0);
     let clip = Timeline {
         events,
-        frame: stage.ok_or("Specify a frame ID")?,
+        frame: stage.ok_or("Start with frame and its @name")?,
         tracks,
         mode,
         next,

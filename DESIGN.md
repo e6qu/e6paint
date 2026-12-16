@@ -246,6 +246,13 @@ the root frame ID. Custom paths store a shared frame ID in diagram metadata.
 Order remains independent of paint order. Containment determines a topic's
 immediate parent. Ordinary documents without paths retain board-wide playback.
 
+Animation references use `@name` in the authoring view. A Loro element can
+carry a unique `alias`. Unnamed elements derive a reference from their kind
+and handle. The editor resolves only reference operands before compiling or
+saving. Stored operands retain their numeric IDs across renames and reordering.
+The UI and API format them with current names on read. Concurrent naming
+conflicts produce a binding error until the user disambiguates the names.
+
 Copy and duplicate expand a selected frame to its members and contained frames.
 After allocating all the new IDs the app restores membership, group boundaries,
 connector targets and script references in a single document commit.
@@ -256,7 +263,7 @@ model from visible sticky centers. Geometry, visibility, membership, deletion
 and snapshot changes invalidate the counts. Editing a badge clears its
 counter role in the same commit, so undo restores the live count.
 
-The optional Loro `script` string stores source verbatim. Action edits clear
+The optional Loro `script` string stores source with numeric operands. Action edits clear
 the other representation in the same commit. The editor compiler expands a
 bounded sequence of arithmetic and timed instructions into parallel tracks.
 IDs use integer parsing and are remapped independently of expressions during

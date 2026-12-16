@@ -50,6 +50,10 @@ pub enum LessonAction {
         x: f32,
         y: f32,
     },
+    Rename {
+        id: ElementId,
+        name: String,
+    },
     Undo,
     Write,
     #[serde(skip)]
@@ -341,7 +345,7 @@ impl LessonView<'_> {
                             None if !clip.events.is_empty() && track.keys.len() == 1 => "Events",
                             None => "Camera",
                             Some(_) if !track.members.is_empty() => "Group",
-                            Some(id) => &format!("ID {}", id.raw()),
+                            Some(id) => &self.reference(id),
                         };
                         ui.add_sized(
                             vec2(64., 24.),
@@ -486,7 +490,7 @@ impl LessonView<'_> {
             for e in self.elements {
                 let (r, _) = ui.allocate_exact_size(vec2(12., 12.), egui::Sense::hover());
                 ui.painter().rect_filled(r, 3., crate::chrome::rgb(e.color));
-                ui.monospace(format!("{} {}  ", name(e), e.id.raw()));
+                ui.monospace(e.reference()).on_hover_text(name(e));
             }
         });
         ui.separator();
@@ -575,7 +579,16 @@ impl LessonView<'_> {
                             if narrow { 3. } else { 4. },
                             example.lines().count().clamp(5, 9) as f32,
                         ) as usize;
-                        if script_editor(ui, self.draft, Some(editor_id), width, rows).changed() {
+                        if script_editor(
+                            ui,
+                            self.draft,
+                            self.elements,
+                            Some(editor_id),
+                            width,
+                            rows,
+                        )
+                        .changed()
+                        {
                             action = Some(Edited);
                         }
                     });
@@ -634,7 +647,7 @@ impl LessonView<'_> {
                 && let Some(clip) = self.clip
                 && let Some((id, ms, dy)) = e6_editor::tutorial::rise(clip)
             {
-                ui.label(format!("Object {} rises {:.1}% of the frame height in {:.2} seconds. Try doubling the time and run again.",id.raw(),100.*dy, ms as f32/1000.));
+                ui.label(format!("Object {} rises {:.1}% of the frame height in {:.2} seconds. Try doubling the time and run again.",self.reference(id),100.*dy, ms as f32/1000.));
             } else if *solved {
                 ui.label(lesson.watch);
             }
@@ -681,6 +694,13 @@ impl LessonView<'_> {
         action
     }
 
+    fn reference(&self, id: ElementId) -> String {
+        self.elements
+            .iter()
+            .find(|e| e.id == id)
+            .map_or_else(|| format!("Missing {}", id.raw()), Element::reference)
+    }
+
     fn guide_line(&self, ui: &mut Ui, example: &str, tint: Color32) -> usize {
         let lines: Vec<_> = example.lines().collect();
         let completed = self.draft.rsplit_once('\n').map_or("", |(lines, _)| lines);
@@ -694,14 +714,19 @@ impl LessonView<'_> {
                     .unwrap_or_default()
                     .split_whitespace();
                 let Some(op) = words.next() else { continue };
-                let id = words.next().and_then(|s| s.parse::<u64>().ok());
+                let id = words.next().and_then(|s| {
+                    self.elements
+                        .iter()
+                        .find(|e| e.reference() == s || s.parse::<u64>() == Ok(e.id.raw()))
+                        .map(|e| e.id.raw())
+                });
                 if i == 0
                     && (op != "frame"
                         || id != self.scene.frames.first().map(|f| f.id.raw())
                         || words.next().is_some())
                 {
                     correction = Some(
-                        "Check the first line. Write frame, a space and the ID of your first frame.",
+                        "Check the first line. Write frame, a space and the name of your first frame.",
                     );
                     break;
                 }
@@ -711,7 +736,7 @@ impl LessonView<'_> {
                         || words.next().is_some())
                 {
                     correction = Some(
-                        "Check the second line. Write object and a shape ID from the list above.",
+                        "Check the second line. Write object and a shape name from the list above.",
                     );
                     break;
                 }
@@ -725,15 +750,15 @@ impl LessonView<'_> {
         let op = line.split_whitespace().next();
         let help = match op {
             Some("frame") => {
-                "Type this line, then press Enter. The word frame picks the scene. The number is its ID."
+                "Type this line, then press Enter. The word frame picks the scene. Type @ to choose its name."
             }
             Some("object") => {
-                "Type this line and press Enter. Use the ID of the shape you want to move."
+                "Type this line and press Enter. Use the name of the shape you want to move."
             }
             Some("camera") => {
                 "Choose the camera. The keys below it will change the view of the entire frame."
             }
-            Some("group") => "List two or more object IDs. They turn around the first object.",
+            Some("group") => "List two or more object names. They turn around the first object.",
             Some("wait") => "Hold this pose. The number is how many milliseconds to wait.",
             Some("at") => {
                 "Set a pose at a time measured from the start. Give time, scale, turn, X and Y in order."
@@ -749,11 +774,11 @@ impl LessonView<'_> {
             Some("end") => "End the repeated instructions here.",
             Some("loop") => "Choose how playback behaves when it reaches the end.",
             Some("hide" | "show") => {
-                "Set visibility. Write the object ID followed by the time in milliseconds."
+                "Set visibility. Write the object name followed by the time in milliseconds."
             }
-            Some("text") => "Write the label ID, the time and your own replacement words.",
+            Some("text") => "Write the label name, the time and your own replacement words.",
             Some("timer") => {
-                "Write the label ID, start and end times, then the two clock readings in seconds."
+                "Write the label name, start and end times, then the two clock readings in seconds."
             }
             Some("cue") => "Give this moment a name. You can jump to it during playback.",
             Some("locator") => "Set the time, then turn the overview on or off.",
@@ -764,7 +789,7 @@ impl LessonView<'_> {
                 "Pick an object, give a time and enter six digits for red, green and blue in hexadecimal."
             }
             Some("next") => {
-                "Link to the ID of your second frame. Run the script to see the transition."
+                "Link to the name of your second frame. Run the script to see the transition."
             }
             Some("#") => "Comments help you read a script. Playback ignores them.",
             _ => self.lessons[self.current].task,

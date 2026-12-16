@@ -21,7 +21,7 @@ regular editor, open **Templates** to add the same layouts to your saved board.
 [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
 or click the book beside Templates. On small screens the book is inside
 Templates. Build a scene on a blank practice canvas. Choose a background,
-draw a shape, find its ID and write a script that makes it rise. Each lesson
+draw a shape, give it a name like `@sun` and write a script that makes it rise. Each lesson
 shows an example and the syntax for a change to try. The 17
 lessons in five sections lead up to a film with two linked scenes.
 Use **Keep on board** after a preview to copy the drawing and current

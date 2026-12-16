@@ -985,6 +985,58 @@ fn preview_is_a_draft_and_slide_moves_survive_undo_redo_and_rewind() -> TestResu
 }
 
 #[test]
+fn named_scripts_follow_renames_without_rewriting_comments_or_captions() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let frame = make(&mut api, "Frame", 0)?;
+    let shape = make(&mut api, "Rect", 0)?;
+    let rename = |id, name: &str| json!({"op":"name_element","id":id,"name":name});
+    run(&mut api, rename(&frame, "@stage"))?;
+    run(&mut api, rename(&shape, "sun"))?;
+    for name in ["stage", "123", "@", "x y", "a#b"] {
+        assert!(run(&mut api, rename(&shape, name)).is_err());
+    }
+    let source = "frame @stage\n  object @sun  # @sun\ncaption 0 @sun\ncolor @sun 0 FFAA00\nafter 900 1 0 0 -0.3";
+    let check = run(&mut api, json!({"op":"check_script","source":source}))?;
+    assert!(
+        check["named_source"]
+            .as_str()
+            .is_some_and(|s| s.contains("object @sun"))
+    );
+    run(
+        &mut api,
+        json!({"op":"set_script","id":frame,"source":source}),
+    )?;
+    let doc = snapshot(&mut api)?;
+    assert_eq!(doc.frames()[0].reference(), "@stage");
+    assert_eq!(
+        e6_editor::animation::named(&doc.frames()[0].script, &doc.elements()),
+        source
+    );
+    run(&mut api, rename(&shape, "dawn"))?;
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["elements"][1]["reference"], "@dawn");
+    let new = source
+        .replace("object @sun", "object @dawn")
+        .replace("color @sun", "color @dawn");
+    assert_eq!(state["elements"][0]["named_script"], new);
+    assert_eq!(state["elements"][0]["script"], doc.frames()[0].script);
+    let error = run(&mut api, json!({"op":"check_script","source":source}))
+        .err()
+        .ok_or("Old name resolved")?;
+    assert!(error.to_string().contains("Line 2"));
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["elements"][0]["named_script"],
+        source
+    );
+    run(
+        &mut api,
+        json!({"op":"preview_script","source":source,"time_ms":420}),
+    )?;
+    Ok(())
+}
+
+#[test]
 fn animation_program_preserves_document_and_tracks_in_snapshots() -> TestResult<()> {
     let mut api = BoardApi::empty();
     let f = make(&mut api, "Frame", 0)?;
@@ -1503,6 +1555,20 @@ fn tutorial_uses_real_clips_and_keeps_practice_off_the_board() -> TestResult<()>
     let first = action(draw.clone())?;
     let id = first["elements"][2]["id"].clone();
     assert_ne!(id, 2);
+    let named = "frame @stage\nobject @circle # @circle\nafter 900 1 0 0 -0.3";
+    action(json!({"kind":"run","source":named}))?;
+    let renamed = action(json!({"kind":"rename","id":id,"name":"sun"}))?;
+    assert_eq!(
+        renamed["source"],
+        named.replace("object @circle", "object @sun")
+    );
+    assert!(
+        renamed["example"]
+            .as_str()
+            .is_some_and(|s| s.contains("object @sun"))
+    );
+    assert_eq!(action(json!({"kind":"undo"}))?["source"], named);
+    action(json!({"kind":"reset"}))?;
     action(json!({"kind":"move","id":id,"x":460,"y":180}))?;
     assert_eq!(action(json!({"kind":"write"}))?["source"], "");
     assert!(action(json!({"kind":"run","source":"frame 1\ncamera\nat 0 0 0 0 0"})).is_err());

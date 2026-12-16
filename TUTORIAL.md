@@ -6,11 +6,11 @@
 
 1. **Make a frame.** Pick a background color and create a frame. A frame sets the edges of a shot. The area inside it is your stage. The dotted work surface outside the frame will never appear in the film.
 2. **Draw an object.** Pick a circle, a rectangle or a triangle. Pick a contrasting color and drag inside the frame to size the shape, or tap to place one. Leave some room above it and to its right. For example, draw a gold circle in a dark blue sky. This could become a rising sun.
-3. **Inspect your work.** Look at the objects list. The frame and your shape each have an ID, a number the script uses to identify one element. Select an object to find it on the canvas. Drag to move it. You can draw more objects or undo a change.
+3. **Inspect your work.** Look at the objects list. Each item has a script name starting with @. Click a name to rename it. For example, change @circle to @sun. Select an object to find it on the canvas. Drag to move it. You can draw more objects or undo a change.
 4. **Animate.** Open the script editor. It starts empty. Type one line at a time or choose **Try example** to preview a working script in the empty editor. Compare it with the numbered example. Follow **Your turn** to add or change a line, then choose **Run script**. The unchanged example previews the starting point. Only your edit can meet the goal. Return to the drawing tools whenever you want to change the scene.
 5. **Keep your work.** Drafts last for this session. Use Keep on board to copy your scene and last checked draft to the real board. In a shared room that is a shared edit. Export a temporary demo board before leaving it.
 
-In the examples, 1 means the first frame, 2 and 3 are shapes, 4 is a text object and 6 is the second frame. Your actual numbers can differ. The in-app guide uses your IDs. The syntax shows the order of the arguments. Replace names like ID and ms with actual numbers. Square brackets mark optional parts. The sample edit is one possibility. Try your own values, wording and timing.
+The examples use @stage for the first frame, @circle and @partner for two shapes, @label for text and @destination for the second frame. The guide uses the names of the objects you drew. Type @ to see suggestions and press Tab to complete a name. Replace ms with a time in milliseconds. Square brackets mark optional parts. The sample edit is one possibility. Try your own values, wording and timing.
 
 | Section | Start here |
 | --- | --- |
@@ -29,8 +29,8 @@ Use Space to pause or continue and the arrow keys to change lessons outside the 
 A script is a list of instructions. Write one per line. Name the frame, choose the object, then say where it should end up. The example moves right in two seconds.
 
 ```text
-frame 1
-object 2
+frame @stage
+object @circle
 after 2000 1 0 0.2 0
 ```
 
@@ -51,7 +51,7 @@ after 2000 1 0 0 -0.2
 The camera is the view into your scene. A keyframe describes a pose at one moment. This camera starts at 1× and pulls back to 0.8×.
 
 ```text
-frame 1
+frame @stage
 camera
 at 0 1 0 0 0
 at 3000 0.8 0 0 0
@@ -74,7 +74,7 @@ at 3000 2 0 0 0
 X measures horizontal movement in frame widths. Y measures vertical movement in frame heights. Positive X looks right and positive Y looks down. The artwork appears to move the other way.
 
 ```text
-frame 1
+frame @stage
 camera
 after 2500 2 0 0 0
 ```
@@ -96,7 +96,7 @@ after 2500 2 0 0.2 -0.1
 The third value after a key instruction is the angle in degrees. Positive turns clockwise. Zoom in a little to keep the corners filled as you turn.
 
 ```text
-frame 1
+frame @stage
 camera
 after 3000 1.6 0 0 0
 ```
@@ -120,8 +120,8 @@ after 3000 1.6 25 0 0
 At uses time from the beginning of the scene. After adds time to the last key on this track. Wait keeps the current pose for the duration you give it.
 
 ```text
-frame 1
-object 2
+frame @stage
+object @circle
 at 1000 1 0 0 -0.2
 after 1500 1 0 0 0
 ```
@@ -143,8 +143,8 @@ wait 1000
 A curve at the end of a key controls the approach to it. Linear is steady, in accelerates, out brakes and smooth does both. Hold jumps at the key.
 
 ```text
-frame 1
-object 2
+frame @stage
+object @circle
 after 1200 1 0 0.2 0 linear
 after 1200 1 0 0 0 linear
 ```
@@ -166,19 +166,19 @@ after 1200 1 0 0 0 out
 A track is the sequence of keys for a camera or object. Each new track starts its own clock at zero. They all play together.
 
 ```text
-frame 1
+frame @stage
 camera
 after 4000 1.4 0 0 0
 ```
 
 **Your turn** Move your shape while the camera zooms. Add an object track and its first key.
 
-**Syntax** `object ID` / `after ms scale degrees x y [curve]`
+**Syntax** `object @name` / `after ms scale degrees x y [curve]`
 
 **Add after line 3**
 
 ```text
-object 2
+object @circle
 after 2000 1 0 0 -0.2 linear
 ```
 
@@ -189,22 +189,22 @@ after 2000 1 0 0 -0.2 linear
 Draw another shape beside your first. Two objects can share one track. The first object in a group is the pivot. Give them room to turn.
 
 ```text
-frame 1
-object 2
+frame @stage
+object @circle
 after 5000 1 360 0 0 linear
 ```
 
-**Your turn** Turn both shapes together. Replace object with group and list both IDs, pivot first.
+**Your turn** Turn both shapes together. Replace object with group and list both names, pivot first.
 
-**Syntax** `group pivotID otherID`
+**Syntax** `group @pivot @other`
 
 **Replace line 2**
 
 ```text
-group 2 3
+group @circle @partner
 ```
 
-**Watch** Swap the IDs and run again. The center of rotation changes. An object can only belong to one motion track per script.
+**Watch** Swap the names and run again. The center of rotation changes. An object can only belong to one motion track per script.
 
 ## Events and narration
 
@@ -213,21 +213,21 @@ group 2 3
 Add text to your scene. Events change what people see at a precise time. They always use milliseconds from the scene start, even after a wait. Events at one time run in written order.
 
 ```text
-frame 1
-hide 4 0
-text 4 1500 High tide
-show 4 1500
+frame @stage
+hide @label 0
+text @label 1500 High tide
+show @label 1500
 cue 3500 Finish
 ```
 
 **Your turn** Change a color before the reveal. Insert a color event before show.
 
-**Syntax** `color ID ms RRGGBB`
+**Syntax** `color @name ms RRGGBB`
 
 **Add after line 3**
 
 ```text
-color 2 1500 52E4D1
+color @circle 1500 52E4D1
 ```
 
 **Watch** Scrub across the reveal. Color takes six hex digits for RGB or eight for alpha followed by RGB. Leave off the hash. The last cue gives the audience time to read.
@@ -237,7 +237,7 @@ color 2 1500 52E4D1
 Turn a text object into a clock. Timer takes two timestamps in milliseconds, followed by start and end readings in whole seconds. A caption stays fixed to the screen.
 
 ```text
-frame 1
+frame @stage
 caption 0 Watch the clock
 caption 3000 Dawn
 caption 4500
@@ -245,12 +245,12 @@ caption 4500
 
 **Your turn** Make the label count down. Insert a timer with two times in milliseconds and two readings in seconds.
 
-**Syntax** `timer ID startMs endMs fromSeconds toSeconds`
+**Syntax** `timer @name startMs endMs fromSeconds toSeconds`
 
 **Add after line 2**
 
 ```text
-timer 4 0 3000 -3 0
+timer @label 0 3000 -3 0
 ```
 
 **Watch** A caption with no words clears it. Try different start and end readings to count up.
@@ -260,7 +260,7 @@ timer 4 0 3000 -3 0
 A cue names a moment you can jump to. A locator shows the whole frame with the current view outlined during a close-up.
 
 ```text
-frame 1
+frame @stage
 cue 0 Wide
 camera
 wait 1000
@@ -289,10 +289,10 @@ locator 4500 off
 Let gives a number a name. Define it before using it. Keep arithmetic together without spaces. The hash sign starts a comment.
 
 ```text
-frame 1
+frame @stage
 let beat 600
 # Rise, pause, return
-object 2
+object @circle
 after 1200 1 0 0 -0.2
 wait beat
 after 1200 1 0 0 0
@@ -315,9 +315,9 @@ after beat*2 1 0 0 -0.2
 Repeat generates keys before playback. The counter i starts at zero. End closes the block. Sine and cosine take degrees and can place the object along an ellipse.
 
 ```text
-frame 1
+frame @stage
 let steps 8
-object 2
+object @circle
 repeat steps
   let a (i+1)*360/steps
   let x i*0.02
@@ -344,9 +344,9 @@ end
 Loop controls playback of the entire scene. Repeat restarts from the first pose. Pingpong alternates directions. Once stops after one pass.
 
 ```text
-frame 1
+frame @stage
 loop repeat
-object 2
+object @circle
 after 2400 1 0 0.2 0 smooth
 ```
 
@@ -369,7 +369,7 @@ loop pingpong
 Shear skews the camera horizontally after rotation. Its value is horizontal displacement per vertical unit. Zero is upright. Use values from minus two to two.
 
 ```text
-frame 1
+frame @stage
 camera
 after 2400 1.8 12 0 0 smooth
 wait 600
@@ -393,7 +393,7 @@ after 2400 1.8 12 0 0 smooth shear 0.4
 Dive repeats a view inside itself. Start centered at 1× with no turn. End at 2× or more inside the frame with a whole number of turns. Both endpoints need zero shear.
 
 ```text
-frame 1
+frame @stage
 loop once
 camera
 at 0 1 0 0 0
@@ -415,27 +415,27 @@ loop dive
 
 ### Direct a two-scene film
 
-Create another frame and draw its contents. Next tells the presentation where to go after one pass. Each frame has its own objects and IDs.
+Create another frame and draw its contents. Next tells the presentation where to go after one pass. Each frame has its own objects and names.
 
 ```text
-frame 1
+frame @stage
 loop once
 cue 0 Begin
-object 2
+object @circle
 after 4000 1 0 0 -0.2 linear
 camera
 after 4000 1.5 0 0 0
 cue 3500 Horizon
 ```
 
-**Your turn** Connect your two scenes. Add next with the ID of your second frame.
+**Your turn** Connect your two scenes. Add next with the name of your second frame.
 
-**Syntax** `next frameID`
+**Syntax** `next @frame`
 
 **Add after line 8**
 
 ```text
-next 6
+next @destination
 ```
 
 **Watch** Let the scene finish or use the linked scene arrow. The second frame holds the artwork you drew. To extend your film, keep it on the board and add a script to the second frame through Camera moves.

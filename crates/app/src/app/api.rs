@@ -60,6 +60,8 @@ pub enum BoardCommand {
     },
     /// Attach code to a slide or button. Empty source removes its action.
     SetScript { id: ElementId, source: String },
+    /// Set a unique script reference such as @sun. Saved actions keep their targets.
+    NameElement { id: ElementId, name: String },
     /// Rehearse camera moves without editing the board. ExitPresentation restores the view.
     PreviewMoves { steps: Vec<e6_scene::CameraStep> },
     /// Set moves on a shape or a slide. A slide targets itself on arrival. Empty steps remove the action.
@@ -253,7 +255,7 @@ impl BoardApi {
             es.iter()
                 .map(|e| {
                     json!({
-                        "script":e.script,"button":e.button, "deck":e6_editor::catalog::story_key(e), "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
+                        "script":e.script,"reference":e.reference(),"named_script":e6_editor::animation::named(&e.script,es),"button":e.button, "deck":e6_editor::catalog::story_key(e), "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
                         "stroke": {"color": e.stroke_color, "width": e.stroke_width},
                         "diagram": e.diagram, "text": e.text, "font_size": e.font_size,
                         "points": e.points, "locked": e.locked, "hidden": e.hidden,
@@ -507,8 +509,11 @@ impl BoardApi {
             }
             CheckScript { source, id } => {
                 let clip = self.validate_script(id, &source)?;
+                let named = self
+                    .doc
+                    .with_elements(|es| e6_editor::animation::named(&clip.source(), es));
                 return Ok(
-                    json!({"duration_ms":clip.duration(),"cues":super::animation::cues(&clip),"events":clip.events.len(),"tracks":clip.tracks.len(),"source":clip.source()}),
+                    json!({"duration_ms":clip.duration(),"cues":super::animation::cues(&clip),"events":clip.events.len(),"tracks":clip.tracks.len(),"source":clip.source(),"named_source":named}),
                 );
             }
             PreviewScript { source, time_ms } => {
@@ -517,8 +522,17 @@ impl BoardApi {
                 self.auto_play = None;
                 self.scripted_history.clear();
             }
+            NameElement { id, name } => {
+                self.editable(id)?;
+                self.doc.set_alias(id, &name).map_err(error)?;
+                self.doc.commit();
+                self.dirty = true;
+            }
             SetScript { id, source } => {
                 self.editable(id)?;
+                let source = self
+                    .doc
+                    .with_elements(|es| e6_editor::animation::resolve(&source, es))?;
                 if !source.is_empty() {
                     self.validate_script(Some(id), &source)?;
                 }

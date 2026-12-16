@@ -359,14 +359,16 @@ impl<'a> Scene<'a> {
         if self.needs.is_some() {
             return None;
         }
-        Some(crate::animation::remap(source, |id: ElementId| {
-            match id.raw() {
-                1 => self.frames.first().map(|e| e.id),
-                2 | 3 => self.shapes.get(id.raw() as usize - 2).map(|e| e.id),
-                4 => self.label.map(|e| e.id),
-                6 => self.frames.get(1).map(|e| e.id),
+        Some(crate::animation::rewrite_refs(source, |word, _| {
+            match word {
+                "@stage" => self.frames.first().copied(),
+                "@circle" => self.shapes.first().copied(),
+                "@partner" => self.shapes.get(1).copied(),
+                "@label" => self.label,
+                "@destination" => self.frames.get(1).copied(),
                 _ => None,
             }
+            .map(Element::reference)
         }))
     }
 }
@@ -374,7 +376,15 @@ impl<'a> Scene<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animation::compile;
+    fn compile(source: &str) -> Result<Timeline, String> {
+        let bound = crate::animation::rewrite_refs(source, |word, _| {
+            ["@stage", "@circle", "@partner", "@label", "@destination"]
+                .iter()
+                .position(|role| word == *role)
+                .map(|i| (i + 1).to_string())
+        });
+        crate::animation::compile(&bound)
+    }
     #[test]
     fn only_the_edited_examples_meet_the_goals() -> Result<(), String> {
         for lesson in lessons()? {

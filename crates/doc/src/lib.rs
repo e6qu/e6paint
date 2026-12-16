@@ -658,6 +658,7 @@ impl BoardDoc {
                     kind: spec.kind,
                     button: spec.button.clone(),
                     script: spec.script.clone(),
+                    alias: String::new(),
                     diagram: spec.diagram,
                     bounds: spec.bounds,
                     color: spec.color,
@@ -795,6 +796,60 @@ impl BoardDoc {
 
     pub fn set_button(&self, id: ElementId, steps: &[CameraStep]) -> Result<(), DocError> {
         self.set_action(id, steps, "")
+    }
+
+    /// Keep a memorable base name on import, even when inserting the same scene twice.
+    pub fn assign_alias(&self, id: ElementId, base: &str) -> Result<(), DocError> {
+        if !Element::valid_alias(base) {
+            return Err(DocError::Corrupt("Invalid script name".into()));
+        }
+        let name = self.with_elements(|es| {
+            let used = es
+                .iter()
+                .filter(|e| e.id != id)
+                .map(Element::reference)
+                .collect::<std::collections::BTreeSet<_>>();
+            let mut candidate = base.to_owned();
+            let mut n = 1;
+            while used.contains(&format!("@{candidate}")) {
+                n += 1;
+                let suffix = n.to_string();
+                candidate = format!("{}{suffix}", &base[..base.len().min(48 - suffix.len())]);
+            }
+            candidate
+        });
+        self.set_alias(id, &name)
+    }
+
+    /// Script operands are stored by ID, so a rename is one undoable map write.
+    pub fn set_alias(&self, id: ElementId, name: &str) -> Result<(), DocError> {
+        let name = name.strip_prefix('@').unwrap_or(name);
+        if !Element::valid_alias(name) {
+            return Err(DocError::Corrupt(
+                "Use 1–48 letters, digits or underscores starting with an ASCII letter".into(),
+            ));
+        }
+        let map = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let reference = format!("@{name}");
+        if state
+            .elements
+            .iter()
+            .any(|e| e.id != id && e.reference() == reference)
+        {
+            return Err(DocError::Corrupt(format!("{reference} is already in use")));
+        }
+        let e = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        map.insert("alias", name)?;
+        e.alias = name.to_owned();
+        Ok(())
     }
 
     pub fn set_script(&self, id: ElementId, script: &str) -> Result<(), DocError> {
@@ -1480,7 +1535,15 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         Some(LoroValue::String(data)) if data.len() <= 32768 => data.as_str().to_owned(),
         Some(_) => return Err(DocError::Corrupt("Invalid animation script".into())),
     };
+    let alias = match fields.get("alias") {
+        None => String::new(),
+        Some(LoroValue::String(data)) if data.is_empty() || Element::valid_alias(data.as_str()) => {
+            data.as_str().to_owned()
+        }
+        Some(_) => return Err(DocError::Corrupt("Invalid script name".into())),
+    };
     Ok(Element {
+        alias,
         button,
         script,
         diagram,
@@ -1566,6 +1629,8 @@ struct DumpElement {
     button: Vec<CameraStep>,
     #[serde(skip_serializing_if = "String::is_empty")]
     script: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    alias: String,
     locked: bool,
     hidden: bool,
     rotation: f32,
@@ -1598,6 +1663,7 @@ impl DumpBoard {
                 .map(|element| DumpElement {
                     button: element.button.clone(),
                     script: element.script.clone(),
+                    alias: element.alias.clone(),
                     diagram: element.diagram,
                     font_size: element.font_size,
                     stroke_color: element.stroke_color,

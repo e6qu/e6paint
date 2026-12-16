@@ -6,22 +6,22 @@ Create the frame and draw your own objects. Each lesson starts with
 an empty editor beside a numbered example. Type the script yourself or
 press **Try example**. Follow **Your turn** to change the highlighted line
 or add an instruction after it. The guide shows the argument order and
-a sample edit using your own objects’ IDs. Run the changed script to check it.
+a sample edit using your own objects’ names. Run the changed script to check it.
 The [reference](#reference) covers the 20
 instructions. For remote practice see [Interactive lessons](API.md#interactive-lessons).
 
 ## From practice to your own slide
 
 Run your script in the workshop and choose **Keep on board** to insert
-your work. The app translates your IDs to the new board IDs. The other
+your work. Names already taken on the board get a numeric suffix. The other
 lessons stay in the workshop. To start directly on the board instead, follow
 these steps.
 
 1. Draw a frame and place a shape inside it. Select the frame, open Camera
    moves, then Code. Use the book icon to revisit a lesson without closing
    your draft.
-2. Keep the frame ID shown in your draft. Copy a lesson and substitute your
-   own frame and object IDs from Element IDs. Choose a second frame before
+2. Keep the frame name shown in your draft. Copy a lesson and substitute your
+   own frame and object names from Element names. Choose a second frame before
    adapting the linked-scene example.
 3. Preview on the canvas. Scrub and check that shapes and camera arrive
    together. Press Escape to return. Save the animation, then enter the
@@ -158,11 +158,18 @@ An author can keep a camera still and use a script containing only events.
 
 ## Write a script
 
-Open **Code**. **Element IDs** copies handles from this board. Keep the
-frame number from your draft. Replace 12 with that number in the example.
+Open **Code** and type `@` to find an object. Type a few letters, then
+click a suggestion or use the arrow keys and Tab. **Element names** copies
+a name to your clipboard. Replace `@stage` below with the name of your frame.
+
+To name an object, right-click it and choose **Rename @…**, or use the
+code icon beside it in **Layers**. In the workshop click its name in
+**Objects in this scene**. A name is independent of the visible label.
+Renaming updates saved references and practice drafts. Comments and
+captions keep their original wording.
 
 ```text
-frame 12
+frame @stage
 loop pingpong
 camera
 at 0 1 0 0 0
@@ -173,10 +180,10 @@ end
 ```
 
 The camera turns by 45 degrees per beat, then plays backwards. To animate
-an object at the same time, append a track like this with the object's ID.
+an object at the same time, append a track like this with the object's name.
 
 ```text
-object 18
+object @sun
 at 0 0.6 -30 -0.15 0
 at 900 1.1 10 0.05 0 out
 at 1200 1 0 0 0 smooth
@@ -188,21 +195,21 @@ comments, relative times or repeats stays intact when you switch tabs.
 them visually. Save only after reviewing the result.
 
 For a reveal, give a case and a label one shared movement. Substitute the
-frame and object IDs from **Element IDs**. The second object becomes visible
+frame and object names from **Element names**. The second object becomes visible
 as the group arrives. The timer on a third label counts up to zero.
 
 ```text
-frame 12
+frame @stage
 cue 0 Ready
 caption 0 Watch the label as the case turns.
-group 18 19
+group @case @label
 wait 500
 after 1500 1.2 30 0.1 0 out
-hide 19 0
-show 19 2000
-text 19 2000 Open
-color 18 2000 38BDF8
-timer 20 0 2000 -2 0
+hide @label 0
+show @label 2000
+text @label 2000 Open
+color @case 2000 38BDF8
+timer @clock 0 2000 -2 0
 cue 2000 Reveal
 caption 2000
 wait 1000
@@ -213,8 +220,12 @@ wait 1000
 Write one instruction per line. Keywords are lowercase. Separate arguments
 with spaces or tabs. Blank lines are allowed. A hash starts a comment, even
 in a caption. Label words are joined with single spaces. No quotation marks
-are required. Use one frame declaration per script. IDs are unsigned decimal
-integers copied from the board. They cannot be variables or expressions.
+are required. Use one frame declaration per script. An object reference
+starts with `@` and identifies one board element. Names are case-sensitive
+and use 1–48 ASCII letters, digits or underscores, starting with a letter.
+For example, `object @sun` selects a shape and `after 900 1 0 0 -0.2`
+moves it. Numeric IDs from earlier scripts still work. References cannot
+be variables or expressions.
 
 A track starts with camera, object or group and lasts until the next track.
 Declare each track once. A moving object can belong to just one track.
@@ -230,22 +241,22 @@ loops require zero shear on the first and last camera poses.
 
 | Instruction | Meaning |
 | --- | --- |
-| `frame ID` | Use a visible frame as the stage. A slide script targets itself. A button script can target another frame. |
+| `frame @name` | Use a visible frame as the stage. A slide script targets itself. A button script can target another frame. |
 | `camera` | Begin the camera track. Scale 1 fits the stage. |
-| `object ID` | Begin a track for a visible object centered inside the stage. Scale 1 preserves its size. Animate the owners of attached lines. |
-| `group ID ID …` | Move all listed objects around the first object's center on a shared track. |
+| `object @name` | Begin a track for a visible object centered inside the stage. Scale 1 preserves its size. Animate the owners of attached lines. |
+| `group @pivot @other …` | Move all listed objects around the first object's center on a shared track. |
 | `wait ms` | Hold the current pose for a positive interval on the current track. |
 | `cue ms name` | Name a seek point. One cue per time. |
 | `locator ms on` / `locator ms off` | Show or hide a live view of the full slide and camera footprint. Starts hidden. |
 | `caption ms words` | Show a screen-space subtitle until another caption. Omit the words to clear it. |
-| `text ID ms words` | Replace a display label. Use a single line. Whitespace separates words and # starts a comment. |
-| `show ID ms` or `hide ID ms` | Switch display visibility. Start with a visible board object. |
-| `color ID ms RRGGBB` | Set the object's primary color. AARRGGBB adds alpha. Omit the hash. |
-| `timer ID start end from to` | Interpolate a signed minutes and seconds label between two playhead times in ms. Values are whole seconds within ±86400. |
+| `text @name ms words` | Replace a display label. Use a single line. Whitespace separates words and # starts a comment. |
+| `show @name ms` or `hide @name ms` | Switch display visibility. Start with a visible board object. |
+| `color @name ms RRGGBB` | Set the object's primary color. AARRGGBB adds alpha. Omit the hash. |
+| `timer @name start end from to` | Interpolate a signed minutes and seconds label between two playhead times in ms. Values are whole seconds within ±86400. |
 | `at ms scale degrees x y [curve] [shear ratio]` | Reach this pose at a whole millisecond from the scene start. Keys on a track must increase in time. |
 | `after ms scale degrees x y [curve] [shear ratio]` | Add milliseconds to the last key on this track, or to zero on a new track. Only time is relative. |
 | `loop once` | Play once and stop at the end. This is the default. |
-| `next ID` | Hand off to a visible frame at the end of a single pass. If it has an entrance script, that script starts automatically. |
+| `next @name` | Hand off to a visible frame at the end of a single pass. If it has an entrance script, that script starts automatically. |
 | `loop repeat` or `loop pingpong` | Restart or alternate directions indefinitely. |
 | `loop dive` or `loop out` | Zoom through repeated projections inward or outward. |
 | `let name expression` | Assign a numeric variable. Use one token per expression with parentheses, +, −, *, /, sin or cos. Use ASCII minus in code. Angles are degrees. |

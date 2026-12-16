@@ -50,9 +50,11 @@ impl BoardApi {
         owner: Option<ElementId>,
         source: &str,
     ) -> Result<Timeline, String> {
-        let clip = compile(source)?;
-        self.doc.with_elements(|es| clip.check(owner, es))?;
-        Ok(clip)
+        self.doc.with_elements(|es| {
+            let clip = compile(&e6_editor::animation::resolve(source, es)?)?;
+            clip.check(owner, es)?;
+            Ok(clip)
+        })
     }
 
     pub(super) fn start_animation(
