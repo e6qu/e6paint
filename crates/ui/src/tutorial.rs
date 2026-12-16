@@ -50,6 +50,17 @@ pub enum LessonAction {
         x: f32,
         y: f32,
     },
+    /// Set frame-relative offsets at the paused playhead. A group shares its pivot.
+    Position {
+        id: ElementId,
+        x: f32,
+        y: f32,
+    },
+    UndoDrag,
+    /// Choose the primary shape in the guide without overwriting a draft.
+    ExampleTarget {
+        id: ElementId,
+    },
     Rename {
         id: ElementId,
         name: String,
@@ -89,6 +100,7 @@ pub struct LessonView<'a> {
     pub index: usize,
     pub ms: u32,
     pub playing: bool,
+    pub can_undo_drag: bool,
     pub reduced: bool,
 }
 
@@ -262,14 +274,15 @@ impl LessonView<'_> {
         }
         let controls = &mut region(ui, "play lesson", control);
         if let Some(clip) = self.clip {
-            let clicked = ui
-                .interact(
-                    screen,
-                    ui.scope_id().with("stage toggle"),
-                    egui::Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked();
+            let clicked = self.playing
+                && ui
+                    .interact(
+                        screen,
+                        ui.scope_id().with("stage toggle"),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
             controls.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 let duration = clip.duration();
@@ -483,9 +496,14 @@ impl LessonView<'_> {
         );
         let example = self.scene.remap(lesson.example)?;
         let edit = self.scene.remap(lesson.edit)?;
-        if !narrow {
-            ui.label(RichText::new(lesson.intro).size(15.));
-        }
+        ui.label(RichText::new(lesson.intro).size(if narrow { 14. } else { 15. }));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Syntax").color(tint).strong());
+            if lesson.syntax.contains('[') {
+                ui.weak("Brackets mark optional settings.");
+            }
+        });
+        ui.add(egui::Label::new(RichText::new(&lesson.syntax).monospace().size(14.)).wrap());
         ui.horizontal_wrapped(|ui| {
             for e in self.elements {
                 let (r, _) = ui.allocate_exact_size(vec2(12., 12.), egui::Sense::hover());
@@ -493,11 +511,35 @@ impl LessonView<'_> {
                 ui.monospace(e.reference()).on_hover_text(name(e));
             }
         });
+        if self.scene.shapes.len() > 1
+            && (lesson.example.contains("@circle1") || lesson.edit.contains("@circle1"))
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Example shape");
+                for (i, e) in self.scene.shapes.iter().enumerate() {
+                    if ui
+                        .selectable_label(i == 0, e.reference())
+                        .on_hover_text("Change the example and suggestion. Keep your draft.")
+                        .clicked()
+                    {
+                        action = Some(ExampleTarget { id: e.id });
+                    }
+                }
+            });
+        }
         ui.separator();
         let width = ui.available_width();
         ui.horizontal(|ui| {
             ui.strong("Example");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !self.draft.is_empty()
+                    && ui
+                        .button("Copy example")
+                        .on_hover_text("Copy the starting code without changing your draft")
+                        .clicked()
+                {
+                    ui.ctx().copy_text(example.clone());
+                }
                 if self.draft.is_empty()
                     && ui
                         .button("Try example")
@@ -556,14 +598,23 @@ impl LessonView<'_> {
             ui.strong(lesson.location);
         });
         ui.label(RichText::new(lesson.task).size(15.));
-        for (title, value) in [("Syntax", lesson.syntax.as_str()), ("Try", edit.trim())] {
-            ui.horizontal_top(|ui| {
-                ui.add_sized(
-                    vec2(52., 16.),
-                    egui::Label::new(RichText::new(title).color(tint).strong()),
-                );
-                ui.add(egui::Label::new(RichText::new(value).monospace().size(14.)).wrap());
-            });
+        ui.add(
+            egui::Label::new(RichText::new(edit.trim()).monospace().size(14.).color(tint)).wrap(),
+        );
+        if self.clip.is_some() {
+            if self.draft != self.last_run {
+                ui.weak("Run your changes before dragging a shape.");
+            } else if self.playing {
+                ui.weak("Pause or scrub to a moment to drag a shape.");
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!("{} ms", self.ms));
+                    ui.label("Drag a shape to set its position.");
+                    if self.can_undo_drag && ui.button("Undo drag").clicked() {
+                        action = Some(UndoDrag);
+                    }
+                });
+            }
         }
         ui.spacing_mut().interact_size.y = 32.;
         egui::Frame::new()
@@ -571,7 +622,7 @@ impl LessonView<'_> {
             .corner_radius(9.)
             .show(ui, |ui| {
                 ui.set_width(width);
-                egui::ScrollArea::both()
+                egui::ScrollArea::vertical()
                     .max_height((room - 525.).clamp(115., 245.))
                     .id_salt(("code", self.current))
                     .show(ui, |ui| {
@@ -618,11 +669,9 @@ impl LessonView<'_> {
                 action = Some(Keep);
             }
         });
-        let line = if self.last_run.is_empty() && self.feedback.is_none() {
-            self.guide_line(ui, &example, tint)
-        } else {
-            example.lines().count() - 1
-        };
+        if self.last_run.is_empty() && self.feedback.is_none() {
+            self.guide_line(ui, &example, tint);
+        }
         if let Some(Err(message)) = self.feedback {
             ui.colored_label(ui.visuals().error_fg_color, message);
         } else if let Some(Ok(solved)) = self.feedback {
@@ -651,37 +700,11 @@ impl LessonView<'_> {
             } else if *solved {
                 ui.label(lesson.watch);
             }
-        } else if !self.last_run.is_empty() && self.draft != self.last_run {
-            ui.weak("Run again to preview your changes.");
         }
         if self.reduced {
             ui.label("Reduced motion is on. Drag the slider to explore.");
         }
         ui.separator();
-        if self.current == 0 && line == 2 {
-            ui.strong("What do the five numbers in the suggested edit mean?");
-            for (value, desc) in [
-                ("2000", "Take 2 seconds (2,000 milliseconds)."),
-                ("1", "Keep the original size. Try 2 to double it."),
-                ("0", "Turn zero degrees."),
-                ("0", "X controls sideways travel. Keep the same X position."),
-                (
-                    "-0.2",
-                    "Y controls vertical travel. Rise by 20% of the frame height.",
-                ),
-            ] {
-                ui.horizontal_top(|ui| {
-                    ui.add_sized(
-                        vec2(50., 18.),
-                        egui::Label::new(RichText::new(value).monospace().strong().color(tint)),
-                    );
-                    ui.label(desc);
-                });
-            }
-        }
-        if narrow {
-            ui.label(lesson.intro);
-        }
         ui.collapsing("Language reference", |ui| {
                 ui.label("Use whole milliseconds. Scale 1 keeps the original size. Positive turns are clockwise. X and Y are fractions of the frame.");
                 ui.label("Curves · smooth, linear, in, out, hold");
@@ -701,7 +724,7 @@ impl LessonView<'_> {
             .map_or_else(|| format!("Missing {}", id.raw()), Element::reference)
     }
 
-    fn guide_line(&self, ui: &mut Ui, example: &str, tint: Color32) -> usize {
+    fn guide_line(&self, ui: &mut Ui, example: &str, tint: Color32) {
         let lines: Vec<_> = example.lines().collect();
         let completed = self.draft.rsplit_once('\n').map_or("", |(lines, _)| lines);
         let mut correction = None;
@@ -715,6 +738,7 @@ impl LessonView<'_> {
                     .split_whitespace();
                 let Some(op) = words.next() else { continue };
                 let id = words.next().and_then(|s| {
+                    let s = s.strip_prefix("id=").unwrap_or(s);
                     self.elements
                         .iter()
                         .find(|e| e.reference() == s || s.parse::<u64>() == Ok(e.id.raw()))
@@ -725,9 +749,8 @@ impl LessonView<'_> {
                         || id != self.scene.frames.first().map(|f| f.id.raw())
                         || words.next().is_some())
                 {
-                    correction = Some(
-                        "Check the first line. Write frame, a space and the name of your first frame.",
-                    );
+                    correction =
+                        Some("Check the first line. Use frame id= followed by your frame name.");
                     break;
                 }
                 if i == 1
@@ -736,7 +759,7 @@ impl LessonView<'_> {
                         || words.next().is_some())
                 {
                     correction = Some(
-                        "Check the second line. Write object and a shape name from the list above.",
+                        "Check the second line. Use object id= followed by a shape name from the list above.",
                     );
                     break;
                 }
@@ -761,13 +784,16 @@ impl LessonView<'_> {
             Some("group") => "List two or more object names. They turn around the first object.",
             Some("wait") => "Hold this pose. The number is how many milliseconds to wait.",
             Some("at") => {
-                "Set a pose at a time measured from the start. Give time, scale, turn, X and Y in order."
+                "Set a pose at a time measured from the start. Set ms for the time, then add the settings you want to change."
             }
             Some("after") if self.current == 0 => {
-                "The example moves right. Change the final two values to move up, then run your script."
+                "The example moves right. Replace x=0.2 with y=-0.2 to move up."
             }
             Some("after") => {
-                "Add time since the last key. Then give scale, turn, X and Y. You can add a curve at the end."
+                "Use ms for time since the previous key. Add scale, turn, x, y or curve in any order."
+            }
+            Some("position") => {
+                "Drag a shape while paused or edit x and y to set its position at ms."
             }
             Some("let") => "Name a number or calculation. Later instructions can use that name.",
             Some("repeat") => "Start a block. The number or variable sets the number of copies.",
@@ -803,7 +829,6 @@ impl LessonView<'_> {
             ui.label(RichText::new(line).monospace().size(16.).strong());
         });
         ui.label(RichText::new(correction.unwrap_or(help)).size(15.));
-        i
     }
 }
 
@@ -835,8 +860,9 @@ mod tests {
         let table = reference().map(|(op, _)| op).collect::<Vec<_>>().join(" ");
         let lessons = e6_editor::tutorial::lessons()?;
         for keyword in [
-            "frame", "camera", "object", "group", "at", "after", "wait", "let", "repeat", "end",
-            "loop", "next", "show", "hide", "text", "color", "timer", "caption", "cue", "locator",
+            "frame", "camera", "object", "group", "position", "at", "after", "wait", "let",
+            "repeat", "end", "loop", "next", "show", "hide", "text", "color", "timer", "caption",
+            "cue", "locator",
         ] {
             assert!(
                 table.split_whitespace().any(|w| w == keyword),

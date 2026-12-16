@@ -102,7 +102,7 @@ For a still camera, write a script containing only events.
 
 Open **Code** and type `@` to find an object. Type a few letters, then
 click a suggestion or use the arrow keys and Tab. **Element names** copies
-a name to your clipboard. Replace `@stage` below with the name of your frame.
+a name to your clipboard. Replace `@frame1` below with the name of your frame.
 
 To name an object, right-click it and choose **Rename @…**, or use the
 code icon beside it in **Layers**. In the tutorial, click its name in
@@ -110,14 +110,19 @@ code icon beside it in **Layers**. In the tutorial, click its name in
 Renaming updates saved references and practice drafts. Comments and
 captions keep their original wording.
 
+Write the instruction first, then its settings in `key=value` form.
+The frame’s `id` identifies your scene. A camera key uses `ms` for time,
+`scale` for zoom, `turn` for clockwise degrees and `x` for horizontal
+offset. Here `beat` is a variable and `i` counts repetitions from zero.
+
 ```text
-frame @stage
-loop pingpong
+frame id=@frame1
+loop mode=pingpong
 camera
-at 0 1 0 0 0
-let beat 600
-repeat 4
-  after beat 1+i*0.1 (i+1)*45 sin(i*90)*0.1 0 linear
+at ms=0
+let name=beat value=600
+repeat count=4
+  after ms=beat scale=1+i*0.1 turn=(i+1)*45 x=sin(i*90)*0.1 curve=linear
 end
 ```
 
@@ -125,10 +130,10 @@ The camera turns by 45 degrees per beat, then plays backwards. To animate
 an object at the same time, append a track like this with the object's name.
 
 ```text
-object @sun
-at 0 0.6 -30 -0.15 0
-at 900 1.1 10 0.05 0 out
-at 1200 1 0 0 0 smooth
+object id=@sun
+at ms=0 scale=0.6 turn=-30 x=-0.15
+at ms=900 scale=1.1 turn=10 x=0.05 curve=out
+at ms=1200 curve=smooth
 ```
 
 The timeline shows the resulting keys. Code with variables, arithmetic,
@@ -141,20 +146,20 @@ frame and object names from **Element names**. The second object becomes visible
 as the group arrives. The timer on a third label counts up to zero.
 
 ```text
-frame @stage
-cue 0 Ready
-caption 0 Watch the label as the case turns.
-group @case @label
-wait 500
-after 1500 1.2 30 0.1 0 out
-hide @label 0
-show @label 2000
-text @label 2000 Open
-color @case 2000 38BDF8
-timer @clock 0 2000 -2 0
-cue 2000 Reveal
-caption 2000
-wait 1000
+frame id=@frame1
+cue ms=0 words=Ready
+caption ms=0 words=Watch the label as the case turns.
+group ids=@case,@label1
+wait ms=500
+after ms=1500 scale=1.2 turn=30 x=0.1 curve=out
+hide id=@label1 ms=0
+show id=@label1 ms=2000
+text id=@label1 ms=2000 words=Open
+color id=@case ms=2000 hex=38BDF8
+timer id=@clock start=0 end=2000 from=-2 to=0
+cue ms=2000 words=Reveal
+caption ms=2000
+wait ms=1000
 ```
 
 ## Reference
@@ -165,7 +170,7 @@ in a caption. Label words are joined with single spaces. No quotation marks
 are required. Use one frame declaration per script. An object reference
 starts with `@` and identifies one board element. Names are case-sensitive
 and use 1–48 ASCII letters, digits or underscores, starting with a letter.
-For example, `object @sun` selects a shape and `after 900 1 0 0 -0.2`
+For example, `object id=@sun` selects a shape and `after ms=900 y=-0.2`
 moves it. Numeric IDs from earlier scripts still work. References cannot
 be variables or expressions.
 
@@ -173,9 +178,16 @@ A track starts with camera, object or group and lasts until the next track.
 Declare each track once. A moving object can belong to just one track.
 Each track needs at least one key or wait. An event-only scene gets a still
 camera automatically. The key format is
-`at milliseconds scale degrees x y [curve] [shear ratio]`.
+`at ms=time [scale=factor] [turn=degrees] [x=widths] [y=heights] [curve=style] [shear=ratio]`.
+Omit the brackets when typing. Each key starts with defaults of
+`scale=1 turn=0 x=0 y=0 curve=smooth` and no shear. A wait holds the last pose.
 
-On a camera track, try `at 1200 1.4 15 0.1 0 out shear 0.35`. The shear
+Use `key=value` without spaces around the equals sign. Set each key once
+and use any order except that `words=` takes the rest of the line.
+Positional scripts such as `after 900 1 0 0 -0.2` remain valid. Choose one
+form per line. Expanding to timeline keys can produce positional syntax.
+
+On a camera track, try `at ms=1200 scale=1.4 turn=15 x=0.1 curve=out shear=0.35`. The shear
 control skews the picture horizontally after rotation. Its value is horizontal
 displacement per vertical unit, from −2 to 2. Omit it for zero. Camera framing
 shows the inverse crop. Use Play to see the rendered picture. Dive and out
@@ -183,26 +195,27 @@ loops require zero shear on the first and last camera poses.
 
 | Instruction | Meaning |
 | --- | --- |
-| `frame @name` | Use a visible frame as the stage. A slide script targets itself. A button script can target another frame. |
+| `frame id=@name` | Use a visible frame as the stage. A slide script targets itself. A button script can target another frame. |
 | `camera` | Begin the camera track. Scale 1 fits the stage. |
-| `object @name` | Begin a track for a visible object centered inside the stage. Scale 1 preserves its size. Animate the owners of attached lines. |
-| `group @pivot @other …` | Move all listed objects around the first object's center on a shared track. |
-| `wait ms` | Hold the current pose for a positive interval on the current track. |
-| `cue ms name` | Name a seek point. One cue per time. |
-| `locator ms on` / `locator ms off` | Show or hide a live view of the full slide and camera footprint. Starts hidden. |
-| `caption ms words` | Show a screen-space subtitle until another caption. Omit the words to clear it. |
-| `text @name ms words` | Replace a display label. Use a single line. Whitespace separates words and # starts a comment. |
-| `show @name ms` or `hide @name ms` | Switch display visibility. Start with a visible board object. |
-| `color @name ms RRGGBB` | Set the object's primary color. AARRGGBB adds alpha. Omit the hash. |
-| `timer @name start end from to` | Interpolate a signed minutes and seconds label between two playhead times in ms. Values are whole seconds within ±86400. |
-| `at ms scale degrees x y [curve] [shear ratio]` | Reach this pose at a whole millisecond from the scene start. Keys on a track must increase in time. |
-| `after ms scale degrees x y [curve] [shear ratio]` | Add milliseconds to the last key on this track, or to zero on a new track. Only time is relative. |
-| `loop once` | Play once and stop at the end. This is the default. |
-| `next @name` | Hand off to a visible frame at the end of a single pass. If it has an entrance script, that script starts automatically. |
-| `loop repeat` or `loop pingpong` | Restart or alternate directions indefinitely. |
-| `loop dive` or `loop out` | Zoom through repeated projections inward or outward. |
-| `let name expression` | Assign a numeric variable. Use one token per expression with parentheses, +, −, *, /, sin or cos. Use ASCII minus in code. Angles are degrees. |
-| `repeat count` … `end` | Expand a block 1–256 times. The counter `i` starts at zero. Blocks cannot nest. |
+| `object id=@name` | Begin a track for a visible object centered inside the stage. Scale 1 preserves its size. Animate the owners of attached lines. |
+| `group ids=@pivot,@other` | Move all listed objects around the first object's center on a shared track. |
+| `position id=@name ms=time x=widths y=heights` | Insert or adjust an object key after repeats expand. Uses absolute time and frame-relative offsets. Keeps the sampled scale and turn. Group members share the pivot offset. |
+| `wait ms=duration` | Hold the current pose for a positive interval on the current track. |
+| `cue ms=time words=title` | Name a seek point. One cue per time. |
+| `locator ms=time state=on` / `locator ms=time state=off` | Show or hide a live view of the full slide and camera footprint. Starts hidden. |
+| `caption ms=time [words=message]` | Show a screen-space subtitle until another caption. Omit the words to clear it. |
+| `text id=@name ms=time words=label` | Replace a display label. Use a single line. Whitespace separates words and # starts a comment. |
+| `show id=@name ms=time` or `hide id=@name ms=time` | Switch display visibility. Start with a visible board object. |
+| `color id=@name ms=time hex=RRGGBB` | Set the object's primary color. AARRGGBB adds alpha. Omit the hash. |
+| `timer id=@name start=ms end=ms from=seconds to=seconds` | Interpolate a signed minutes and seconds label between two playhead times in ms. Values are whole seconds within ±86400. |
+| `at ms=time [scale=factor] [turn=degrees] [x=widths] [y=heights] [curve=style] [shear=ratio]` | Reach this pose at a whole millisecond from the scene start. Keys on a track must increase in time. |
+| `after ms=time [scale=factor] [turn=degrees] [x=widths] [y=heights] [curve=style] [shear=ratio]` | Add milliseconds to the last key on this track, or to zero on a new track. Only time is relative. |
+| `loop mode=once` | Play once and stop at the end. This is the default. |
+| `next id=@name` | Hand off to a visible frame at the end of a single pass. If it has an entrance script, that script starts automatically. |
+| `loop mode=repeat` or `loop mode=pingpong` | Restart or alternate directions indefinitely. |
+| `loop mode=dive` or `loop mode=out` | Zoom through repeated projections inward or outward. |
+| `let name=variable value=expression` | Assign a numeric variable. Use one token per expression with parentheses, +, −, *, /, sin or cos. Use ASCII minus in code. Angles are degrees. |
+| `repeat count=number` … `end` | Expand a block 1–256 times. The counter `i` starts at zero. Blocks cannot nest. |
 | `# comment` | Ignore the rest of the line. |
 
 ### Numbers and expressions

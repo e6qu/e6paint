@@ -11,15 +11,37 @@ return to a draft or skip ahead. Sharing a lesson link shares its number only.
 
 1. **Make a frame.** Choose a background and create a frame. Its edges define the shot.
 2. **Draw an object.** Pick a circle, rectangle or triangle. For a sunrise, try a gold circle against a dark sky. Drag inside the frame to size it or tap to place it. Leave room above and to the right for movement.
-3. **Name it.** In **Objects in this scene**, click a name such as `@circle` and rename it `@sun`. Select an object to locate it on the canvas. Drag to move it.
+3. **Name it.** In **Objects in this scene**, click a name such as `@circle1` and rename it `@sun`. Select an object to locate it on the canvas. Drag to move it.
 4. **Animate.** Open the empty script editor. Type the numbered example or choose **Try example**. Follow **Your turn** to add or change a line. Choose **Run script** to check your edit. Running the unchanged example previews the motion and leaves the exercise open.
 5. **Keep your work.** Drafts last for this session. **Keep on board** copies the scene and last checked draft to your board. Everyone in a shared room sees this edit. Export a temporary demo board before leaving it.
 
-The examples below use `@stage` for the frame, `@circle` and `@partner` for
-two shapes, `@label` for text and `@destination` for a second frame. The
+**Read a line before you type**
+
+The first word is the instruction. A space separates it from each setting.
+Write each setting as `key=value`, without spaces around `=`. The key tells
+you what the value controls. For example, `ms=2000` means 2,000 milliseconds,
+or two seconds. Change the value to change the timing.
+
+An instruction such as `object` describes what you want to control. Its
+`id` picks one specific item. In `object id=@circle1` the name `@circle1`
+points to a drawing you made. Draw another circle and it gets its own name,
+`@circle2`. Renaming one to `@sun` leaves its shape unchanged.
+
+Use one instruction per line. Put settings in any order, with `words=` last
+for text that can span several words. The patterns below show placeholders
+like `ms=time`. Replace `time` with a number or a variable you have defined.
+Motion keys start from the original pose unless you specify a change.
+The defaults are `scale=1 turn=0 x=0 y=0 curve=smooth`.
+
+The examples below use `@frame1` for the frame, `@circle1` and `@circle2` for
+two shapes, `@label1` for text and `@frame2` for a second frame. The
 interactive guide substitutes your names. Type `@` for suggestions and
-press Tab to complete a name. Replace `ms` with milliseconds. Square brackets
-mark optional parts. Each sample edit is one way to solve the exercise.
+press Tab to complete a name. Square brackets mark optional parts.
+
+With several shapes in the first frame, use **Example shape** to choose which
+one the guide uses. Your draft stays intact. **Copy example** lets you reuse
+the starting code while working on a change. Try different names, timings
+and paths. The lesson checks the result of your script.
 
 | Section | Start here |
 | --- | --- |
@@ -28,99 +50,105 @@ mark optional parts. Each sample edit is one way to solve the exercise.
 | Events and narration | [Reveal a label](https://e6qu.github.io/e6paint/#demo/lesson/9) |
 | Generating motion | [Reuse a number](https://e6qu.github.io/e6paint/#demo/lesson/12) |
 | Camera effects and linked scenes | [Skew the view](https://e6qu.github.io/e6paint/#demo/lesson/15) |
+| Canvas editing | [Change a key by dragging](https://e6qu.github.io/e6paint/#demo/lesson/18) |
 
 Press **Ctrl/Cmd + Enter** to run a draft. Outside the editor, Space pauses
 or resumes playback and the arrow keys change lessons. Drag the time slider
 to inspect a pose. On desktop, click a diamond to jump to a keyframe.
 With reduced motion on, use the slider or the linked scene arrow.
 
+You can work in either direction. Pause a preview or scrub to a time, then
+drag a shape. The editor adds a `position` line at that time. Drag again
+to revise it. Use **Undo drag** to return to the previous draft.
+[Learn how position keys work](#move-an-object-while-paused).
+
 ## First movement
 
 ### Move your first object
 
-A script is a list of instructions. Write one per line. Name the frame, choose the object, then say where it should end up. The example moves right in two seconds.
+Write one command per line, then its settings as key=value. Use id to choose a frame or shape by name. The after command takes time in milliseconds (ms). Move right with x or down with y. A value of 0.2 means 20% of the frame.
+
+**Syntax** `frame id=@sceneName` / `object id=@shapeName` / `after ms=time [x=widths] [y=heights]`
 
 ```text
-frame @stage
-object @circle
-after 2000 1 0 0.2 0
+frame id=@frame1
+object id=@circle1
+after ms=2000 x=0.2
 ```
 
-**Your turn** Make the shape rise. Give Y a negative value. Set X to zero for a straight path.
-
-**Syntax** `after ms scale degrees x y`
+**Your turn** Make the shape rise. Replace x with y and give it a negative value. Try a different height or duration.
 
 **Replace line 3**
 
 ```text
-after 2000 1 0 0 -0.2
+after ms=2000 y=-0.2
 ```
 
-**Watch** With the sample edit, the final line means take 2 seconds, keep the same size, turn zero degrees, move zero sideways and rise one fifth of the frame height. Try a slower rise. A thousand milliseconds make one second.
+**Watch** The shape rises by a fifth of the frame height in two seconds. Try doubling ms. The same movement takes twice as long.
 
 ### Move the camera
 
-The camera is the view into your scene. A keyframe describes a pose at one moment. This camera starts at 1× and pulls back to 0.8×.
+Camera changes the view. A keyframe sets a pose at a moment. The ms on at counts from the start. A scale of 1 fits the frame, 2 doubles the view and 0.8 pulls back.
+
+**Syntax** `camera` / `at ms=time scale=zoom`
 
 ```text
-frame @stage
+frame id=@frame1
 camera
-at 0 1 0 0 0
-at 3000 0.8 0 0 0
+at ms=0
+at ms=3000 scale=0.8
 ```
 
 **Your turn** Zoom in. Change the scale on the last key from 0.8 to a number above 1.
 
-**Syntax** `at ms scale degrees x y`
-
 **Replace line 4**
 
 ```text
-at 3000 2 0 0 0
+at ms=3000 scale=2
 ```
 
-**Watch** The first number after at is the time in milliseconds. The next is zoom. A zoom of 1 fits the frame and 2 doubles its apparent size. The object itself remains unchanged.
+**Watch** Change ms to adjust the timing and scale to adjust the zoom. A zoom of 1 fits the frame and 2 doubles its apparent size. The object itself remains unchanged.
 
 ### Choose a point of interest
 
-X measures horizontal movement in frame widths. Y measures vertical movement in frame heights. Positive X looks right and positive Y looks down. The artwork appears to move the other way.
+The camera aims at a point measured from the frame center. Positive x looks right and positive y looks down. The artwork appears to move the other way.
+
+**Syntax** `after ms=time scale=zoom x=widths y=heights`
 
 ```text
-frame @stage
+frame id=@frame1
 camera
-after 2500 2 0 0 0
+after ms=2500 scale=2
 ```
 
 **Your turn** Aim at a detail. Change X or Y from zero to a fraction of the frame.
 
-**Syntax** `after ms scale degrees x y`
-
 **Replace line 3**
 
 ```text
-after 2500 2 0 0.2 -0.1
+after ms=2500 scale=2 x=0.2 y=-0.1
 ```
 
 **Watch** The sample edit looks right by one fifth of the frame width and up by one tenth of the height. Reverse one sign to see the difference.
 
 ### Turn the view
 
-The third value after a key instruction is the angle in degrees. Positive turns clockwise. Zoom in a little to keep the corners filled as you turn.
+Turn rotates the camera in degrees. Positive values turn clockwise. Zoom in a little to keep the corners filled.
+
+**Syntax** `after ms=time scale=zoom turn=degrees`
 
 ```text
-frame @stage
+frame id=@frame1
 camera
-after 3000 1.6 0 0 0
+after ms=3000 scale=1.6
 ```
 
-**Your turn** Add a turn during the zoom. Change the degrees value to a nonzero angle.
-
-**Syntax** `after ms scale degrees x y`
+**Your turn** Add a turn during the zoom. Change turn to a nonzero angle.
 
 **Replace line 3**
 
 ```text
-after 3000 1.6 25 0 0
+after ms=3000 scale=1.6 turn=25
 ```
 
 **Watch** Scrub halfway. Both zoom and rotation have changed. Try a negative angle to reverse the turn.
@@ -129,91 +157,91 @@ after 3000 1.6 25 0 0
 
 ### Hold a pose
 
-At uses time from the beginning of the scene. After adds time to the last key on this track. Wait keeps the current pose for the duration you give it.
+At measures time from the scene start. After adds time to the last key on this track. Wait holds the previous pose. Omitted offsets return to zero on a new motion key.
+
+**Syntax** `at ms=time y=heights` / `wait ms=duration` / `after ms=duration`
 
 ```text
-frame @stage
-object @circle
-at 1000 1 0 0 -0.2
-after 1500 1 0 0 0
+frame id=@frame1
+object id=@circle1
+at ms=1000 y=-0.2
+after ms=1500
 ```
 
 **Your turn** Pause at the top. Insert a wait between the two movements.
 
-**Syntax** `wait ms`
-
 **Add after line 3**
 
 ```text
-wait 1000
+wait ms=1000
 ```
 
-**Watch** The object holds from one to two seconds. The final key is at 3.5 seconds. Only the time is relative. The last two zeros return the object to its original position.
+**Watch** The object holds from one to two seconds. The final key is at 3.5 seconds. Only the time is relative. The last key returns the object to its original position.
 
 ### Shape the speed
 
-A curve at the end of a key controls the approach to it. Linear is steady, in accelerates, out brakes and smooth does both. Hold jumps at the key.
+Curve sets how you approach the key. Linear is steady, in accelerates, out brakes and smooth does both. Hold jumps at the key.
+
+**Syntax** `after ms=time x=widths curve=style`
 
 ```text
-frame @stage
-object @circle
-after 1200 1 0 0.2 0 linear
-after 1200 1 0 0 0 linear
+frame id=@frame1
+object id=@circle1
+after ms=1200 x=0.2 curve=linear
+after ms=1200 curve=linear
 ```
 
 **Your turn** Make the return feel different. Change the last curve from linear to out, in, smooth or hold.
 
-**Syntax** `after ms scale degrees x y curve`
-
 **Replace line 4**
 
 ```text
-after 1200 1 0 0 0 out
+after ms=1200 curve=out
 ```
 
 **Watch** Compare the outward and return trips. If you omit the curve you get smooth. Try hold for a sudden jump.
 
 ### Run two tracks together
 
-A track is the sequence of keys for a camera or object. Each new track starts its own clock at zero. They all play together.
+A track is a sequence of keys for a camera or object. Each new track starts at zero. They all play together.
+
+**Syntax** `camera` / `object id=@name` / `after ms=time y=heights curve=style`
 
 ```text
-frame @stage
+frame id=@frame1
 camera
-after 4000 1.4 0 0 0
+after ms=4000 scale=1.4
 ```
 
 **Your turn** Move your shape while the camera zooms. Add an object track and its first key.
 
-**Syntax** `object @name` / `after ms scale degrees x y [curve]`
-
 **Add after line 3**
 
 ```text
-object @circle
-after 2000 1 0 0 -0.2 linear
+object id=@circle1
+after ms=2000 y=-0.2 curve=linear
 ```
 
 **Watch** The object finishes first. Its last pose holds while the camera continues. Try matching their durations.
 
 ### Choose a pivot
 
-Draw another shape beside your first. Two objects can share one track. The first object in a group is the pivot. Give them room to turn.
+Draw a second shape. List both names separated by a comma with no spaces. The first is the pivot. Give them room to turn.
+
+**Syntax** `group ids=@pivot,@other`
 
 ```text
-frame @stage
-object @circle
-after 5000 1 360 0 0 linear
+frame id=@frame1
+object id=@circle1
+after ms=5000 turn=360 curve=linear
 ```
 
 **Your turn** Turn both shapes together. Replace object with group and list both names, pivot first.
 
-**Syntax** `group @pivot @other`
-
 **Replace line 2**
 
 ```text
-group @circle @partner
+group ids=@circle1,@circle2
 ```
 
 **Watch** Swap the names and run again. The center of rotation changes. An object can only belong to one motion track per script.
@@ -222,74 +250,74 @@ group @circle @partner
 
 ### Reveal a label
 
-Add text to your scene. Events change what people see at a precise time. They always use milliseconds from the scene start, even after a wait. Events at one time run in written order.
+Events use absolute time in milliseconds. Hide and show control visibility. Text changes a label. Color uses six hexadecimal digits. A cue names a moment. At the same time, instructions run in written order.
+
+**Syntax** `hide id=@name ms=time` / `text id=@name ms=time words=label` / `color id=@name ms=time hex=RRGGBB` / `show id=@name ms=time` / `cue ms=time words=title`
 
 ```text
-frame @stage
-hide @label 0
-text @label 1500 High tide
-show @label 1500
-cue 3500 Finish
+frame id=@frame1
+hide id=@label1 ms=0
+text id=@label1 ms=1500 words=High tide
+show id=@label1 ms=1500
+cue ms=3500 words=Finish
 ```
 
 **Your turn** Change a color before the reveal. Insert a color event before show.
 
-**Syntax** `color @name ms RRGGBB`
-
 **Add after line 3**
 
 ```text
-color @circle 1500 52E4D1
+color id=@circle1 ms=1500 hex=52E4D1
 ```
 
 **Watch** Scrub across the reveal. Color takes six hex digits for RGB or eight for alpha followed by RGB. Leave off the hash. The last cue gives the audience time to read.
 
 ### Count down
 
-Turn a text object into a clock. Timer takes two timestamps in milliseconds, followed by start and end readings in whole seconds. A caption stays fixed to the screen.
+Caption puts words on the screen. Omit words to clear it. Timer turns a text object into a clock. Start and end are milliseconds. From and to are readings in whole seconds.
+
+**Syntax** `caption ms=time [words=message]` / `timer id=@label start=ms end=ms from=seconds to=seconds`
 
 ```text
-frame @stage
-caption 0 Watch the clock
-caption 3000 Dawn
-caption 4500
+frame id=@frame1
+caption ms=0 words=Watch the clock
+caption ms=3000 words=Dawn
+caption ms=4500
 ```
 
 **Your turn** Make the label count down. Insert a timer with two times in milliseconds and two readings in seconds.
 
-**Syntax** `timer @name startMs endMs fromSeconds toSeconds`
-
 **Add after line 2**
 
 ```text
-timer @label 0 3000 -3 0
+timer id=@label1 start=0 end=3000 from=-3 to=0
 ```
 
 **Watch** A caption with no words clears it. Try different start and end readings to count up.
 
 ### Guide the audience
 
-A cue names a moment you can jump to. A locator shows the whole frame with the current view outlined during a close-up.
+A cue names a moment you can jump to. Set state to on or off to show or hide an inset of the whole frame with the current view outlined.
+
+**Syntax** `cue ms=time words=title` / `locator ms=time state=on`
 
 ```text
-frame @stage
-cue 0 Wide
+frame id=@frame1
+cue ms=0 words=Wide
 camera
-wait 1000
-after 2500 3 0 0 0 out
-wait 1000
-cue 3500 Detail
+wait ms=1000
+after ms=2500 scale=3 curve=out
+wait ms=1000
+cue ms=3500 words=Detail
 ```
 
 **Your turn** Show the overview during the zoom. Switch the locator on. Add a second line to hide it at the end.
 
-**Syntax** `locator ms on` / `locator ms off`
-
 **Add after line 7**
 
 ```text
-locator 1000 on
-locator 4500 off
+locator ms=1000 state=on
+locator ms=4500 state=off
 ```
 
 **Watch** Open the pin menu to visit Detail. The inset shows how much of the original scene is visible.
@@ -298,55 +326,55 @@ locator 4500 off
 
 ### Set a tempo
 
-Let gives a number a name. Define it before using it. Keep arithmetic together without spaces. The hash sign starts a comment.
+Let stores a number under a name. Define it before using it. Use * for multiplication and keep arithmetic together without spaces. A hash starts a comment.
+
+**Syntax** `let name=variable value=number` / `after ms=expression y=heights`
 
 ```text
-frame @stage
-let beat 600
+frame id=@frame1
+let name=beat value=600
 # Rise, pause, return
-object @circle
-after 1200 1 0 0 -0.2
-wait beat
-after 1200 1 0 0 0
+object id=@circle1
+after ms=1200 y=-0.2
+wait ms=beat
+after ms=1200
 ```
 
 **Your turn** Make the rise last two beats. Replace the fixed duration with a calculation using beat.
 
-**Syntax** `after expression scale degrees x y`
-
 **Replace line 5**
 
 ```text
-after beat*2 1 0 0 -0.2
+after ms=beat*2 y=-0.2
 ```
 
 **Watch** Change beat to 800. The rise and pause stretch, while the return still takes 1,200 milliseconds.
 
 ### Trace a path with math
 
-Repeat generates keys before playback. The counter i starts at zero. End closes the block. Sine and cosine take degrees and can place the object along an ellipse.
+Repeat generates keys before playback. The counter i starts at zero. End closes the block. The angle a is in degrees. Cosine and sine produce horizontal and vertical positions.
+
+**Syntax** `repeat count=steps` / `let name=x value=(cos(a)-1)*radius` / `let name=y value=sin(a)*radius` / `end`
 
 ```text
-frame @stage
-let steps 8
-object @circle
-repeat steps
-  let a (i+1)*360/steps
-  let x i*0.02
-  let y 0
-  after 4800/steps 1 0 x y linear
+frame id=@frame1
+let name=steps value=8
+object id=@circle1
+repeat count=steps
+  let name=a value=(i+1)*360/steps
+  let name=x value=i*0.02
+  let name=y value=0
+  after ms=4800/steps x=x y=y curve=linear
 end
 ```
 
 **Your turn** Bend the straight path into an ellipse. Use cosine for X and sine for Y inside the repeat block.
 
-**Syntax** `let x (cos(angle)-1)*radiusX` / `let y sin(angle)*radiusY`
-
 **Replace lines 6–7**
 
 ```text
-  let x (cos(a)-1)*0.12
-  let y sin(a)*0.18
+  let name=x value=(cos(a)-1)*0.12
+  let name=y value=sin(a)*0.18
 ```
 
 **Watch** With the curved path in place, try 16 steps. The path becomes smoother and the duration stays at 4.8 seconds. Use a step count that gives whole milliseconds.
@@ -355,99 +383,123 @@ end
 
 Loop controls playback of the entire scene. Repeat restarts from the first pose. Pingpong alternates directions. Once stops after one pass.
 
+**Syntax** `loop mode=repeat`
+
 ```text
-frame @stage
-loop repeat
-object @circle
-after 2400 1 0 0.2 0 smooth
+frame id=@frame1
+loop mode=repeat
+object id=@circle1
+after ms=2400 x=0.2 curve=smooth
 ```
 
 **Your turn** Reverse on alternate passes. Change the playback mode from repeat to pingpong.
 
-**Syntax** `loop mode`
-
 **Replace line 2**
 
 ```text
-loop pingpong
+loop mode=pingpong
 ```
 
-**Watch** Compare loop repeat with loop pingpong. A repeat block creates keys. A playback loop reuses the keys you already have.
+**Watch** Compare loop mode=repeat with loop mode=pingpong. A repeat block creates keys. A playback loop reuses the keys you already have.
 
 ## Camera effects and linked scenes
 
 ### Skew a close-up
 
-Shear skews the camera horizontally after rotation. Its value is horizontal displacement per vertical unit. Zero is upright. Use values from minus two to two.
+Shear skews the view horizontally after rotation. The ratio is horizontal displacement per vertical unit. Zero is upright. Use values from minus two to two.
+
+**Syntax** `after ms=time scale=zoom turn=degrees shear=ratio`
 
 ```text
-frame @stage
+frame id=@frame1
 camera
-after 2400 1.8 12 0 0 smooth
-wait 600
-after 1800 1 0 0 0
+after ms=2400 scale=1.8 turn=12 curve=smooth
+wait ms=600
+after ms=1800
 ```
 
-**Your turn** Skew the close-up. Add shear and a nonzero ratio to the first move. Keep the final pose upright.
-
-**Syntax** `after ms scale degrees x y [curve] shear ratio`
+**Your turn** Skew the close-up. Add shear with a nonzero ratio to the first move. Keep the final pose upright.
 
 **Replace line 3**
 
 ```text
-after 2400 1.8 12 0 0 smooth shear 0.4
+after ms=2400 scale=1.8 turn=12 curve=smooth shear=0.4
 ```
 
 **Watch** Reverse the sign of shear. The scene leans the other way even when the camera turns in the same direction.
 
 ### Travel through a nested scene
 
-Dive repeats a view inside itself. Start centered at 1× with no turn. End at 2× or more inside the frame with a whole number of turns. Both endpoints need zero shear.
+Dive repeats a view inside itself. Out reverses it. Start centered at 1× with no turn. End at 2× or more inside the frame with a whole number of turns. Both endpoints need zero shear.
+
+**Syntax** `loop mode=dive` / `at ms=time scale=zoom turn=degrees`
 
 ```text
-frame @stage
-loop once
+frame id=@frame1
+loop mode=once
 camera
-at 0 1 0 0 0
-at 2500 2 18 0.08 -0.04 linear
-at 5000 4 0 0.1 0 linear
+at ms=0
+at ms=2500 scale=2 turn=18 x=0.08 y=-0.04 curve=linear
+at ms=5000 scale=4 x=0.1 curve=linear
 ```
 
 **Your turn** Continue through the nested frame. Replace once with dive or out.
 
-**Syntax** `loop mode`
-
 **Replace line 2**
 
 ```text
-loop dive
+loop mode=dive
 ```
 
-**Watch** Try loop out for the reverse journey. The time slider moves toward zero.
+**Watch** Try loop mode=out for the reverse journey. The time slider moves toward zero.
 
 ### Direct a two-scene film
 
-Create another frame and draw its contents. Next tells the presentation where to go after one pass. Each frame has its own objects and names.
+Next names the frame to enter after one pass. Create another frame and draw its contents. Use once for a linked scene.
+
+**Syntax** `next id=@frame`
 
 ```text
-frame @stage
-loop once
-cue 0 Begin
-object @circle
-after 4000 1 0 0 -0.2 linear
+frame id=@frame1
+loop mode=once
+cue ms=0 words=Begin
+object id=@circle1
+after ms=4000 y=-0.2 curve=linear
 camera
-after 4000 1.5 0 0 0
-cue 3500 Horizon
+after ms=4000 scale=1.5
+cue ms=3500 words=Horizon
 ```
 
 **Your turn** Connect your two scenes. Add next with the name of your second frame.
 
-**Syntax** `next @frame`
-
 **Add after line 8**
 
 ```text
-next @destination
+next id=@frame2
 ```
 
 **Watch** Let the scene finish or use the linked scene arrow. The second frame holds the artwork you drew. To extend your film, keep it on the board and add a script to the second frame through Camera moves.
+
+## Canvas editing
+
+### Move an object while paused
+
+Position places a key at an absolute time. The offsets are fractions of the frame measured from the original drawing. A position key keeps the sampled size and turn. Dragging a group member moves the group.
+
+**Syntax** `position id=@name ms=time x=widths y=heights`
+
+```text
+frame id=@frame1
+object id=@circle1
+after ms=3000 x=0.25
+```
+
+**Your turn** Bend the path. Scrub between the start and end, then drag the shape up or down. You can also add a position line by hand.
+
+**Add after line 3**
+
+```text
+position id=@circle1 ms=1500 x=0.125 y=-0.2
+```
+
+**Watch** Scrub through the bend. Drag at the same time to revise the key, or try a second time for another bend. The original drawing and final key stay in place.

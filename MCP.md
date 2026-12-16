@@ -118,9 +118,9 @@ contains the exact tool arguments. Use fresh names on an existing board.
 | --- | --- |
 | `board_create` | `{"kind":"Frame","name":"sky","bounds":{"min":{"x":0,"y":0},"max":{"x":960,"y":540}},"fill":4280624723}` |
 | `board_create` | `{"kind":"Ellipse","name":"sun","bounds":{"min":{"x":400,"y":310},"max":{"x":560,"y":470}},"fill":4294950212}` |
-| `board_set_script` | `{"id":"@sky","source":"frame @sky\nobject @sun\nafter 2000 1 0 0 -0.4"}` |
+| `board_set_script` | `{"id":"@sky","source":"frame id=@sky\nobject id=@sun\nafter ms=2000 y=-0.4"}` |
 | `board_get_script` | `{"id":"@sky"}` |
-| `board_preview_script` | `{"source":"frame @sky\nobject @sun\nafter 2000 1 0 0 -0.4","time_ms":1000}` |
+| `board_preview_script` | `{"source":"frame id=@sky\nobject id=@sun\nafter ms=2000 y=-0.4","time_ms":1000}` |
 | `board_screenshot` | `{"scope":"viewport"}` |
 | `board_toolbar` | `{"command":"ExitPresentation"}` |
 

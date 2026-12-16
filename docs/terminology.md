@@ -47,8 +47,8 @@ read. Renaming the reference changes how you address the sticky.
   Start with an ASCII letter and use up to 48 letters, digits or underscores.
 - An ID is a document-specific identifier. Use the ID returned by the host
   where a [command needs a number](../API.md#address-elements-by-name).
-- In `after 2000 1 0 0 -0.2` the numbers describe time, scale, rotation and
-  two offsets. The preceding `object @idea` selects the target.
+- In `after ms=2000 y=-0.2`, `ms` sets the duration and `y` sets vertical travel.
+  The preceding `object id=@idea` selects the target.
   A variable holds a value you can reuse in an expression.
 
 ## Sharing and automation

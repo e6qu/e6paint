@@ -1,6 +1,7 @@
 //! Deterministic presentation timelines. Source expands into bounded, absolute
 //! keyframes before playback. Sampling never runs the author's program.
 use e6_scene::{Aabb, Easing, Element, ElementId, ElementKind, Point};
+mod parameters;
 mod script;
 pub use script::{compile, named, parse, remap, resolve, rewrite_refs};
 
@@ -333,6 +334,53 @@ impl Timeline {
 mod tests {
     use super::*;
     type Test = Result<(), String>;
+    #[test]
+    fn named_parameters_preserve_expressions_labels_and_old_programs() -> Test {
+        let named = "frame id=1\nlet value=500 name=beat\ngroup ids=2,3\nafter y=-0.3 ms=beat*2 curve=out\ncamera\nat ms=0\nat turn=30 shear=-0.3 scale=2 ms=1200\ntext ms=400 id=3 words=look id=@here\ncaption words=Check ms=400";
+        assert!(compile(named).is_err());
+        let valid = named.replace("caption words=Check ms=400", "caption ms=400 words=Check");
+        let old = "frame 1\nlet beat 500\ngroup 2 3\nafter beat*2 1 0 0 -0.3 out\ncamera\nat 0 1 0 0 0\nat 1200 2 30 0 0 smooth shear -0.3\ntext 3 400 look id=@here\ncaption 400 Check";
+        assert_eq!(compile(&valid)?, compile(old)?);
+        let rewritten = remap(&valid, |id| Some(ElementId::from_raw(id.raw() + 10)));
+        assert!(rewritten.contains("group ids=12,13"));
+        assert!(rewritten.contains("id=13 words=look id=@here"));
+        for bad in [
+            "ms=1 ms=2",
+            "x=0.1",
+            "ms=1 angle=3",
+            "ms=10 1",
+            "ms=10 y=",
+            "ms=10 y=0 shear=1",
+        ] {
+            let error = compile(&format!("frame id=1\nobject id=2\nafter {bad}"))
+                .err()
+                .ok_or("Malformed parameters accepted")?;
+            assert!(error.starts_with("Line 3"), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn paused_positions_preserve_group_keys_and_relative_timing() -> Test {
+        let script = "frame id=1\ngroup ids=2,3\nrepeat count=2\nafter ms=1000 x=(i+1)*0.1 scale=2 turn=40\nend";
+        let before = compile(script)?;
+        let after = compile(&format!(
+            "{script}\nposition id=3 ms=500 x=0 y=-0.2\nposition id=2 ms=1000 x=0.2 y=0"
+        ))?;
+        assert_eq!(after.duration(), 2000);
+        assert_eq!(after.tracks.len(), 1);
+        assert_eq!(after.tracks[0].keys.len(), 3);
+        assert_eq!(
+            after.tracks[0].sample(500).turn,
+            before.tracks[0].sample(500).turn
+        );
+        assert_eq!(after.tracks[0].sample(500).offset.y, -0.2);
+        assert_eq!(after.tracks[0].sample(1000).offset.x, 0.2);
+        assert_eq!(after.tracks[0].sample(2000), before.tracks[0].sample(2000));
+        assert_eq!(compile(&after.source())?, after);
+        Ok(())
+    }
+
     #[test]
     fn assembled_motion_and_events_seek_from_the_board() -> Test {
         let clip = compile(

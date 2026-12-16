@@ -85,31 +85,55 @@ pub fn rewrite_refs(source: &str, mut lookup: impl FnMut(&str, usize) -> Option<
     let mut out = String::new();
     for (index, line) in source.split_inclusive('\n').enumerate() {
         let (code, comment) = line.split_at(line.find('#').unwrap_or(line.len()));
-        let mut remaining = None;
+        let mut parts = code.split_whitespace();
+        let op = parts.next().unwrap_or_default();
+        let named = parts.next().is_some_and(|w| w.contains('='));
+        let targets = matches!(
+            op,
+            "frame"
+                | "object"
+                | "next"
+                | "text"
+                | "hide"
+                | "show"
+                | "color"
+                | "timer"
+                | "group"
+                | "position"
+        );
+        let mut ordinal = 0;
+        let mut literal = false;
         for word in code.split_inclusive(char::is_whitespace) {
             let token = word.trim_end();
-            if !token.is_empty() {
-                match &mut remaining {
-                    None => {
-                        remaining = Some(match token {
-                            "frame" | "object" | "next" | "text" | "hide" | "show" | "color"
-                            | "timer" => 1,
-                            "group" => usize::MAX,
-                            _ => 0,
-                        })
-                    }
-                    Some(n) if *n > 0 => {
-                        *n -= 1;
-                        if let Some(new) = lookup(token, index + 1) {
-                            out.push_str(&new);
-                            out.push_str(&word[token.len()..]);
-                            continue;
-                        }
-                    }
-                    Some(_) => {}
-                }
+            if token.is_empty() {
+                out.push_str(word);
+                continue;
             }
-            out.push_str(word);
+            ordinal += 1;
+            literal |= named && token.starts_with("words=");
+            let operand = if !targets || literal || ordinal == 1 {
+                None
+            } else if named {
+                token.strip_prefix(if op == "group" { "ids=" } else { "id=" })
+            } else {
+                (ordinal == 2 || op == "group").then_some(token)
+            };
+            if let Some(value) = operand {
+                out.push_str(&token[..token.len() - value.len()]);
+                for (i, part) in value.split(',').enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    if let Some(new) = lookup(part, index + 1) {
+                        out.push_str(&new);
+                    } else {
+                        out.push_str(part);
+                    }
+                }
+                out.push_str(&word[token.len()..]);
+            } else {
+                out.push_str(word);
+            }
         }
         out.push_str(comment);
     }
@@ -171,6 +195,7 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
     }
     let mut stage = None;
     let mut events = Vec::new();
+    let mut positions = Vec::new();
     let mut actors = std::collections::BTreeSet::new();
     let mut tracks: Vec<Track> = Vec::new();
     let mut mode = Mode::Once;
@@ -194,12 +219,14 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
         }
         budget -= 1;
         let line_num = pc;
-        let words = line
+        let tokens = line
             .split('#')
             .next()
             .into_iter()
             .flat_map(str::split_whitespace)
             .collect::<Vec<_>>();
+        let words =
+            super::parameters::operands(&tokens).map_err(|e| format!("Line {line_num} · {e}"))?;
         let mut run = || -> Result<(), String> {
             let value = |s: &str| eval(s, &vars, 0);
             let time = |s: &str| -> Result<u32, String> {
@@ -332,6 +359,19 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                         vars.remove("i");
                     }
                 }
+                ["position", target, ms, x, y] => {
+                    let offset = Point::new(value(x)?, value(y)?);
+                    if !(Key {
+                        offset,
+                        ..Key::ZERO
+                    })
+                    .valid()
+                    {
+                        return Err("Position offsets must be between -8 and 8".into());
+                    }
+                    positions.push((id(target)?, time(ms)?, offset));
+                    count += 1;
+                }
                 ["wait", delay] => {
                     let t = tracks.last_mut().ok_or("Start a track before wait")?;
                     let mut key = t.keys.last().copied().unwrap_or(Key::ZERO);
@@ -411,6 +451,33 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
     }
     if repeat.is_some() {
         return Err("Close repeat with end".into());
+    }
+    // A paused edit changes a sampled pose after repeat expansion. It never
+    // shifts later relative keys or rewrites the author's expressions.
+    for (id, ms, offset) in positions {
+        let index = if let Some(i) = tracks.iter().position(|t| t.objects().any(|o| o == id)) {
+            i
+        } else {
+            if tracks.len() >= 32 || actors.len() >= 1024 {
+                return Err("Use at most 32 tracks and 1024 moving objects".into());
+            }
+            actors.insert(id);
+            tracks.push(Track {
+                object: Some(id),
+                members: vec![],
+                keys: vec![],
+            });
+            tracks.len() - 1
+        };
+        let track = &mut tracks[index];
+        let key = Key {
+            offset,
+            ..track.sample(ms)
+        };
+        match track.keys.binary_search_by_key(&ms, |k| k.ms) {
+            Ok(i) => track.keys[i].offset = offset,
+            Err(i) => track.keys.insert(i, key),
+        }
     }
     // Event-only programs have a stationary camera lane in the visual editor.
     if tracks.is_empty() && !events.is_empty() {

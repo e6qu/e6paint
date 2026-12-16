@@ -224,6 +224,12 @@ model from visible sticky centers. Geometry, visibility, membership, deletion
 and snapshot changes invalidate the counts. Editing a badge clears its
 counter role in the same commit, so undo restores the live count.
 
+Named parameters lower to the same operands as positional animation instructions.
+Only reference operands are rewritten, including comma-separated group members.
+Paused tutorial drags insert absolute `position` keys after repeat expansion.
+The preview uses display copies and commits one reversible draft edit on release.
+See the [animation reference](ANIMATION.md#reference).
+
 The optional Loro `script` string stores source with numeric operands. Action edits clear
 the other representation in the same commit. The editor compiler expands a
 bounded sequence of arithmetic and timed instructions into parallel tracks.
