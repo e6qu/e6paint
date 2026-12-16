@@ -5,8 +5,14 @@ use super::{
     icons::Icon,
     timeline::code_layout,
 };
-use e6_editor::{animation::Timeline, tutorial::Lesson};
+use e6_editor::{
+    animation::Timeline,
+    tutorial::{Lesson, Scene, Step},
+};
+use e6_scene::{Element, ElementId, ElementKind};
+mod workshop;
 use egui::{Align, Color32, Key, Layout, Rect, RichText, Ui, UiBuilder, vec2};
+pub use workshop::{Drawing, Workshop, name};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -23,7 +29,32 @@ pub enum LessonAction {
         source: String,
     },
     Reset,
-    Answer,
+    Frame {
+        fill: u32,
+    },
+    Build {
+        frame: usize,
+    },
+    Draw {
+        shape: Drawing,
+        fill: u32,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        #[serde(default)]
+        text: String,
+    },
+    Move {
+        id: ElementId,
+        x: f32,
+        y: f32,
+    },
+    Undo,
+    Write,
+    #[serde(skip)]
+    Edited,
+    Keep,
     Play,
     Pause,
     Replay,
@@ -46,7 +77,12 @@ pub struct LessonView<'a> {
     pub draft: &'a mut String,
     pub last_run: &'a str,
     pub feedback: Option<&'a Result<bool, String>>,
-    pub clip: &'a Timeline,
+    pub clip: Option<&'a Timeline>,
+    pub scene: Scene<'a>,
+    pub elements: &'a [Element],
+    pub tools: &'a mut Workshop,
+    pub building: bool,
+    pub index: usize,
     pub ms: u32,
     pub playing: bool,
     pub reduced: bool,
@@ -64,14 +100,15 @@ fn region(ui: &mut Ui, id: &str, r: Rect) -> Ui {
 }
 
 impl LessonView<'_> {
-    pub fn show(self, ui: &mut Ui) -> (Rect, Option<LessonAction>) {
+    pub fn show(mut self, ui: &mut Ui) -> (Rect, Option<LessonAction>) {
         use LessonAction::*;
         let bounds = ui.available_rect_before_wrap();
         let narrow = bounds.width() < 820.;
         let mut action = None;
         let popup = egui::Popup::is_any_open(ui.ctx());
         let editor_id = ui.scope_id().with(("lesson source", self.current));
-        let typing = ui.memory(|m| m.has_focus(editor_id));
+        let typing = ui
+            .memory(|m| m.has_focus(editor_id) || m.has_focus(egui::Id::unique("practice label")));
         let key =
             |key| ui.input(|i| i.key_pressed(key) && i.modifiers.is_none()) && !typing && !popup;
         let back = key(Key::ArrowLeft);
@@ -201,188 +238,199 @@ impl LessonView<'_> {
         let pad = if narrow { 8. } else { 24. };
         let mut area = stage.shrink2(vec2(pad, 0.));
         area.max.y -= 54.;
-        let tracks = self.clip.tracks.len().min(3);
-        let lanes = !narrow && area.height() > 360.;
+        let tracks = self.clip.map_or(0, |c| c.tracks.len().min(3));
+        let lanes = tracks > 0 && !narrow && area.height() > 360.;
         if lanes {
             area.max.y -= tracks as f32 * 36. + 16.;
         }
         let w = area.width().min(area.height() * 16. / 9.).max(1.);
         let screen = Rect::from_center_size(area.center(), vec2(w, w * 9. / 16.));
         let control = Rect::from_min_size(screen.left_bottom() + vec2(0., 6.), vec2(w, 42.));
+        if self.building {
+            let edit = self.build(ui, stage, screen, panel, tint);
+            return (screen, action.or(edit));
+        }
         let controls = &mut region(ui, "play lesson", control);
-        let clicked = ui
-            .interact(
-                screen,
-                ui.scope_id().with("stage toggle"),
-                egui::Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked();
-        controls.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            let duration = self.clip.duration();
-            if glyph(ui, Icon::Undo, "Replay from the first frame", false, 30.).clicked() {
-                action = Some(Replay);
-            }
-            if !self.reduced
-                && (glyph(
-                    ui,
-                    if self.playing {
-                        Icon::Pause
-                    } else {
-                        Icon::Play
-                    },
-                    "Play or pause   Space",
-                    false,
-                    32.,
+        if let Some(clip) = self.clip {
+            let clicked = ui
+                .interact(
+                    screen,
+                    ui.scope_id().with("stage toggle"),
+                    egui::Sense::click(),
                 )
-                .clicked()
-                    || play
-                    || clicked)
-            {
-                action = Some(if self.playing { Pause } else { Play });
-            }
-            if self.clip.next.is_some()
-                && glyph(ui, Icon::Next, "Go to linked scene", false, 30.).clicked()
-            {
-                action = Some(Follow);
-            }
-            if self.clip.cues().next().is_some() {
-                let menu = glyph(ui, Icon::Pin, "Jump to cue", false, 30.);
-                egui::Popup::menu(&menu).show(|ui| {
-                    for (t, label) in self.clip.cues() {
-                        if ui
-                            .button(format!("{:.2}s   {label}", t as f32 / 1000.))
-                            .clicked()
-                        {
-                            action = Some(Seek { time_ms: t });
-                            ui.close();
-                        }
-                    }
-                });
-            }
-            let mut time = self.ms;
-            ui.spacing_mut().slider_width =
-                (ui.available_width() - if w < 430. { 60. } else { 128. }).max(32.);
-            if ui
-                .add(
-                    egui::Slider::new(&mut time, 0..=duration)
-                        .show_value(false)
-                        .trailing_fill(true),
-                )
-                .changed()
-            {
-                action = Some(Seek { time_ms: time });
-            }
-            let seconds = self.ms as f32 / 1000.;
-            ui.monospace(if w < 430. {
-                format!("{seconds:.2}s")
-            } else {
-                format!("{seconds:.2} / {:.2}s", duration as f32 / 1000.)
-            });
-        });
-        if lanes {
-            for (index, track) in self.clip.tracks.iter().take(tracks).enumerate() {
-                let row = Rect::from_min_size(
-                    control.left_bottom() + vec2(0., 6. + 36. * index as f32),
-                    vec2(w, 34.),
-                );
-                let lane = &mut region(ui, &format!("track {index}"), row);
-                lane.horizontal_centered(|ui| {
-                    let name = match track.object {
-                        None if !self.clip.events.is_empty() && track.keys.len() == 1 => "Events",
-                        None => "Camera",
-                        Some(_) if !track.members.is_empty() => "Group",
-                        Some(id) => match id.raw() {
-                            2 => "Sun",
-                            3 => "Moon",
-                            4 => "Title",
-                            5 => "Clock",
-                            _ => "Object",
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked();
+            controls.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.;
+                let duration = clip.duration();
+                if glyph(ui, Icon::Undo, "Replay from the first frame", false, 30.).clicked() {
+                    action = Some(Replay);
+                }
+                if !self.reduced
+                    && (glyph(
+                        ui,
+                        if self.playing {
+                            Icon::Pause
+                        } else {
+                            Icon::Play
                         },
-                    };
-                    ui.add_sized(
-                        vec2(64., 24.),
-                        egui::Label::new(RichText::new(name).strong()),
-                    );
-                    let key = track.sample(self.ms);
-                    let readout = if name == "Events" {
-                        format!("{} events", self.clip.events.len())
-                    } else if w > 540. {
-                        format!(
-                            "{:.2}×  {:.0}°   X {:.2}   Y {:.2}",
-                            key.scale, key.turn, key.offset.x, key.offset.y
-                        )
-                    } else {
-                        format!("{:.2}×  {:.0}°", key.scale, key.turn)
-                    };
-                    let width =
-                        (ui.available_width() - if w > 540. { 249. } else { 108. }).max(40.);
-                    let (r, hit) = ui.allocate_exact_size(vec2(width, 28.), egui::Sense::click());
-                    let d = self.clip.duration().max(1);
-                    let x = |t| r.left() + 7. + (width - 14.) * t as f32 / d as f32;
-                    let p = ui.painter();
-                    let y = r.center().y;
-                    p.line_segment(
-                        [egui::pos2(x(0), y), egui::pos2(x(d), y)],
-                        egui::Stroke::new(1.5, ui.visuals().weak_text_color()),
-                    );
-                    let mut nearest = None;
-                    let pointer = hit.interact_pointer_pos().or(hit.hover_pos());
-                    for t in track
-                        .keys
-                        .iter()
-                        .map(|k| k.ms)
-                        .chain(self.clip.events.iter().filter(|_| index == 0).map(|e| e.0))
-                    {
-                        let center = egui::pos2(x(t), y);
-                        p.add(egui::Shape::convex_polygon(
-                            [vec2(-5., 0.), vec2(0., -5.), vec2(5., 0.), vec2(0., 5.)]
-                                .map(|v| center + v)
-                                .to_vec(),
-                            tint,
-                            egui::Stroke::NONE,
-                        ));
-                        if let Some(pos) = pointer {
-                            let dx = (pos.x - center.x).abs();
-                            if nearest.is_none_or(|(distance, _)| dx < distance) {
-                                nearest = Some((dx, t));
+                        "Play or pause   Space",
+                        false,
+                        32.,
+                    )
+                    .clicked()
+                        || play
+                        || clicked)
+                {
+                    action = Some(if self.playing { Pause } else { Play });
+                }
+                if clip.next.is_some()
+                    && glyph(ui, Icon::Next, "Go to linked scene", false, 30.).clicked()
+                {
+                    action = Some(Follow);
+                }
+                if clip.cues().next().is_some() {
+                    let menu = glyph(ui, Icon::Pin, "Jump to cue", false, 30.);
+                    egui::Popup::menu(&menu).show(|ui| {
+                        for (t, label) in clip.cues() {
+                            if ui
+                                .button(format!("{:.2}s   {label}", t as f32 / 1000.))
+                                .clicked()
+                            {
+                                action = Some(Seek { time_ms: t });
+                                ui.close();
                             }
                         }
-                    }
-                    p.vline(x(self.ms), r.y_range(), egui::Stroke::new(2., tint));
-                    if let Some((_, t)) = nearest {
-                        if hit.clicked() {
-                            action = Some(Seek { time_ms: t });
-                        }
-                        hit.on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(format!("Jump to {t} ms"));
-                    }
-                    ui.monospace(readout);
+                    });
+                }
+                let mut time = self.ms;
+                ui.spacing_mut().slider_width =
+                    (ui.available_width() - if w < 430. { 60. } else { 128. }).max(32.);
+                if ui
+                    .add(
+                        egui::Slider::new(&mut time, 0..=duration)
+                            .show_value(false)
+                            .trailing_fill(true),
+                    )
+                    .changed()
+                {
+                    action = Some(Seek { time_ms: time });
+                }
+                let seconds = self.ms as f32 / 1000.;
+                ui.monospace(if w < 430. {
+                    format!("{seconds:.2}s")
+                } else {
+                    format!("{seconds:.2} / {:.2}s", duration as f32 / 1000.)
                 });
+            });
+            if lanes {
+                for (index, track) in clip.tracks.iter().take(tracks).enumerate() {
+                    let row = Rect::from_min_size(
+                        control.left_bottom() + vec2(0., 6. + 36. * index as f32),
+                        vec2(w, 34.),
+                    );
+                    let lane = &mut region(ui, &format!("track {index}"), row);
+                    lane.horizontal_centered(|ui| {
+                        let name = match track.object {
+                            None if !clip.events.is_empty() && track.keys.len() == 1 => "Events",
+                            None => "Camera",
+                            Some(_) if !track.members.is_empty() => "Group",
+                            Some(id) => &format!("ID {}", id.raw()),
+                        };
+                        ui.add_sized(
+                            vec2(64., 24.),
+                            egui::Label::new(RichText::new(name).strong()),
+                        );
+                        let key = track.sample(self.ms);
+                        let readout = if name == "Events" {
+                            format!("{} events", clip.events.len())
+                        } else if w > 540. {
+                            format!(
+                                "{:.2}×  {:.0}°   X {:.2}   Y {:.2}",
+                                key.scale, key.turn, key.offset.x, key.offset.y
+                            )
+                        } else {
+                            format!("{:.2}×  {:.0}°", key.scale, key.turn)
+                        };
+                        let width =
+                            (ui.available_width() - if w > 540. { 249. } else { 108. }).max(40.);
+                        let (r, hit) =
+                            ui.allocate_exact_size(vec2(width, 28.), egui::Sense::click());
+                        let d = clip.duration().max(1);
+                        let x = |t| r.left() + 7. + (width - 14.) * t as f32 / d as f32;
+                        let p = ui.painter();
+                        let y = r.center().y;
+                        p.line_segment(
+                            [egui::pos2(x(0), y), egui::pos2(x(d), y)],
+                            egui::Stroke::new(1.5, ui.visuals().weak_text_color()),
+                        );
+                        let mut nearest = None;
+                        let pointer = hit.interact_pointer_pos().or(hit.hover_pos());
+                        for t in track
+                            .keys
+                            .iter()
+                            .map(|k| k.ms)
+                            .chain(clip.events.iter().filter(|_| index == 0).map(|e| e.0))
+                        {
+                            let center = egui::pos2(x(t), y);
+                            p.add(egui::Shape::convex_polygon(
+                                [vec2(-5., 0.), vec2(0., -5.), vec2(5., 0.), vec2(0., 5.)]
+                                    .map(|v| center + v)
+                                    .to_vec(),
+                                tint,
+                                egui::Stroke::NONE,
+                            ));
+                            if let Some(pos) = pointer {
+                                let dx = (pos.x - center.x).abs();
+                                if nearest.is_none_or(|(distance, _)| dx < distance) {
+                                    nearest = Some((dx, t));
+                                }
+                            }
+                        }
+                        p.vline(x(self.ms), r.y_range(), egui::Stroke::new(2., tint));
+                        if let Some((_, t)) = nearest {
+                            if hit.clicked() {
+                                action = Some(Seek { time_ms: t });
+                            }
+                            hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text(format!("Jump to {t} ms"));
+                        }
+                        ui.monospace(readout);
+                    });
+                }
             }
-        }
-        if let Some(caption) = self.clip.caption(self.ms) {
-            let painter = ui
-                .ctx()
-                .layer_painter(egui::LayerId::new(
-                    egui::Order::Middle,
-                    ui.scope_id().with("lesson subtitles"),
-                ))
-                .with_clip_rect(screen);
-            let text = painter.layout(
-                caption.into(),
-                egui::FontId::proportional(17.),
-                Color32::WHITE,
-                (w - 32.).max(1.),
-            );
-            let pos = screen.center_bottom() - vec2(text.size().x / 2., text.size().y + 15.);
-            painter.rect_filled(
-                Rect::from_min_size(pos, text.size()).expand(6.),
-                5.,
-                Color32::from_black_alpha(205),
-            );
-            painter.galley(pos, text, Color32::WHITE);
+            if let Some(caption) = clip.caption(self.ms) {
+                let painter = ui
+                    .ctx()
+                    .layer_painter(egui::LayerId::new(
+                        egui::Order::Middle,
+                        ui.scope_id().with("lesson subtitles"),
+                    ))
+                    .with_clip_rect(screen);
+                let text = painter.layout(
+                    caption.into(),
+                    egui::FontId::proportional(17.),
+                    Color32::WHITE,
+                    (w - 32.).max(1.),
+                );
+                let pos = screen.center_bottom() - vec2(text.size().x / 2., text.size().y + 15.);
+                painter.rect_filled(
+                    Rect::from_min_size(pos, text.size()).expand(6.),
+                    5.,
+                    Color32::from_black_alpha(205),
+                );
+                painter.galley(pos, text, Color32::WHITE);
+            }
+        } else {
+            controls.horizontal_centered(|ui| {
+                if self.index == 1 {
+                    if ui.button("Replay from start").clicked() {
+                        action = Some(Replay);
+                    }
+                } else {
+                    ui.weak("Your scene  ·  Run your script to preview motion.");
+                }
+            });
         }
         let body = &mut region(
             ui,
@@ -423,38 +471,22 @@ impl LessonView<'_> {
                 .strong()
                 .size(if narrow { 21. } else { 26. }),
         );
-        ui.label(RichText::new(lesson.intro).size(15.));
-        ui.add_space(3.);
-        ui.label(RichText::new("TRY IT").monospace().strong().color(tint));
-        ui.label(RichText::new(lesson.task).size(15.));
-        ui.horizontal(|ui| {
-            let start = glyph(
-                ui,
-                Icon::Play,
-                "Run and check   Ctrl/Cmd + Enter",
-                true,
-                34.,
-            );
-            let check = ui
-                .add(
-                    egui::Label::new(RichText::new("Run & check").strong())
-                        .sense(egui::Sense::click()),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if start.clicked() || check.clicked() || run {
-                action = Some(Run {
-                    source: self.draft.clone(),
-                });
+        let example = self.scene.example(lesson)?;
+        if self.current == 0 {
+            ui.label(RichText::new("A script gives your scene instructions, one per line. You’ll make a shape rise.").size(15.));
+        } else {
+            ui.label(RichText::new(lesson.intro).size(15.));
+            ui.label(RichText::new(lesson.task).strong().size(15.));
+        }
+        ui.horizontal_wrapped(|ui| {
+            for e in self.elements {
+                let (r, _) = ui.allocate_exact_size(vec2(12., 12.), egui::Sense::hover());
+                ui.painter().rect_filled(r, 3., crate::chrome::rgb(e.color));
+                ui.monospace(format!("{} {}  ", name(e), e.id.raw()));
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if glyph(ui, Icon::Undo, "Restore example", false, 32.).clicked() {
-                    action = Some(Reset);
-                }
-                if glyph(ui, Icon::Bulb, "Load answer into editor", false, 32.).clicked() {
-                    action = Some(Answer);
-                }
-            });
         });
+        ui.separator();
+        let line = self.guide_line(ui, &example, tint);
         let ink = Color32::from_rgb(35, 37, 58);
         let width = ui.available_width();
         egui::Frame::new()
@@ -465,12 +497,18 @@ impl LessonView<'_> {
                 egui::ScrollArea::horizontal()
                     .id_salt(("code", self.current))
                     .show(ui, |ui| {
-                        let rows = ((room - 410.) / 18.).clamp(4., 12.) as usize;
+                        let rows = ((room - 500.) / 18.)
+                            .clamp(4., if self.current == 0 { 5. } else { 10. })
+                            as usize;
                         if ui
                             .add(
                                 egui::TextEdit::multiline(self.draft)
                                     .id(editor_id)
                                     .code_editor()
+                                    .hint_text(
+                                        RichText::new("Type your script here")
+                                            .color(Color32::LIGHT_GRAY),
+                                    )
                                     .font(egui::FontId::monospace(15.))
                                     .desired_rows(rows)
                                     .desired_width(width - 26.)
@@ -482,29 +520,95 @@ impl LessonView<'_> {
                             )
                             .changed()
                         {
-                            action = Some(Pause);
+                            action = Some(Edited);
                         }
                     });
             });
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, "Run script")
+                .on_hover_text("Ctrl/Cmd + Enter")
+                .clicked()
+                || run
+            {
+                action = Some(Run {
+                    source: self.draft.clone(),
+                });
+            }
+            if ui.button("Edit scene").clicked() {
+                action = Some(Build { frame: 1 })
+            }
+            if !self.last_run.is_empty()
+                && *self.draft == self.last_run
+                && ui
+                    .button("Keep on board")
+                    .on_hover_text(
+                        "Copy this scene and script to your board. Shared rooms see the edit.",
+                    )
+                    .clicked()
+            {
+                action = Some(Keep);
+            }
+        });
         if let Some(Err(message)) = self.feedback {
             ui.colored_label(ui.visuals().error_fg_color, message);
-        } else if self.draft != self.last_run {
-            ui.label("Changes ready. Run to update the canvas.");
         } else if let Some(Ok(solved)) = self.feedback {
             if *solved {
-                ui.label(RichText::new("✓ Exercise solved").strong().color(tint));
+                ui.label(RichText::new("✓ Goal reached").strong().color(tint));
+                if let Some(next) = self.lessons.get(self.current + 1)
+                    && ui.button(format!("Next   →   {}", next.title)).clicked()
+                {
+                    action = Some(Select {
+                        lesson: self.current + 2,
+                    });
+                }
             } else {
-                ui.label("Valid animation. The timeline differs from the target. Check the edit above or load the answer.");
+                ui.label(RichText::new(lesson.task).strong().color(tint));
             }
-        } else {
-            ui.weak("Edit the script above. The bulb loads the answer.");
+            if self.current == 0
+                && *solved
+                && let Some(clip) = self.clip
+                && let Some((id, ms, dy)) = e6_editor::tutorial::rise(clip)
+            {
+                ui.label(format!("Object {} rises {:.1}% of the frame height in {:.2} seconds. Try doubling the time and run again.",id.raw(),100.*dy, ms as f32/1000.));
+            } else if self.draft == &example {
+                ui.label(lesson.watch);
+            }
+        } else if !self.last_run.is_empty() && self.draft != self.last_run {
+            ui.weak("Run again to preview your changes.");
         }
         if self.reduced {
             ui.label("Reduced motion is on. Drag the slider to explore.");
         }
         ui.separator();
-        ui.weak("1  Stage     2  Sun     3  Moon     4  Title     5  Clock     6  Daybreak");
-        ui.weak("Practice is private. Changes last until reload.");
+        if self.current == 0 && line == 2 && self.feedback.is_none() {
+            ui.strong("What do the five numbers mean?");
+            for (value, desc) in [
+                ("2000", "Take 2 seconds (2,000 milliseconds)."),
+                ("1", "Keep the original size. Try 2 to double it."),
+                ("0", "Turn zero degrees."),
+                ("0", "X controls sideways travel. Keep the same X position."),
+                (
+                    "-0.2",
+                    "Y controls vertical travel. Rise by 20% of the frame height.",
+                ),
+            ] {
+                ui.horizontal_top(|ui| {
+                    ui.add_sized(
+                        vec2(50., 18.),
+                        egui::Label::new(RichText::new(value).monospace().strong().color(tint)),
+                    );
+                    ui.label(desc);
+                });
+            }
+        }
+        if self.current > 0 {
+            egui::CollapsingHeader::new("Worked example")
+                .id_salt(("example", self.current))
+                .show(ui, |ui| {
+                    ui.monospace(example);
+                    ui.label(lesson.watch);
+                });
+        }
         ui.collapsing("Language reference", |ui| {
                 ui.label("Use whole milliseconds. Scale 1 keeps the original size. Positive turns are clockwise. X and Y are fractions of the frame.");
                 ui.label("Curves · smooth, linear, in, out, hold");
@@ -516,6 +620,115 @@ impl LessonView<'_> {
             });
         action
     }
+
+    fn guide_line(&self, ui: &mut Ui, example: &str, tint: Color32) -> usize {
+        let lines: Vec<_> = example.lines().collect();
+        let completed = self.draft.rsplit_once('\n').map_or("", |(lines, _)| lines);
+        let mut correction = None;
+        let mut i = 0;
+        for typed in completed.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            if self.current == 0 && i < 2 {
+                let mut words = typed
+                    .split('#')
+                    .next()
+                    .unwrap_or_default()
+                    .split_whitespace();
+                let Some(op) = words.next() else { continue };
+                let id = words.next().and_then(|s| s.parse::<u64>().ok());
+                if i == 0
+                    && (op != "frame"
+                        || id != self.scene.frames.first().map(|f| f.id.raw())
+                        || words.next().is_some())
+                {
+                    correction = Some(
+                        "Check the first line. Write frame, a space and the ID of your first frame.",
+                    );
+                    break;
+                }
+                if i == 1
+                    && (op != "object"
+                        || !self.scene.shapes.iter().any(|e| Some(e.id.raw()) == id)
+                        || words.next().is_some())
+                {
+                    correction = Some(
+                        "Check the second line. Write object and a shape ID from the list above.",
+                    );
+                    break;
+                }
+            }
+            if i + 1 == lines.len() {
+                break;
+            }
+            i += 1;
+        }
+        let line = lines[i].trim();
+        let op = line.split_whitespace().next();
+        let help = match op {
+            Some("frame") => {
+                "Type this line, then press Enter. The word frame picks the scene. The number is its ID."
+            }
+            Some("object") => {
+                "Type this line and press Enter. Use the ID of the shape you want to move."
+            }
+            Some("camera") => {
+                "Choose the camera. The keys below it will change the view of the entire frame."
+            }
+            Some("group") => "List two or more object IDs. They turn around the first object.",
+            Some("wait") => "Hold this pose. The number is how many milliseconds to wait.",
+            Some("at") => {
+                "Set a pose at a time measured from the start. Give time, scale, turn, X and Y in order."
+            }
+            Some("after") if self.current == 0 => {
+                "Type the movement, then run your script. The numbers set time, size, turn, X and Y. Negative Y moves up."
+            }
+            Some("after") => {
+                "Add time since the last key. Then give scale, turn, X and Y. You can add a curve at the end."
+            }
+            Some("let") => "Name a number or calculation. Later instructions can use that name.",
+            Some("repeat") => "Start a block. The number or variable sets the number of copies.",
+            Some("end") => "End the repeated instructions here.",
+            Some("loop") => "Choose how playback behaves when it reaches the end.",
+            Some("hide" | "show") => {
+                "Set visibility. Write the object ID followed by the time in milliseconds."
+            }
+            Some("text") => "Write the label ID, the time and your own replacement words.",
+            Some("timer") => {
+                "Write the label ID, start and end times, then the two clock readings in seconds."
+            }
+            Some("cue") => "Give this moment a name. You can jump to it during playback.",
+            Some("locator") => "Set the time, then turn the overview on or off.",
+            Some("caption") => {
+                "Give a time and the words to display. Leave the words blank to clear the caption."
+            }
+            Some("color") => {
+                "Pick an object, give a time and enter six digits for red, green and blue in hexadecimal."
+            }
+            Some("next") => {
+                "Link to the ID of your second frame. Run the script to see the transition."
+            }
+            Some("#") => "Comments help you read a script. Playback ignores them.",
+            _ => self.lessons[self.current].task,
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("Guide   {} / {}  ", i + 1, lines.len()))
+                    .strong()
+                    .color(tint),
+            );
+            ui.label(RichText::new(line).monospace().size(16.).strong());
+        });
+        ui.label(RichText::new(correction.unwrap_or(help)).size(15.));
+        i
+    }
+}
+
+fn primary(ui: &mut Ui, label: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
+            .fill(ACCENT)
+            .corner_radius(7.)
+            .min_size(vec2(118., 36.)),
+    )
 }
 
 /// Read the same instruction table that ships with the authoring guide.
@@ -546,7 +759,7 @@ mod tests {
             );
             assert!(
                 lessons.iter().any(|l| l
-                    .answer
+                    .example
                     .lines()
                     .any(|line| line.split_whitespace().next() == Some(keyword))),
                 "{keyword} missing from lessons"

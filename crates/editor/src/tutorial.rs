@@ -1,5 +1,188 @@
-//! The published exercises also supply the practice editor and its reference timelines.
-use crate::animation::{Timeline, compile};
+//! Goals check what a learner built, independent of the guide's IDs and timings.
+use crate::animation::{Action, Key, Mode, Timeline, Track};
+use e6_scene::{Element, ElementId, ElementKind};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Goal {
+    Rise,
+    Zoom,
+    Pan,
+    Turn,
+    Wait,
+    Curves,
+    Together,
+    Group,
+    Reveal,
+    Timer,
+    Locate,
+    Variable,
+    Path,
+    Reverse,
+    Skew,
+    Dive,
+    Link,
+}
+
+fn changes(track: &Track) -> impl Iterator<Item = &Key> {
+    let mut previous = Key::ZERO;
+    track.keys.iter().filter(move |key| {
+        let changed = key.ms > previous.ms
+            && (key.offset != previous.offset
+                || key.scale != previous.scale
+                || key.turn != previous.turn
+                || key.shear != previous.shear);
+        previous = **key;
+        changed
+    })
+}
+
+fn reveal(events: &[(u32, Action)]) -> bool {
+    events.iter().enumerate().any(|(i, (start, event))| {
+        let Action::Visible(id, false) = event else {
+            return false;
+        };
+        let mut words = false;
+        let mut color = false;
+        for (ms, action) in &events[i + 1..] {
+            match action {
+                Action::Text(target, text) if target == id => words = !text.is_empty(),
+                Action::Color(..) => color = true,
+                Action::Visible(target, true) if target == id => {
+                    return words && color && ms > start;
+                }
+                _ => {}
+            }
+        }
+        false
+    })
+}
+
+/// End time and upward travel in frame heights for the first rising object.
+pub fn rise(clip: &Timeline) -> Option<(ElementId, u32, f32)> {
+    clip.tracks.iter().find_map(|t| {
+        let id = t.object?;
+        let k = t.keys.last()?;
+        let dy = t.sample(0).offset.y - k.offset.y;
+        (k.ms > 0 && k.offset.y < 0. && dy > 0.).then_some((id, k.ms, dy))
+    })
+}
+
+impl Goal {
+    const ALL: [Self; 17] = {
+        use Goal::*;
+        [
+            Rise, Zoom, Pan, Turn, Wait, Curves, Together, Group, Reveal, Timer, Locate, Variable,
+            Path, Reverse, Skew, Dive, Link,
+        ]
+    };
+
+    pub fn achieved(self, clip: &Timeline, source: &str) -> bool {
+        let camera = clip.tracks.iter().find(|t| t.object.is_none());
+        let camera_moves = camera.is_some_and(|t| changes(t).next().is_some());
+        let mut objects = clip.tracks.iter().filter(|t| t.object.is_some());
+        let moves = objects.clone().any(|t| changes(t).next().is_some());
+        let lines = || {
+            source
+                .lines()
+                .map(|line| line.split('#').next().unwrap_or_default().trim())
+        };
+        let uses = |op| lines().any(|line| line.split_whitespace().next() == Some(op));
+        let end = clip.camera(clip.duration());
+        use Goal::*;
+        match self {
+            Rise => rise(clip).is_some(),
+            Zoom => camera.is_some_and(|t| {
+                t.keys.len() >= 2 && t.keys[0].ms == 0 && end.scale > t.keys[0].scale
+            }),
+            Pan => camera_moves && end.offset != clip.camera(0).offset,
+            Turn => {
+                camera_moves && end.turn != clip.camera(0).turn && end.scale > clip.camera(0).scale
+            }
+            Wait => {
+                uses("wait")
+                    && clip.tracks.iter().any(|t| {
+                        let mut keys = changes(t);
+                        keys.next().is_some_and(|first| {
+                            keys.any(|last| {
+                                t.keys.iter().any(|k| {
+                                    k.ms > first.ms
+                                        && k.ms < last.ms
+                                        && k.offset == first.offset
+                                        && k.scale == first.scale
+                                        && k.turn == first.turn
+                                        && k.shear == first.shear
+                                })
+                            })
+                        })
+                    })
+            }
+            Curves => clip.tracks.iter().any(|t| {
+                let mut keys = changes(t);
+                keys.next()
+                    .is_some_and(|first| keys.any(|k| k.easing != first.easing))
+            }),
+            Together => camera_moves && moves,
+            Group => objects
+                .any(|t| !t.members.is_empty() && changes(t).any(|k| k.turn != t.sample(0).turn)),
+            Reveal => reveal(&clip.events),
+            Timer => {
+                clip.events
+                    .iter()
+                    .any(|(_, a)| matches!(a,Action::Timer{from,to,..} if from!=to))
+                    && clip
+                        .events
+                        .iter()
+                        .any(|(_, a)| matches!(a,Action::Caption(s) if !s.is_empty()))
+            }
+            Locate => {
+                camera_moves
+                    && clip.cues().next().is_some()
+                    && clip
+                        .events
+                        .iter()
+                        .any(|(_, a)| matches!(a, Action::Locator(true)))
+            }
+            Variable => {
+                (camera_moves || moves)
+                    && lines().any(|line| {
+                        let mut words = line.split_whitespace();
+                        if words.next() != Some("let") {
+                            return false;
+                        }
+                        let Some(name) = words.next() else {
+                            return false;
+                        };
+                        lines().any(|l| {
+                            let mut parts = l.split_whitespace();
+                            matches!(parts.next(), Some("after" | "wait" | "at"))
+                                && parts.next().is_some_and(|v| {
+                                    v.contains(['+', '-', '*', '/'])
+                                        && v.split(|c: char| !c.is_alphanumeric() && c != '_')
+                                            .any(|w| w == name)
+                                })
+                        })
+                    })
+            }
+            Path => {
+                uses("repeat")
+                    && lines().any(|l| l.contains("sin(") || l.contains("cos("))
+                    && objects.any(|t| changes(t).count() >= 2)
+            }
+            Reverse => moves && clip.mode == Mode::PingPong,
+            Skew => {
+                end.shear == 0.
+                    && camera.is_some_and(|t| t.keys.iter().any(|k| k.shear != 0. && k.scale > 1.))
+            }
+            Dive => clip.mode.recursive(),
+            Link => {
+                moves
+                    && camera_moves
+                    && clip.cues().next().is_some()
+                    && clip.next.is_some_and(|n| n != clip.frame)
+            }
+        }
+    }
+}
 
 pub struct Lesson {
     pub section: &'static str,
@@ -7,8 +190,8 @@ pub struct Lesson {
     pub intro: &'static str,
     pub task: &'static str,
     pub example: &'static str,
-    pub answer: String,
-    pub goal: Timeline,
+    pub watch: &'static str,
+    pub goal: Goal,
 }
 
 pub fn lessons() -> Result<Vec<Lesson>, String> {
@@ -19,47 +202,156 @@ pub fn lessons() -> Result<Vec<Lesson>, String> {
             let (title, body) = entry.split_once('\n').ok_or("Missing lesson title")?;
             let (intro, body) = body.split_once("```text\n").ok_or("Missing example")?;
             let (example, body) = body.split_once("\n```").ok_or("Unclosed example")?;
-            let (task, edit) = body
-                .trim()
-                .strip_prefix("**Try it** ")
-                .and_then(|s| s.split_once("\n\n**Answer** Replace `"))
-                .ok_or("Missing exercise")?;
-            let (from, to) = edit
-                .trim()
-                .strip_suffix("`.")
-                .and_then(|s| s.split_once("` with `"))
-                .ok_or("Missing answer")?;
-            if example.matches(from).count() != 1 {
-                return Err(format!("Ambiguous exercise in {title}"));
+            if example.trim().is_empty() {
+                return Err(format!("Missing instructions in {title}"));
             }
-            let answer = example.replace(from, to);
-            let goal = compile(&answer).map_err(|e| format!("{title} · {e}"))?;
+            let (intro, task) = intro
+                .split_once("\n\n**Build** ")
+                .ok_or("Missing exercise")?;
+            let watch = body
+                .trim()
+                .strip_prefix("**Watch** ")
+                .ok_or("Missing observation")?;
+            let goal = *Goal::ALL.get(list.len()).ok_or("Missing goal")?;
             list.push(Lesson {
                 section: heading,
                 title,
                 intro: intro.trim(),
-                task,
+                task: task.trim(),
                 example,
-                answer,
+                watch,
                 goal,
             });
         }
     }
-    if list.is_empty() {
+    if list.len() != Goal::ALL.len() {
         return Err("Missing tutorial lessons".into());
     }
     Ok(list)
 }
 
+/// A lesson's example uses roles, so undo, extra objects and different creation
+/// orders never make a printed handle point to the wrong artwork.
+pub struct Scene<'a> {
+    pub frames: Vec<&'a Element>,
+    pub shapes: Vec<&'a Element>,
+    pub label: Option<&'a Element>,
+    pub needs: Option<Step>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Frame,
+    Shape,
+    Partner,
+    Label,
+    Destination,
+    Artwork,
+}
+
+impl Step {
+    pub fn prompt(self) -> &'static str {
+        match self {
+            Self::Frame => "Create your first frame",
+            Self::Shape => "Draw your first shape",
+            Self::Partner => "Draw a second shape beside the first",
+            Self::Label => "Add a text label",
+            Self::Destination => "Create a second frame",
+            Self::Artwork => "Draw something in the second frame",
+        }
+    }
+}
+
+impl<'a> Scene<'a> {
+    pub fn inspect(elements: &'a [Element], goal: Goal) -> Self {
+        let frames = elements
+            .iter()
+            .filter(|e| e.kind == ElementKind::Frame)
+            .collect::<Vec<_>>();
+        let artwork = |i: usize| {
+            let frame = frames.get(i).copied();
+            elements.iter().filter(move |e| {
+                e.kind != ElementKind::Frame
+                    && frame.is_some_and(|f| f.bounds.contains(e.bounds.center()))
+            })
+        };
+        let shapes = artwork(0)
+            .filter(|e| e.kind != ElementKind::Text)
+            .collect::<Vec<_>>();
+        let label = artwork(0).find(|e| e.kind == ElementKind::Text);
+        let needs = if frames.is_empty() {
+            Some(Step::Frame)
+        } else if shapes.is_empty() {
+            Some(Step::Shape)
+        } else if goal == Goal::Group && shapes.len() < 2 {
+            Some(Step::Partner)
+        } else if matches!(goal, Goal::Reveal | Goal::Timer) && label.is_none() {
+            Some(Step::Label)
+        } else if goal == Goal::Link && frames.len() < 2 {
+            Some(Step::Destination)
+        } else if goal == Goal::Link && artwork(1).next().is_none() {
+            Some(Step::Artwork)
+        } else {
+            None
+        };
+        Self {
+            frames,
+            shapes,
+            label,
+            needs,
+        }
+    }
+
+    pub fn example(&self, lesson: &Lesson) -> Option<String> {
+        if self.needs.is_some() {
+            return None;
+        }
+        Some(crate::animation::remap(
+            lesson.example,
+            |id: ElementId| match id.raw() {
+                1 => self.frames.first().map(|e| e.id),
+                2 | 3 => self.shapes.get(id.raw() as usize - 2).map(|e| e.id),
+                4 => self.label.map(|e| e.id),
+                6 => self.frames.get(1).map(|e| e.id),
+                _ => None,
+            },
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animation::compile;
     #[test]
-    fn published_exercises_have_distinct_solutions() -> Result<(), String> {
-        let course = lessons()?;
-        assert_eq!(course.len(), 17);
-        for lesson in course {
-            assert_ne!(compile(lesson.example)?, lesson.goal, "{}", lesson.title);
+    fn published_examples_meet_their_goals() -> Result<(), String> {
+        for lesson in lessons()? {
+            assert!(
+                lesson
+                    .goal
+                    .achieved(&compile(lesson.example)?, lesson.example),
+                "{}",
+                lesson.title
+            );
+            let still = "frame 1\ncamera\nwait 500";
+            assert!(
+                !lesson.goal.achieved(&compile(still)?, still),
+                "{}",
+                lesson.title
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn different_rises_are_valid() -> Result<(), String> {
+        for (key, valid) in [
+            ("after 550 2 15 0.1 -0.5", true),
+            ("at 0 1 0 0 -0.1", false),
+            ("after 550 1 0 0 0.1", false),
+        ] {
+            let s = format!("frame 42\nobject 78\n{key}");
+            assert_eq!(Goal::Rise.achieved(&compile(&s)?, &s), valid);
         }
         Ok(())
     }

@@ -11,7 +11,23 @@ impl BoardApi {
         present: bool,
     ) -> Result<Vec<ElementId>, String> {
         let layout = template.build(scheme);
-        let size = layout.size;
+        self.insert_layout(
+            layout.elements,
+            layout.size,
+            Some(template),
+            scheme,
+            present,
+        )
+    }
+
+    pub(super) fn insert_layout(
+        &mut self,
+        mut elements: Vec<Element>,
+        size: Size,
+        _template: Option<Preset>,
+        scheme: Scheme,
+        present: bool,
+    ) -> Result<Vec<ElementId>, String> {
         let center = self.viewport_center_world();
         let mut origin = Point::new(center.x - size.width * 0.5, center.y - size.height * 0.5);
         // Keep existing work outside the new presentation, even on a hidden layer.
@@ -24,7 +40,6 @@ impl BoardApi {
             }
         });
         let translate = |p: Point| Point::new(p.x + origin.x, p.y + origin.y);
-        let mut elements = layout.elements;
         for e in &mut elements {
             e.bounds = Aabb {
                 min: translate(e.bounds.min),
@@ -94,8 +109,10 @@ impl BoardApi {
         }
         let root = *frames.first().ok_or("Template needs a frame")?;
         #[cfg(target_arch = "wasm32")]
-        self.links
-            .register(template, scheme, ids.values().copied().collect(), &frames);
+        if let Some(template) = _template {
+            self.links
+                .register(template, scheme, ids.values().copied().collect(), &frames);
+        }
         self.doc.commit();
         self.dirty = true;
         self.selection.set([root]);

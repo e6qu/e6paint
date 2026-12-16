@@ -1,12 +1,18 @@
 # Animate a board
 
 **New to scripting?** [Open lesson one](https://e6qu.github.io/e6paint/#demo/lesson/1)
-or follow the [written course](TUTORIAL.md). Start with a zoom and finish
-by linking two animated scenes. Each exercise includes a working example,
-a change to try and an answer. The [reference](#reference) covers the 20
+or follow the [written course](TUTORIAL.md). Start with a blank canvas.
+Create the frame and draw your own objects. Each lesson starts with
+an empty editor. The guide explains one instruction at a time using
+the IDs of the objects you made. The [reference](#reference) covers the 20
 instructions. For remote practice see [Interactive lessons](API.md#interactive-lessons).
 
 ## From practice to your own slide
+
+Run your script in the workshop and choose **Keep on board** to insert
+your work. The app translates your IDs to the new board IDs. The other
+lessons stay in the workshop. To start directly on the board instead, follow
+these steps.
 
 1. Draw a frame and place a shape inside it. Select the frame, open Camera
    moves, then Code. Use the book icon to revisit a lesson without closing

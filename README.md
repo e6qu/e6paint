@@ -20,11 +20,13 @@ regular editor, open **Templates** to add the same layouts to your saved board.
 
 [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
 or click the book beside Templates. On small screens the book is inside
-Templates. Practice on a private canvas and edit the script while watching
-the scene. Choose any of the five sections from the lesson menu. The 17
-lessons lead from a single zoom to a film with two linked scenes.
+Templates. Build a scene on a blank practice canvas. Choose a background,
+draw a shape, find its ID and write a script that makes it rise. The 17
+lessons in five sections lead up to a film with two linked scenes.
+Use **Keep on board** after a preview to copy the drawing and current
+script into your project.
 
-[Written lessons and answers](TUTORIAL.md) · [Language reference](ANIMATION.md#reference) · [Practice API](API.md#interactive-lessons)
+[Step-by-step lessons](TUTORIAL.md) · [Language reference](ANIMATION.md#reference) · [Practice API](API.md#interactive-lessons)
 
 ## The board
 
