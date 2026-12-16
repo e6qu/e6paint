@@ -23,7 +23,9 @@ const seek = (page, time_ms) => toolbar(page, { Animation: { time_ms, playing: f
 async function click(page, x, y) {
   await page.mouse.move(x, y, { steps: 4 });
   await waitForFrame(page);
-  await page.mouse.click(x, y, { delay: 90 });
+  await page.mouse.down();
+  await waitForFrame(page);
+  await page.mouse.up();
   await waitForFrame(page);
 }
 
@@ -235,12 +237,12 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   await click(page,950,208);
   expect((await practice(page,"read")).building).toBe(false);
   expect((await practice(page,"read")).source).toBe("");
-  await click(page,976,365);
+  await click(page,976,490);
   await page.keyboard.type("frame 1\nobject 2\nat 0 0 0 0 0");
   await waitForFrame(page);
   await page.keyboard.press(modKey + "+Enter");
   await expect.poll(async () => (await practice(page, "read")).error).toMatch(/Line 3/);
-  await click(page,976,365);
+  await click(page,976,490);
   await page.keyboard.press(modKey + "+a");
   const source = "frame 1\nobject 2\nafter 1700 1 0 0 -0.3";
   await page.keyboard.type(source);
@@ -256,6 +258,33 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   await expect.poll(async () => (await practice(page, "read")).open).toBe(false);
   expect((await read(page)).elements).toEqual(board.elements);
   expect((await read(page)).view).toEqual(board.view);
+});
+
+test("tutorial previews the example and checks the learner's own edit", async ({page}) => {
+  await open(page, "/#demo/lesson/1");
+  await practice(page, "frame", {fill: 0xff252653});
+  await practice(page, "draw", {shape: "ellipse", fill: 0xffffbd44, x: 360, y: 180, width: 190, height: 190});
+  const start = await practice(page, "write");
+  await waitForFrame(page);
+  expect(start.source).toBe("");
+  expect(start.syntax).toBe("after ms scale degrees x y");
+  expect(start.location).toBe("Replace line 3");
+  await click(page, 1285, 228);
+  const preview = await practice(page, "read");
+  expect(preview.source).toBe(start.example);
+  expect(preview.solved).toBe(false);
+  expect(preview.completed[0]).toBe(false);
+  await click(page, 1170, 504);
+  await page.keyboard.press(modKey + "+End");
+  for (let n = 0; n < 5; n++) await page.keyboard.press("Backspace");
+  await page.keyboard.type("0 -0.35");
+  await waitForFrame(page);
+  await page.keyboard.press(modKey + "+Enter");
+  await expect.poll(async () => (await practice(page, "read")).solved).toBe(true);
+  const result = await practice(page, "read");
+  expect(result.source).toBe(start.example.replace("0.2 0", "0 -0.35"));
+  expect(result.example).toBe(start.example);
+  expect(result.completed[0]).toBe(true);
 });
 
 test("tutorial links start the requested lesson on a phone and allow reduced motion practice", async ({page}) => {
@@ -284,7 +313,9 @@ test("tutorial links start the requested lesson on a phone and allow reduced mot
   const ready = await practice(page, "write");
   expect(ready.elements).toHaveLength(4);
   expect(ready.source).toBe("");
-  const answer = await practice(page, "run", {source:ready.example});
+  expect(ready.syntax).toBe("next frameID");
+  expect(ready.edit).toBe("next 3");
+  const answer = await practice(page, "run", {source:ready.example+"\n"+ready.edit});
   expect(answer.animation.playing).toBe(false);
   expect(answer.animation.next).toBe(3);
   await practice(page, "seek", {time_ms:3500});

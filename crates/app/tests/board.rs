@@ -1529,7 +1529,20 @@ fn tutorial_uses_real_clips_and_keeps_practice_off_the_board() -> TestResult<()>
             action(draw.clone())?;
             lesson = action(json!({"kind":"write"}))?;
         }
-        let checked = action(json!({"kind":"run","source":lesson["example"]}))?;
+        let preview = action(json!({"kind":"run","source":lesson["example"]}))?;
+        assert_eq!(preview["solved"], false);
+        assert!(lesson["syntax"].as_str().is_some_and(|s| !s.is_empty()));
+        let mut lines: Vec<_> = lesson["example"]
+            .as_str()
+            .ok_or("Example")?
+            .lines()
+            .collect();
+        let change = lesson["edit"].as_str().ok_or("Edit")?;
+        let start = lesson["replace"][0].as_u64().ok_or("Missing edit start")? as usize;
+        let end = lesson["replace"][1].as_u64().ok_or("Missing edit end")? as usize;
+        lines.splice(start..end, change.lines());
+        let checked = action(json!({"kind":"run","source":lines.join("\n")}))?;
+        assert_eq!(checked["solved"], true);
         assert_eq!(checked["completed"][n - 1], true);
         let d = &checked["animation"]["duration_ms"];
         let end = action(json!({"kind":"seek","time_ms":d}))?;

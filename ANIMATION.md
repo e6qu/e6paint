@@ -3,8 +3,11 @@
 **New to scripting?** [Open lesson one](https://e6qu.github.io/e6paint/#demo/lesson/1)
 or follow the [written course](TUTORIAL.md). Start with a blank canvas.
 Create the frame and draw your own objects. Each lesson starts with
-an empty editor. The guide explains one instruction at a time using
-the IDs of the objects you made. The [reference](#reference) covers the 20
+an empty editor beside a numbered example. Type the script yourself or
+press **Try example**. Follow **Your turn** to change the highlighted line
+or add an instruction after it. The guide shows the argument order and
+a sample edit using your own objects’ IDs. Run the changed script to check it.
+The [reference](#reference) covers the 20
 instructions. For remote practice see [Interactive lessons](API.md#interactive-lessons).
 
 ## From practice to your own slide

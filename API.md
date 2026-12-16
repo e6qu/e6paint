@@ -283,7 +283,7 @@ shows live playback and supports editor screenshots.
 
 | Action kind | Extra fields and result |
 | --- | --- |
-| `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. The example uses your actual IDs once the scene is ready. |
+| `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. Once the scene is ready, `example` and `edit` use the actual IDs. The response includes the argument pattern in `syntax`, instructions in `task` and the line number in `location`. |
 | `open`, `close` | Resume practice or return to the board. |
 | `select` | `lesson` from 1 through 17 restores that draft. Fresh drafts are empty. Nothing runs automatically. |
 | `frame` | Choose an opaque ARGB `fill` to create a 960 × 540 frame. Up to two frames fit in the workshop. |
@@ -308,6 +308,13 @@ one at a time. Use the returned element IDs for the script if they differ.
 {"op":"tutorial","action":{"kind":"write"}}
 {"op":"tutorial","action":{"kind":"run","source":"frame 1\nobject 2\nafter 1800 1 0 0 -0.3"}}
 ```
+
+To try the same exercise through an integration, send the returned
+`example` as `run.source`. It plays and leaves `solved` false. Apply
+your own change and run again. For a concrete suggestion, `replace` is a
+zero-based half-open range of lines in the example. Replace that range
+with the lines of `edit`. Equal endpoints mean insert at that position.
+For instance, `[2,3]` replaces line three and `[2,2]` adds after line two.
 
 Only `keep` copies your work onto the board. Closing a lesson retains
 practice artwork, drafts and progress in memory. A new host starts fresh.

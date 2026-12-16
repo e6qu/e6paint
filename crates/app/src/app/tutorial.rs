@@ -307,7 +307,8 @@ impl Course {
         let elements = self.stage.doc.elements();
         let scene = Practice::inspect(&elements, l.goal);
         json!({"open":self.open,"lesson":self.current+1,"section":l.section,"title":l.title,
-            "intro":l.intro,"task":l.task,"watch":l.watch,"source":self.drafts[self.current],"example":scene.example(l),
+            "intro":l.intro,"task":l.task,"watch":l.watch,"source":self.drafts[self.current],"example":scene.remap(l.example),
+            "syntax":l.syntax,"location":l.location,"replace": [l.target.start,l.target.end],"edit":scene.remap(l.edit),
             "building":self.building,"required":scene.needs.map(Step::prompt),"frame":self.stage.present.and_then(|i|scene.frames.get(i)).map(|f|f.id),
             "elements":elements.iter().map(|e|json!({"id":e.id,"name":e6_ui::tutorial::name(e),"bounds":e.bounds,"fill":e.color,"text":e.text})).collect::<Vec<_>>(),
             "solved":self.feedback.as_ref().and_then(|r|r.as_ref().ok()),"error":self.feedback.as_ref().and_then(|r|r.as_ref().err()),

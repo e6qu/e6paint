@@ -184,12 +184,47 @@ impl Goal {
     }
 }
 
+fn edit_range(location: &str, count: usize) -> Result<std::ops::Range<usize>, String> {
+    let number = |s: &str| {
+        s.parse::<usize>()
+            .map_err(|_| format!("Invalid edit location {location}"))
+    };
+    let (start, end) = if let Some(row) = location.strip_prefix("Add after line ") {
+        let after = number(row)?;
+        (after, after)
+    } else {
+        let (first, last) = if let Some(row) = location.strip_prefix("Replace line ") {
+            (row, row)
+        } else {
+            location
+                .strip_prefix("Replace lines ")
+                .and_then(|s| s.split_once('–'))
+                .ok_or("Missing edit range")?
+        };
+        let first = number(first)?;
+        let last = number(last)?;
+        if first == 0 || last < first {
+            return Err(format!("Invalid range {location}"));
+        }
+        (first - 1, last)
+    };
+    if end == 0 || end > count {
+        return Err(format!("Edit outside example at {location}"));
+    }
+    Ok(start..end)
+}
+
 pub struct Lesson {
     pub section: &'static str,
     pub title: &'static str,
     pub intro: &'static str,
     pub task: &'static str,
     pub example: &'static str,
+    pub syntax: String,
+    pub location: &'static str,
+    /// Zero-based source lines to replace. An empty range marks an insertion.
+    pub target: std::ops::Range<usize>,
+    pub edit: &'static str,
     pub watch: &'static str,
     pub goal: Goal,
 }
@@ -205,13 +240,27 @@ pub fn lessons() -> Result<Vec<Lesson>, String> {
             if example.trim().is_empty() {
                 return Err(format!("Missing instructions in {title}"));
             }
-            let (intro, task) = intro
-                .split_once("\n\n**Build** ")
-                .ok_or("Missing exercise")?;
+            let (task, body) = body
+                .trim()
+                .strip_prefix("**Your turn** ")
+                .and_then(|b| b.split_once("\n\n**Syntax** "))
+                .ok_or("Missing exercise or syntax")?;
+            let (syntax, body) = body.split_once("\n\n**").ok_or("Missing edit location")?;
+            let (location, body) = body
+                .split_once("**\n\n```text\n")
+                .ok_or("Missing edit example")?;
+            let (edit, body) = body.split_once("\n```").ok_or("Unclosed edit")?;
             let watch = body
                 .trim()
                 .strip_prefix("**Watch** ")
                 .ok_or("Missing observation")?;
+            if task.trim().is_empty()
+                || syntax.trim().is_empty()
+                || edit.trim().is_empty()
+                || watch.is_empty()
+            {
+                return Err(format!("Incomplete tutorial instructions in {title}"));
+            }
             let goal = *Goal::ALL.get(list.len()).ok_or("Missing goal")?;
             list.push(Lesson {
                 section: heading,
@@ -219,6 +268,10 @@ pub fn lessons() -> Result<Vec<Lesson>, String> {
                 intro: intro.trim(),
                 task: task.trim(),
                 example,
+                syntax: syntax.replace("` / `", "\n").replace('`', ""),
+                location,
+                target: edit_range(location, example.lines().count())?,
+                edit,
                 watch,
                 goal,
             });
@@ -302,20 +355,19 @@ impl<'a> Scene<'a> {
         }
     }
 
-    pub fn example(&self, lesson: &Lesson) -> Option<String> {
+    pub fn remap(&self, source: &str) -> Option<String> {
         if self.needs.is_some() {
             return None;
         }
-        Some(crate::animation::remap(
-            lesson.example,
-            |id: ElementId| match id.raw() {
+        Some(crate::animation::remap(source, |id: ElementId| {
+            match id.raw() {
                 1 => self.frames.first().map(|e| e.id),
                 2 | 3 => self.shapes.get(id.raw() as usize - 2).map(|e| e.id),
                 4 => self.label.map(|e| e.id),
                 6 => self.frames.get(1).map(|e| e.id),
                 _ => None,
-            },
-        ))
+            }
+        }))
     }
 }
 
@@ -324,12 +376,21 @@ mod tests {
     use super::*;
     use crate::animation::compile;
     #[test]
-    fn published_examples_meet_their_goals() -> Result<(), String> {
+    fn only_the_edited_examples_meet_the_goals() -> Result<(), String> {
         for lesson in lessons()? {
             assert!(
-                lesson
+                !lesson
                     .goal
                     .achieved(&compile(lesson.example)?, lesson.example),
+                "{}",
+                lesson.title
+            );
+            assert!(!lesson.syntax.is_empty() && !lesson.task.is_empty());
+            let mut lines: Vec<_> = lesson.example.lines().collect();
+            lines.splice(lesson.target.clone(), lesson.edit.lines());
+            let changed = lines.join("\n");
+            assert!(
+                lesson.goal.achieved(&compile(&changed)?, &changed),
                 "{}",
                 lesson.title
             );

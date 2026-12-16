@@ -1,16 +1,16 @@
 # Build your first animated scene
 
-[Start on an empty canvas](https://e6qu.github.io/e6paint/#demo/lesson/1). Click the book beside Templates to open the same workshop from the board. On a phone, open Templates and tap the book. Practice runs in a separate document. Nothing is drawn or scripted for you. The lesson menu lets you revisit your work and skip ahead. A link shares the lesson number only.
+[Start on an empty canvas](https://e6qu.github.io/e6paint/#demo/lesson/1). Click the book beside Templates to open the same workshop from the board. On a phone, open Templates and tap the book. Practice runs in a separate document. You make every frame and object. Each lesson has a working example, a small change to make and the syntax for that change. The lesson menu lets you revisit your work and skip ahead. A link shares the lesson number only.
 
 ## Before you write a script
 
 1. **Make a frame.** Pick a background color and create a frame. A frame sets the edges of a shot. The area inside it is your stage. The dotted work surface outside the frame will never appear in the film.
-2. **Draw an object.** Pick a circle, a rectangle or a triangle. Pick a contrasting color and drag inside the frame to size the shape, or tap to place one. Leave some room above it. For example, draw a gold circle in a dark blue sky. This could become a rising sun.
+2. **Draw an object.** Pick a circle, a rectangle or a triangle. Pick a contrasting color and drag inside the frame to size the shape, or tap to place one. Leave some room above it and to its right. For example, draw a gold circle in a dark blue sky. This could become a rising sun.
 3. **Inspect your work.** Look at the objects list. The frame and your shape each have an ID, a number the script uses to identify one element. Select an object to find it on the canvas. Drag to move it. You can draw more objects or undo a change.
-4. **Animate.** Open the script editor. It starts empty. Type one line at a time. The guide explains what to write next. Use Run to preview. Change a number and run again. Return to the drawing tools whenever you want to change the scene.
+4. **Animate.** Open the script editor. It starts empty. Type one line at a time or choose **Try example** to preview a working script in the empty editor. Compare it with the numbered example. Follow **Your turn** to add or change a line, then choose **Run script**. The unchanged example previews the starting point. Only your edit can meet the goal. Return to the drawing tools whenever you want to change the scene.
 5. **Keep your work.** Drafts last for this session. Use Keep on board to copy your scene and last checked draft to the real board. In a shared room that is a shared edit. Export a temporary demo board before leaving it.
 
-In the examples, 1 means the first frame, 2 and 3 are shapes, 4 is a text object and 6 is the second frame. Your actual numbers can differ. The in-app guide uses your IDs. Examples are for reading. Write your own values, wording and timings. You can check a different solution if it achieves the lesson goal.
+In the examples, 1 means the first frame, 2 and 3 are shapes, 4 is a text object and 6 is the second frame. Your actual numbers can differ. The in-app guide uses your IDs. The syntax shows the order of the arguments. Replace names like ID and ms with actual numbers. Square brackets mark optional parts. The sample edit is one possibility. Try your own values, wording and timing.
 
 | Section | Start here |
 | --- | --- |
@@ -26,28 +26,44 @@ Use Space to pause or continue and the arrow keys to change lessons outside the 
 
 ### Move your first object
 
-A script is a list of instructions. Write one per line. Name the frame, choose the object, then say where it should end up. The motion starts from the position you drew.
-
-**Build** Move your shape up. Give it a negative final Y offset and a positive duration.
+A script is a list of instructions. Write one per line. Name the frame, choose the object, then say where it should end up. The example moves right in two seconds.
 
 ```text
 frame 1
 object 2
+after 2000 1 0 0.2 0
+```
+
+**Your turn** Make the shape rise. Give Y a negative value. Set X to zero for a straight path.
+
+**Syntax** `after ms scale degrees x y`
+
+**Replace line 3**
+
+```text
 after 2000 1 0 0 -0.2
 ```
 
-**Watch** The final line means take 2 seconds, keep the same size, turn zero degrees, move zero sideways and rise one fifth of the frame height. Try a slower rise. A thousand milliseconds make one second.
+**Watch** With the sample edit, the final line means take 2 seconds, keep the same size, turn zero degrees, move zero sideways and rise one fifth of the frame height. Try a slower rise. A thousand milliseconds make one second.
 
 ### Move the camera
 
-The camera is the view into your scene. A keyframe describes a pose at one moment. Give the camera a starting key and a closer ending key. Everything in the frame appears larger.
-
-**Build** Set a starting view at time zero, then zoom in with a second key.
+The camera is the view into your scene. A keyframe describes a pose at one moment. This camera starts at 1× and pulls back to 0.8×.
 
 ```text
 frame 1
 camera
 at 0 1 0 0 0
+at 3000 0.8 0 0 0
+```
+
+**Your turn** Zoom in. Change the scale on the last key from 0.8 to a number above 1.
+
+**Syntax** `at ms scale degrees x y`
+
+**Replace line 4**
+
+```text
 at 3000 2 0 0 0
 ```
 
@@ -57,25 +73,41 @@ at 3000 2 0 0 0
 
 X measures horizontal movement in frame widths. Y measures vertical movement in frame heights. Positive X looks right and positive Y looks down. The artwork appears to move the other way.
 
-**Build** Aim the camera away from the center. Pick offsets that bring an object into focus.
-
 ```text
 frame 1
 camera
+after 2500 2 0 0 0
+```
+
+**Your turn** Aim at a detail. Change X or Y from zero to a fraction of the frame.
+
+**Syntax** `after ms scale degrees x y`
+
+**Replace line 3**
+
+```text
 after 2500 2 0 0.2 -0.1
 ```
 
-**Watch** The example looks right by one fifth of the frame width and up by one tenth of the height. Reverse one sign to see the difference.
+**Watch** The sample edit looks right by one fifth of the frame width and up by one tenth of the height. Reverse one sign to see the difference.
 
 ### Turn the view
 
 The third value after a key instruction is the angle in degrees. Positive turns clockwise. Zoom in a little to keep the corners filled as you turn.
 
-**Build** Rotate your camera while moving toward a detail.
-
 ```text
 frame 1
 camera
+after 3000 1.6 0 0 0
+```
+
+**Your turn** Add a turn during the zoom. Change the degrees value to a nonzero angle.
+
+**Syntax** `after ms scale degrees x y`
+
+**Replace line 3**
+
+```text
 after 3000 1.6 25 0 0
 ```
 
@@ -87,14 +119,21 @@ after 3000 1.6 25 0 0
 
 At uses time from the beginning of the scene. After adds time to the last key on this track. Wait keeps the current pose for the duration you give it.
 
-**Build** Move, pause with wait and move again on the same track.
-
 ```text
 frame 1
 object 2
 at 1000 1 0 0 -0.2
-wait 1000
 after 1500 1 0 0 0
+```
+
+**Your turn** Pause at the top. Insert a wait between the two movements.
+
+**Syntax** `wait ms`
+
+**Add after line 3**
+
+```text
+wait 1000
 ```
 
 **Watch** The object holds from one to two seconds. The final key is at 3.5 seconds. Only the time is relative. The last two zeros return the object to its original position.
@@ -103,29 +142,42 @@ after 1500 1 0 0 0
 
 A curve at the end of a key controls the approach to it. Linear is steady, in accelerates, out brakes and smooth does both. Hold jumps at the key.
 
-**Build** Give two movements different curves and compare the results.
-
 ```text
 frame 1
 object 2
 after 1200 1 0 0.2 0 linear
-after 1200 1 0 0 0 out
-after 1200 1 0 0.2 0 in
-after 1200 1 0 0 0 hold
+after 1200 1 0 0 0 linear
 ```
 
-**Watch** Compare the outward and return trips. If you omit the curve you get smooth. Try replacing the final jump with a glide.
+**Your turn** Make the return feel different. Change the last curve from linear to out, in, smooth or hold.
+
+**Syntax** `after ms scale degrees x y curve`
+
+**Replace line 4**
+
+```text
+after 1200 1 0 0 0 out
+```
+
+**Watch** Compare the outward and return trips. If you omit the curve you get smooth. Try hold for a sudden jump.
 
 ### Run two tracks together
 
 A track is the sequence of keys for a camera or object. Each new track starts its own clock at zero. They all play together.
 
-**Build** Move the camera and animate an object at the same time.
-
 ```text
 frame 1
 camera
 after 4000 1.4 0 0 0
+```
+
+**Your turn** Move your shape while the camera zooms. Add an object track and its first key.
+
+**Syntax** `object ID` / `after ms scale degrees x y [curve]`
+
+**Add after line 3**
+
+```text
 object 2
 after 2000 1 0 0 -0.2 linear
 ```
@@ -136,12 +188,20 @@ after 2000 1 0 0 -0.2 linear
 
 Draw another shape beside your first. Two objects can share one track. The first object in a group is the pivot. Give them room to turn.
 
-**Build** Rotate a group of two shapes. Choose the center by writing its ID first.
-
 ```text
 frame 1
-group 2 3
+object 2
 after 5000 1 360 0 0 linear
+```
+
+**Your turn** Turn both shapes together. Replace object with group and list both IDs, pivot first.
+
+**Syntax** `group pivotID otherID`
+
+**Replace line 2**
+
+```text
+group 2 3
 ```
 
 **Watch** Swap the IDs and run again. The center of rotation changes. An object can only belong to one motion track per script.
@@ -152,15 +212,22 @@ after 5000 1 360 0 0 linear
 
 Add text to your scene. Events change what people see at a precise time. They always use milliseconds from the scene start, even after a wait. Events at one time run in written order.
 
-**Build** Hide your label, change its words and a color, then show the label later.
-
 ```text
 frame 1
 hide 4 0
 text 4 1500 High tide
-color 2 1500 52E4D1
 show 4 1500
 cue 3500 Finish
+```
+
+**Your turn** Change a color before the reveal. Insert a color event before show.
+
+**Syntax** `color ID ms RRGGBB`
+
+**Add after line 3**
+
+```text
+color 2 1500 52E4D1
 ```
 
 **Watch** Scrub across the reveal. Color takes six hex digits for RGB or eight for alpha followed by RGB. Leave off the hash. The last cue gives the audience time to read.
@@ -169,23 +236,28 @@ cue 3500 Finish
 
 Turn a text object into a clock. Timer takes two timestamps in milliseconds, followed by start and end readings in whole seconds. A caption stays fixed to the screen.
 
-**Build** Count up or down on your label and add a caption.
-
 ```text
 frame 1
 caption 0 Watch the clock
-timer 4 0 3000 -3 0
 caption 3000 Dawn
 caption 4500
 ```
 
-**Watch** A caption with no words clears it. Change the start reading and see how the same duration can cover a different interval.
+**Your turn** Make the label count down. Insert a timer with two times in milliseconds and two readings in seconds.
+
+**Syntax** `timer ID startMs endMs fromSeconds toSeconds`
+
+**Add after line 2**
+
+```text
+timer 4 0 3000 -3 0
+```
+
+**Watch** A caption with no words clears it. Try different start and end readings to count up.
 
 ### Guide the audience
 
 A cue names a moment you can jump to. A locator shows the whole frame with the current view outlined during a close-up.
-
-**Build** Add a named cue and show the scene inset during a camera move.
 
 ```text
 frame 1
@@ -195,6 +267,15 @@ wait 1000
 after 2500 3 0 0 0 out
 wait 1000
 cue 3500 Detail
+```
+
+**Your turn** Show the overview during the zoom. Switch the locator on. Add a second line to hide it at the end.
+
+**Syntax** `locator ms on` / `locator ms off`
+
+**Add after line 7**
+
+```text
 locator 1000 on
 locator 4500 off
 ```
@@ -207,25 +288,31 @@ locator 4500 off
 
 Let gives a number a name. Define it before using it. Keep arithmetic together without spaces. The hash sign starts a comment.
 
-**Build** Define a variable and use it in a calculation to time a movement.
-
 ```text
 frame 1
 let beat 600
 # Rise, pause, return
 object 2
-after beat*2 1 0 0 -0.2
+after 1200 1 0 0 -0.2
 wait beat
-after (beat+beat) 1 0 0 0
+after 1200 1 0 0 0
 ```
 
-**Watch** A single change to beat adjusts all five beats. Try 800 milliseconds for a four-second sequence.
+**Your turn** Make the rise last two beats. Replace the fixed duration with a calculation using beat.
+
+**Syntax** `after expression scale degrees x y`
+
+**Replace line 5**
+
+```text
+after beat*2 1 0 0 -0.2
+```
+
+**Watch** Change beat to 800. The rise and pause stretch, while the return still takes 1,200 milliseconds.
 
 ### Trace a path with math
 
 Repeat generates keys before playback. The counter i starts at zero. End closes the block. Sine and cosine take degrees and can place the object along an ellipse.
-
-**Build** Use a repeat block with trigonometry to produce multiple positions.
 
 ```text
 frame 1
@@ -233,25 +320,44 @@ let steps 8
 object 2
 repeat steps
   let a (i+1)*360/steps
-  let x (cos(a)-1)*0.12
-  let y sin(a)*0.18
+  let x i*0.02
+  let y 0
   after 4800/steps 1 0 x y linear
 end
 ```
 
-**Watch** Try 16 steps. The path becomes smoother and the duration stays at 4.8 seconds. Use a step count that gives whole milliseconds.
+**Your turn** Bend the straight path into an ellipse. Use cosine for X and sine for Y inside the repeat block.
+
+**Syntax** `let x (cos(angle)-1)*radiusX` / `let y sin(angle)*radiusY`
+
+**Replace lines 6–7**
+
+```text
+  let x (cos(a)-1)*0.12
+  let y sin(a)*0.18
+```
+
+**Watch** With the curved path in place, try 16 steps. The path becomes smoother and the duration stays at 4.8 seconds. Use a step count that gives whole milliseconds.
 
 ### Reverse on each pass
 
 Loop controls playback of the entire scene. Repeat restarts from the first pose. Pingpong alternates directions. Once stops after one pass.
 
-**Build** Make an object travel out and back with pingpong playback.
-
 ```text
 frame 1
-loop pingpong
+loop repeat
 object 2
 after 2400 1 0 0.2 0 smooth
+```
+
+**Your turn** Reverse on alternate passes. Change the playback mode from repeat to pingpong.
+
+**Syntax** `loop mode`
+
+**Replace line 2**
+
+```text
+loop pingpong
 ```
 
 **Watch** Compare loop repeat with loop pingpong. A repeat block creates keys. A playback loop reuses the keys you already have.
@@ -262,14 +368,22 @@ after 2400 1 0 0.2 0 smooth
 
 Shear skews the camera horizontally after rotation. Its value is horizontal displacement per vertical unit. Zero is upright. Use values from minus two to two.
 
-**Build** Skew the camera during a close-up and return to an upright view.
-
 ```text
 frame 1
 camera
-after 2400 1.8 12 0 0 smooth shear 0.4
+after 2400 1.8 12 0 0 smooth
 wait 600
 after 1800 1 0 0 0
+```
+
+**Your turn** Skew the close-up. Add shear and a nonzero ratio to the first move. Keep the final pose upright.
+
+**Syntax** `after ms scale degrees x y [curve] shear ratio`
+
+**Replace line 3**
+
+```text
+after 2400 1.8 12 0 0 smooth shear 0.4
 ```
 
 **Watch** Reverse the sign of shear. The scene leans the other way even when the camera turns in the same direction.
@@ -278,15 +392,23 @@ after 1800 1 0 0 0
 
 Dive repeats a view inside itself. Start centered at 1× with no turn. End at 2× or more inside the frame with a whole number of turns. Both endpoints need zero shear.
 
-**Build** Create an infinite zoom using dive or out.
-
 ```text
 frame 1
-loop dive
+loop once
 camera
 at 0 1 0 0 0
 at 2500 2 18 0.08 -0.04 linear
 at 5000 4 0 0.1 0 linear
+```
+
+**Your turn** Continue through the nested frame. Replace once with dive or out.
+
+**Syntax** `loop mode`
+
+**Replace line 2**
+
+```text
+loop dive
 ```
 
 **Watch** Try loop out for the reverse journey. The time slider moves toward zero.
@@ -294,8 +416,6 @@ at 5000 4 0 0.1 0 linear
 ### Direct a two-scene film
 
 Create another frame and draw its contents. Next tells the presentation where to go after one pass. Each frame has its own objects and IDs.
-
-**Build** Animate an object and the camera, add a cue and link your first frame to your second.
 
 ```text
 frame 1
@@ -306,6 +426,15 @@ after 4000 1 0 0 -0.2 linear
 camera
 after 4000 1.5 0 0 0
 cue 3500 Horizon
+```
+
+**Your turn** Connect your two scenes. Add next with the ID of your second frame.
+
+**Syntax** `next frameID`
+
+**Add after line 8**
+
+```text
 next 6
 ```
 

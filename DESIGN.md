@@ -274,11 +274,12 @@ tick so cycles consume no recursive stack. The player carries overshoot
 up to one destination clip duration to avoid accumulating frame delays. Navigation stores at most 32 prior
 animation poses. Source errors reach the author before save or preview.
 
-The tutorial embeds the instructions and read-only examples in
+The tutorial embeds runnable examples, syntax and suggested edits in
 `TUTORIAL.md`. A separate local controller owns an initially empty
 document, camera, playhead and per-lesson drafts. The editor identifies
-the elements needed for each lesson, remaps example handles to learner
-artwork and checks motion, events and language constructs. The host uses
+the elements needed for each lesson, remaps both examples and edits to
+learner artwork and checks motion, events and language constructs. The host
+only offers to load a starting example into an empty draft. The host uses
 the same document operations, compiler, validation, playback and renderer
 as a presentation. Only an explicit Keep command copies a checked scene
 to the board. It goes through template placement and handle remapping as

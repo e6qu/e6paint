@@ -40,9 +40,10 @@ for (const deviceScaleFactor of [1, 2]) {
           const { base64 } = await window.e6paint.command({ op: "screenshot", scope: "editor" });
           const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
           const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-          const width = 90 * scale, height = 100 * scale;
+          // The example above the editor varies in height with the lesson.
+          const width = 90 * scale, height = 500 * scale;
           const ctx = new OffscreenCanvas(width, height).getContext("2d");
-          ctx.drawImage(image, -900 * scale, -290 * scale);
+          ctx.drawImage(image, -900 * scale, -250 * scale);
           image.close();
           const pixels = ctx.getImageData(0, 0, width, height).data;
           const rows = [];
