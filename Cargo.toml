@@ -35,9 +35,9 @@ e6-editor = { path = "crates/editor" }
 e6-collab = { path = "crates/collab" }
 e6-ui = { path = "crates/ui" }
 
-# Aligned on one wgpu major (DESIGN D9/R2): eframe 0.37 (egui-wgpu) and vello 0.11 both require wgpu ^30.
-eframe = "0.37"
-egui = { version = "0.37", features = ["default_fonts"] }
+# Aligned on one wgpu major (DESIGN D9/R2): eframe 0.38 (egui-wgpu) and vello 0.11 both require wgpu ^30.
+eframe = "=0.38.0"
+egui = { version = "=0.38.0", features = ["default_fonts"] }
 vello = "0.11"
 wgpu = "30"
 
@@ -54,7 +54,7 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 proptest = "1"
 kittest = "0.5"
-egui_kittest = { version = "0.37", features = ["snapshot", "wgpu"] }
+egui_kittest = { version = "=0.38.0", features = ["snapshot", "wgpu"] }
 web-time = "1"
 schemars = "=1.2.3"
 tokio-tungstenite = "0.30"
@@ -68,7 +68,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 # PNG export: SVG rasterization (pure Rust, wasm-compatible).
 resvg = "0.51"
 base64 = "0.22.1"
-epaint_default_fonts = "0.37.0"
+epaint_default_fonts = "=0.38.0"
 ttf-parser = "=0.25.1"
 unicode-segmentation = "=1.13.3"
 

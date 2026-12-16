@@ -22,6 +22,43 @@ fn snapshot(api: &mut BoardApi) -> TestResult<BoardDoc> {
         reply["base64"].as_str().ok_or("Missing snapshot")?,
     )?)?)
 }
+
+#[test]
+fn sticky_placement_selects_a_blank_note_until_labeled() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","sticky":0xffaabbcc_u32}))?;
+    for request in [
+        json!({"op":"place","tool":"Sticky","at":{"x":200,"y":100}}),
+        json!({"op":"toolbar","command":{"Panel":{"Insert":"Sticky"}}}),
+    ] {
+        let placed = run(&mut api, request)?;
+        let id = &placed["selection"][0];
+        let state = run(&mut api, json!({"op":"read"}))?;
+        let notes = state["elements"].as_array().ok_or("missing elements")?;
+        let note = notes.last().ok_or("missing sticky")?;
+        assert_eq!(&note["id"], id);
+        assert_eq!(note["kind"], "Sticky");
+        assert_eq!(note["text"], "");
+        assert_eq!(note["fill"], 0xffaabbcc_u32);
+        assert!(state["editing"].is_null());
+        assert_eq!(state["tool"], "Select");
+        for axis in ["x", "y"] {
+            let b = &note["bounds"];
+            assert_eq!(
+                b["max"][axis].as_f64().ok_or("max")? - b["min"][axis].as_f64().ok_or("min")?,
+                180.
+            );
+        }
+        run(&mut api, json!({"op":"label","id":id,"text":"Later"}))?;
+        let after = run(&mut api, json!({"op":"read"}))?;
+        let labeled = &after["elements"][notes.len() - 1];
+        assert_eq!(&labeled["id"], id);
+        assert_eq!(labeled["text"], "Later");
+        assert_eq!(labeled["bounds"], note["bounds"]);
+    }
+    Ok(())
+}
+
 #[test]
 fn projection_requires_a_browser() -> TestResult<()> {
     let mut api = BoardApi::empty();

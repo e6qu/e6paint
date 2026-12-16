@@ -26,7 +26,7 @@ pub const INK: u32 = 0xFF1D_1D2B;
 pub const STICKY_FILL: u32 = 0xFFF7_E97B;
 /// Default world-unit sizes for placed text and sticky notes.
 pub const TEXT_PLACE_SIZE: f32 = 240.0;
-pub const STICKY_SIZE: f32 = 220.0;
+pub const STICKY_SIZE: f32 = 180.0;
 /// Default world-unit width for placed frames.
 pub const FRAME_SIZE: f32 = 640.0;
 
@@ -411,35 +411,21 @@ fn select_step(
 ) -> Vec<Command> {
     let mut commands = Vec::new();
     match event {
-        PointerEvent::DoubleClick { at } => {
-            match topmost_at_zoom(elements, at, view.zoom) {
-                Some(element) if element.can_label() => {
+        PointerEvent::DoubleClick { at } => match topmost_at_zoom(elements, at, view.zoom) {
+            Some(element) if element.can_label() => {
+                commands.push(Command::Select(vec![element.id]));
+                commands.push(Command::BeginEditing(element.id));
+            }
+            None => {
+                state.tool = Tool::Sticky;
+                return place_step(state, elements, view, event);
+            }
+            Some(element) => {
+                if !selection.contains(element.id) {
                     commands.push(Command::Select(vec![element.id]));
-                    commands.push(Command::BeginEditing(element.id));
-                }
-                None => {
-                    // Double-click empty canvas drops a sticky and opens it.
-                    let bounds = Aabb::from_min_size(at, Size::new(STICKY_SIZE, STICKY_SIZE));
-                    commands.push(Command::InsertPlaced {
-                        kind: ElementKind::Sticky,
-                        bounds,
-                        fill: view.sticky,
-                        font: 24.0,
-                        name: String::new(),
-                        stroke: None,
-                    });
-                    commands.push(Command::Commit);
-                    commands.push(Command::SelectInserted);
-                    commands.push(Command::BeginEditingInserted);
-                    state.tool = Tool::Select;
-                }
-                Some(element) => {
-                    if !selection.contains(element.id) {
-                        commands.push(Command::Select(vec![element.id]));
-                    }
                 }
             }
-        }
+        },
         PointerEvent::Press { at } => {
             commands.extend(select_press(state, elements, selection, view, at));
             state.press = Some(at);
@@ -825,7 +811,7 @@ fn place_step(
     });
     commands.push(Command::Commit);
     commands.push(Command::SelectInserted);
-    if kind != ElementKind::Frame {
+    if matches!(kind, ElementKind::Text | ElementKind::Comment) {
         commands.push(Command::BeginEditingInserted);
     }
     state.tool = Tool::Select;
@@ -1259,23 +1245,25 @@ mod tests {
     }
 
     #[test]
-    fn double_click_on_empty_canvas_places_a_sticky_and_opens_it() {
-        let mut h = Harness::new(Tool::Select, Vec::new());
-
-        h.feed(PointerEvent::DoubleClick {
-            at: at(300.0, 300.0),
-        });
-
-        assert!(matches!(
-            h.commands.first(),
-            Some(Command::InsertPlaced {
-                kind: ElementKind::Sticky,
-                ..
-            })
-        ));
-        assert!(h.commands.contains(&Command::SelectInserted));
-        assert!(h.commands.contains(&Command::BeginEditingInserted));
-        assert_eq!(h.state.tool, Tool::Select);
+    fn click_and_empty_canvas_double_click_place_the_same_blank_sticky() {
+        let point = at(300., 300.);
+        // A stationary click can arrive as just a release.
+        for (tool, event) in [
+            (Tool::Sticky, PointerEvent::Release { at: point }),
+            (Tool::Select, PointerEvent::DoubleClick { at: point }),
+        ] {
+            let mut h = Harness::new(tool, Vec::new());
+            h.feed(event);
+            assert!(matches!(
+                h.commands.as_slice(),
+                [
+                    Command::InsertPlaced { kind: ElementKind::Sticky, name, bounds, .. },
+                    Command::Commit,
+                    Command::SelectInserted
+                ] if name.is_empty() && *bounds == Aabb::from_min_size(point, Size::new(180., 180.))
+            ));
+            assert_eq!(h.state.tool, Tool::Select);
+        }
     }
 
     #[test]
@@ -1319,7 +1307,7 @@ mod tests {
     }
 
     #[test]
-    fn drag_sizes_a_note_or_text_and_enters_the_editor() {
+    fn drag_keeps_custom_bounds_and_only_edits_text_and_comments() {
         for tool in [Tool::Sticky, Tool::Text, Tool::Comment] {
             let mut h = Harness::new(tool, Vec::new());
             h.feed(press(280., 190.));
@@ -1328,7 +1316,11 @@ mod tests {
                 matches!(h.commands.first(), Some(Command::InsertPlaced {bounds,..})
                 if bounds.min == at(10.,40.) && bounds.size() == Size::new(270.,150.))
             );
-            assert_eq!(h.commands.last(), Some(&Command::BeginEditingInserted));
+            assert!(h.commands.contains(&Command::SelectInserted));
+            assert_eq!(
+                h.commands.contains(&Command::BeginEditingInserted),
+                tool != Tool::Sticky
+            );
             assert_eq!(h.state.tool, Tool::Select);
         }
     }
@@ -1347,23 +1339,6 @@ mod tests {
                 .any(|c| matches!(c,Command::SetGeometry{bounds,..}
             if bounds.max == at(350.,420.)))
         );
-    }
-
-    #[test]
-    fn a_bare_click_with_a_place_tool_places_at_the_pointer() {
-        // egui reports a stationary click as clicked() only: the reducer sees
-        // a bare release with no press event.
-        let mut h = Harness::new(Tool::Sticky, Vec::new());
-
-        h.feed(release(300.0, 300.0));
-
-        assert!(matches!(
-            h.commands.first(),
-            Some(Command::InsertPlaced {
-                kind: ElementKind::Sticky,
-                ..
-            })
-        ));
     }
 
     #[test]

@@ -43,8 +43,6 @@ const FRAME_EMA_WEIGHT: f32 = 0.1;
 
 /// Default ink color for drawn content, `0xAARRGGBB`.
 const INK: u32 = 0xFF1D_1D2B;
-/// Sticky note fill.
-const STICKY_FILL: u32 = 0xFFF7_E97B;
 /// Camera tween duration for present-mode transitions.
 const PRESENT_TWEEN: Duration = Duration::from_millis(760);
 
@@ -1684,14 +1682,13 @@ impl BoardApi {
                 &ElementSpec::simple(ElementKind::Text, place((-40., -40.), (80., 80.)), color)
                     .with_text(text.into(), 64.),
             ),
-            LibraryEntry::Sticky => self.doc.insert_element(
-                &ElementSpec::simple(
-                    ElementKind::Sticky,
-                    place((-110.0, -110.0), (220.0, 220.0)),
-                    STICKY_FILL,
-                )
-                .with_text("Note".into(), 24.0),
-            ),
+            LibraryEntry::Sticky => {
+                let half = gesture::STICKY_SIZE * 0.5;
+                return self.send(BoardCommand::Place {
+                    tool: Tool::Sticky,
+                    at: Point::new(center.x - half, center.y - half),
+                });
+            }
             LibraryEntry::Card => self.doc.insert_element(&ElementSpec::simple(
                 ElementKind::Rect,
                 place((-140.0, -80.0), (280.0, 160.0)),

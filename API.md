@@ -89,7 +89,8 @@ A bare `Release` places a default-sized shape or line at that point. With
 `settings.repeat` enabled, send multiple pairs in one request. Undo removes
 one placement at a time. Cancel or switch to Select to end repeat mode.
 For selection drags the release point also completes a move, resize or marquee.
-Dragging a sticky, comment or text box sets its bounds and enters text editing.
+Clicking places a blank 180 × 180 sticky and selects it. Dragging sets its
+bounds. Text boxes and comments enter editing on placement.
 If both shape fill and outline are invisible, drawing
 returns an error. Set a visible `settings.pen` or `settings.fill` before retrying.
 
@@ -126,7 +127,7 @@ await send({op: "toolbar", command: "Fit"})
 | Pick or pin a tool | `{"op":"pick","tool":{"Shape":"Diamond"}}` or `{"op":"pin","tool":"Arrow","pinned":true}` |
 | Edit selection | `{"op":"select","ids":[1,2]}` then `{"op":"toolbar","command":"Group"}` |
 | Draw with the editor | `{"op":"toolbar","command":{"Tool":"Rect"}}` then `{"op":"pointer","events":[{"Press":{"at":{"x":10,"y":10}}},{"Move":{"at":{"x":190,"y":90}}},{"Release":{"at":{"x":190,"y":90}}}]}` |
-| Place at a point | `{"op":"place","tool":"Sticky","at":{"x":200,"y":100}}` opens the editor. Set the label and send `{"op":"finish_editing"}`. Use `paste_at` with `at` for the board clipboard. |
+| Place at a point | `{"op":"place","tool":"Sticky","at":{"x":200,"y":100}}` returns the selection. Add text later with `{"op":"label","id":7,"text":"Next step"}` using the selected ID. Use `paste_at` with `at` for the board clipboard. |
 | Use a keyboard action | `{"op":"shortcut","action":"SelectAll"}` |
 | Move the camera | `{"op":"view","center":{"x":100,"y":100},"zoom":2}` |
 | Step through a presentation | `{"op":"navigate","direction":"next"}` also accepts `parent`, `previous`, `first` and `last` |

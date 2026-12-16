@@ -100,12 +100,12 @@ impl BoardApi {
         let mut result = self.capture_metadata(ScreenshotScope::Editor);
         ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
             egui::ScreenshotCallback::new(move |image| {
-                let [w, h] = image.size;
+                let [w, h] = image.resolution();
                 result["width"] = json!(w);
                 result["height"] = json!(h);
                 let mut png = Vec::new();
                 let rgba: Vec<u8> = image
-                    .pixels
+                    .pixels()
                     .iter()
                     .flat_map(|p| p.to_srgba_unmultiplied())
                     .collect();
