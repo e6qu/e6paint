@@ -283,6 +283,7 @@ impl BoardApi {
                 "world":self.camera.viewport_aabb(self.last_viewport),"transitioning":self.camera_tween.is_some(),
                 "viewport": self.last_viewport, "pixels_per_point": self.pixels_per_point
             },
+            "projection":projection::state(),
             "presentation": {
                 "controls_hidden":self.hide_controls,
                 "path": self.presentation_frames().iter().map(|e|e.id).collect::<Vec<_>>(),
@@ -381,6 +382,8 @@ impl BoardApi {
                             | H::Overview
                             | H::ExitPresentation
                             | H::TogglePresentationControls
+                            | H::Project
+                            | H::StopProjection
                             | H::BackToMain
                             | H::Playback { .. }
                             | H::AutoPlay

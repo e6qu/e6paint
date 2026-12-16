@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>e6paint · Audience</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body, figure { background:#050609; color:white; margin:0; overflow:hidden; font:16px/1.35 system-ui,sans-serif; }
+    canvas { width:100vw; height:100vh; display:block; object-fit:contain; }
+    figcaption:not(:empty), #notice:not(:empty) {
+      position:fixed; bottom:5%; left:50%; transform:translateX(-50%);
+      width:max-content; max-width:76vw; box-sizing:border-box; text-align:center;
+      padding:.5em .9em; border-radius:.45em; background:#020510cc; overflow-wrap:anywhere;
+      font-size:clamp(16px,2.4vmin,64px);
+    }
+    #expand {
+      position:fixed; top:16px; right:16px; border:1px solid #ffffff50; border-radius:9px;
+      background:#080a1bba; color:white; width:42px; height:42px; cursor:pointer;
+    }
+  </style>
+  <script defer src="receiver.js"></script>
+</head>
+<body>
+  <figure><canvas aria-label="Projected board"></canvas><figcaption></figcaption></figure>
+  <div id="notice" role="status">Connecting to e6paint…</div>
+  <button hidden id="expand" title="Toggle full screen (F)" aria-label="Toggle full screen">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/>
+    </svg>
+  </button>
+</body>
+</html>

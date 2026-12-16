@@ -10,6 +10,7 @@ pub enum Icon {
     Templates,
     Shapes,
     Share,
+    Project,
     Repeat,
     Group,
     Ungroup,
@@ -159,6 +160,19 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
                 path(&[(x + 3., y), (22., y)]);
                 fill(&[(x - 3., y), (x, y - 3.), (x + 3., y), (x, y + 3.)], color);
             }
+        }
+        Icon::Project => {
+            path(&[(2., 8.), (2., 4.), (22., 4.), (22., 19.), (14., 19.)]);
+            for r in [5., 9.] {
+                path(&[
+                    (2., 20. - r),
+                    (2. + r * 0.38, 20. - r * 0.92),
+                    (2. + r * 0.71, 20. - r * 0.71),
+                    (2. + r * 0.92, 20. - r * 0.38),
+                    (2. + r, 20.),
+                ]);
+            }
+            p.circle_filled(pt(2.5, 19.5), 1.65 * s, color);
         }
         Icon::Share => {
             circle(5., 12., 3.);

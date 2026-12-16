@@ -171,6 +171,17 @@ camera’s world bounds and physical output dimensions. Both paths use the same
 slide filter. Theme colors apply to display copies only. Reset replaces local
 board and preference state while retaining host connections and storage queues.
 
+Browser projection takes the sampled, themed display list before the editor
+overlays. The sender renders the viewport SVG as an image. Only the pixels
+and current caption go to the display. For a local window the sender draws
+into a same-origin canvas. For a [Presentation API](https://www.w3.org/TR/presentation-api/)
+receiver, the sender splits JPEG frames into 32 KiB messages. One frame
+can be outstanding. The receiver acknowledges it after painting. A slow
+display skips intermediate animation poses and leaves the presenter’s
+clock in charge. The browser owns destination selection. The presentation
+path, room links and document never store a display target. The receiver
+runs without WebGPU or an editor instance.
+
 Per frame: `doc → scene cache → culled, LOD-filtered display list → Vello pass` composed with
 the egui pass on one shared wgpu surface.
 

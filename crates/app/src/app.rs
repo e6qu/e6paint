@@ -29,6 +29,7 @@ mod decks;
 #[cfg(target_arch = "wasm32")]
 mod links;
 mod preferences;
+mod projection;
 mod story;
 mod templates;
 pub use api::{BoardCommand, ExportFormat, Navigation};
@@ -1268,6 +1269,13 @@ impl BoardApi {
         }
         match command {
             HudCommand::None => {}
+            HudCommand::Project | HudCommand::StopProjection => {
+                if let Err(message) =
+                    projection::command(command, self.present.is_some(), self.chrome.dark)
+                {
+                    self.fail(message);
+                }
+            }
             HudCommand::Animation { time_ms, playing } => {
                 if let Err(e) = self.control_animation(time_ms, playing) {
                     self.fail(e)
@@ -3828,6 +3836,24 @@ impl BoardApi {
         if self.chrome.dark {
             e6_render::dark_palette(elements.to_mut());
         }
+        #[cfg(target_arch = "wasm32")]
+        if self.chrome.projecting && projection::ready(self.present.is_some()) {
+            let caption = self
+                .animation
+                .as_ref()
+                .and_then(|a| a.clip.caption(a.ms))
+                .unwrap_or_default();
+            match e6_render::skewed_viewport_svg(
+                &elements,
+                &self.camera,
+                size,
+                self.chrome.dark,
+                self.shear,
+            ) {
+                Ok(svg) => projection::publish(&svg, caption),
+                Err(message) => projection::failed(&message),
+            }
+        }
         let stats = if self.shear != 0. {
             e6_render::build_skewed_view(
                 &mut scene,
@@ -4150,6 +4176,10 @@ impl eframe::App for E6App {
         if ui.ctx().global_style().visuals.dark_mode != self.api.chrome.dark {
             e6_ui::configure_theme(ui.ctx(), self.api.chrome.dark);
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.api.chrome.projecting = projection::active();
+        }
         self.api.board_ui(ui, &self.renderer);
         #[cfg(target_arch = "wasm32")]
         self.api.publish_address();
@@ -4455,10 +4485,13 @@ impl BoardApi {
                     ui.ctx(),
                     index,
                     &frames,
-                    self.playback_seconds,
-                    self.playback_repeat,
-                    self.overview,
-                    self.auto_play.is_some(),
+                    e6_ui::PlaybackControls {
+                        seconds: self.playback_seconds,
+                        repeat: self.playback_repeat,
+                        overview: self.overview,
+                        playing: self.auto_play.is_some(),
+                        projecting: self.chrome.projecting,
+                    },
                 );
                 self.run_hud_command(c);
             }

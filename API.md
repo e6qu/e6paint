@@ -139,6 +139,20 @@ Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
 data. Browser PNG exports use the raster worker.
 
+## Project from the website
+
+With a live browser host, including a CLI or MCP client attached via the
+browser bridge, send `{"op":"toolbar","command":"Project"}`. This opens
+the same display chooser as the cast icon. The user picks the destination
+directly in the browser. A command cannot silently open an audience window
+or select a device. Send `{"op":"toolbar","command":"StopProjection"}`
+to cancel the picker or disconnect. Neither command changes the document.
+
+The top-level `projection` field of `read` is `off`, `choosing`, `connecting`,
+`window`, `device` or `unavailable`. Native and headless hosts return
+`unavailable` and reject projection commands. The browser also reports
+`unavailable` if the display controller failed to load.
+
 ## Arrange presentations
 
 Use `presentations` to list decks with their stable keys, names, ordered slide

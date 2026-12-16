@@ -1,0 +1,56 @@
+#projection {
+    --ink: #202138;
+    --detail: #5a5c72;
+    --edge: #dedfeb;
+    --accent: #5546d7;
+    --paper: #fff;
+    --hover: #f3f2ff;
+    border: 1px solid var(--edge);
+    background: var(--paper);
+    color: var(--ink);
+    box-sizing: border-box;
+    width: min(390px, 94vw);
+    padding: 21px;
+    font: 15px/1.45 system-ui, sans-serif;
+    border-radius: 16px;
+    box-shadow: 0 15px 70px #08032035;
+    touch-action: pan-y;
+}
+#projection.dark {
+    --ink: #f6f7ff;
+    --detail: #bbbed5;
+    --edge: #44445c;
+    --paper: #232335;
+    --accent: #bbb4ff;
+    --hover: #32314d;
+}
+#projection::backdrop { background: #080e265c; }
+#projection header { display:flex; align-items:center; justify-content:space-between; }
+#projection h2 { font-size: 19px; margin:0; letter-spacing:-.4px; }
+#projection button {
+    display:flex;
+    width:100%;
+    align-items:center;
+    padding: 14px;
+    gap: 14px;
+    margin-top: 10px;
+    background: transparent;
+    border: 1px solid var(--edge);
+    border-radius: 11px;
+    text-align:left;
+    font:inherit;
+    color:inherit;
+    cursor:pointer;
+}
+#projection button:disabled { opacity:.62; cursor:default; }
+#projection button:enabled:hover { background:var(--hover); border-color:var(--accent); }
+#projection button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#projection #dismiss { width:34px; padding:6px; border:none; margin:0; }
+#projection #stop { background:#bc3047; color:white; justify-content:center; font-weight:600; }
+#projection svg { flex:none; width:24px; height:24px; stroke:var(--accent); fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.75; }
+#projection #dismiss svg { stroke:currentColor; width:20px; height:20px; }
+#projection small, #projection p { color:var(--detail); font-size:13px; display:block; }
+#projection p[hidden] { display:none; }
+#projection p { margin: 10px 0 16px; }
+#projection #outputs p { margin: 16px 0 0; }
+#projection [role=status] { padding:10px; background:var(--hover); color:var(--ink); border-left:3px solid var(--accent); }

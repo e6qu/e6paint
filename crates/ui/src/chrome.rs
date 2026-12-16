@@ -287,6 +287,7 @@ pub struct Controls {
 
 #[derive(Default)]
 pub struct Chrome {
+    pub projecting: bool,
     pub(super) motion_index: usize,
     pub(super) studio: Option<crate::timeline::Studio>,
     pub button_editor: Option<(ElementId, Vec<e6_scene::CameraStep>)>,
@@ -527,6 +528,9 @@ impl Chrome {
             |ui| {
                 ui.horizontal(|ui| {
                     let side = if compact { 28. } else { 34. };
+                    if cfg!(target_arch = "wasm32") && size.x >= 1040. {
+                        project_button(ui, self.projecting, &mut cmd);
+                    }
                     if size.x >= 460. {
                         self.presentations(ui, side);
                     }
@@ -618,7 +622,11 @@ impl Chrome {
                             cmd = HudCommand::Present;
                         }
                     });
-                    let share = glyph(ui, Icon::Share, "Share", true, 34.);
+                    let share = if self.projecting && size.x < 1040. {
+                        glyph(ui, Icon::Project, "Share and manage projection", true, 34.)
+                    } else {
+                        glyph(ui, Icon::Share, "Share", true, 34.)
+                    };
                     egui::Popup::menu(&share).show(|ui| {
                         ui.set_min_width(164.);
                         if cfg!(target_arch = "wasm32") {
@@ -639,6 +647,18 @@ impl Chrome {
                             }
                             if !a.can_share_view {
                                 ui.label("Only room creators can copy a view link.");
+                            }
+                            ui.separator();
+                            if ui
+                                .button(if self.projecting {
+                                    "Manage projection…"
+                                } else {
+                                    "Project to a display…"
+                                })
+                                .clicked()
+                            {
+                                cmd = HudCommand::Project;
+                                ui.close();
                             }
                         } else {
                             ui.label("Live links are available in the web app.");
@@ -1837,15 +1857,38 @@ fn freehand(ui: &mut Ui, pen: &mut PenSettings, view: &BoardView<'_>, cmd: &mut 
         });
 }
 
+fn project_button(ui: &mut Ui, active: bool, cmd: &mut HudCommand) {
+    let label = if active {
+        "Manage projection"
+    } else {
+        "Project to a TV or display"
+    };
+    if glyph(ui, Icon::Project, label, active, 32.).clicked() {
+        *cmd = HudCommand::Project;
+    }
+}
+
+pub struct PlaybackControls {
+    pub seconds: u32,
+    pub repeat: bool,
+    pub overview: bool,
+    pub playing: bool,
+    pub projecting: bool,
+}
+
 pub fn presentation(
     ctx: &Context,
     index: usize,
     frames: &[Element],
-    seconds: u32,
-    repeat: bool,
-    overview: bool,
-    playing: bool,
+    playback: PlaybackControls,
 ) -> HudCommand {
+    let PlaybackControls {
+        seconds,
+        repeat,
+        overview,
+        playing,
+        projecting,
+    } = playback;
     let mut cmd = HudCommand::None;
     let count = frames.len();
     let title = frames.get(index).map_or("", |e| e.text.as_str());
@@ -1867,6 +1910,9 @@ pub fn presentation(
                         HudCommand::Overview
                     };
                 }
+                if cfg!(target_arch = "wasm32") && ctx.content_rect().width() >= 370. {
+                    project_button(ui, projecting, &mut cmd);
+                }
                 if ctx.content_rect().width() > 560. {
                     let name = if overview {
                         "Overview"
@@ -1876,7 +1922,14 @@ pub fn presentation(
                         title
                     };
                     ui.add_sized(
-                        [144., 28.],
+                        [
+                            if cfg!(target_arch = "wasm32") {
+                                112. - ui.spacing().item_spacing.x
+                            } else {
+                                144.
+                            },
+                            28.,
+                        ],
                         egui::Label::new(egui::RichText::new(name).strong()).truncate(),
                     );
                 }
@@ -1954,6 +2007,19 @@ pub fn presentation(
                         ui.close();
                     }
                     ui.separator();
+                    if cfg!(target_arch = "wasm32")
+                        && ctx.content_rect().width() < 370.
+                        && ui
+                            .button(if projecting {
+                                "Manage projection…"
+                            } else {
+                                "Project to a display…"
+                            })
+                            .clicked()
+                    {
+                        cmd = HudCommand::Project;
+                        ui.close();
+                    }
                     ui.strong("Time per frame");
                     ui.horizontal(|ui| {
                         for n in [3, 5, 10, 20] {
