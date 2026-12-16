@@ -249,6 +249,7 @@ impl Chrome {
                                 self.template_search.clear();
                                 self.panel = Some(DrawerTab::Library);
                             }
+                            super::tutorial::launch(ui, cmd);
                             if size.x < 460. {
                                 self.presentations(ui, 28.);
                             }

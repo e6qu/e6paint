@@ -138,6 +138,16 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> u
 /// No extra clock or hit target competes with the presentation.
 pub fn scene_inset(ctx: &Context, stage: Aabb, elements: &[Element], corners: [Point; 4]) {
     let view = ctx.content_rect();
+    inset_in(ctx, view, stage, elements, corners)
+}
+
+pub fn inset_in(
+    ctx: &Context,
+    view: Rect,
+    stage: Aabb,
+    elements: &[e6_scene::Element],
+    corners: [Point; 4],
+) {
     let size = stage.size();
     let w = if view.width() < 680. {
         110.
@@ -409,11 +419,12 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: 
 }
 
 impl Chrome {
-    pub(super) fn showcase(&mut self, ui: &mut Ui) {
+    pub(super) fn showcase(&mut self, ui: &mut Ui, cmd: &mut HudCommand) {
         ui.horizontal(|ui| {
             if glyph(ui, Icon::Templates, "Browse all templates", false, 34.).clicked() {
                 self.panel = Some(DrawerTab::Library);
             }
+            super::tutorial::launch(ui, cmd);
             for t in [
                 Preset::Retrospective,
                 Preset::Bpmn,
@@ -513,6 +524,7 @@ impl Chrome {
                 let mut submit = false;
                 ui.horizontal(|ui| {
                     ui.heading("Templates");
+                    super::tutorial::launch(ui,cmd);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = glyph(ui, Icon::Close, "Close templates", false, 30.).clicked();
                         if !compact {

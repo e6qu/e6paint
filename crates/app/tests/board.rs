@@ -1470,3 +1470,37 @@ fn flight_cues_remap_on_insertion_and_seek_without_document_changes() -> TestRes
     assert_eq!(original["elements"], rewound["elements"]);
     Ok(())
 }
+
+#[test]
+fn tutorial_uses_real_clips_and_keeps_practice_off_the_board() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    make(&mut api, "Sticky", 30)?;
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let before = run(&mut api, json!({"op":"read"}))?;
+    let mut action = |a: Value| run(&mut api, json!({"op":"tutorial","action":a}));
+    let start = action(json!({"kind":"open"}))?;
+    assert_eq!(start["lesson"], 1);
+    assert_eq!(start["animation"]["playing"], false);
+    assert!(action(json!({"kind":"select","lesson":0})).is_err());
+    assert!(action(json!({"kind":"run","source":"frame 1\ncamera\nat 0 0 0 0 0"})).is_err());
+    assert!(action(json!({"kind":"run","source":"frame 1\nobject 6\nwait 500"})).is_err());
+    assert_eq!(action(json!({"kind":"reset"}))?["source"], start["example"]);
+    for n in 1..=17 {
+        let example = action(json!({"kind":"select","lesson":n}))?;
+        let answer = action(json!({"kind":"answer"}))?;
+        assert_ne!(example["source"], answer["source"]);
+        let checked = action(json!({"kind":"run","source":answer["source"]}))?;
+        assert_eq!(checked["completed"][n - 1], true);
+        let d = &checked["animation"]["duration_ms"];
+        let end = action(json!({"kind":"seek","time_ms":d}))?;
+        assert_eq!(&end["animation"]["time_ms"], d);
+    }
+    assert_eq!(action(json!({"kind":"follow"}))?["animation"]["frame"], 6);
+    assert_eq!(action(json!({"kind":"replay"}))?["animation"]["frame"], 1);
+    let closed = action(json!({"kind":"close"}))?;
+    assert_eq!(closed["open"], false);
+    assert_eq!(action(json!({"kind":"open"}))?["lesson"], 17);
+    action(json!({"kind":"close"}))?;
+    assert_eq!(run(&mut api, json!({"op":"read"}))?, before);
+    Ok(())
+}

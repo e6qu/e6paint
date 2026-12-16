@@ -14,6 +14,7 @@ pub mod resize;
 pub mod scenes;
 pub mod shortcut;
 pub mod templates;
+pub mod tutorial;
 
 use std::collections::BTreeSet;
 

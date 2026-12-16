@@ -1,5 +1,32 @@
 # Animate a board
 
+**New to scripting?** [Open lesson one](https://e6qu.github.io/e6paint/#demo/lesson/1)
+or follow the [written course](TUTORIAL.md). Start with a zoom and finish
+by linking two animated scenes. Each exercise includes a working example,
+a change to try and an answer. The [reference](#reference) covers the 20
+instructions. For remote practice see [Interactive lessons](API.md#interactive-lessons).
+
+## From practice to your own slide
+
+1. Draw a frame and place a shape inside it. Select the frame, open Camera
+   moves, then Code. Use the book icon to revisit a lesson without closing
+   your draft.
+2. Keep the frame ID shown in your draft. Copy a lesson and substitute your
+   own frame and object IDs from Element IDs. Choose a second frame before
+   adapting the linked-scene example.
+3. Preview on the canvas. Scrub and check that shapes and camera arrive
+   together. Press Escape to return. Save the animation, then enter the
+   frame during a presentation to run it.
+4. To launch the same scene from a button, select another shape, choose
+   Camera moves and target the desired frame. Save the script on that shape.
+   Click it during presentation, or use Test button. Saving simple camera
+   steps replaces a script on the same owner and vice versa.
+
+A script describes a timeline. Expressions and repeats expand before playback.
+Animation updates display copies. Seeking, replaying and leaving the scene
+preserve the underlying artwork. Use the [board API](API.md#animation-programs)
+for automation such as creating elements or reacting to external data.
+
 ## Find and test an action
 
 Open the clapperboard in the top right. Use the template grid in its header
@@ -172,9 +199,18 @@ caption 2000
 wait 1000
 ```
 
-### Reference
+## Reference
 
-Each instruction occupies one line. The key format is
+Write one instruction per line. Keywords are lowercase. Separate arguments
+with spaces or tabs. Blank lines are allowed. A hash starts a comment, even
+in a caption. Label words are joined with single spaces. No quotation marks
+are required. Use one frame declaration per script. IDs are unsigned decimal
+integers copied from the board. They cannot be variables or expressions.
+
+A track starts with camera, object or group and lasts until the next track.
+Declare each track once. A moving object can belong to just one track.
+Each track needs at least one key or wait. An event-only scene gets a still
+camera automatically. The key format is
 `at milliseconds scale degrees x y [curve] [shear ratio]`.
 
 On a camera track, try `at 1200 1.4 15 0.1 0 out shear 0.35`. The shear
@@ -197,13 +233,30 @@ loops require zero shear on the first and last camera poses.
 | `show ID ms` or `hide ID ms` | Switch display visibility. Start with a visible board object. |
 | `color ID ms RRGGBB` | Set the object's primary color. AARRGGBB adds alpha. Omit the hash. |
 | `timer ID start end from to` | Interpolate a signed minutes and seconds label between two playhead times in ms. Values are whole seconds within ±86400. |
-| `at` or `after` | Set an absolute time or add milliseconds to the previous key in this track. Times must increase. |
-| `loop once` | Stop at the end. Add `next ID` to enter another frame automatically. |
+| `at ms scale degrees x y [curve] [shear ratio]` | Reach this pose at a whole millisecond from the scene start. Keys on a track must increase in time. |
+| `after ms scale degrees x y [curve] [shear ratio]` | Add milliseconds to the last key on this track, or to zero on a new track. Only time is relative. |
+| `loop once` | Play once and stop at the end. This is the default. |
+| `next ID` | Hand off to a visible frame at the end of a single pass. If it has an entrance script, that script starts automatically. |
 | `loop repeat` or `loop pingpong` | Restart or alternate directions indefinitely. |
 | `loop dive` or `loop out` | Zoom through repeated projections inward or outward. |
 | `let name expression` | Assign a numeric variable. Use one token per expression with parentheses, +, −, *, /, sin or cos. Use ASCII minus in code. Angles are degrees. |
 | `repeat count` … `end` | Expand a block 1–256 times. The counter `i` starts at zero. Blocks cannot nest. |
 | `# comment` | Ignore the rest of the line. |
+
+### Numbers and expressions
+
+Variables are case-sensitive. Begin a name with an ASCII letter and use
+letters, digits or underscores after it. The name `i` belongs to repeat.
+Define a number before using it. A later assignment replaces its value.
+The last value assigned inside a repeat remains available after the block.
+Arithmetic uses multiplication and division before addition and subtraction.
+Parentheses override the order. The only functions are `sin` and `cos`.
+Keep each expression in a single whitespace-free token, up to 128 ASCII
+bytes and at most 16 nested evaluation levels. Use finite numbers. Time and
+repeat counts must evaluate to whole numbers. Text is literal, without
+variable substitution.
+
+### Time and coordinates
 
 Scale interpolates logarithmically between 0.01 and 64. Camera zoom still
 respects the canvas limits. Positive rotation turns clockwise on screen.
@@ -216,6 +269,26 @@ its final pose until the latest key or event ends. Events use absolute
 milliseconds even inside a track. Numeric expressions work in event times.
 Events at equal times run in source order. Seeking backwards rebuilds the
 display from the saved scene.
+
+On an object track a positive X moves the object right. On the camera it
+moves the view center right, so the artwork appears to move left. Offset
+units are fractions of the frame even for a tiny object. Angles count full
+turns, so 720 animates two rotations. For a timer, both timestamps use
+milliseconds and the displayed values use signed seconds. The end timestamp
+must follow the start. The clip lasts through the latest key, event or timer
+end. A cue names a time without pausing playback.
+
+### Limits and troubleshooting
+
+| What you see | What to check |
+| --- | --- |
+| Error with a line number | Check the keyword, argument count, spaces inside expressions and unit ranges on that line. |
+| Object unavailable | Use a visible object centered inside the chosen frame. For an anchored connector, animate its endpoint shapes. |
+| A movement finishes early | Compare times on that track only. A wait on the camera cannot delay a label event. |
+| The visual editor protects the keys | Expressions, comments and repeat blocks are preserved. Copy your original source before choosing Expand to keys. |
+| A loop cannot link to another frame | Choose Once and give the clip at least 100 milliseconds of duration. |
+| A dive is rejected | Start fitted at zero rotation and zero offsets. At the end keep each absolute offset at most `0.5 - 0.5 / final_scale`. At 4× that allows 0.375 on either axis. |
+| No automatic motion | Check Reduce motion in the zoom menu. Seeking stays available. |
 
 Programs run as bounded animation instructions. They have no file, DOM or
 network access. Limits are 32 KiB of source, 32 tracks, 1,024 moving objects,

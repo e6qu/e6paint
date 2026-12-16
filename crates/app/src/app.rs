@@ -32,6 +32,7 @@ mod preferences;
 mod projection;
 mod story;
 mod templates;
+mod tutorial;
 pub use api::{BoardCommand, ExportFormat, Navigation};
 pub use capture::ScreenshotScope;
 
@@ -154,6 +155,8 @@ struct Renderer {
 
 /// One board controller shared by native, browser and headless hosts.
 pub struct BoardApi {
+    tutorial: Option<Box<tutorial::Course>>,
+    inline_stage: bool,
     overview: bool,
     hide_controls: bool,
     deck: Option<String>,
@@ -326,6 +329,8 @@ impl E6App {
 impl BoardApi {
     pub fn empty() -> Self {
         Self {
+            tutorial: None,
+            inline_stage: false,
             pending_capture: None,
             command_error: None,
             overview: false,
@@ -903,6 +908,12 @@ impl BoardApi {
     }
 
     fn slide_camera(&self, bounds: Aabb, viewport: Size) -> Camera {
+        if self.inline_stage {
+            return Camera {
+                origin: bounds.min,
+                zoom: viewport.width / bounds.size().width,
+            };
+        }
         if self.art() {
             let zoom = (viewport.width.min(viewport.height) / bounds.size().height)
                 .clamp(MIN_ZOOM, MAX_ZOOM);
@@ -1061,6 +1072,9 @@ impl BoardApi {
 
     pub(crate) fn tick(&mut self) {
         let now = Instant::now();
+        if let Some(t) = self.tutorial.as_mut().filter(|t| t.open) {
+            t.tick(now, self.chrome.reduced_motion);
+        }
         if self.hud.notice_until.is_some_and(|until| now >= until) {
             self.hud.notice = None;
             self.hud.notice_until = None;
@@ -1267,6 +1281,11 @@ impl BoardApi {
         }
         match command {
             HudCommand::None => {}
+            HudCommand::Tutorial => {
+                if let Err(message) = self.tutorial(e6_ui::LessonAction::Open) {
+                    self.fail(message)
+                }
+            }
             HudCommand::Project | HudCommand::StopProjection => {
                 if let Err(message) =
                     projection::command(command, self.present.is_some(), self.chrome.dark)
@@ -4381,6 +4400,10 @@ impl BoardApi {
         }
         #[cfg(target_arch = "wasm32")]
         self.follow_address(viewport.size());
+        if let Some(course) = self.tutorial.as_mut().filter(|t| t.open) {
+            course.show(ui, renderer);
+            return;
+        }
         let elements = self.doc.elements();
         if self.present_step(ui.ctx(), viewport.size()) {
             let response = ui.interact(

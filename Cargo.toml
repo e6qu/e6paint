@@ -143,3 +143,6 @@ opt-level = "z"
 
 [profile.release.package.vello_common]
 opt-level = "z"
+
+[profile.release.package.loro-internal]
+opt-level = "s"
