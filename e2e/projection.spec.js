@@ -121,9 +121,30 @@ test("a device receives pixels and captions, then stops on command", async ({pag
   await expect.poll(() => status(page)).toBe("device");
   const before = await sample(receiver.locator("canvas"));
   expect(await page.evaluate(() => window.chunks)).toBeGreaterThan(1);
+  // Suspend editor paints exactly as a hidden tab does. The sender must
+  // still advance the actual clock and respond to transport commands.
+  await page.evaluate(() => {
+    // Model throttled background timers as well as suspended animation frames.
+    window.savedTimer = window.setTimeout;
+    window.setTimeout = (fn, delay, ...args) =>
+      window.savedTimer(fn, Math.max(delay, 60000), ...args);
+    Object.defineProperty(document, "hidden", {configurable:true, value:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await send(page, {op:"settings", reduced_motion:false});
+  await toolbar(page, {Animation:{time_ms:51000, playing:true}});
+  await expect.poll(async () => (await send(page, {op:"read"})).presentation.animation.time_ms)
+    .toBeGreaterThan(51500);
   await seek(page, 88000);
   await expect(receiver.locator("figcaption")).toContainText("supersonic");
   expect(await sample(receiver.locator("canvas"))).not.toEqual(before);
+  await page.evaluate(() => {
+    window.setTimeout = window.savedTimer;
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitForFrame(page);
+  expect((await send(page, {op:"read"})).presentation.animation.time_ms).toBe(88000);
   await toolbar(page, "StopProjection");
   await expect.poll(() => status(page)).toBe("off");
   expect(await page.evaluate(() => window.ended)).toBe(true);

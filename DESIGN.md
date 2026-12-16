@@ -171,6 +171,9 @@ camera’s world bounds and physical output dimensions. Both paths use the same
 slide filter. Theme colors apply to display copies only. Reset replaces local
 board and preference state while retaining host connections and storage queues.
 
+When the sender tab is hidden, a dedicated worker requests one tick at a time
+until visibility returns or projection ends. The sender advances the same
+playhead and encodes the themed viewport without waiting for a GPU repaint.
 Browser projection takes the sampled, themed display list before the editor
 overlays. The sender renders the viewport SVG as an image. Only the pixels
 and current caption go to the display. For a local window the sender draws

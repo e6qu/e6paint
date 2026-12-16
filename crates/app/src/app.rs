@@ -143,6 +143,8 @@ enum RestoreOutcome {
 
 pub struct E6App {
     api: BoardApi,
+    #[cfg(target_arch = "wasm32")]
+    context: egui::Context,
     renderer: Renderer,
     #[cfg(not(target_arch = "wasm32"))]
     inbox: Option<crate::server::Inbox>,
@@ -311,6 +313,8 @@ impl E6App {
         app.setup_file_picker();
         Ok(Self {
             api: app,
+            #[cfg(target_arch = "wasm32")]
+            context: cc.egui_ctx.clone(),
             renderer: Renderer {
                 gfx,
                 frame_job: Arc::new(Mutex::new(None)),
@@ -3855,21 +3859,13 @@ impl BoardApi {
         }
         #[cfg(target_arch = "wasm32")]
         if self.chrome.projecting && projection::ready(self.present.is_some()) {
-            let caption = self
-                .animation
-                .as_ref()
-                .and_then(|a| a.clip.caption(a.ms))
-                .unwrap_or_default();
-            match e6_render::skewed_viewport_svg(
+            self.project_frame(e6_render::skewed_viewport_svg(
                 &elements,
                 &self.camera,
                 size,
                 self.chrome.dark,
                 self.shear,
-            ) {
-                Ok(svg) => projection::publish(&svg, caption),
-                Err(message) => projection::failed(&message),
-            }
+            ));
         }
         let stats = if self.shear != 0. {
             e6_render::build_skewed_view(
@@ -4181,6 +4177,11 @@ mod context;
 mod minimap;
 
 impl eframe::App for E6App {
+    #[cfg(target_arch = "wasm32")]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.api.pending_capture.is_none() {
             #[cfg(not(target_arch = "wasm32"))]

@@ -43,19 +43,7 @@ impl BoardApi {
 
     pub(super) fn capture_viewport(&self) -> Result<Value, String> {
         let mut result = self.capture_metadata(ScreenshotScope::Viewport);
-        let mut elements = self.doc.elements();
-        self.filter_slide(&mut elements);
-        self.turn_scene(&mut elements);
-        if self.chrome.dark {
-            e6_render::dark_palette(&mut elements);
-        }
-        let svg = e6_render::skewed_viewport_svg(
-            &elements,
-            &self.camera,
-            self.last_viewport,
-            self.chrome.dark,
-            self.shear,
-        )?;
+        let svg = self.viewport_svg()?;
         #[cfg(not(target_arch = "wasm32"))]
         {
             result["base64"] =
@@ -66,6 +54,22 @@ impl BoardApi {
             result["rasterizeSvg"] = Value::String(svg);
         }
         Ok(result)
+    }
+
+    pub(super) fn viewport_svg(&self) -> Result<String, String> {
+        let mut elements = self.doc.elements();
+        self.filter_slide(&mut elements);
+        self.turn_scene(&mut elements);
+        if self.chrome.dark {
+            e6_render::dark_palette(&mut elements);
+        }
+        e6_render::skewed_viewport_svg(
+            &elements,
+            &self.camera,
+            self.last_viewport,
+            self.chrome.dark,
+            self.shear,
+        )
     }
 
     pub(crate) fn capture_editor(

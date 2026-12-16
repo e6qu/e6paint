@@ -49,7 +49,8 @@ fn main() {
             log::error!("canvas #e6paint_canvas not found in the document");
             return;
         };
-        if let Err(err) = eframe::WebRunner::new()
+        let runner = eframe::WebRunner::new();
+        if let Err(err) = runner
             .start(
                 canvas,
                 web_options,
@@ -61,6 +62,8 @@ fn main() {
             .await
         {
             log::error!("failed to start eframe: {err:?}");
+        } else {
+            e6_app::E6App::install_projection_clock(runner);
         }
     });
 }

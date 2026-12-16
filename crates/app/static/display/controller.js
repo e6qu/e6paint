@@ -63,6 +63,7 @@
         if (!old) return;
         clearTimeout(old.timeout);
         clearInterval(old.poll);
+        old.clock?.terminate();
         if (old.popup && !old.popup.closed) old.popup.close();
         if (old.link && ["connecting", "connected"].includes(old.link.state)) old.link.terminate();
     }
@@ -77,10 +78,37 @@
             if (session === s) failed(message);
         }, 12000);
     }
+    let tick;
+    function syncClock() {
+        const s = session;
+        if (!s?.connected) return;
+        if (!document.hidden) {
+            s.clock?.terminate();
+            s.clock = null;
+            return;
+        }
+        if (s.clock) return;
+        try {
+            const clock = new Worker(new URL("clock.js", receiver));
+            s.clock = clock;
+            clock.onerror = () => {
+                if (session === s && s.clock === clock) failed("Cannot run background playback.");
+            };
+            clock.onmessage = () => {
+                if (session !== s || s.clock !== clock || !document.hidden) return;
+                try {
+                    tick();
+                    if (session === s) clock.postMessage("continue");
+                } catch (e) { failed("Background playback stopped. " + e.message); }
+            };
+        } catch (e) { failed("Cannot start background playback. " + e.message); }
+    }
+    document.addEventListener("visibilitychange", syncClock);
     function connected(s) {
         clearTimeout(s.timeout);
         s.connected = true;
         dialog.close();
+        syncClock();
     }
     function begin() {
         session = { connected: false, waiting: false, next: 0 };
@@ -224,6 +252,7 @@
     dialog.onclose = () => document.getElementById("e6paint_canvas").focus();
     window.addEventListener("pagehide", stop);
     window.e6Projection = {
+        setClock(callback) { tick = callback; },
         choose, stop, active: () => !!session, ready, publish, failed,
         state: () => !session ? (dialog.open ? "choosing" : "off")
             : !session.connected ? "connecting" : session.popup ? "window" : "device",

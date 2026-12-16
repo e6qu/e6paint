@@ -140,7 +140,10 @@ narrow screens it lives in **Playback settings**.
   the site if prompted. For Chromecast, use [Chrome’s Cast command](https://support.google.com/chrome/answer/3228332)
   in the audience window and choose the tab source.
 
-Keep the original tab visible. Use it to draw, pan, zoom, navigate slides
+You can switch tabs while projecting. Playback and captions continue from the
+same clock while the browser lets the page run. Freezing or discarding the
+tab, or putting the computer to sleep, can still interrupt projection.
+Use the original tab to draw, pan, zoom, navigate slides
 or scrub an animation. Viewers see the current board view and scripted
 captions. Toolbars, selection handles, collaborator cursors and camera insets
 stay on your screen. The audience view uses browser fonts and SVG rendering,
