@@ -302,18 +302,7 @@ impl Studio {
                 .id_salt("program")
                 .max_height(430.)
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.source)
-                            .code_editor()
-                            .background_color(Color32::from_rgb(35, 37, 58))
-                            .text_color(Color32::WHITE)
-                            .layouter(&mut code_layout)
-                            .font(egui::FontId::monospace(15.))
-                            .desired_width(w - 26.)
-                            .desired_rows(if narrow { 12 } else { 22 })
-                            .char_limit(32768)
-                            .margin(12),
-                    );
+                    script_editor(ui, &mut self.source, None, w, if narrow { 12 } else { 22 });
                 });
         };
         if narrow {
@@ -1104,17 +1093,43 @@ pub fn animation_controls(
     cmd
 }
 
-pub(super) fn code_layout(
-    ui: &Ui,
-    buf: &dyn egui::TextBuffer,
-    _width: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let id = ui.scope_id().with("script highlighting");
-    if let Some(g) = ui.data(|d| d.get_temp::<std::sync::Arc<egui::Galley>>(id))
-        && g.text() == buf.as_str()
-    {
-        return g;
+pub(super) const CODE_BACKGROUND: Color32 = Color32::from_rgb(35, 37, 58);
+const CODE_SIZE: f32 = 15.;
+
+pub(super) fn script_editor(
+    ui: &mut Ui,
+    source: &mut String,
+    id: Option<egui::Id>,
+    width: f32,
+    rows: usize,
+) -> egui::Response {
+    // Both editors use a dark surface even when the rest of the board is light.
+    let visuals = ui.visuals_mut();
+    visuals.weak_text_color = Some(Color32::from_rgb(182, 190, 218));
+    visuals.text_cursor.stroke.color = Color32::WHITE;
+    visuals.selection.bg_fill = Color32::from_rgb(78, 75, 155);
+    visuals.selection.stroke.color = Color32::WHITE;
+    let mut editor = egui::TextEdit::multiline(source)
+        .code_editor()
+        .hint_text(
+            egui::RichText::new("Type your script here")
+                .monospace()
+                .size(CODE_SIZE),
+        )
+        .font(FontId::monospace(CODE_SIZE))
+        .desired_rows(rows)
+        .desired_width(width)
+        .margin(12)
+        .background_color(CODE_BACKGROUND)
+        .text_color(Color32::WHITE)
+        .char_limit(32768);
+    if let Some(id) = id {
+        editor = editor.id(id);
     }
+    ui.add(editor.layouter(&mut code_layout))
+}
+
+fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
     for line in buf.as_str().split_inclusive('\n') {
         let mut comment = false;
@@ -1139,11 +1154,63 @@ pub(super) fn code_layout(
             job.append(
                 token,
                 0.,
-                egui::TextFormat::simple(FontId::monospace(15.), color),
+                egui::TextFormat::simple(FontId::monospace(CODE_SIZE), color),
             );
         }
     }
-    let g = ui.fonts_mut(|f| f.layout_job(job));
-    ui.data_mut(|d| d.insert_temp(id, g.clone()));
-    g
+    // Only egui knows when its font atlas is rebuilt. A cached Galley would
+    // retain stale texture coordinates even when the script is unchanged.
+    ui.painter().layout_job(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render_script(ctx: &egui::Context, scale: f32, texture: usize) {
+        let mut input = egui::RawInput {
+            max_texture_side: Some(texture),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(scale);
+        let source = "frame 1\ncamera\nat 0 1 0 0 0\nat 2000 2 0 0 0".to_owned();
+        let mut frame = ctx.run_ui(input, |ui| {
+            // A rebuilt atlas can allocate the same glyphs at different coordinates.
+            let _ = ui.painter().layout_no_wrap(
+                format!("Display {texture}"),
+                FontId::proportional(27.),
+                Color32::WHITE,
+            );
+            let actual = code_layout(ui, &source, 400.);
+            let fresh = ui.painter().layout_job((*actual.job).clone());
+            assert_eq!(actual.text(), source);
+            assert_eq!(actual.pixels_per_point, scale);
+            assert_eq!(actual.rows.len(), 4);
+            for (row, expected) in actual.rows.iter().zip(&fresh.rows) {
+                assert_eq!(row.visuals.mesh.vertices, expected.visuals.mesh.vertices);
+            }
+        });
+        frame.textures_delta.clear();
+    }
+
+    #[test]
+    fn script_text_tracks_display_scale() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        for scale in [1., 2., 1.25] {
+            render_script(&ctx, scale, 2048);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn script_text_survives_replacing_the_font_atlas() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        render_script(&ctx, 2., 2048);
+        render_script(&ctx, 2., 4096);
+        Ok(())
+    }
 }

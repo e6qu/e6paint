@@ -3,7 +3,7 @@ use super::{
     HudCommand,
     chrome::{ACCENT, glyph},
     icons::Icon,
-    timeline::code_layout,
+    timeline::{CODE_BACKGROUND, script_editor},
 };
 use e6_editor::{
     animation::Timeline,
@@ -487,10 +487,9 @@ impl LessonView<'_> {
         });
         ui.separator();
         let line = self.guide_line(ui, &example, tint);
-        let ink = Color32::from_rgb(35, 37, 58);
         let width = ui.available_width();
         egui::Frame::new()
-            .fill(ink)
+            .fill(CODE_BACKGROUND)
             .corner_radius(9.)
             .show(ui, |ui| {
                 ui.set_width(width);
@@ -500,26 +499,7 @@ impl LessonView<'_> {
                         let rows = ((room - 500.) / 18.)
                             .clamp(4., if self.current == 0 { 5. } else { 10. })
                             as usize;
-                        if ui
-                            .add(
-                                egui::TextEdit::multiline(self.draft)
-                                    .id(editor_id)
-                                    .code_editor()
-                                    .hint_text(
-                                        RichText::new("Type your script here")
-                                            .color(Color32::LIGHT_GRAY),
-                                    )
-                                    .font(egui::FontId::monospace(15.))
-                                    .desired_rows(rows)
-                                    .desired_width(width - 26.)
-                                    .margin(12)
-                                    .background_color(ink)
-                                    .text_color(Color32::WHITE)
-                                    .layouter(&mut code_layout)
-                                    .char_limit(32768),
-                            )
-                            .changed()
-                        {
+                        if script_editor(ui, self.draft, Some(editor_id), width, rows).changed() {
                             action = Some(Edited);
                         }
                     });
