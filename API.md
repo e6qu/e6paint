@@ -283,14 +283,15 @@ shows live playback and supports editor screenshots.
 
 | Action kind | Extra fields and result |
 | --- | --- |
-| `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. The example uses your actual IDs once the scene is ready. |
+| `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. Once the scene is ready, `example` and `edit` use the actual IDs. The response includes the argument pattern in `syntax`, instructions in `task` and the line number in `location`. |
 | `open`, `close` | Resume practice or return to the board. |
 | `select` | `lesson` from 1 through 17 restores that draft. Fresh drafts are empty. Nothing runs automatically. |
 | `frame` | Choose an opaque ARGB `fill` to create a 960 × 540 frame. Up to two frames fit in the workshop. |
 | `build` | Edit the first or second frame by ordinal `frame` (1 or 2). |
 | `draw` | Supply `shape` (ellipse, rect, triangle or label), `fill`, `x`, `y`, `width` and `height`. For labels also supply `text`. |
 | `move` | Move an object by `id` to `x`, `y`. Drawing and moving use the top left corner relative to the active frame. Returned bounds use board coordinates. |
-| `undo` | Undo the last practice drawing change. |
+| `rename` | Supply `id` and `name` to update the practice object's reference and lesson drafts. |
+| `undo` | Undo the last practice drawing change or rename. |
 | `write` | Open the editor once the required objects exist. |
 | `run` | Supply `source` to preview and check the goal. Errors keep the draft available for correction. |
 | `reset` | Clear the current script. Read the example separately. The former `answer` action has been removed. |
@@ -300,14 +301,21 @@ shows live playback and supports editor screenshots.
 | `keep` | Insert a copy of the scene and current previewed script on the actual board as one edit. Requires write access. |
 
 After opening the course on an empty practice document, send these commands
-one at a time. Use the returned element IDs for the script if they differ.
+one at a time. Use the returned `elements[].reference` for script targets.
 
 ```json
 {"op":"tutorial","action":{"kind":"frame","fill":4280624723}}
 {"op":"tutorial","action":{"kind":"draw","shape":"ellipse","x":400,"y":320,"width":120,"height":120,"fill":4294950212}}
 {"op":"tutorial","action":{"kind":"write"}}
-{"op":"tutorial","action":{"kind":"run","source":"frame 1\nobject 2\nafter 1800 1 0 0 -0.3"}}
+{"op":"tutorial","action":{"kind":"run","source":"frame @stage\nobject @circle\nafter 1800 1 0 0 -0.3"}}
 ```
+
+To try the same exercise through an integration, send the returned
+`example` as `run.source`. It plays and leaves `solved` false. Apply
+your own change and run again. For a concrete suggestion, `replace` is a
+zero-based half-open range of lines in the example. Replace that range
+with the lines of `edit`. Equal endpoints mean insert at that position.
+For instance, `[2,3]` replaces line three and `[2,2]` adds after line two.
 
 Only `keep` copies your work onto the board. Closing a lesson retains
 practice artwork, drafts and progress in memory. A new host starts fresh.
@@ -327,12 +335,12 @@ const card = state.elements.find(e =>
   e.frame === "el_" + stage && e.text === "Filter by owner")
 if (!card) throw Error("Missing card")
 const source = [
-  "frame " + stage,
+  "frame " + state.elements.find(e => e.id === stage).reference,
   "loop pingpong",
   "camera",
   "at 0 1 0 0 0",
   "at 1800 1.15 0 0.1 0",
-  "object " + card.id,
+  "object " + card.reference,
   "at 0 1 0 0 0",
   "at 900 1.1 -6 0.11 0.05",
   "at 1800 1 0 0.234 0.19 out"
@@ -345,16 +353,19 @@ await send({op: "toolbar", command: {Animation: {time_ms: 900, playing: false}}}
 
 | Operation | Fields and behavior |
 | --- | --- |
-| `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks`, total `events`, ordered `cues` and expanded `source`. Keep the original text to retain expressions. |
+| `name_element` | `id`, `name`. Set a unique script name like `@sun`. The leading @ is optional here. Saved scripts keep their targets. |
+| `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks`, total `events`, ordered `cues` and expanded `source` and `named_source`. Keep the original text to retain expressions. |
 | `preview_script` | `source`, optional `time_ms` to open paused. Preview leaves the document intact. Use `ExitPresentation` to return. |
 | `set_script` | `id`, `source`. Save an action on a frame or button. Empty source removes its action. A script and simple moves replace each other. |
 | `activate_button` | `id` of a button with a script or simple moves. Start frame scripts through the presentation path. |
 | `toolbar` | `{"command":{"Animation":{"playing":true}}}` resumes the clip. Include `time_ms` to seek. `playing:false` pauses. |
 
 Use the same fields with the CLI subcommands or the named MCP tools
-`board_check_script`, `board_preview_script`, `board_set_script` and
+`board_name_element`, `board_check_script`, `board_preview_script`, `board_set_script` and
 `board_toolbar`. A viewer can check, rehearse and seek. Only an editor can
-save. `read.elements[].script` contains the authored source. Inspect
+save. `read.elements[].reference` gives the current @name. Use `named_script`
+to edit a script by name or `script` to access the same program with stable
+numeric IDs. The API accepts either form, including mixed scripts. Inspect
 `read.presentation.animation` for the stage, time, duration, mode, next
 frame and running state. It is null outside an animation. Slide autoplay
 has its own `presentation.playing` flag. For a reproducible screenshot,

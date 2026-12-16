@@ -288,6 +288,7 @@ pub struct Controls {
 #[derive(Default)]
 pub struct Chrome {
     pub projecting: bool,
+    pub name_edit: Option<(ElementId, String)>,
     pub(super) motion_index: usize,
     pub(super) studio: Option<crate::timeline::Studio>,
     pub button_editor: Option<(ElementId, Vec<e6_scene::CameraStep>)>,
@@ -1409,7 +1410,9 @@ impl Chrome {
                                     })
                                 {
                                     let name = layer_name(e);
-                                    if !name.to_lowercase().contains(&query) {
+                                    if !name.to_lowercase().contains(&query)
+                                        && !e.reference().to_lowercase().contains(&query)
+                                    {
                                         continue;
                                     }
                                     count += 1;
@@ -1432,6 +1435,24 @@ impl Chrome {
                                                 *cmd = HudCommand::Panel(
                                                     PanelAction::ToggleHidden(e.id),
                                                 );
+                                            }
+                                            if tab == Layers
+                                                && !view.read_only
+                                                && !e.hidden
+                                                && !e.locked
+                                            {
+                                                let edit = glyph(
+                                                    ui,
+                                                    Icon::Code,
+                                                    &format!("Rename {}", e.reference()),
+                                                    false,
+                                                    26.,
+                                                );
+                                                egui::Popup::menu(&edit).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                                                    if let Some(name) = reference_editor(ui, e) {
+                                                        self.name_edit = Some((e.id, name));
+                                                    }
+                                                });
                                             }
                                             let selected = view.selection.contains(e.id);
                                             let row = ui
@@ -2047,4 +2068,29 @@ pub fn presentation(
         },
     );
     cmd
+}
+
+pub fn reference_editor(ui: &mut Ui, element: &Element) -> Option<String> {
+    let key = ui.make_persistent_id(("reference", element.id, element.reference()));
+    let mut name = ui
+        .data_mut(|d| d.get_temp::<String>(key))
+        .unwrap_or_else(|| element.reference());
+    ui.strong("Script name");
+    let edit = ui.add(
+        egui::TextEdit::singleline(&mut name)
+            .desired_width(160.)
+            .char_limit(49),
+    );
+    let save = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let valid = Element::valid_alias(name.strip_prefix('@').unwrap_or(&name));
+    if !valid {
+        ui.label("Use a letter first, then letters, digits or _.");
+    }
+    if ui.add_enabled(valid, egui::Button::new("Rename")).clicked() || (save && valid) {
+        ui.data_mut(|d| d.remove::<String>(key));
+        ui.close();
+        return Some(name);
+    }
+    ui.data_mut(|d| d.insert_temp(key, name));
+    None
 }

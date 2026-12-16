@@ -171,6 +171,9 @@ camera’s world bounds and physical output dimensions. Both paths use the same
 slide filter. Theme colors apply to display copies only. Reset replaces local
 board and preference state while retaining host connections and storage queues.
 
+When the sender tab is hidden, a dedicated worker requests one tick at a time
+until visibility returns or projection ends. The sender advances the same
+playhead and encodes the themed viewport without waiting for a GPU repaint.
 Browser projection takes the sampled, themed display list before the editor
 overlays. The sender renders the viewport SVG as an image. Only the pixels
 and current caption go to the display. For a local window the sender draws
@@ -243,6 +246,13 @@ the root frame ID. Custom paths store a shared frame ID in diagram metadata.
 Order remains independent of paint order. Containment determines a topic's
 immediate parent. Ordinary documents without paths retain board-wide playback.
 
+Animation references use `@name` in the authoring view. A Loro element can
+carry a unique `alias`. Unnamed elements derive a reference from their kind
+and handle. The editor resolves only reference operands before compiling or
+saving. Stored operands retain their numeric IDs across renames and reordering.
+The UI and API format them with current names on read. Concurrent naming
+conflicts produce a binding error until the user disambiguates the names.
+
 Copy and duplicate expand a selected frame to its members and contained frames.
 After allocating all the new IDs the app restores membership, group boundaries,
 connector targets and script references in a single document commit.
@@ -253,7 +263,7 @@ model from visible sticky centers. Geometry, visibility, membership, deletion
 and snapshot changes invalidate the counts. Editing a badge clears its
 counter role in the same commit, so undo restores the live count.
 
-The optional Loro `script` string stores source verbatim. Action edits clear
+The optional Loro `script` string stores source with numeric operands. Action edits clear
 the other representation in the same commit. The editor compiler expands a
 bounded sequence of arithmetic and timed instructions into parallel tracks.
 IDs use integer parsing and are remapped independently of expressions during
@@ -274,11 +284,12 @@ tick so cycles consume no recursive stack. The player carries overshoot
 up to one destination clip duration to avoid accumulating frame delays. Navigation stores at most 32 prior
 animation poses. Source errors reach the author before save or preview.
 
-The tutorial embeds the instructions and read-only examples in
+The tutorial embeds runnable examples, syntax and suggested edits in
 `TUTORIAL.md`. A separate local controller owns an initially empty
 document, camera, playhead and per-lesson drafts. The editor identifies
-the elements needed for each lesson, remaps example handles to learner
-artwork and checks motion, events and language constructs. The host uses
+the elements needed for each lesson, remaps both examples and edits to
+learner artwork and checks motion, events and language constructs. The host
+only offers to load a starting example into an empty draft. The host uses
 the same document operations, compiler, validation, playback and renderer
 as a presentation. Only an explicit Keep command copies a checked scene
 to the board. It goes through template placement and handle remapping as

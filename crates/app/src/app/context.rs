@@ -24,6 +24,7 @@ impl BoardApi {
         }
         let Some(at) = self.context_at else { return };
         let mut selected = None;
+        let mut rename = None;
         response.context_menu(|ui| {
             ui.set_min_width(176.);
             let mut item = |ui: &mut egui::Ui, name: &str, command| {
@@ -65,6 +66,13 @@ impl BoardApi {
                         );
                     }
                     item(ui, "Zoom to object", toolbar(HudCommand::Focus(e.id)));
+                    if !e.locked {
+                        ui.menu_button(format!("Rename {}", e.reference()), |ui| {
+                            if let Some(name) = e6_ui::reference_editor(ui, e) {
+                                rename = Some(BoardCommand::NameElement { id: e.id, name });
+                            }
+                        });
+                    }
                 }
                 item(ui, "Copy", shortcut(ShortcutAction::CopySelection));
                 item(ui, "Cut", shortcut(ShortcutAction::CutSelection));
@@ -86,7 +94,7 @@ impl BoardApi {
                 item(ui, "Paste here", BoardCommand::PasteAt { at });
             }
         });
-        if let Some(command) = selected {
+        if let Some(command) = rename.or(selected) {
             self.send(command);
         }
         if !response.context_menu_opened() {

@@ -2,7 +2,7 @@
 //! keyframes before playback. Sampling never runs the author's program.
 use e6_scene::{Aabb, Easing, Element, ElementId, ElementKind, Point};
 mod script;
-pub use script::{compile, parse, remap};
+pub use script::{compile, named, parse, remap, resolve, rewrite_refs};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

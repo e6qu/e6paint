@@ -21,7 +21,8 @@ regular editor, open **Templates** to add the same layouts to your saved board.
 [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
 or click the book beside Templates. On small screens the book is inside
 Templates. Build a scene on a blank practice canvas. Choose a background,
-draw a shape, find its ID and write a script that makes it rise. The 17
+draw a shape, give it a name like `@sun` and write a script that makes it rise. Each lesson
+shows an example and the syntax for a change to try. The 17
 lessons in five sections lead up to a film with two linked scenes.
 Use **Keep on board** after a preview to copy the drawing and current
 script into your project.
@@ -139,7 +140,10 @@ narrow screens it lives in **Playback settings**.
   the site if prompted. For Chromecast, use [Chrome’s Cast command](https://support.google.com/chrome/answer/3228332)
   in the audience window and choose the tab source.
 
-Keep the original tab visible. Use it to draw, pan, zoom, navigate slides
+You can switch tabs while projecting. Playback and captions continue from the
+same clock while the browser lets the page run. Freezing or discarding the
+tab, or putting the computer to sleep, can still interrupt projection.
+Use the original tab to draw, pan, zoom, navigate slides
 or scrub an animation. Viewers see the current board view and scripted
 captions. Toolbars, selection handles, collaborator cursors and camera insets
 stay on your screen. The audience view uses browser fonts and SVG rendering,

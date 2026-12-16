@@ -202,6 +202,7 @@ pub struct Element {
     pub diagram: crate::Diagram,
     pub button: Vec<CameraStep>,
     pub script: String,
+    pub alias: String,
     pub bounds: Aabb,
     /// Fill color, `0xAARRGGBB`.
     pub color: u32,
@@ -244,6 +245,25 @@ pub struct ImageAsset {
 }
 
 impl Element {
+    pub fn reference(&self) -> String {
+        if self.alias.is_empty() {
+            let kind = match self.kind {
+                ElementKind::Ellipse => "circle".to_owned(),
+                ElementKind::Rect => format!("{:?}", self.diagram.form).to_ascii_lowercase(),
+                _ => format!("{:?}", self.kind).to_ascii_lowercase(),
+            };
+            format!("@{kind}{}", self.id.raw())
+        } else {
+            format!("@{}", self.alias)
+        }
+    }
+
+    pub fn valid_alias(name: &str) -> bool {
+        name.len() <= 48
+            && name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    }
+
     /// Story titles are path metadata. The editable heading is part of the slide.
     pub fn story_frame(&self) -> bool {
         self.kind == ElementKind::Frame
@@ -261,6 +281,7 @@ impl Element {
             diagram: crate::Diagram::for_kind(kind),
             button: Vec::new(),
             script: String::new(),
+            alias: String::new(),
             bounds,
             color,
             stroke_color: color,

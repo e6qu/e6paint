@@ -6,7 +6,7 @@ use super::{
     motion::framing,
     *,
 };
-use e6_editor::animation::{Action, Key, Mode, Timeline, Track, compile};
+use e6_editor::animation::{Action, Key, Mode, Timeline, Track, compile, named, resolve};
 use e6_scene::{Aabb, CameraStep, Easing, Point};
 use egui::{Align2, Color32, FontId, Rect, Stroke, Ui, vec2};
 use web_time::Instant;
@@ -30,6 +30,7 @@ const EXAMPLES: [(&str, &str); 3] = [
 pub(super) struct Studio {
     pub source: String,
     code: bool,
+    opened: bool,
     track: usize,
     ms: u32,
     clock: Option<Instant>,
@@ -114,6 +115,10 @@ impl Studio {
         cmd: &mut HudCommand,
         reduced: bool,
     ) -> bool {
+        if !self.opened {
+            self.source = named(&self.source, view.elements);
+            self.opened = true;
+        }
         let size = ctx.content_rect().size();
         let width = (size.x - 60.).clamp(235., 972.);
         let narrow = width < 690.;
@@ -160,7 +165,9 @@ impl Studio {
     fn body(&mut self, ui: &mut Ui, view: &BoardView<'_>, narrow: bool, reduced: bool) {
         if self.code {
             self.editor(ui, view, narrow);
-        } else if let Ok(mut clip) = e6_editor::animation::parse(&self.source) {
+        } else if let Ok(mut clip) =
+            resolve(&self.source, view.elements).and_then(|s| e6_editor::animation::parse(&s))
+        {
             let protected = self.source.lines().any(|line| {
                 let mut words = line.split_whitespace();
                 line.contains('#')
@@ -174,14 +181,14 @@ impl Studio {
                 ui.horizontal_wrapped(|ui| {
                     ui.weak("Expand the code to replace expressions with editable keys.");
                     if ui.button("Expand to keys").clicked() {
-                        self.source = clip.source();
+                        self.source = named(&clip.source(), view.elements);
                     }
                 });
             }
             let before = clip.clone();
             self.visual(ui, &mut clip, view, narrow, protected, reduced);
             if before != clip && !protected {
-                self.source = clip.source();
+                self.source = named(&clip.source(), view.elements);
             }
         } else {
             ui.label("Open Code to correct the script.");
@@ -195,10 +202,12 @@ impl Studio {
         cmd: &mut HudCommand,
         narrow: bool,
     ) {
-        let result = compile(&self.source).and_then(|clip| {
-            clip.check(Some(id), view.elements)?;
-            Ok(clip)
-        });
+        let result = resolve(&self.source, view.elements)
+            .and_then(|s| compile(&s))
+            .and_then(|clip| {
+                clip.check(Some(id), view.elements)?;
+                Ok(clip)
+            });
         if let Err(message) = &result {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
@@ -239,8 +248,9 @@ impl Studio {
     fn editor(&mut self, ui: &mut Ui, view: &BoardView<'_>, narrow: bool) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Script");
-            let taken =
-                compile(&self.source).is_ok_and(|clip| clip.cues().any(|(t, _)| t == self.ms));
+            let taken = resolve(&self.source, view.elements)
+                .and_then(|s| compile(&s))
+                .is_ok_and(|clip| clip.cues().any(|(t, _)| t == self.ms));
             if ui
                 .add_enabled(!taken, egui::Button::new("+ Cue"))
                 .on_disabled_hover_text("The playhead already has a cue")
@@ -249,28 +259,28 @@ impl Studio {
             {
                 self.source.push_str(&format!("\ncue {} Scene\n", self.ms));
             }
-            ui.menu_button("Element IDs", |ui| {
+            ui.menu_button("Element names", |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(280.)
                     .show(ui, |ui| {
                         for e in view.elements.iter().filter(|e| !e.hidden) {
-                            let label = format!("{}   {}", e.id.raw(), layer_name(e));
-                            if ui.button(label).on_hover_text("Copy ID").clicked() {
-                                ui.ctx().copy_text(e.id.raw().to_string());
+                            let label = format!("{}   {}", e.reference(), layer_name(e));
+                            if ui.button(label).on_hover_text("Copy name").clicked() {
+                                ui.ctx().copy_text(e.reference());
                                 ui.close();
                             }
                         }
                     });
             });
             ui.menu_button("Examples", |ui| {
-                if let Ok(clip) = compile(&self.source) {
+                if let Ok(clip) = resolve(&self.source, view.elements).and_then(|s| compile(&s)) {
                     for (title, script) in EXAMPLES {
                         if ui
                             .button(title)
                             .on_hover_text("Replace the draft")
                             .clicked()
                         {
-                            self.source = format!("frame {}\n{script}\n", clip.frame.raw());
+                            self.source = format!("frame {}\n{script}\n", name(view, clip.frame));
                             ui.close();
                         }
                     }
@@ -286,12 +296,12 @@ impl Studio {
             ui.label("Curves · smooth, linear, in, out, hold");
             ui.separator();
             ui.strong("Tracks and playback");
-            ui.monospace("frame ID\ncamera\nat 0 1 0 0 0\nat 1200 2 15 0 0 out\nobject ID\nafter 900 1 360 0.2 0");
+            ui.monospace("frame @stage\ncamera\nat 0 1 0 0 0\nat 1200 2 15 0 0 out\nobject @sun\nafter 900 1 360 0.2 0");
             ui.label(
-                "loop once, repeat, pingpong, dive or out. Use next ID to link another slide.",
+                "loop once, repeat, pingpong, dive or out. Use next @frame to link another slide.",
             );
-            ui.monospace("group 2 3 4\nwait 500\nafter 900 1 45 0 0\ncue 500 Reveal\nshow 2 500\ntext 3 500 Ready\ncolor 4 500 55DDAA\ntimer 5 0 3000 -3 0");
-            ui.label("Groups pivot on the first ID. Use show or hide with an ID and time.");
+            ui.monospace("group @sun @title @sky\nwait 500\nafter 900 1 45 0 0\ncue 500 Reveal\nshow @sun 500\ntext @title 500 Ready\ncolor @sky 500 55DDAA\ntimer @clock 0 3000 -3 0");
+            ui.label("Type @ to choose a name. Groups pivot on the first object.");
             ui.label("Use let, repeat and end. The loop counter i starts at zero. sin and cos take degrees.");
         };
         let width = ui.available_width();
@@ -302,7 +312,14 @@ impl Studio {
                 .id_salt("program")
                 .max_height(430.)
                 .show(ui, |ui| {
-                    script_editor(ui, &mut self.source, None, w, if narrow { 12 } else { 22 });
+                    script_editor(
+                        ui,
+                        &mut self.source,
+                        view.elements,
+                        None,
+                        w,
+                        if narrow { 12 } else { 22 },
+                    );
                 });
         };
         if narrow {
@@ -467,7 +484,7 @@ impl Studio {
                                     && frame.bounds.contains(e.bounds.center())
                             }) {
                                 if ui
-                                    .button(format!("{}   {}", e.id.raw(), layer_name(e)))
+                                    .button(format!("{}   {}", e.reference(), layer_name(e)))
                                     .clicked()
                                 {
                                     if let Some(i) = clip
@@ -592,7 +609,7 @@ impl Studio {
                             if ui
                                 .selectable_label(
                                     included,
-                                    format!("{}   {}", e.id.raw(), layer_name(e)),
+                                    format!("{}   {}", e.reference(), layer_name(e)),
                                 )
                                 .clicked()
                             {
@@ -635,12 +652,12 @@ impl Studio {
                             format!("Scene inset · {}", if *v { "On" } else { "Off" })
                         }
                         Action::Cue(s) => format!("Cue · {s}"),
-                        Action::Text(id, s) => format!("{} · {s}", id.raw()),
+                        Action::Text(id, s) => format!("{} · {s}", name(view, *id)),
                         Action::Visible(id, v) => {
-                            format!("{} · {}", id.raw(), if *v { "Show" } else { "Hide" })
+                            format!("{} · {}", name(view, *id), if *v { "Show" } else { "Hide" })
                         }
-                        Action::Color(id, c) => format!("{} · {c:08X}", id.raw()),
-                        Action::Timer { target, .. } => format!("{} · Timer", target.raw()),
+                        Action::Color(id, c) => format!("{} · {c:08X}", name(view, *id)),
+                        Action::Timer { target, .. } => format!("{} · Timer", name(view, *target)),
                     };
                     ui.horizontal(|ui| {
                         if glyph(ui, Icon::Trash, "Remove timed action", false, 26.).clicked() {
@@ -950,7 +967,7 @@ fn name(view: &BoardView<'_>, id: ElementId) -> String {
     view.elements
         .iter()
         .find(|e| e.id == id)
-        .map_or_else(|| format!("Missing {}", id.raw()), layer_name)
+        .map_or_else(|| format!("Missing {}", id.raw()), Element::reference)
 }
 fn mode_name(mode: Mode) -> &'static str {
     match mode {
@@ -1099,6 +1116,7 @@ const CODE_SIZE: f32 = 15.;
 pub(super) fn script_editor(
     ui: &mut Ui,
     source: &mut String,
+    elements: &[Element],
     id: Option<egui::Id>,
     width: f32,
     rows: usize,
@@ -1109,7 +1127,7 @@ pub(super) fn script_editor(
     visuals.text_cursor.stroke.color = Color32::WHITE;
     visuals.selection.bg_fill = Color32::from_rgb(78, 75, 155);
     visuals.selection.stroke.color = Color32::WHITE;
-    let mut editor = egui::TextEdit::multiline(source)
+    let editor = egui::TextEdit::multiline(source)
         .code_editor()
         .hint_text(
             egui::RichText::new("Type your script here")
@@ -1123,10 +1141,27 @@ pub(super) fn script_editor(
         .background_color(CODE_BACKGROUND)
         .text_color(Color32::WHITE)
         .char_limit(32768);
-    if let Some(id) = id {
-        editor = editor.id(id);
-    }
-    ui.add(editor.layouter(&mut code_layout))
+    use egui::text_edit::{CompletionPopup, Suggestion};
+    let popup =
+        CompletionPopup::new(id.unwrap_or_else(|| ui.make_persistent_id("animation source")))
+            .accept_keys(vec![egui::Key::Tab])
+            .show(ui, editor.layouter(&mut code_layout), |q| {
+                if !q.word.starts_with('@') {
+                    return Vec::new();
+                }
+                let mut matches = Vec::new();
+                for element in elements.iter().filter(|e| !e.hidden) {
+                    let name = element.reference();
+                    if name.starts_with(q.word) && name != q.word {
+                        matches.push(Suggestion::new(name).description(layer_name(element)));
+                        if matches.len() == 32 {
+                            break;
+                        }
+                    }
+                }
+                matches
+            });
+    popup.text_edit.response.response
 }
 
 fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::Arc<egui::Galley> {
@@ -1148,6 +1183,7 @@ fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::A
                     }
                     "shear" | "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong"
                     | "dive" => Color32::from_rgb(255, 215, 129),
+                    s if s.starts_with('@') => Color32::from_rgb(128, 202, 255),
                     _ => Color32::WHITE,
                 }
             };

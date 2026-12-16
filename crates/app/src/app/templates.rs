@@ -83,6 +83,9 @@ impl BoardApi {
                 .doc
                 .insert_element(&ElementSpec::of(&e))
                 .map_err(|e| e.to_string())?;
+            if !e.alias.is_empty() {
+                self.doc.assign_alias(e.id, &e.alias).map_err(api::error)?;
+            }
             ids.insert(local, e.id);
             if frame {
                 if frames.is_empty() {
