@@ -325,11 +325,14 @@ shows live playback and supports editor screenshots.
 | --- | --- |
 | `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. Once the scene is ready, `example` and `edit` use the practice objects’ current `@name` references. The response includes the argument pattern in `syntax`, instructions in `task` and the line number in `location`. |
 | `open`, `close` | Resume practice or return to the board. |
-| `select` | `lesson` from 1 through 17 restores that draft. Fresh drafts are empty. Nothing runs automatically. |
+| `select` | `lesson` from 1 through 18 restores that draft. Fresh drafts are empty. Nothing runs automatically. |
 | `frame` | Choose an opaque ARGB `fill` to create a 960 × 540 frame. The practice canvas holds up to two frames. |
 | `build` | Edit the first or second frame by ordinal `frame` (1 or 2). |
 | `draw` | Supply `shape` (ellipse, rect, triangle or label), `fill`, `x`, `y`, `width` and `height`. For labels also supply `text`. |
 | `move` | Move an object by `id` to `x`, `y`. Drawing and moving use the top left corner relative to the active frame. Returned bounds use board coordinates. |
+| `example_target` | Supply a shape `id` from the first practice frame. Changes the example and suggested edit while preserving your draft. |
+| `position` | Pause or seek, then send a practice element `id` and absolute offsets `x` and `y` in frame widths and heights. Updates `source` at the playhead. A group shares its pivot’s offset. |
+| `undo_drag` | Restore the previous paused draft. Check `can_undo_drag` first. |
 | `rename` | Supply `id` and `name` to update the practice object's reference and lesson drafts. |
 | `undo` | Undo the last practice drawing change or rename. |
 | `write` | Open the editor once the required objects exist. |
@@ -347,8 +350,13 @@ one at a time. Use the returned `elements[].reference` for script targets.
 {"op":"tutorial","action":{"kind":"frame","fill":4280624723}}
 {"op":"tutorial","action":{"kind":"draw","shape":"ellipse","x":400,"y":320,"width":120,"height":120,"fill":4294950212}}
 {"op":"tutorial","action":{"kind":"write"}}
-{"op":"tutorial","action":{"kind":"run","source":"frame @stage\nobject @circle\nafter 1800 1 0 0 -0.3"}}
+{"op":"tutorial","action":{"kind":"run","source":"frame id=@frame1\nobject id=@circle1\nafter ms=1800 y=-0.3"}}
 ```
+
+To edit the preview, send `{"op":"tutorial","action":{"kind":"seek","time_ms":900}}`,
+then `{"op":"tutorial","action":{"kind":"position","id":2,"x":0.1,"y":-0.2}}`.
+Replace `2` with the numeric ID returned for the circle. The response includes
+the revised `source`. [Try the drag lesson](TUTORIAL.md#move-an-object-while-paused).
 
 To try the same exercise through an integration, send the returned
 `example` as `run.source`. It plays and leaves `solved` false. Apply
@@ -375,15 +383,15 @@ const card = state.elements.find(e =>
   e.frame === "el_" + stage && e.text === "Filter by owner")
 if (!card) throw Error("Missing card")
 const source = [
-  "frame " + state.elements.find(e => e.id === stage).reference,
-  "loop pingpong",
+  "frame id=" + state.elements.find(e => e.id === stage).reference,
+  "loop mode=pingpong",
   "camera",
-  "at 0 1 0 0 0",
-  "at 1800 1.15 0 0.1 0",
-  "object " + card.reference,
-  "at 0 1 0 0 0",
-  "at 900 1.1 -6 0.11 0.05",
-  "at 1800 1 0 0.234 0.19 out"
+  "at ms=0",
+  "at ms=1800 scale=1.15 x=0.1",
+  "object id=" + card.reference,
+  "at ms=0",
+  "at ms=900 scale=1.1 turn=-6 x=0.11 y=0.05",
+  "at ms=1800 x=0.234 y=0.19 curve=out"
 ].join("\n")
 await send({op: "check_script", id: stage, source})
 await send({op: "set_script", id: stage, source})

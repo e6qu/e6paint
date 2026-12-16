@@ -17,7 +17,8 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
   open **Templates** on your own board and insert it there.
 - **Animate** — [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
   or open the book beside **Templates**. Build a scene from scratch, then
-  make it move. [Follow the lessons](TUTORIAL.md) or [look up an instruction](ANIMATION.md#reference).
+  make it move. Pause the example and drag a shape to set a position key in your script.
+  [Follow the lessons](TUTORIAL.md) or [look up an instruction](ANIMATION.md#reference).
 
 The editor saves your local board on this device. Export a copy before clearing
 site data or resetting the board. To work together, [create a room](UX.md#share-a-board-or-a-view).

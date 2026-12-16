@@ -231,7 +231,7 @@ impl LessonView<'_> {
             }
         } else if let Some(frame) = frame {
             if step.is_none() {
-                ui.label("Names start with @. Click a name below to change it. Type @ in your script to choose what moves.");
+                ui.label("Each shape has its own @name. Two circles get @circle1 and @circle2. Click a name to change it.");
                 if primary(ui, "Write a script").clicked() {
                     *action = Some(Write);
                 }

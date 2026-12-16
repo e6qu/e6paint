@@ -14,15 +14,15 @@ use web_time::Instant;
 const EXAMPLES: [(&str, &str); 3] = [
     (
         "Reveal with cues",
-        "camera\ncue 0 Overview\nwait 800\ncue 800 Detail\nafter 1600 2 0 0.18 0 out\nwait 1200\ncue 3600 Return\nafter 1200 1 0 0 0",
+        "camera\ncue ms=0 words=Overview\nwait ms=800\ncue ms=800 words=Detail\nafter ms=1600 scale=2 x=0.18 curve=out\nwait ms=1200\ncue ms=3600 words=Return\nafter ms=1200",
     ),
     (
         "Orbit",
-        "loop pingpong\ncamera\nat 0 1 0 0 0\nlet beat 500\nrepeat 8\n  after beat 1.4 (i+1)*45 sin(i*45)*0.12 cos(i*45)*0.12 linear\nend",
+        "loop mode=pingpong\ncamera\nat ms=0\nlet name=beat value=500\nrepeat count=8\n  after ms=beat scale=1.4 turn=(i+1)*45 x=sin(i*45)*0.12 y=cos(i*45)*0.12 curve=linear\nend",
     ),
     (
         "Infinite zoom",
-        "loop dive\ncamera\nat 0 1 0 0 0\nat 3000 2 12 0.06 -0.02 linear\nat 6000 4 0 0.1 0 linear",
+        "loop mode=dive\ncamera\nat ms=0\nat ms=3000 scale=2 turn=12 x=0.06 y=-0.02 curve=linear\nat ms=6000 scale=4 x=0.1 curve=linear",
     ),
 ];
 
@@ -173,7 +173,7 @@ impl Studio {
                 line.contains('#')
                     || match words.next() {
                         Some("at") => words.take(5).any(|s| s.parse::<f32>().is_err()),
-                        Some("let" | "repeat" | "after" | "wait") => true,
+                        Some("let" | "repeat" | "after" | "wait" | "position") => true,
                         _ => false,
                     }
             });
@@ -280,7 +280,8 @@ impl Studio {
                             .on_hover_text("Replace the draft")
                             .clicked()
                         {
-                            self.source = format!("frame {}\n{script}\n", name(view, clip.frame));
+                            self.source =
+                                format!("frame id={}\n{script}\n", name(view, clip.frame));
                             ui.close();
                         }
                     }
@@ -291,16 +292,16 @@ impl Studio {
         });
         let help = |ui: &mut Ui| {
             ui.strong("Key format");
-            ui.monospace("at ms scale turn x y curve [shear n]");
+            ui.monospace("at ms=time scale=zoom turn=degrees\nx=widths y=heights curve=style");
             ui.label("Use after for relative time. Turn is in degrees. X and Y are fractions of the frame.");
             ui.label("Curves · smooth, linear, in, out, hold");
             ui.separator();
             ui.strong("Tracks and playback");
-            ui.monospace("frame @stage\ncamera\nat 0 1 0 0 0\nat 1200 2 15 0 0 out\nobject @sun\nafter 900 1 360 0.2 0");
+            ui.monospace("frame id=@frame1\ncamera\nat ms=0\nat ms=1200 scale=2 turn=15 curve=out\nobject id=@sun\nafter ms=900 turn=360 x=0.2");
             ui.label(
-                "loop once, repeat, pingpong, dive or out. Use next @frame to link another slide.",
+                "Use loop mode=once, repeat, pingpong, dive or out. Use next id=@frame2 to link another slide.",
             );
-            ui.monospace("group @sun @title @sky\nwait 500\nafter 900 1 45 0 0\ncue 500 Reveal\nshow @sun 500\ntext @title 500 Ready\ncolor @sky 500 55DDAA\ntimer @clock 0 3000 -3 0");
+            ui.monospace("group ids=@sun,@title,@sky\nwait ms=500\nafter ms=900 turn=45\ncue ms=500 words=Reveal\nshow id=@sun ms=500\ntext id=@title ms=500 words=Ready\ncolor id=@sky ms=500 hex=55DDAA\ntimer id=@clock start=0 end=3000 from=-3 to=0");
             ui.label("Type @ to choose a name. Groups pivot on the first object.");
             ui.label("Use let, repeat and end. The loop counter i starts at zero. sin and cos take degrees.");
         };
@@ -1144,6 +1145,7 @@ pub(super) fn script_editor(
     use egui::text_edit::{CompletionPopup, Suggestion};
     let popup =
         CompletionPopup::new(id.unwrap_or_else(|| ui.make_persistent_id("animation source")))
+            .word_boundary(|c| c.is_whitespace() || matches!(c, '=' | ','))
             .accept_keys(vec![egui::Key::Tab])
             .show(ui, editor.layouter(&mut code_layout), |q| {
                 if !q.word.starts_with('@') {
@@ -1164,11 +1166,12 @@ pub(super) fn script_editor(
     popup.text_edit.response.response
 }
 
-fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::Arc<egui::Galley> {
+fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, width: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width;
     for line in buf.as_str().split_inclusive('\n') {
         let mut comment = false;
-        for token in line.split_inclusive(char::is_whitespace) {
+        for token in line.split_inclusive(|c: char| c.is_whitespace() || matches!(c, '=' | ',')) {
             comment |= token.contains('#');
             let color = if comment {
                 Color32::from_rgb(170, 178, 205)
@@ -1177,12 +1180,12 @@ fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, _width: f32) -> std::sync::A
                     "frame" | "camera" | "object" | "group" | "next" => {
                         Color32::from_rgb(174, 242, 231)
                     }
-                    "at" | "after" | "cue" | "locator" | "caption" | "wait" | "timer" | "show"
-                    | "hide" | "text" | "color" | "let" | "loop" | "repeat" | "end" => {
-                        Color32::from_rgb(198, 180, 255)
-                    }
+                    "at" | "after" | "position" | "cue" | "locator" | "caption" | "wait"
+                    | "timer" | "show" | "hide" | "text" | "color" | "let" | "loop" | "repeat"
+                    | "end" => Color32::from_rgb(198, 180, 255),
                     "shear" | "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong"
                     | "dive" => Color32::from_rgb(255, 215, 129),
+                    s if s.ends_with('=') => Color32::from_rgb(255, 215, 129),
                     s if s.starts_with('@') => Color32::from_rgb(128, 202, 255),
                     _ => Color32::WHITE,
                 }

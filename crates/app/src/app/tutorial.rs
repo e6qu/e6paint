@@ -14,6 +14,9 @@ pub(super) struct Course {
     building: bool,
     tools: Workshop,
     last_run: String,
+    example_target: Option<ElementId>,
+    drag_history: Vec<String>,
+    drag_origin: Option<egui::Pos2>,
     feedback: Option<Result<bool, String>>,
 }
 
@@ -32,6 +35,9 @@ impl Course {
             building: true,
             tools: Workshop::default(),
             last_run: String::new(),
+            example_target: None,
+            drag_history: Vec::new(),
+            drag_origin: None,
             feedback: None,
         })
     }
@@ -48,6 +54,7 @@ impl Course {
         self.stage.present = Some(index);
         self.feedback = None;
         self.last_run.clear();
+        self.drag_history.clear();
         self.tools.selected = None;
         self.tools.drawing = match self.needs() {
             Some(Step::Label) => Some(Drawing::Label),
@@ -78,20 +85,22 @@ impl Course {
                 .collect();
             if code.is_empty() {
                 return Err(format!(
-                    "Start with frame {} on the first line. Press Enter to see the next instruction.",
+                    "Start with frame id={} on the first line. Press Enter to see the next instruction.",
                     first.reference()
                 ));
             }
             if code == ["frame"] {
-                return Err("Now add object and the @name of your shape on a new line.".into());
+                return Err("Now add object id=@name with your shape’s name on a new line.".into());
             }
             if code == ["frame", "object"] {
-                return Err("Add a movement on line 3. Start with after and give time, size, turn, X and Y.".into());
+                return Err("Add a movement on line 3. Try after ms=2000 y=-0.2. Change ms for time and y for height.".into());
             }
         }
         let clip = self.stage.validate_script(Some(first.id), source)?;
         if clip.next == Some(clip.frame) {
-            return Err("Use next with a different frame, or loop repeat to start again".into());
+            return Err(
+                "Use next with a different frame, or loop mode=repeat to start again".into(),
+            );
         }
         let solved = self.lessons[self.current].goal.achieved(&clip, source);
         let at = self
@@ -130,14 +139,27 @@ impl Course {
         }
         let id = self.stage.doc.insert_element(&spec).map_err(api::error)?;
         let base = match spec.kind {
-            ElementKind::Frame if index == 0 => "stage",
-            ElementKind::Frame => "destination",
+            ElementKind::Frame => "frame",
             ElementKind::Ellipse => "circle",
             ElementKind::Text => "label",
             _ if spec.diagram.form == e6_scene::Form::Triangle => "triangle",
             _ => "rectangle",
         };
-        self.stage.doc.assign_alias(id, base).map_err(api::error)?;
+        let name = self
+            .stage
+            .doc
+            .with_elements(|es| {
+                let used = es
+                    .iter()
+                    .filter(|e| e.id != id)
+                    .map(Element::reference)
+                    .collect::<std::collections::BTreeSet<_>>();
+                (1..=es.len())
+                    .map(|n| format!("{base}{n}"))
+                    .find(|s| !used.contains(&format!("@{s}")))
+            })
+            .ok_or("Could not name this object")?;
+        self.stage.doc.set_alias(id, &name).map_err(api::error)?;
         self.stage.doc.commit();
         self.edit(true, index);
         if spec.kind != ElementKind::Frame {
@@ -158,6 +180,48 @@ impl Course {
                     .map(Element::reference)
             });
         }
+    }
+
+    fn paused_edit(&mut self, edit: Option<(ElementId, Point)>) -> Result<(), String> {
+        let a = self
+            .stage
+            .animation
+            .as_ref()
+            .ok_or("Run your script first")?;
+        if a.running() || self.drafts[self.current] != self.last_run {
+            return Err("Run your current draft and pause before dragging".into());
+        }
+        let ms = a.ms;
+        let source = if let Some((id, offset)) = edit {
+            let item = self.stage.element(id)?;
+            let target = a
+                .clip
+                .tracks
+                .iter()
+                .find(|t| t.objects().any(|o| o == item.id))
+                .and_then(|t| t.object)
+                .unwrap_or(item.id);
+            let name = self.stage.element(target)?.reference();
+            e6_editor::tutorial::set_position(&self.last_run, &name, ms, offset)?
+        } else {
+            self.drag_history.last().ok_or("No drag to undo")?.clone()
+        };
+        let clip = self.stage.validate_script(Some(a.clip.frame), &source)?;
+        let solved = self.lessons[self.current].goal.achieved(&clip, &source);
+        self.stage.start_animation(clip, Some(ms))?;
+        if edit.is_some() {
+            if self.drag_history.len() >= 32 {
+                self.drag_history.remove(0);
+            }
+            self.drag_history.push(std::mem::take(&mut self.last_run));
+        } else {
+            self.drag_history.pop();
+        }
+        self.drafts[self.current] = source.clone();
+        self.last_run = source;
+        self.completed[self.current] |= solved;
+        self.feedback = Some(Ok(solved));
+        Ok(())
     }
 
     fn apply(&mut self, action: LessonAction) -> Result<(), String> {
@@ -245,6 +309,21 @@ impl Course {
                 self.tools.selected = Some(id);
                 Ok(())
             }
+            Position { id, x, y } => self.paused_edit(Some((id, Point::new(x, y)))),
+            UndoDrag => self.paused_edit(None),
+            ExampleTarget { id } => {
+                let allowed = self.stage.doc.with_elements(|es| {
+                    Practice::inspect(es, self.lessons[self.current].goal)
+                        .shapes
+                        .iter()
+                        .any(|e| e.id == id)
+                });
+                if !allowed {
+                    return Err("Choose a shape in the first frame".into());
+                }
+                self.example_target = Some(id);
+                Ok(())
+            }
             Rename { id, name } => {
                 let before = self.stage.doc.elements();
                 self.stage.execute(BoardCommand::NameElement {
@@ -280,6 +359,9 @@ impl Course {
                 if source.len() > 32768 {
                     return Err("Keep scripts under 32 KiB".into());
                 }
+                if source != self.last_run {
+                    self.drag_history.clear();
+                }
                 self.drafts[self.current] = source.clone();
                 self.run(&source)
             }
@@ -288,6 +370,7 @@ impl Course {
                 self.select(self.current)
             }
             Edited => {
+                self.drag_history.clear();
                 self.feedback = None;
                 if let Some(a) = &mut self.stage.animation {
                     a.pause()
@@ -339,10 +422,12 @@ impl Course {
     fn state(&self) -> Value {
         let l = &self.lessons[self.current];
         let elements = self.stage.doc.elements();
-        let scene = Practice::inspect(&elements, l.goal);
+        let scene = Practice::inspect(&elements, l.goal).with_target(self.example_target);
         json!({"open":self.open,"lesson":self.current+1,"section":l.section,"title":l.title,
             "intro":l.intro,"task":l.task,"watch":l.watch,"source":self.drafts[self.current],"example":scene.remap(l.example),
             "syntax":l.syntax,"location":l.location,"replace": [l.target.start,l.target.end],"edit":scene.remap(l.edit),
+            "example_target":scene.shapes.first().map(|e|e.id),
+            "can_undo_drag":!self.drag_history.is_empty(),
             "building":self.building,"required":scene.needs.map(Step::prompt),"frame":self.stage.present.and_then(|i|scene.frames.get(i)).map(|f|f.id),
             "elements":elements.iter().map(|e|json!({"id":e.id,"reference":e.reference(),"name":e6_ui::tutorial::name(e),"bounds":e.bounds,"fill":e.color,"text":e.text})).collect::<Vec<_>>(),
             "solved":self.feedback.as_ref().and_then(|r|r.as_ref().ok()),"error":self.feedback.as_ref().and_then(|r|r.as_ref().err()),
@@ -362,15 +447,17 @@ impl Course {
             feedback: self.feedback.as_ref(),
             clip: a.map(|a| &a.clip),
             ms: a.map_or(0, |a| a.ms),
+            can_undo_drag: !self.drag_history.is_empty(),
             playing: a.is_some_and(|a| a.running()),
             reduced: self.stage.chrome.reduced_motion,
-            scene: Practice::inspect(&objects, self.lessons[self.current].goal),
+            scene: Practice::inspect(&objects, self.lessons[self.current].goal)
+                .with_target(self.example_target),
             elements: &objects,
             building: self.building,
             tools: &mut self.tools,
             index: self.stage.present.unwrap_or_default(),
         };
-        let (rect, action) = view.show(ui);
+        let (rect, mut action) = view.show(ui);
         let stage = &mut self.stage;
         let viewport = CanvasViewport::new(rect, ui.ctx().pixels_per_point());
         if viewport.rect.is_positive() && !objects.is_empty() {
@@ -388,6 +475,12 @@ impl Course {
             }
             stage.sample_pose();
             stage.filter_slide(&mut objects);
+            if action.is_none()
+                && self.drafts[self.current] == self.last_run
+                && stage.animation.as_ref().is_some_and(|a| !a.running())
+            {
+                action = drag_pose(ui, stage, viewport, &mut objects, &mut self.drag_origin);
+            }
             if let Some(a) = &stage.animation
                 && a.clip.locator(a.ms)
                 && let Some(frame) = objects.iter().find(|e| e.id == a.clip.frame)
@@ -406,6 +499,75 @@ impl Course {
         }
         action
     }
+}
+
+/// Pick in the sampled scene, before the camera transform. Preview the displacement
+/// on display copies and commit one source edit only when the pointer is released.
+fn drag_pose(
+    ui: &mut egui::Ui,
+    stage: &BoardApi,
+    viewport: CanvasViewport,
+    objects: &mut [Element],
+    origin: &mut Option<egui::Pos2>,
+) -> Option<LessonAction> {
+    let a = stage.animation.as_ref()?;
+    let response = ui.interact(
+        viewport.rect,
+        ui.scope_id().with("pose drag"),
+        egui::Sense::click_and_drag(),
+    );
+    let world = |p| stage.unturn(stage.camera.screen_to_world(viewport.local_pixels(p)));
+    let pick = |p| {
+        gesture::topmost_at_zoom(objects, world(p), stage.camera.zoom)
+            .filter(|e| e.kind != ElementKind::Frame)
+            .map(|e| e.id)
+    };
+    if response.clicked() && !stage.chrome.reduced_motion {
+        return Some(LessonAction::Play);
+    }
+    if !response.dragged() && !response.drag_stopped() {
+        if response.hover_pos().and_then(pick).is_some() {
+            response
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text("Drag to set a position key here");
+        }
+        return None;
+    }
+    if response.drag_started() {
+        *origin = ui.input(|i| i.pointer.press_origin());
+    }
+    let from = if response.drag_stopped() {
+        origin.take()?
+    } else {
+        (*origin)?
+    };
+    let id = pick(from)?;
+    let start = world(from);
+    let end = world(response.interact_pointer_pos()?);
+    let delta = Point::new(end.x - start.x, end.y - start.y);
+    let size = objects.iter().find(|e| e.id == a.clip.frame)?.bounds.size();
+    let track = a.clip.tracks.iter().find(|t| t.objects().any(|o| o == id));
+    let offset = track.map_or(Point::ZERO, |t| t.sample(a.ms).offset);
+    for e in objects
+        .iter_mut()
+        .filter(|e| e.id == id || track.is_some_and(|t| t.objects().any(|o| o == e.id)))
+    {
+        for v in [&mut e.bounds.min, &mut e.bounds.max]
+            .into_iter()
+            .chain(&mut e.points)
+        {
+            v.x += delta.x;
+            v.y += delta.y;
+        }
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    // A thousandth of a practice frame is less than one drawing unit.
+    let rounded = |v: f32| (v * 1000.).round() / 1000.;
+    response.drag_stopped().then_some(LessonAction::Position {
+        id,
+        x: rounded(offset.x + delta.x / size.width),
+        y: rounded(offset.y + delta.y / size.height),
+    })
 }
 
 fn placed(frame: &Element, x: f32, y: f32, size: Size) -> Result<Aabb, String> {

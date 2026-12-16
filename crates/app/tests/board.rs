@@ -1524,6 +1524,66 @@ fn flight_cues_remap_on_insertion_and_seek_without_document_changes() -> TestRes
 }
 
 #[test]
+fn paused_tutorial_drags_edit_the_draft_and_round_trip_to_the_board() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let mut action = |a: Value| run(&mut api, json!({"op":"tutorial","action":a}));
+    action(json!({"kind":"select","lesson":18}))?;
+    action(json!({"kind":"frame","fill":0xff252653_u32}))?;
+    let draw = json!({"kind":"draw","shape":"ellipse","fill":0xffffaa22_u32,"x":300,"y":250,"width":100,"height":100});
+    action(draw.clone())?;
+    let start = action(draw)?;
+    assert_eq!(start["elements"][1]["reference"], "@circle1");
+    assert_eq!(start["elements"][2]["reference"], "@circle2");
+    let id = &start["elements"][1]["id"];
+    let second = action(json!({"kind":"example_target","id":start["elements"][2]["id"]}))?;
+    assert!(
+        second["example"]
+            .as_str()
+            .is_some_and(|s| s.contains("object id=@circle2"))
+    );
+    assert_eq!(second["source"], "");
+    assert!(action(json!({"kind":"example_target","id":start["elements"][0]["id"]})).is_err());
+    action(json!({"kind":"example_target","id":id}))?;
+    let draft = format!(
+        "{} # keep me",
+        start["example"].as_str().ok_or("No example")?
+    );
+    action(json!({"kind":"run","source":draft}))?;
+    let drag = json!({"kind":"position","id":id,"x":0.1,"y":-0.2});
+    assert!(action(drag.clone()).is_err());
+    action(json!({"kind":"seek","time_ms":1300}))?;
+    let moved = action(drag.clone())?;
+    assert_eq!(
+        moved["source"],
+        format!("{draft}\nposition id=@circle1 ms=1300 x=0.1 y=-0.2")
+    );
+    assert_eq!(moved["elements"], start["elements"]);
+    assert_eq!(moved["animation"]["time_ms"], 1300);
+    assert_eq!(moved["animation"]["playing"], false);
+    assert_eq!(moved["solved"], true);
+    let revised = action(json!({"kind":"position","id":id,"x":0.2,"y":0.1}))?;
+    assert_eq!(
+        revised["source"],
+        format!("{draft}\nposition id=@circle1 ms=1300 x=0.2 y=0.1")
+    );
+    assert!(action(json!({"kind":"position","id":id,"x":99,"y":0.1})).is_err());
+    assert_eq!(action(json!({"kind":"read"}))?["source"], revised["source"]);
+    assert_eq!(
+        action(json!({"kind":"undo_drag"}))?["source"],
+        moved["source"]
+    );
+    assert_eq!(action(json!({"kind":"undo_drag"}))?["source"], draft);
+    action(drag)?;
+    action(json!({"kind":"keep"}))?;
+    let doc = snapshot(&mut api)?;
+    let frame = doc.frames().into_iter().next().ok_or("No frame")?;
+    let clip = e6_editor::animation::compile(&frame.script)?;
+    clip.check(Some(frame.id), &doc.elements())?;
+    assert_eq!(clip.tracks[0].sample(1300).offset.y, -0.2);
+    Ok(())
+}
+
+#[test]
 fn tutorial_uses_real_clips_and_keeps_practice_off_the_board() -> TestResult<()> {
     let mut api = BoardApi::empty();
     make(&mut api, "Sticky", 30)?;
@@ -1555,17 +1615,17 @@ fn tutorial_uses_real_clips_and_keeps_practice_off_the_board() -> TestResult<()>
     let first = action(draw.clone())?;
     let id = first["elements"][2]["id"].clone();
     assert_ne!(id, 2);
-    let named = "frame @stage\nobject @circle # @circle\nafter 900 1 0 0 -0.3";
+    let named = "frame id=@frame1\nobject id=@circle1 # @circle1\nafter ms=900 y=-0.3";
     action(json!({"kind":"run","source":named}))?;
     let renamed = action(json!({"kind":"rename","id":id,"name":"sun"}))?;
     assert_eq!(
         renamed["source"],
-        named.replace("object @circle", "object @sun")
+        named.replace("object id=@circle1", "object id=@sun")
     );
     assert!(
         renamed["example"]
             .as_str()
-            .is_some_and(|s| s.contains("object @sun"))
+            .is_some_and(|s| s.contains("object id=@sun"))
     );
     assert_eq!(action(json!({"kind":"undo"}))?["source"], named);
     action(json!({"kind":"reset"}))?;

@@ -21,6 +21,7 @@ pub enum Goal {
     Skew,
     Dive,
     Link,
+    Bend,
 }
 
 fn changes(track: &Track) -> impl Iterator<Item = &Key> {
@@ -68,11 +69,11 @@ pub fn rise(clip: &Timeline) -> Option<(ElementId, u32, f32)> {
 }
 
 impl Goal {
-    const ALL: [Self; 17] = {
+    const ALL: [Self; 18] = {
         use Goal::*;
         [
             Rise, Zoom, Pan, Turn, Wait, Curves, Together, Group, Reveal, Timer, Locate, Variable,
-            Path, Reverse, Skew, Dive, Link,
+            Path, Reverse, Skew, Dive, Link, Bend,
         ]
     };
 
@@ -149,17 +150,25 @@ impl Goal {
                         if words.next() != Some("let") {
                             return false;
                         }
-                        let Some(name) = words.next() else {
+                        let Some(name) = words
+                            .clone()
+                            .find_map(|s| s.strip_prefix("name="))
+                            .or_else(|| words.next())
+                        else {
                             return false;
                         };
                         lines().any(|l| {
                             let mut parts = l.split_whitespace();
                             matches!(parts.next(), Some("after" | "wait" | "at"))
-                                && parts.next().is_some_and(|v| {
-                                    v.contains(['+', '-', '*', '/'])
-                                        && v.split(|c: char| !c.is_alphanumeric() && c != '_')
-                                            .any(|w| w == name)
-                                })
+                                && parts
+                                    .clone()
+                                    .find_map(|s| s.strip_prefix("ms="))
+                                    .or_else(|| parts.next())
+                                    .is_some_and(|v| {
+                                        v.contains(['+', '-', '*', '/'])
+                                            && v.split(|c: char| !c.is_alphanumeric() && c != '_')
+                                                .any(|w| w == name)
+                                    })
                         })
                     })
             }
@@ -174,6 +183,14 @@ impl Goal {
                     && camera.is_some_and(|t| t.keys.iter().any(|k| k.shear != 0. && k.scale > 1.))
             }
             Dive => clip.mode.recursive(),
+            Bend => {
+                uses("position")
+                    && objects.any(|t| {
+                        t.keys
+                            .iter()
+                            .any(|k| k.ms > 0 && k.ms < clip.duration() && k.offset.y != 0.)
+                    })
+            }
             Link => {
                 moves
                     && camera_moves
@@ -182,6 +199,46 @@ impl Goal {
             }
         }
     }
+}
+
+/// Keep the author's program intact. Repeated edits at the same playhead
+/// replace our last generated key rather than building up duplicate keys.
+pub fn set_position(
+    source: &str,
+    name: &str,
+    ms: u32,
+    offset: e6_scene::Point,
+) -> Result<String, String> {
+    if !(Key {
+        offset,
+        ..Key::ZERO
+    })
+    .valid()
+    {
+        return Err("Use offsets from -8 to 8".into());
+    }
+    let prefix = format!("position id={name} ms={ms} ");
+    let mut out = source.to_owned();
+    let line = format!("{prefix}x={} y={}", offset.x, offset.y);
+    if let Some((start, old)) = source.rfind(&prefix).and_then(|i| {
+        let old = source[i..].lines().next()?;
+        let mut parts = old[prefix.len()..].split_whitespace();
+        let x = parts.next()?.strip_prefix("x=")?.parse::<f32>().ok()?;
+        let y = parts.next()?.strip_prefix("y=")?.parse::<f32>().ok()?;
+        ((i == 0 || source[..i].ends_with('\n')) && old == format!("{prefix}x={x} y={y}"))
+            .then_some((i, old))
+    }) {
+        out.replace_range(start..start + old.len(), &line);
+    } else {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&line);
+    }
+    if out.len() > 32768 {
+        return Err("Keep scripts under 32 KiB".into());
+    }
+    Ok(out)
 }
 
 fn edit_range(location: &str, count: usize) -> Result<std::ops::Range<usize>, String> {
@@ -235,7 +292,10 @@ pub fn lessons() -> Result<Vec<Lesson>, String> {
         let (heading, body) = section.split_once('\n').ok_or("Missing section title")?;
         for entry in body.split("### ").skip(1) {
             let (title, body) = entry.split_once('\n').ok_or("Missing lesson title")?;
-            let (intro, body) = body.split_once("```text\n").ok_or("Missing example")?;
+            let (intro, body) = body
+                .split_once("**Syntax** ")
+                .ok_or("Explain the syntax before the example")?;
+            let (syntax, body) = body.split_once("```text\n").ok_or("Missing example")?;
             let (example, body) = body.split_once("\n```").ok_or("Unclosed example")?;
             if example.trim().is_empty() {
                 return Err(format!("Missing instructions in {title}"));
@@ -243,9 +303,8 @@ pub fn lessons() -> Result<Vec<Lesson>, String> {
             let (task, body) = body
                 .trim()
                 .strip_prefix("**Your turn** ")
-                .and_then(|b| b.split_once("\n\n**Syntax** "))
+                .and_then(|b| b.split_once("\n\n**"))
                 .ok_or("Missing exercise or syntax")?;
-            let (syntax, body) = body.split_once("\n\n**").ok_or("Missing edit location")?;
             let (location, body) = body
                 .split_once("**\n\n```text\n")
                 .ok_or("Missing edit example")?;
@@ -268,7 +327,7 @@ pub fn lessons() -> Result<Vec<Lesson>, String> {
                 intro: intro.trim(),
                 task: task.trim(),
                 example,
-                syntax: syntax.replace("` / `", "\n").replace('`', ""),
+                syntax: syntax.trim().replace("` / `", "\n").replace('`', ""),
                 location,
                 target: edit_range(location, example.lines().count())?,
                 edit,
@@ -355,17 +414,24 @@ impl<'a> Scene<'a> {
         }
     }
 
+    pub fn with_target(mut self, id: Option<ElementId>) -> Self {
+        if let Some(i) = self.shapes.iter().position(|e| Some(e.id) == id) {
+            self.shapes.swap(0, i);
+        }
+        self
+    }
+
     pub fn remap(&self, source: &str) -> Option<String> {
         if self.needs.is_some() {
             return None;
         }
         Some(crate::animation::rewrite_refs(source, |word, _| {
             match word {
-                "@stage" => self.frames.first().copied(),
-                "@circle" => self.shapes.first().copied(),
-                "@partner" => self.shapes.get(1).copied(),
-                "@label" => self.label,
-                "@destination" => self.frames.get(1).copied(),
+                "@frame1" => self.frames.first().copied(),
+                "@circle1" => self.shapes.first().copied(),
+                "@circle2" => self.shapes.get(1).copied(),
+                "@label1" => self.label,
+                "@frame2" => self.frames.get(1).copied(),
                 _ => None,
             }
             .map(Element::reference)
@@ -378,7 +444,7 @@ mod tests {
     use super::*;
     fn compile(source: &str) -> Result<Timeline, String> {
         let bound = crate::animation::rewrite_refs(source, |word, _| {
-            ["@stage", "@circle", "@partner", "@label", "@destination"]
+            ["@frame1", "@circle1", "@circle2", "@label1", "@frame2"]
                 .iter()
                 .position(|role| word == *role)
                 .map(|i| (i + 1).to_string())
