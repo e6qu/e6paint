@@ -234,7 +234,9 @@ object 3
 at 0 1 0 0 0
 repeat steps
   let a (i+1)*360/steps
-  after 4800/steps 1 0 (cos(a)-1)*0.25 sin(a)*0.3 linear
+  let x (cos(a)-1)*0.25
+  let y sin(a)*0.3
+  after 4800/steps 1 0 x y linear
 end
 ```
 

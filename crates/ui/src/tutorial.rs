@@ -78,7 +78,7 @@ impl LessonView<'_> {
         let forward = key(Key::ArrowRight);
         let play = key(Key::Space);
         let escape = key(Key::Escape);
-        let run = ui.input(|i| i.modifiers.command && i.key_pressed(Key::Enter));
+        let run = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
         let dark = ui.visuals().dark_mode;
         let paper = ui.visuals().panel_fill;
         let tint = if dark {
@@ -108,12 +108,16 @@ impl LessonView<'_> {
             egui::ComboBox::from_id_salt("course contents")
                 .width(w)
                 .truncate()
-                .selected_text(format!(
-                    "{:02} / {}   {}",
-                    self.current + 1,
-                    self.lessons.len(),
-                    self.lessons[self.current].section
-                ))
+                .selected_text(if bounds.width() < 510. {
+                    format!("Lesson {} of {}", self.current + 1, self.lessons.len())
+                } else {
+                    format!(
+                        "{:02} / {}   {}",
+                        self.current + 1,
+                        self.lessons.len(),
+                        self.lessons[self.current].section
+                    )
+                })
                 .height((bounds.height() - 90.).clamp(140., 660.))
                 .show_ui(ui, |ui| {
                     ui.set_min_width(239.);
