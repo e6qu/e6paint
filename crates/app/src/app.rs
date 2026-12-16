@@ -3403,10 +3403,11 @@ impl BoardApi {
                 self.draw_samples(response, viewport);
             }
             return;
-        } else if response.double_clicked_by(primary)
+        } else if (response.double_clicked_by(primary) || response.triple_clicked_by(primary))
             && !wants_pan
             && self.gesture.tool == Tool::Select
         {
+            // egui counts a rapid double-click after a click elsewhere as a triple.
             if let Some(at) = at {
                 events.push(gesture::PointerEvent::DoubleClick { at });
             }
