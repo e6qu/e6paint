@@ -17,6 +17,7 @@ pub struct Inventory {
 pub struct Entry {
     pub id: ElementId,
     pub name: String,
+    pub reference: String,
     pub hidden: bool,
     pub locked: bool,
     pub event: &'static str,
@@ -106,6 +107,7 @@ pub fn inventory(elements: &[Element]) -> Inventory {
                 .map(|(_, id)| *id)
         };
         let mut item = Entry {
+            reference: e.reference(),
             id: e.id,
             name: if e.text.trim().is_empty() {
                 format!("{} {}", if scene { "Scene" } else { "Button" }, e.id.raw())

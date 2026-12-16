@@ -28,6 +28,48 @@ pub enum Navigation {
     Last,
 }
 
+/// A numeric board handle, its decimal spelling, or an exact @name.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Target {
+    Id(ElementId),
+    Reference(String),
+}
+
+impl From<ElementId> for Target {
+    fn from(id: ElementId) -> Self {
+        Self::Id(id)
+    }
+}
+
+impl Target {
+    fn resolve(self, board: &BoardApi) -> Result<ElementId, String> {
+        match self {
+            Self::Id(id) => Ok(id),
+            Self::Reference(name) => board.doc.with_elements(|es| {
+                let mut matches = es.iter().filter(|e| e.reference() == name);
+                let found = matches
+                    .next()
+                    .ok_or_else(|| format!("Unknown element {name}. Use an ID or @name."))?;
+                if matches.next().is_some() {
+                    return Err(format!("Ambiguous name {name}. Use a numeric ID."));
+                }
+                Ok(found.id)
+            }),
+        }
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionAction {
+    Status,
+    Choose,
+    Stop,
+}
+
 /// Geometry uses world coordinates. Pan deltas and zoom pivots use viewport pixels.
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -35,6 +77,10 @@ pub enum Navigation {
 pub enum BoardCommand {
     /// Inspect elements, selection, editing state, camera, tools and presentation path.
     Read {},
+    /// Inspect a saved script, its named form and any simple camera steps by ID or @name.
+    GetScript { id: Target },
+    /// Query projection status, open the browser display chooser or stop projecting. The user selects the device.
+    Projection { action: ProjectionAction },
     /// Inspect every scene, click target, entry action, script and broken link on the page.
     Scenes {},
     /// Open, practice or inspect an animation lesson on a separate canvas.
@@ -49,28 +95,25 @@ pub enum BoardCommand {
         query: String,
     },
     /// Compile and validate an animation without changing the board.
-    CheckScript {
-        source: String,
-        id: Option<ElementId>,
-    },
+    CheckScript { source: String, id: Option<Target> },
     /// Rehearse code on the canvas. Supplying time_ms seeks to a paused sample.
     PreviewScript {
         source: String,
         time_ms: Option<u32>,
     },
     /// Attach code to a slide or button. Empty source removes its action.
-    SetScript { id: ElementId, source: String },
+    SetScript { id: Target, source: String },
     /// Set a unique script reference such as @sun. Saved actions keep their targets.
-    NameElement { id: ElementId, name: String },
+    NameElement { id: Target, name: String },
     /// Rehearse camera moves without editing the board. ExitPresentation restores the view.
     PreviewMoves { steps: Vec<e6_scene::CameraStep> },
     /// Set moves on a shape or a slide. A slide targets itself on arrival. Empty steps remove the action.
     SetButton {
-        id: ElementId,
+        id: Target,
         steps: Vec<e6_scene::CameraStep>,
     },
     /// Play a button's camera sequence, entering its target presentation.
-    ActivateButton { id: ElementId },
+    ActivateButton { id: Target },
     /// Insert an editable template beside existing work. Set present to start its presentation.
     InsertTemplate {
         template: Preset,
@@ -130,11 +173,12 @@ pub enum BoardCommand {
         centered: bool,
     },
     /// Set the text of a note, shape, frame, line or other label by ID.
-    Label { id: ElementId, text: String },
+    Label { id: Target, text: String },
     /// Set the board title.
     Rename { title: String },
-    /// Create one object with explicit world bounds. Returns its ID.
+    /// Create one object with explicit world bounds and optional script name. Returns its ID and reference.
     Create {
+        name: Option<String>,
         kind: ElementKind,
         bounds: Aabb,
         text: Option<String>,
@@ -154,7 +198,7 @@ pub enum BoardCommand {
     },
     /// Change individual style properties while preserving bindings and frame order.
     Style {
-        id: ElementId,
+        id: Target,
         form: Option<Form>,
         fill_style: Option<e6_scene::FillStyle>,
         fill: Option<u32>,
@@ -168,14 +212,14 @@ pub enum BoardCommand {
         label_position: Option<e6_scene::LabelPosition>,
     },
     /// Set an object’s world bounds and scale its text with the object.
-    Geometry { id: ElementId, bounds: Aabb },
+    Geometry { id: Target, bounds: Aabb },
     /// Select visible elements by ID. An empty list clears the selection.
-    Select { ids: Vec<ElementId> },
+    Select { ids: Vec<Target> },
     /// Extend a diagram from a port with a new node and attached arrow.
     Grow { anchor: Anchor },
     /// Move line endpoints or attach them to new ports, using null to detach an endpoint.
     Reconnect {
-        id: ElementId,
+        id: Target,
         points: [Point; 2],
         anchors: [Option<Anchor>; 2],
     },
@@ -335,6 +379,8 @@ impl BoardApi {
             && !matches!(
                 command,
                 Read {}
+                    | GetScript { .. }
+                    | Projection { .. }
                     | Scenes {}
                     | Tutorial { .. }
                     | Presentations {}
@@ -498,6 +544,26 @@ impl BoardApi {
         use BoardCommand::*;
         match command {
             Read {} => return Ok(self.state()),
+            GetScript { id } => {
+                let e = self.element(id.resolve(self)?)?;
+                let named = self
+                    .doc
+                    .with_elements(|es| e6_editor::animation::named(&e.script, es));
+                return Ok(
+                    json!({"id":e.id, "reference":e.reference(),"script":e.script,"named_script":named,"button":e.button}),
+                );
+            }
+            Projection { action } => {
+                let command = match action {
+                    ProjectionAction::Choose => Some(HudCommand::Project),
+                    ProjectionAction::Stop => Some(HudCommand::StopProjection),
+                    ProjectionAction::Status => None,
+                };
+                if let Some(cmd) = command {
+                    projection::command(cmd, self.present.is_some(), self.chrome.dark)?;
+                }
+                return Ok(json!({"projection":projection::state()}));
+            }
             Tutorial { action } => return self.tutorial(action),
             Presentations {} => return Ok(json!({"presentations":self.decks()})),
             Deck { action } => return self.edit_deck(action),
@@ -508,6 +574,7 @@ impl BoardApi {
                 });
             }
             CheckScript { source, id } => {
+                let id = id.map(|id| id.resolve(self)).transpose()?;
                 let clip = self.validate_script(id, &source)?;
                 let named = self
                     .doc
@@ -523,12 +590,14 @@ impl BoardApi {
                 self.scripted_history.clear();
             }
             NameElement { id, name } => {
+                let id = id.resolve(self)?;
                 self.editable(id)?;
                 self.doc.set_alias(id, &name).map_err(error)?;
                 self.doc.commit();
                 self.dirty = true;
             }
             SetScript { id, source } => {
+                let id = id.resolve(self)?;
                 self.editable(id)?;
                 let source = self
                     .doc
@@ -541,6 +610,7 @@ impl BoardApi {
                 self.dirty = true;
             }
             SetButton { id, steps } => {
+                let id = id.resolve(self)?;
                 let e = self.editable(id)?;
                 if e.kind == ElementKind::Frame {
                     if steps.iter().any(|s| s.target != id) {
@@ -555,6 +625,7 @@ impl BoardApi {
                 self.dirty = true;
             }
             ActivateButton { id } => {
+                let id = id.resolve(self)?;
                 let e = self.element(id)?;
                 if !e.hidden && e.is_node() && !e.script.is_empty() {
                     let clip = self.validate_script(Some(id), &e.script)?;
@@ -654,9 +725,9 @@ impl BoardApi {
                         .filter(|e| !comments || e.kind == ElementKind::Comment)
                         .filter_map(|e| {
                             let name = e6_ui::layer_name(e);
-                            name.to_lowercase().contains(&needle).then(|| {
+                            (name.to_lowercase().contains(&needle) || e.reference().to_lowercase().contains(&needle)).then(|| {
                                 json!({
-                                    "id": e.id, "name": name, "kind": e.kind,
+                                    "id": e.id, "name": name, "reference":e.reference(), "kind": e.kind,
                                     "hidden": e.hidden, "locked": e.locked
                                 })
                             })
@@ -948,6 +1019,7 @@ impl BoardApi {
                 }
             }
             Label { id, text } => {
+                let id = id.resolve(self)?;
                 if !self.editable(id)?.can_label() {
                     return Err("Element cannot be labeled".into());
                 }
@@ -978,6 +1050,7 @@ impl BoardApi {
                 label_color,
                 label_position,
             } => {
+                let id = id.resolve(self)?;
                 let e = self.editable(id)?;
                 let mut style = e.diagram;
                 if let Some(value) = fill_style {
@@ -1043,6 +1116,7 @@ impl BoardApi {
                 self.remember_style(&e, style, fill, stroke, font_size, typography);
             }
             Geometry { id, bounds } => {
+                let id = id.resolve(self)?;
                 self.editable(id)?;
                 check_bounds(bounds)?;
                 self.doc.set_geometry(id, bounds).map_err(error)?;
@@ -1050,6 +1124,10 @@ impl BoardApi {
                 self.commit_edit();
             }
             Select { ids } => {
+                let ids = ids
+                    .into_iter()
+                    .map(|id| id.resolve(self))
+                    .collect::<Result<Vec<_>, _>>()?;
                 for &id in &ids {
                     if self.element(id)?.hidden {
                         return Err("Element is hidden".into());
@@ -1064,6 +1142,7 @@ impl BoardApi {
                 mut points,
                 anchors,
             } => {
+                let id = id.resolve(self)?;
                 if !self.editable(id)?.is_line() {
                     return Err("Expected a line".into());
                 }
@@ -1103,9 +1182,10 @@ impl BoardApi {
                     spec.color = p.color;
                 }
                 spec.text = text.unwrap_or_default();
-                return self.place(spec);
+                return self.place(spec, None);
             }
             Create {
+                name,
                 kind,
                 bounds,
                 text,
@@ -1201,7 +1281,7 @@ impl BoardApi {
                 if let Some(extent) = Aabb::from_points(&spec.points) {
                     spec.bounds = extent;
                 }
-                return self.place(spec);
+                return self.place(spec, name.as_deref());
             }
             Image { base64 } => {
                 self.insert_image_bytes(STANDARD.decode(base64).map_err(|err| err.to_string())?)
@@ -1322,7 +1402,10 @@ impl BoardApi {
         Ok(Value::Null)
     }
 
-    fn place(&mut self, spec: ElementSpec) -> Result<Value, String> {
+    fn place(&mut self, spec: ElementSpec, name: Option<&str>) -> Result<Value, String> {
+        if let Some(name) = name {
+            self.doc.check_alias(None, name).map_err(error)?;
+        }
         self.apply_tool(Tool::Select);
         let id = if spec.kind == ElementKind::Frame {
             self.doc.insert_frame(&spec)
@@ -1330,9 +1413,12 @@ impl BoardApi {
             self.doc.insert_element(&spec)
         }
         .map_err(error)?;
+        if let Some(name) = name {
+            self.doc.set_alias(id, name).map_err(error)?;
+        }
         self.selection.set([id]);
         self.commit_edit();
-        Ok(json!({"id":id,"selection":[id]}))
+        Ok(json!({"id":id,"reference":self.element(id)?.reference(),"selection":[id]}))
     }
     fn commit_edit(&mut self) {
         self.doc.commit();

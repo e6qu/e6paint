@@ -20,6 +20,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+const MAX_BYTES: usize = 16 * 1024 * 1024;
 const VERSION: &str = "2026-07-28";
 const TOOL: &str = "board_command";
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -96,7 +97,23 @@ impl Inbox {
     }
 }
 
+const GUIDES: [(&str, &str); 4] = [
+    ("setup", include_str!("../../../MCP.md")),
+    ("api", include_str!("../../../API.md")),
+    ("animation", include_str!("../../../ANIMATION.md")),
+    ("tutorial", include_str!("../../../TUTORIAL.md")),
+];
+
+fn guide(name: &str) -> Option<&'static str> {
+    GUIDES
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, text)| *text)
+}
+
 mod browser;
+mod rpc;
+mod stdio;
 mod tools;
 #[derive(Clone)]
 struct Host {
@@ -150,10 +167,24 @@ fn start(bridge: bool) -> Result<Inbox, String> {
             "/api/v1/schema",
             get(|State(h): State<Host>| async move { Json((*h.schema).clone()) }),
         )
+        .route(
+            "/api/v1/tools",
+            get(|State(h): State<Host>| async move { Json((*h.tools).clone()) }),
+        )
+        .route(
+            "/api/v1/guides/{name}",
+            get(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    guide(&name)
+                        .map(|text| ([("content-type", "text/markdown; charset=utf-8")], text))
+                        .ok_or(StatusCode::NOT_FOUND)
+                },
+            ),
+        )
         .route("/api/v1/command", post(api))
         .route("/mcp", post(mcp))
         .route("/api/v1/browser", get(browser::upgrade))
-        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_BYTES))
         .layer(middleware::from_fn_with_state(host.clone(), authorize))
         .with_state(host);
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -214,34 +245,6 @@ async fn api(State(h): State<Host>, Json(input): Json<Value>) -> Response {
     }
 }
 
-fn rpc_error(id: &Value, code: i32, message: &str, data: Option<Value>) -> Response {
-    let mut err = json!({"code":code,"message":message});
-    if let Some(data) = data {
-        err["data"] = data;
-    }
-    let status = if code == -32601 {
-        StatusCode::NOT_FOUND
-    } else {
-        StatusCode::BAD_REQUEST
-    };
-    (status, Json(json!({"jsonrpc":"2.0","id":id,"error":err}))).into_response()
-}
-fn name_matches(headers: &HeaderMap, expected: &str) -> bool {
-    let Some(name) = header(headers, "mcp-name") else {
-        return false;
-    };
-    if let Some(encoded) = name
-        .strip_prefix("=?base64?")
-        .and_then(|n| n.strip_suffix("?="))
-    {
-        STANDARD
-            .decode(encoded)
-            .is_ok_and(|bytes| bytes == expected.as_bytes())
-    } else {
-        name == expected
-    }
-}
-
 async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response {
     if !header(&headers, "content-type").is_some_and(|v| {
         v.split(';')
@@ -250,83 +253,28 @@ async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response
     }) {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
-    let Ok(req) = serde_json::from_slice::<Value>(&body) else {
-        return rpc_error(&Value::Null, -32700, "Parse error", None);
+    let request = match serde_json::from_slice::<Value>(&body) {
+        Ok(value) => value,
+        Err(_) => return rpc::error(&Value::Null, -32700, "Parse error", None).http(),
     };
-    let id = &req["id"];
-    let Some(method) = req["method"].as_str() else {
-        return rpc_error(&Value::Null, -32600, "Missing method", None);
-    };
-    if req["jsonrpc"] != "2.0"
-        || (req.get("id").is_some() && !(id.is_string() || id.is_i64() || id.is_u64()))
-    {
-        return rpc_error(&Value::Null, -32600, "Invalid request", None);
-    }
-    let params = &req["params"];
-    let meta = &params["_meta"];
-    let Some(version) = meta["io.modelcontextprotocol/protocolVersion"].as_str() else {
-        return rpc_error(id, -32602, "Missing protocol version", None);
-    };
-    if header(&headers, "mcp-method") != Some(method)
-        || header(&headers, "mcp-protocol-version") != Some(version)
-        || (method == "tools/call"
-            && !params["name"]
-                .as_str()
-                .is_some_and(|n| name_matches(&headers, n)))
-    {
-        return rpc_error(id, -32020, "Header mismatch", None);
-    }
-    if version != VERSION {
-        return rpc_error(
-            id,
-            -32022,
-            "Unsupported protocol version",
-            Some(json!({"requested":version,"supported":[VERSION]})),
-        );
-    }
-    let info = &meta["io.modelcontextprotocol/clientInfo"];
-    if !info["name"].is_string()
-        || !info["version"].is_string()
-        || !meta["io.modelcontextprotocol/clientCapabilities"].is_object()
-    {
-        return rpc_error(id, -32602, "Missing client metadata", None);
-    }
-    if req.get("id").is_none() {
-        return if method.starts_with("notifications/") {
-            StatusCode::ACCEPTED
-        } else {
-            StatusCode::BAD_REQUEST
+    // A standalone version header identifies handshake-era clients. Never
+    // skip modern header validation on a request containing modern metadata.
+    let legacy = matches!(
+        header(&headers, "mcp-protocol-version"),
+        Some("2025-06-18" | "2025-11-25")
+    ) && !headers.contains_key("mcp-method")
+        && !headers.contains_key("mcp-name")
+        && request["params"]["_meta"]
+            .get("io.modelcontextprotocol/protocolVersion")
+            .is_none();
+    let reply = match rpc::prepare(&request, Some(&headers), legacy, &h.tools) {
+        rpc::Action::Call(input) => {
+            let image = rpc::image(&input);
+            rpc::completed(&request["id"], h.run(input).await, image, legacy)
         }
-        .into_response();
-    }
-    let mut result = match method {
-        "server/discover" => {
-            json!({"supportedVersions":[VERSION],"capabilities":{"tools":{}},"instructions":"Use board_read for IDs and board_screenshot to see the current board. Coordinates are world units unless you request screen pixels. Each board_* tool also accepts the equivalent operation through board_command."})
-        }
-        "ping" => json!({}),
-        "tools/list" => json!({"tools":*h.tools}),
-        "tools/call" => {
-            if !h.tools.iter().any(|tool| tool["name"] == params["name"]) {
-                return rpc_error(id, -32602, "Unknown tool", None);
-            }
-            let run = async {
-                let input = tools::arguments(params, &h.tools)?;
-                let image = input["op"] == "screenshot"
-                    || (input["op"] == "export" && input["format"] == "png")
-                    || (input["op"] == "toolbar" && input["command"] == "ExportPng")
-                    || (input["op"] == "shortcut" && input["action"] == "ExportPng");
-                tools::result(h.run(input).await?, image)
-            };
-            match run.await {
-                Ok(data) => data,
-                Err(err) => json!({"content":[{"type":"text","text":err}],"isError":true}),
-            }
-        }
-        _ => return rpc_error(id, -32601, "Method not found", None),
+        rpc::Action::Reply(reply) => reply,
     };
-    result["resultType"] = json!("complete");
-    result["_meta"] = json!({"io.modelcontextprotocol/serverInfo":{"name":"e6paint","version":env!("CARGO_PKG_VERSION")}});
-    Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
+    reply.http()
 }
 
 fn call(input: Value) -> Result<Value, String> {
@@ -383,6 +331,35 @@ fn save_screenshot(path: &str, scope: Option<&str>) -> Result<(), String> {
 
 pub fn cli(args: &[String]) -> Result<(), String> {
     match args {
+        [cmd, name] if cmd == "guide" => {
+            print!(
+                "{}",
+                guide(name).ok_or("Choose setup, api, animation or tutorial")?
+            );
+            Ok(())
+        }
+        [cmd, flag] if cmd == "mcp" && flag == "--help" => {
+            println!("e6-app mcp              Private board over MCP stdio. Set E6PAINT_BOARD_DIR to persist it.
+e6-app mcp --connect    Use a running --api, serve or bridge host via E6PAINT_PORT and E6PAINT_API_TOKEN.
+For stateless HTTP use http://127.0.0.1:7456/mcp on the running host.
+Setup and sample client configuration are in MCP.md.");
+            Ok(())
+        }
+        [op, flag] if flag == "--help" => {
+            let name = format!("board_{op}");
+            let tool = tools::catalog(&schema())?
+                .into_iter()
+                .skip(1)
+                .find(|t| t["name"] == name)
+                .ok_or("Unknown command. See e6-app --help")?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&tool).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
+        [cmd] if cmd == "mcp" => stdio::serve(false),
+        [cmd, flag] if cmd == "mcp" && flag == "--connect" => stdio::serve(true),
         [cmd] if cmd == "bridge" => {
             let inbox = start(true)?;
             match inbox.0.recv() {
@@ -414,6 +391,9 @@ pub fn cli(args: &[String]) -> Result<(), String> {
         [cmd] if cmd == "--help" || cmd == "-h" => {
             println!(
                 "e6-app [--api | serve | bridge | schema | tools | call JSON | call -]
+e6-app guide setup|api|animation|tutorial          read a bundled guide
+e6-app mcp                      run a private MCP board on stdin/stdout
+e6-app mcp --connect            forward MCP to a running e6paint host
 e6-app OPERATION [JSON | -]     omit op from the JSON fields
 e6-app screenshot [--editor | --viewport] FILE     use - for PNG on stdout
 Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."

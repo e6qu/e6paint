@@ -279,6 +279,18 @@ available. Rerun the whole workflow if the artifact has expired.
 
 ## Board API, CLI and MCP
 
+[Set up MCP](MCP.md) to let an agent draw, inspect, animate and capture
+a board. For a private board in Codex, run these commands from the repo root.
+
+```sh
+cargo build --locked -p e6-app
+codex mcp add e6paint -- "$PWD/target/debug/e6-app" mcp
+```
+
+Open a new session and ask the agent to create a sticky and show a
+screenshot. Use the [shared board setup](MCP.md#shared-board-in-codex)
+to control the desktop editor or a local browser tab.
+
 Run `cargo build -p e6-app`. Start `target/debug/e6-app --api` for the desktop board
 or `target/debug/e6-app serve` for an empty headless board. A second terminal can now
 control that board.
