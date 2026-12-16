@@ -262,6 +262,15 @@ On desktop, set `E6PAINT_BOARD_DIR` to a separate directory to work on a differe
 local board. That directory holds `board.e6p` and the exported files. The default
 location remains the e6paint folder in the platform cache.
 
+### Publishing the demo
+
+The [Pages workflow](.github/workflows/pages.yml) builds main with
+`/e6paint/` as the public asset path. Each build attempt uploads a uniquely
+named site archive. A separate deployment job checks that the current run
+lists that exact artifact ID before publishing. If visibility times out,
+inspect the run's artifacts and retry the failed job while the archive is
+available. Rerun the whole workflow if the artifact has expired.
+
 ## Board API, CLI and MCP
 
 Run `cargo build -p e6-app`. Start `target/debug/e6-app --api` for the desktop board
