@@ -1,0 +1,55 @@
+# Quickstart
+
+[Open e6paint](https://e6qu.github.io/e6paint/) in a browser with WebGPU.
+You can draw and present without an account or a server of your own.
+For a local build, see [Contributing](../CONTRIBUTING.md#run-the-app).
+
+## Make a two-step diagram
+
+1. **Find space.** Your first board opens with a sprint retrospective.
+   Hold Space and drag until you have a clear area. Hover over any icon for its name.
+2. **Add a note.** Press N and click once. The empty sticky is ready to move.
+   Double-click it, type *First draft* and press Escape to finish.
+3. **Draw a step.** Press S and drag a rectangle beside the note. Select it,
+   press Enter, type *Review* and press Escape.
+4. **Connect the steps.** Select the rectangle. Click a violet dot to add
+   a connected shape. Label the new shape *Publish*. Drag it to check that
+   the line follows. Double-click the line to add *Approved*.
+5. **Adjust the view.** Pinch or use Ctrl/Cmd + wheel to zoom around the pointer.
+   If you lose your drawing, use **Fit** at the bottom right or click the minimap.
+
+To undo a change, press Ctrl/Cmd + Z. To stop placing shapes, press Escape.
+[More drawing tools and shortcuts](../UX.md#draw-and-connect)
+
+## Present the result
+
+Press F and drag a frame around the diagram. Select the frame and choose
+**Present** at the top right. Press Home for an overview, click the frame to
+zoom back in and press Escape to return to editing.
+
+For a second slide, open **Presentations** and create a presentation from
+the selected frame. Add a slide beside it or inside it. Use the slide list
+to change playback order. [Arrange slides and play a presentation](../UX.md#build-a-presentation-on-the-board)
+
+## Keep or share your work
+
+| Goal | What to do |
+| --- | --- |
+| Continue on this device | Reopen the same site in the same browser profile. A normal local board autosaves. If saving pauses, export before closing. |
+| Send an image | Use Ctrl/Cmd + Shift + E for PNG or Ctrl/Cmd + E for SVG. |
+| Edit with someone | [Set up a relay and share a room link](../UX.md#share-a-board-or-a-view). Copying the address of a local board alone leaves its contents on your device. |
+| Show a live view | Open **Share → Project to a display** in the web app and choose a TV or audience window. [Projection controls](../UX.md#project-to-a-tv-or-second-display) |
+
+## Try a separate example
+
+- [Open the temporary gallery](https://e6qu.github.io/e6paint/?demo=1) and
+  play **Ultrazoom**. Export edits before leaving. For a permanent copy,
+  insert the template on your local board.
+- [Animate a rising sun](https://e6qu.github.io/e6paint/#demo/lesson/1).
+  Draw the scene, run the example, then change one line. **Keep on board**
+  copies the practice scene into the board you opened the tutorial from.
+- [Create *First draft* from the CLI](../README.md#cli) and inspect a PNG.
+  The example starts a separate board. To let an agent work on it too,
+  follow [shared MCP setup](../MCP.md#shared-board-in-codex).
+
+[Board guide](../UX.md) · [Terminology](terminology.md) · [All guides](../README.md)
