@@ -1135,7 +1135,8 @@ impl Chrome {
             .filter(|e| {
                 !e.hidden
                     && (!comments || e.kind == ElementKind::Comment)
-                    && layer_name(e).to_lowercase().contains(&query)
+                    && (layer_name(e).to_lowercase().contains(&query)
+                        || e.reference().to_lowercase().contains(&query))
             })
             .map(|e| e.id)
             .collect();

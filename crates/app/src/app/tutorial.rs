@@ -247,7 +247,10 @@ impl Course {
             }
             Rename { id, name } => {
                 let before = self.stage.doc.elements();
-                self.stage.execute(BoardCommand::NameElement { id, name })?;
+                self.stage.execute(BoardCommand::NameElement {
+                    id: id.into(),
+                    name,
+                })?;
                 self.update_drafts(&before);
                 self.edit(true, self.stage.present.unwrap_or_default());
                 Ok(())

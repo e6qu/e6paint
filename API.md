@@ -1,5 +1,7 @@
 # e6paint board API
 
+[Set up MCP in Codex or another client](MCP.md) · [Test an animated scene](MCP.md#verify-the-connection)
+
 Every board host accepts the same JSON command objects. A command acts on the
 current board, including its selection, camera, undo history and presentation.
 Clients share that state. Send a complete pointer gesture in one request when
@@ -14,6 +16,8 @@ Build with `cargo build -p e6-app`. The examples assume `target/debug` is on PAT
 | `e6-app` | Desktop editor with networking disabled |
 | `e6-app --api` | Desktop editor with a loopback listener |
 | `e6-app serve` | Headless board with a 1280 × 800 viewport |
+| `e6-app mcp` | Private headless MCP server over stdio |
+| `e6-app mcp --connect` | MCP stdio adapter for a running local host |
 | `e6-app bridge` | A local browser tab attached explicitly below |
 
 The default listener is `127.0.0.1:7456`. Set `E6PAINT_PORT` on both the server
@@ -52,7 +56,32 @@ promise or an MCP tool error.
 Every operation is also a CLI subcommand. Use `e6-app <op> '<fields>'`
 without the `op` key, or pass `-` for JSON on stdin. The screenshot command
 uses `-` for binary output. Use `e6-app call -` for JSON input in that case.
-Run `e6-app --help` for the operation list and `e6-app tools` for JSON schemas.
+Run `e6-app --help` for the operation list or `e6-app style --help` for
+a single schema. `GET /api/v1/tools` and `e6-app tools` return the MCP
+tool catalog. `GET /api/v1/guides/api` and `e6-app guide api` return this
+guide. Other guide names are `setup`, `animation` and `tutorial`.
+
+## Address elements by name
+
+Give a new element a unique `name` with `create`. The result includes its
+numeric `id` and current `reference`. Duplicate names fail before placement.
+Use `search` with a partial name like `@su` to see matching layers and references.
+The `scenes` inventory also reports each entry's reference.
+
+```sh
+e6-app create '{"name":"idea","kind":"Sticky","bounds":{"min":{"x":80,"y":40},"max":{"x":260,"y":220}}}'
+e6-app label '{"id":"@idea","text":"First draft"}'
+e6-app select '{"ids":["@idea"]}'
+e6-app name_element '{"id":"@idea","name":"proposal"}'
+e6-app search '{"query":"@prop"}'
+```
+
+Top-level `id` and `select.ids` accept an exact case-sensitive `@name`,
+numeric ID or decimal ID string. Use numeric handles for nested fields
+such as anchor IDs, camera steps, deck actions and toolbar commands.
+A tutorial has its own document and uses its own IDs for editing actions.
+Use [named references](ANIMATION.md#reference) in scripts on either canvas.
+Rust callers can use `Target::Reference` or convert an `ElementId` with `.into()`.
 
 ## See the current board
 
@@ -142,6 +171,12 @@ data. Browser PNG exports use the raster worker.
 
 ## Project from the website
 
+Use `projection` or `board_projection` with `action` set to `status`, `choose`
+or `stop`. Each returns the current `projection` state. For example, run
+`e6-app projection '{"action":"status"}'`. A successful `choose` opens the
+picker. Poll status to see when the audience connects. Playback continues
+when the sender tab is hidden, subject to browser suspension.
+
 With a live browser host, including a CLI or MCP client attached via the
 browser bridge, send `{"op":"toolbar","command":"Project"}`. This opens
 the same display chooser as the cast icon. The user picks the destination
@@ -151,7 +186,7 @@ to cancel the picker or disconnect. Neither command changes the document.
 
 The top-level `projection` field of `read` is `off`, `choosing`, `connecting`,
 `window`, `device` or `unavailable`. Native and headless hosts return
-`unavailable` and reject projection commands. The browser also reports
+`unavailable` and reject `choose` and `stop`. The browser also reports
 `unavailable` if the display controller failed to load.
 
 ## Arrange presentations
@@ -353,6 +388,7 @@ await send({op: "toolbar", command: {Animation: {time_ms: 900, playing: false}}}
 
 | Operation | Fields and behavior |
 | --- | --- |
+| `get_script` | `id` or @name in the `id` field. Returns the ID, reference, numeric `script`, `named_script` and simple `button` steps. |
 | `name_element` | `id`, `name`. Set a unique script name like `@sun`. The leading @ is optional here. Saved scripts keep their targets. |
 | `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks`, total `events`, ordered `cues` and expanded `source` and `named_source`. Keep the original text to retain expressions. |
 | `preview_script` | `source`, optional `time_ms` to open paused. Preview leaves the document intact. Use `ExitPresentation` to return. |
@@ -519,12 +555,17 @@ for the edit URL. View-only sessions reject mutations and link requests.
 
 Use [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
 at `http://127.0.0.1:7456/mcp`. Each POST carries one JSON-RPC message with
-its protocol version and client metadata. There is no initialization handshake
-or MCP session ID. The server supports `server/discover`, `ping`, `tools/list`
-and `tools/call`. Each command has a named tool, such as `board_select`,
+its protocol version and client capabilities. Client information is optional.
+Modern requests need no initialization handshake or MCP session ID. The server
+supports `server/discover`, `ping`, `tools/list`, `tools/call`, `resources/list`,
+`resources/read` and `resources/templates/list`. Discovery and documentation
+responses include private cache metadata. Older clients can send `initialize`
+and use the negotiated 2025-06-18 or 2025-11-25 version in the HTTP header.
+See the [setup guide](MCP.md) for stdio and HTTP configuration. Each command has a named tool, such as `board_select`,
 `board_settings` or `board_screenshot`. Supply just its fields as arguments.
 The compatible `board_command` accepts the full command including `op`.
-Keep the `Mcp-Name` header equal to the requested tool name.
+Keep the `Mcp-Name` header equal to the requested tool name or resource URI
+for modern HTTP calls. Add the bearer header shown above on authenticated hosts.
 
 Screenshot and PNG export tools return an MCP image content block with
 `mimeType: "image/png"` and base64 pixels in `data`. Camera metadata is in

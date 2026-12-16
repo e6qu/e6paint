@@ -18,7 +18,7 @@ impl BoardApi {
                 gesture::topmost_at_zoom(elements, at, self.camera.zoom / self.pixels_per_point);
             if !hit.is_some_and(|e| self.selection.contains(e.id)) {
                 self.send(BoardCommand::Select {
-                    ids: hit.map(|e| e.id).into_iter().collect(),
+                    ids: hit.map(|e| e.id.into()).into_iter().collect(),
                 });
             }
         }
@@ -69,7 +69,10 @@ impl BoardApi {
                     if !e.locked {
                         ui.menu_button(format!("Rename {}", e.reference()), |ui| {
                             if let Some(name) = e6_ui::reference_editor(ui, e) {
-                                rename = Some(BoardCommand::NameElement { id: e.id, name });
+                                rename = Some(BoardCommand::NameElement {
+                                    id: e.id.into(),
+                                    name,
+                                });
                             }
                         });
                     }

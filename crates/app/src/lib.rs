@@ -11,6 +11,9 @@ pub mod collab_ws;
 pub mod gfx;
 pub mod storage;
 
-pub use app::{BoardApi, BoardCommand, E6App, ExportFormat, Navigation, ScreenshotScope};
+pub use app::{
+    BoardApi, BoardCommand, E6App, ExportFormat, Navigation, ProjectionAction, ScreenshotScope,
+    Target,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod server;

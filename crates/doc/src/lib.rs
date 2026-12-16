@@ -821,27 +821,32 @@ impl BoardDoc {
         self.set_alias(id, &name)
     }
 
-    /// Script operands are stored by ID, so a rename is one undoable map write.
-    pub fn set_alias(&self, id: ElementId, name: &str) -> Result<(), DocError> {
+    pub fn check_alias(&self, id: Option<ElementId>, name: &str) -> Result<(), DocError> {
         let name = name.strip_prefix('@').unwrap_or(name);
         if !Element::valid_alias(name) {
             return Err(DocError::Corrupt(
                 "Use 1–48 letters, digits or underscores starting with an ASCII letter".into(),
             ));
         }
+        let reference = format!("@{name}");
+        if self.with_elements(|es| {
+            es.iter()
+                .any(|e| Some(e.id) != id && e.reference() == reference)
+        }) {
+            return Err(DocError::Corrupt(format!("{reference} is already in use")));
+        }
+        Ok(())
+    }
+
+    /// Script operands are stored by ID, so a rename is one undoable map write.
+    pub fn set_alias(&self, id: ElementId, name: &str) -> Result<(), DocError> {
+        self.check_alias(Some(id), name)?;
+        let name = name.strip_prefix('@').unwrap_or(name);
         let map = self.element_container(&id_key(id))?;
         let mut state = self
             .state
             .lock()
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
-        let reference = format!("@{name}");
-        if state
-            .elements
-            .iter()
-            .any(|e| e.id != id && e.reference() == reference)
-        {
-            return Err(DocError::Corrupt(format!("{reference} is already in use")));
-        }
         let e = state
             .elements
             .iter_mut()

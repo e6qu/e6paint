@@ -148,7 +148,15 @@ optional browser bridge delegates the queue to one authenticated local tab. Web
 room permissions are checked in that tab. The board remains a shared resource
 across independent MCP requests. Named MCP tools derive their descriptions,
 argument schemas and references from the command enum. The CLI supplies the
-same operation tags. See [API.md](API.md) for wire examples.
+same operation tags. Both MCP transports share request validation, discovery,
+bundled Markdown resources and tool results. Modern requests carry their
+own version and capabilities. The stdio adapter also understands a legacy
+handshake for the life of its process. HTTP uses the negotiated version
+header and holds no session. A private stdio host advances its headless
+controller while waiting on a bounded input queue. Connected stdio delegates
+to an existing loopback host using the CLI client. Only the owner resolves
+top-level @names against live elements, after checking write permissions.
+See [API.md](API.md) for wire examples.
 
 Camera actions are bounded lists of declarative poses on scene elements.
 Slide arrivals target the frame itself. Node actions can visit several frames.

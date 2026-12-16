@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -27,11 +27,12 @@ impl Drop for Server {
 fn http(port: u16, path: &str, headers: &str, body: &Value) -> TestResult<(u16, String)> {
     let mut socket = TcpStream::connect(("127.0.0.1", port))?;
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let (method, payload) = if path.ends_with("schema") {
-        ("GET", String::new())
-    } else {
-        ("POST", body.to_string())
-    };
+    let (method, payload) =
+        if path.ends_with("schema") || path.ends_with("tools") || path.contains("/guides/") {
+            ("GET", String::new())
+        } else {
+            ("POST", body.to_string())
+        };
     // Auth can reject a request at the end of the headers. Submit the small
     // request as a single buffer so a late body cannot race a closed socket.
     let request = format!(
@@ -106,11 +107,56 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
         )?;
         Ok((status, serde_json::from_str(&body)?))
     };
+    let mut minimal = req.clone();
+    minimal["params"]["_meta"]
+        .as_object_mut()
+        .ok_or("metadata")?
+        .remove("io.modelcontextprotocol/clientInfo");
+    assert_eq!(rpc(&minimal, "")?.0, 200);
+    minimal["params"]["_meta"]["io.modelcontextprotocol/clientInfo"] = json!({});
+    assert_eq!(rpc(&minimal, "")?.0, 400);
     let (_, discover) = rpc(&req, "")?;
     assert_eq!(discover["result"]["supportedVersions"][0], "2026-07-28");
     req["method"] = json!("tools/list");
     let (_, tools) = rpc(&req, "")?;
     assert_eq!(tools["result"]["tools"][0]["inputSchema"], schema);
+    for reply in [&discover, &tools] {
+        assert_eq!(reply["result"]["cacheScope"], "private");
+        assert!(reply["result"]["ttlMs"].is_u64());
+    }
+    req["method"] = json!("resources/list");
+    let resources = rpc(&req, "")?.1;
+    assert_eq!(
+        resources["result"]["resources"]
+            .as_array()
+            .ok_or("resources")?
+            .len(),
+        4
+    );
+    req["method"] = json!("resources/read");
+    req["params"]["uri"] = json!("e6paint://docs/setup");
+    assert_eq!(rpc(&req, "")?.0, 400);
+    let doc = rpc(&req, "Mcp-Name: e6paint://docs/setup\r\n")?.1;
+    let guide = http(port, "/api/v1/guides/setup", auth, &Value::Null)?.1;
+    assert!(guide.contains("codex mcp add"));
+    assert_eq!(doc["result"]["contents"][0]["text"], guide);
+    assert_eq!(
+        cli().args(["guide", "setup"]).output()?.stdout,
+        guide.as_bytes()
+    );
+    assert_eq!(
+        http(port, "/api/v1/guides/unknown", auth, &Value::Null)?.0,
+        404
+    );
+    req["params"].as_object_mut().ok_or("params")?.remove("uri");
+    let init = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"editor","version":"1"}}});
+    let initialized: Value = serde_json::from_str(&http(port, "/mcp", auth, &init)?.1)?;
+    assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
+    let legacy = format!("{auth}MCP-Protocol-Version: 2025-06-18\r\n");
+    let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+    let legacy_tools: Value = serde_json::from_str(&http(port, "/mcp", &legacy, &list)?.1)?;
+    assert_eq!(legacy_tools["result"]["tools"], tools["result"]["tools"]);
+    assert_eq!(http(port, "/mcp", &legacy, &req)?.0, 400);
     req["method"] = json!("tools/call");
     req["params"]["name"] = json!("board_command");
     req["params"]["arguments"] = json!({"op":"label","id":created["id"],"text":"Review"});
@@ -135,6 +181,16 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
         .ok_or("Missing MCP tools")?;
     let projected: Value = serde_json::from_slice(&cli().arg("tools").output()?.stdout)?;
     assert_eq!(tools["result"]["tools"], projected);
+    assert_eq!(
+        serde_json::from_str::<Value>(&http(port, "/api/v1/tools", auth, &Value::Null)?.1)?,
+        projected
+    );
+    assert_eq!(http(port, "/api/v1/tools", "", &Value::Null)?.0, 401);
+    let help = cli().args(["get_script", "--help"]).output()?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&help.stdout)?["name"],
+        "board_get_script"
+    );
     let variants = schema["oneOf"]
         .as_array()
         .ok_or("Missing command alternatives")?;
@@ -178,11 +234,46 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
     let state: Value = serde_json::from_str(&http(port, api, auth, &json!({"op":"read"}))?.1)?;
     assert_eq!(state["settings"]["defaults"]["pins"], json!(["Arrow"]));
 
+    let named = invoke(
+        "board_name_element",
+        json!({"id":created["id"],"name":"box"}),
+    )?;
+    assert_eq!(named["isError"], false);
+    let attached = stdio(
+        cli().args(["mcp", "--connect"]),
+        &[
+            tool(1, "board_search", json!({"query":"@box"})),
+            tool(2, "board_label", json!({"id":"@box","text":"Shared"})),
+            tool(3, "board_projection", json!({"action":"status"})),
+            tool(4, "board_screenshot", json!({})),
+        ],
+    )?;
+    assert_eq!(
+        attached[0]["result"]["structuredContent"]["matches"][0]["id"],
+        created["id"]
+    );
+    assert_eq!(attached[1]["result"]["isError"], false);
+    assert_eq!(
+        attached[2]["result"]["structuredContent"]["projection"],
+        "unavailable"
+    );
+    assert_eq!(
+        invoke("board_read", json!({}))?["structuredContent"]["elements"][0]["text"],
+        "Shared"
+    );
+    let denied = stdio(
+        cli()
+            .env_remove("E6PAINT_API_TOKEN")
+            .args(["mcp", "--connect"]),
+        &[tool(1, "board_read", json!({}))],
+    )?;
+    assert_eq!(denied[0]["result"]["isError"], true);
     let shot = json!({"op":"screenshot"});
     let (status, body) = http(port, api, auth, &shot)?;
     assert_eq!(status, 200);
     let shot: Value = serde_json::from_str(&body)?;
     assert_eq!(shot["scope"], "viewport");
+    assert_eq!(attached[3]["result"]["content"][0]["data"], shot["base64"]);
     let bytes = STANDARD.decode(shot["base64"].as_str().ok_or("No image")?)?;
     let image = image::load_from_memory(&bytes)?;
     assert_eq!((image.width(), image.height()), (1280, 800));
@@ -267,5 +358,164 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
         invoke("board_screenshot", json!({}))?["content"][0]["type"],
         "image"
     );
+    Ok(())
+}
+
+fn stdio(cmd: &mut Command, requests: &[Value]) -> TestResult<Vec<Value>> {
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    {
+        let mut input = child.stdin.take().ok_or("No MCP input")?;
+        for request in requests {
+            writeln!(input, "{request}")?;
+        }
+    }
+    let output = child.wait_with_output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = std::str::from_utf8(&output.stdout)?;
+    let replies: Vec<Value> = text
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        replies.len(),
+        requests.iter().filter(|r| r.get("id").is_some()).count()
+    );
+    Ok(replies)
+}
+
+fn tool(id: u32, name: &str, args: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
+        "name":name,"arguments":args
+    }})
+}
+
+#[test]
+fn stdio_runs_named_scripts_and_returns_png_without_a_listener() -> TestResult<()> {
+    let mut discover = tool(1, "board_read", json!({}));
+    discover["method"] = json!("server/discover");
+    let bounds = json!({"min":{"x":0,"y":0},"max":{"x":180,"y":120}});
+    let source = "frame @sky\nobject @sun\nafter 900 1 0 0 -0.2";
+    let mut bad = discover.clone();
+    bad["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("unknown");
+    let replies = stdio(
+        Command::new(BIN)
+            .env_remove("E6PAINT_BOARD_DIR")
+            .env("E6PAINT_PORT", "unused")
+            .arg("mcp"),
+        &[
+            discover,
+            tool(
+                2,
+                "board_create",
+                json!({"name":"sky","kind":"Frame","bounds":bounds}),
+            ),
+            tool(
+                3,
+                "board_create",
+                json!({"name":"@sun","kind":"Ellipse","bounds":bounds}),
+            ),
+            tool(
+                4,
+                "board_create",
+                json!({"name":"@sun","kind":"Rect","bounds":bounds}),
+            ),
+            tool(5, "board_set_script", json!({"id":"@sky","source":source})),
+            tool(6, "board_get_script", json!({"id":"@sky"})),
+            tool(
+                7,
+                "board_preview_script",
+                json!({"source":source,"time_ms":450}),
+            ),
+            tool(8, "board_screenshot", json!({})),
+            tool(9, "board_read", json!({})),
+            bad,
+        ],
+    )?;
+    assert_eq!(replies[0]["result"]["supportedVersions"][0], "2026-07-28");
+    assert_eq!(
+        replies[2]["result"]["structuredContent"]["reference"],
+        "@sun"
+    );
+    assert_eq!(replies[3]["result"]["isError"], true);
+    assert_eq!(
+        replies[5]["result"]["structuredContent"]["named_script"],
+        source
+    );
+    assert_eq!(replies[6]["result"]["isError"], false);
+    assert_eq!(replies[7]["result"]["content"][0]["type"], "image");
+    let state = &replies[8]["result"]["structuredContent"];
+    assert_eq!(state["elements"].as_array().ok_or("elements")?.len(), 2);
+    assert_eq!(state["presentation"]["animation"]["time_ms"], 450);
+    assert_eq!(replies[9]["error"]["code"], -32022);
+    Ok(())
+}
+
+#[test]
+fn stdio_handshake_clients_share_the_same_tools() -> TestResult<()> {
+    let replies = stdio(
+        Command::new(BIN).env_remove("E6PAINT_BOARD_DIR").arg("mcp"),
+        &[
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"editor","version":"1"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"board_read","arguments":{}}}),
+        ],
+    )?;
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-11-25");
+    assert!(replies[1]["result"].get("resultType").is_none());
+    assert_eq!(
+        replies[1]["result"]["tools"],
+        serde_json::from_slice::<Value>(&Command::new(BIN).arg("tools").output()?.stdout)?
+    );
+    assert_eq!(
+        replies[2]["result"]["structuredContent"]["elements"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[test]
+fn setup_guide_runs_as_written() -> TestResult<()> {
+    let mut requests = Vec::new();
+    for row in include_str!("../../../MCP.md")
+        .lines()
+        .filter(|s| s.starts_with("| `board_"))
+    {
+        let (name, args) = row
+            .strip_prefix("| `")
+            .and_then(|s| s.strip_suffix("` |"))
+            .and_then(|s| s.split_once("` | `"))
+            .ok_or("Malformed setup example")?;
+        requests.push(tool(
+            u32::try_from(requests.len())?,
+            name,
+            serde_json::from_str(args)?,
+        ));
+    }
+    let results = stdio(
+        Command::new(BIN).env_remove("E6PAINT_BOARD_DIR").arg("mcp"),
+        &requests,
+    )?;
+    let mut image = false;
+    for (request, response) in requests.iter().zip(results) {
+        let result = &response["result"];
+        assert_eq!(result["isError"], false, "{request}: {response}");
+        if request["params"]["name"] == "board_screenshot" {
+            let png = result["content"][0]["data"]
+                .as_str()
+                .ok_or("No screenshot")?;
+            image = STANDARD.decode(png)?.starts_with(b"\x89PNG");
+        }
+    }
+    assert!(image);
     Ok(())
 }

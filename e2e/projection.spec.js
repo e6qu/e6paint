@@ -114,7 +114,7 @@ test("a device receives pixels and captions, then stops on command", async ({pag
     }
   });
   await start(page);
-  await toolbar(page,"Project");
+  expect(await send(page, {op:"projection", action:"choose"})).toEqual({projection:"choosing"});
   await page.getByRole("button", {name:/TV or projector/}).click();
   const receiver = page.frameLocator("iframe");
   await expect(receiver.locator("figcaption")).toContainText("Eight engines");
@@ -145,7 +145,8 @@ test("a device receives pixels and captions, then stops on command", async ({pag
   });
   await waitForFrame(page);
   expect((await send(page, {op:"read"})).presentation.animation.time_ms).toBe(88000);
-  await toolbar(page, "StopProjection");
+  expect(await send(page, {op:"projection", action:"status"})).toEqual({projection:"device"});
+  expect(await send(page, {op:"projection", action:"stop"})).toEqual({projection:"off"});
   await expect.poll(() => status(page)).toBe("off");
   expect(await page.evaluate(() => window.ended)).toBe(true);
 });

@@ -33,7 +33,7 @@ mod projection;
 mod story;
 mod templates;
 mod tutorial;
-pub use api::{BoardCommand, ExportFormat, Navigation};
+pub use api::{BoardCommand, ExportFormat, Navigation, ProjectionAction, Target};
 pub use capture::ScreenshotScope;
 
 use crate::gfx::{FrameJob, Gfx, VelloCallback};
@@ -1248,12 +1248,18 @@ impl BoardApi {
                             time_ms: None,
                         }
                     } else {
-                        BoardCommand::SetScript { id, source }
+                        BoardCommand::SetScript {
+                            id: id.into(),
+                            source,
+                        }
                     }
                 } else if preview {
                     BoardCommand::PreviewMoves { steps }
                 } else {
-                    BoardCommand::SetButton { id, steps }
+                    BoardCommand::SetButton {
+                        id: id.into(),
+                        steps,
+                    }
                 };
                 match self.execute(action) {
                     Ok(_) if !preview => self.chrome.close_motion(),
@@ -1420,7 +1426,7 @@ impl BoardApi {
             HudCommand::SaveButton | HudCommand::PreviewMoves => {
                 self.fail("Use set_button to configure a button")
             }
-            HudCommand::PlayButton(id) => self.send(BoardCommand::ActivateButton { id }),
+            HudCommand::PlayButton(id) => self.send(BoardCommand::ActivateButton { id: id.into() }),
             HudCommand::PreviousSlide => self.send(BoardCommand::Navigate {
                 direction: Navigation::Previous,
             }),
@@ -2555,7 +2561,10 @@ impl BoardApi {
                         command: HudCommand::EditLabel(id),
                     });
                     if !typed.is_empty() {
-                        self.send(BoardCommand::Label { id, text: typed });
+                        self.send(BoardCommand::Label {
+                            id: id.into(),
+                            text: typed,
+                        });
                     }
                     return;
                 }
@@ -3729,7 +3738,10 @@ impl BoardApi {
                 }
             });
         if changed {
-            self.send(BoardCommand::Label { id, text });
+            self.send(BoardCommand::Label {
+                id: id.into(),
+                text,
+            });
         }
         // The editor owns Escape: applying the buffer before closing, so no
         // keystroke queued in the same frame is lost (handle_shortcuts defers
@@ -4461,7 +4473,9 @@ impl BoardApi {
                 {
                     response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                     if response.clicked() {
-                        self.send(BoardCommand::ActivateButton { id: button.id });
+                        self.send(BoardCommand::ActivateButton {
+                            id: button.id.into(),
+                        });
                     }
                 } else if child.is_some() || portal {
                     response.ctx.set_cursor_icon(egui::CursorIcon::ZoomIn);
@@ -4641,7 +4655,10 @@ impl BoardApi {
             self.send(BoardCommand::Panel { tab: draft.panel });
         }
         if let Some((id, name)) = self.chrome.name_edit.take() {
-            self.send(BoardCommand::NameElement { id, name });
+            self.send(BoardCommand::NameElement {
+                id: id.into(),
+                name,
+            });
         }
         if let Some(action) = self.chrome.deck_action.take()
             && let Err(e) = self.execute(BoardCommand::Deck { action })

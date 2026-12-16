@@ -1636,3 +1636,30 @@ fn tutorial_uses_real_clips_and_keeps_practice_off_the_board() -> TestResult<()>
     );
     Ok(())
 }
+
+#[test]
+fn named_edits_validate_before_changing_the_selection_or_creating_a_layer() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let create = json!({"op":"create","name":"@idea","kind":"Sticky","bounds":{"min":{"x":80,"y":40},"max":{"x":260,"y":220}}});
+    let id = run(&mut api, create.clone())?["id"].clone();
+    assert!(run(&mut api, create).is_err());
+    run(&mut api, json!({"op":"style","id":"@idea","font_size":32}))?;
+    run(
+        &mut api,
+        json!({"op":"geometry","id":"@idea","bounds":{"min":{"x":10,"y":10},"max":{"x":190,"y":190}}}),
+    )?;
+    run(&mut api, json!({"op":"select","ids":["@idea"]}))?;
+    assert!(run(&mut api, json!({"op":"select","ids":["@idea","@missing"]})).is_err());
+    run(
+        &mut api,
+        json!({"op":"name_element","id":"@idea","name":"proposal"}),
+    )?;
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["selection"], json!([id]));
+    let layers = state["elements"].as_array().ok_or("Missing elements")?;
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0]["reference"], "@proposal");
+    assert_eq!(layers[0]["bounds"]["min"]["x"], 10.);
+    assert_eq!(layers[0]["font_size"], 32.);
+    Ok(())
+}
