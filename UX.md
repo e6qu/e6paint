@@ -1,191 +1,269 @@
-# Board journeys and design review
+# Board guide
 
-The primary user is a workshop facilitator who collects ideas, maps decisions
-and presents them without leaving the board. The test case is a sprint
-retrospective with three frames, twelve notes and a release decision diagram.
+[Quickstart](docs/quickstart.md) · [Terminology](docs/terminology.md) · [Animation](ANIMATION.md) · [Shortcuts](#shortcuts-and-gestures)
 
-## From the first gesture to the next task
+## Find your tools
 
-Keep the object and the pointer together. The violet handles mark actions on the selection.
-A small readout follows a drag and explains connection handles on hover. It accepts no input.
-The top strip stays in place and the canvas keeps focus.
+Hover over an icon to see its name. Narrow screens move some controls into menus.
 
-| Journey | Friction observed | Check |
-| --- | --- | --- |
-| Sketch and refine | Fast moves, handle drags and drops disappeared between paints. | Draw backwards, move, resize and drag the violet dot onto a second node. Check both anchors without visiting a menu. |
-| Capture a thought | Placing a note interrupted layout by opening the editor. | Place a blank 180 × 180 note or drag to size it. Move it before writing. Double-click or press Enter to edit, then press Enter to commit. |
-| Leave a repeated tool | Escape still left the next drawing tool in repeat mode. | Escape, choose Select or tap the active rail tool. The next single placement selects its result. Exit a presentation with the editing camera restored and no armed drawing tool. |
-| Edit on a narrow board | The selected note could run beyond the edge. The text icon disappeared once it had content. | At 390 pixels wide, enter a note near the lower right. Pan once on entry to expose it, retain zoom and world coordinates, and keep the text icon available for another edit. |
-| Recover a hidden style | Turning off both fill and border left a blank result. | Use Drawing style to restore the previous outline or pick a visible fill. No invisible item is added to history. |
-
-## Journey review
-
-| Journey | Friction observed | Design and verification |
-| --- | --- | --- |
-| Align labels | Alignment was hidden behind the size control and absent on connectors. | Use the three alignment icons on a wide screen or the type menu on a small screen. Keep multiline connector text anchored to the route. Verify glyph positions, saved alignment and SVG anchors. |
-| Adjust stroke weight | The initial width was between presets. | Start on the third of six previews, remember the last choice and allow precise numeric widths. |
-| Switch lighting or start fresh | Local appearance and document content have separate lifetimes. | Keep the moon or sun at the top right. Confirm before clearing local content and preferences. Hide the trash action in shared rooms. |
-| Review visually with an agent | Reading object data hides the effect of zoom and overlays. | Capture the live editor, identify a note by pixel, edit its label and inspect the clean view. |
-| Place a shape or a note | The palette covered the drop area and suggested an extra step. | Select the tool and click the board. The top strip exposes optional choices. Drag directly from either toolbar to place at the drop point. Drag on the canvas to size a shape, even in a single fast motion. |
-| Draw a diagram repeatedly | Arrows were hidden in a second menu. | Pick Arrow and pin it. Reload, draw from the rail and unpin. The branching icon in the header opens the diagram gallery. |
-| Navigate with a tool active | Opening any panel hid the minimap while its toggle stayed lit. | Keep the map visible next to panels. Check zoom, drag, jump, fit and close with Shapes armed and verify the object count. |
-| Read notes from across the board | The original 126-unit notes used 17-unit text even for a two-word answer. Zooming in to read one note hid neighboring answers. | Auto fit measures words against both dimensions. Short answers grow, explicit line breaks survive and long tokens wrap by grapheme. Test short and long text and resize the note. |
-| Write, emphasize and keep typing | The selection strip disappeared on entry. The editor broke lines differently from the final note. | Keep formatting visible, show the measured size and support Ctrl/Cmd+B, I and U. Enter commits a label. Shift+Enter inserts a break. Check that the selected note keeps focus when formatting ends. |
-| Resize a diagram or a set of notes | Text kept its old size, and a tilted member disabled group handles. | Show dimensions and type size while dragging. Scale each label from its original size. Tilted groups scale proportionally. Undo once to restore the whole selection. Keep the toolbar on objects that remain visible after Undo and Redo. |
-| Draw a series in the same style | A new shape lost the last stroke, fill and text settings. | Reuse explicit formatting across new objects. Keep fills for notes, shapes, comments and frames separate. Reload and create another object, then use Reset drawing defaults from the board menu. |
-| Make a collection consistent | Only one item exposed formatting. Replacing a complete diagram style would overwrite unrelated settings. | Show shared controls for mixed objects. Use the first non-sticky label for mixed typography so Auto fit stays specific to notes. Test two notes with different fonts and one shared change. |
-| Turn decisions into diagrams | A two-box example gave no starting point for a branch, a team or a topic map. A perpendicular elbow could run along the target border. | Template previews show each topology. Each starter creates a named frame, separate editable nodes and bound edges in one undo step. Move a node, follow the arrow, then present the frame. |
-| Distinguish relationships | Color alone could not convey categories. Preset widths left large jumps between strokes. | Mix translucent fills, hatch density and four stroke patterns. Preview patterns on the toolbar and verify exported opacity. |
-| Present out of order | A question about another topic required a detour through overview. Playback was fixed at five seconds. | Click the counter for named frames, use Page Up or Page Down to resume, and set timing and looping from the clock. Escape restores the working camera. |
-
-The sticky interactions draw on [Miro’s sticky note guide](https://help.miro.com/hc/en-us/articles/360017572054-Sticky-notes).
-The interval and loop controls draw on [Prezi’s autoplay guide](https://support.prezi.com/hc/es/articles/360003479154-Reproducci%C3%B3n-autom%C3%A1tica-para-presentaciones-descargadas).
-The defaults and keyboard choices are specific to e6paint.
-
-## From the gallery to a live presentation
-
-| Journey | Interaction | Check |
-| --- | --- | --- |
-| Try a layout | Open `?demo=1`, switch schemes and select a tile | The temporary board starts empty and leaving it preserves the local document. |
-| Facilitate a sprint | Insert a board, move cards and edit labels | The whole template inserts in one undo step. Cards remain separate objects. |
-| Explain a process | Start with a workflow or BPMN approval | Moving a connected shape keeps the sequence flow attached. BPMN is a visual example without execution semantics. |
-| Run two talks | Insert two presentations, exit and switch with Presentations | Each counter and topic map follows its own path. |
-| Answer a question | Click a subtopic and use ↑ to return | The nearest containing frame provides the way back. Escape returns to the editing view. |
-| Choreograph a transition | Edit a button from Arrange, then test it | Changing the camera leaves board geometry intact. Reduce motion jumps to the final pose. |
-| Explore a repeating artwork | Play Infinite garden and pause during a dive | A repeated projection allows continued magnification with bounded coordinates. |
-
-The spatial path draws on [Prezi's overview and topics](https://prezi.com/page/rzvqj4oi2nn7/mastering-prezi-present)
-and [nested frames](https://prezi.com/page/cU9wgNz6BBZsZSdfJAGq4z/build-a-zoomable-timeline-in-prezi).
-Preview images from [Vaskange](https://www.youtube.com/watch?v=Jyo1nsKVngg)
-and [Zoomquilt](https://www.youtube.com/watch?v=RpHnKaxt_OQ) informed the
-zoom experiment. All garden shapes are generated locally.
-
-## Authoring and sharing a camera path
-
-[Prezi's overview and topics](https://prezi.com/page/rzvqj4oi2nn7/mastering-prezi-present)
-informed the split between an overview and a focused destination.
-[Keynote's action controls](https://support.apple.com/guide/keynote/animate-objects-on-a-slide-tanf96d92cb6/mac)
-informed the ordered moves, timing and preview. The editor follows
-[W3C guidance on dragging alternatives](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements)
-with click-to-center, typed values and single-click ordering controls.
-
-| Journey | Friction found | Design and verification |
-| --- | --- | --- |
-| Direct a slide | An action hidden in Arrange required a separate button. | Select a frame and open Camera moves. A nested slide always targets itself. |
-| Refine a close-up | Two moves to the same slide looked alike. | Show zoom, angle and time in each row. Duplicate, adjust the viewfinder, then reorder without dragging. |
-| Rehearse safely | Saving before testing made experiments change the board. | Play the draft in the real renderer. Escape returns to the same move. Save once or cancel. |
-| Edit on a phone | A wide two-pane dialog pushed actions out of reach. | Stack the moves and preview, scroll the body and keep the footer accessible. |
-| Hand off a detail | A slide number alone lost the presentation and framing. | Link the template, palette and relative camera pose. Check the URL in a fresh tab and verify a viewer link after room sync. |
-
-## From a quick transition to a cutscene
-
-The selection toolbar stays compact. A presenter can set a transition in
-Camera moves without opening the timeline. For animation, the stage and
-property controls sit above the tracks. The same row controls work by touch
-or numeric entry on narrow screens. The timeline borrows the playhead and
-property key workflow from [Adobe Animate](https://helpx.adobe.com/animate/desktop/animation/creating_a_motion_tween_animation.html).
-Repeat and ping-pong follow [Web Animations playback directions](https://developer.mozilla.org/en-US/docs/Web/API/KeyframeEffect/KeyframeEffect).
-
-| Journey | Check |
+| Location | What you can do |
 | --- | --- |
-| Describe progress | Insert a Kanban board and move an individual card. Color headers and count badges distinguish lanes. Move a card across the header boundary to update both counts. Editing the count directly makes it a manual label. |
-| Time an entrance | Select the sun track in Cutscene, scrub to the arrival key and drag the sun. Other tracks keep their timing. |
-| Program a variation | Enter a repeat block in Code. Inspect the timeline and return to the original source. Only explicit expansion replaces the program. |
-| Hand off between scenes | Pause Linked animation on its second slide. Open the link in a fresh tab and verify the playhead. |
-| Resume a meeting | Escape restores the board view, including ordinary selection, drawing and presentation tools. |
+| Top left | Rename the board, open Diagrams or use the three-dot menu to search, export and change settings. |
+| Left | Select, draw, erase, add objects or frames, leave comments and undo. Open More tools for image upload and diagram code. |
+| Top center | Browse Templates and the tutorial when nothing is selected. Select an object to change its style, label, order, grouping or actions. |
+| Top right | Open Presentations or Scenes, present, project, start a timer, view comments and participants, share, change theme or reset local state. |
+| Bottom right | Pan, open the minimap or layers, fit the board and check shortcuts. Click the zoom percentage for grid and motion settings. |
 
-## Learning animation
+## Draw and connect
 
-The book beside Templates, the scene panel and the timeline open the same
-practice canvas. Keeping the scene visible while the instructions scroll
-lets a phone user compare edits with the result.
+- **Place once.** Click a tool, then the board. You can also drag a tool
+  directly onto the canvas. Drag on the canvas to set the size. Hold Shift
+  to constrain proportions or direction, or Alt/Option to draw from the center.
+- **Place again.** Choose a shape or connector in the horizontal toolbar.
+  Use the looping arrows for repeated placement. Escape returns to selection.
+  Use the pin to keep a favorite in the left toolbar. Click it again to unpin.
+- **Add a sticky.** Press N and click, or double-click empty space. A default
+  sticky is 180 × 180 board units at ordinary zoom. Double-click to add text
+  later. Text boxes and comments open for typing immediately.
+- **Connect objects.** Select a shape. Click a violet dot to add a connected
+  shape or drag the dot to another shape. Drag a line endpoint to reconnect it.
+  Hold Ctrl/Cmd to suppress snapping. Select the line to change its route,
+  stroke, end markers or label position.
+- **Edit a selection.** Right-click for arrangement and editing actions.
+  Right-click empty space to insert or paste there. Select a locked object
+  in **Layers** to unlock it.
 
-| Journey | Check |
-| --- | --- |
-| Build a scene | Open the book. Verify there is no artwork or playback. Create a frame, drag out a shape, select it by ID and move it. |
-| First movement | Open the empty editor. Type the frame and object instructions on separate lines. Enter a movement using a different duration, run it and scrub the object track. |
-| Expand the scene | Visit the group, label and linked-scene lessons. Create each missing element and verify that the guide uses its ID. |
-| Keep the result | Preview, keep on board, verify the script refers to the copied artwork and undo the insertion in one step. |
-| Change a working script | Try the numbered example. Check that the unmodified example plays and leaves the goal open. Follow the syntax to change the highlighted line or insert new lines. Run again and check completion. |
-| Correct a mistake | Enter a zero scale. Check the line number, fix the value, run again and keep the result when changing lessons. |
-| Return to an existing project | Start from an open animation draft, rehearse a lesson and press Escape. Verify the draft, board elements and working camera survive. |
-| Learn without autoplay | Enable reduced motion. Seek to a cue, use the linked scene arrow and replay at the initial pose. |
-| Share an exercise | Open the lesson URL in a fresh browser. Verify that it asks you to build the scene from scratch. |
+## Format text and lines
 
-## Authoring a presentation
+Double-click an object or select it and press Enter or F2 to edit its label.
+This also works for lines. Press Shift + Enter for a new line in a note.
+Use Enter before typing a label that starts with a tool shortcut.
 
-| Journey | Friction observed | Check |
-| --- | --- | --- |
-| Start from an empty board | The presentation picker only appeared after a deck existed. | Open the screen icon, create a deck and rename it. Check that the first slide keeps its own title. |
-| Compose a path | A list alone hid the relationship between nearby and nested slides. | Add a sibling and an inset, drag a slide on the map, undo, then change playback order. |
-| Animate a layer | Creating a track required finding the same object twice. | Select a layer and add its entry track. Verify its existing click script still works. |
-| Rehearse a loop | Only special templates had a zoom portal. | Turn on ∞, advance through the final slide and return with Escape. Check the original board view and panel. |
-| Share a viewpoint | A skewed image needs matching hit areas. | Click a button after shear and rotation. Reopen the link and check the same projection. |
+Click the font size to choose Sans or Mono, alignment, size and color.
+Formatting affects the whole label. New sticky notes use **Auto fit** to
+resize text while you type. Choosing a size switches to manual sizing.
+Resizing objects scales their text. Select several notes to format them together.
 
-## Managing a page of scenes
+Choose a fill, pattern, stroke width, opacity and line style in the selection
+toolbar. New objects remember your choices. If a shape disappears because
+both fill and outline are hidden, choose **Drawing style → Restore outline**.
+**Reset drawing defaults** keeps your pins. The trash icon at the top
+right clears the local board, undo history, pins and drawing preferences
+after confirmation. Export any work you want to keep first.
 
-| Journey | Friction observed | Check |
-| --- | --- | --- |
-| Find a cue | The presentation picker listed only deck starts. | Open Scenes and filter the entire page without entering a presentation. Find two Surface buttons by their source scenes. |
-| Rehearse a change | Testing an action required locating a shape and opening its menu. | Play the row directly, exit and open its editor. Rehearsal leaves the stored action unchanged. |
-| Diagnose a missing target | A hidden destination only surfaced during playback. | Hide a linked frame, filter by the issue count, then undo and check that playback is available. |
-| Choose a starting point | An author had to wire even a simple branching story from scratch. | Open the template grid from Scenes. Insert Ocean explorer and test both return paths. |
+## Diagrams and templates
 
-## Finding and reusing work
-
-| Journey | Friction observed | Check |
-| --- | --- | --- |
-| Find a decision | Typing after Cmd/Ctrl + F replaced the selected frame title. The search field moved as the result list shrank. | Pin the field at the top. Cycle through visible results with Enter and Shift + Enter. Keep the selection clear of the panel and close with Escape. |
-| Pick a starting point | Categories and palette names wrapped together on a phone. | Use a compact category picker and four miniature palettes. Search for “daily scrum” and use Enter to insert or Shift + Enter to present. |
-| Reuse an animated slide | Duplicating the frame left the artwork and track targets behind. | Duplicate Cutscene, play the copy and undo once. Check that the source is unchanged. |
-| Answer a question mid-scene | Panning dropped the animation and snapped objects back to their original positions. | Freeze the current poses, explore a detail, reopen the link in a fresh tab, then press Space to continue. |
-| Show the artwork | Controls covered some of the image. | Use H or the playback menu to hide them. Tap empty space to restore them. |
-
-## Layout
-
-The horizontal toolbar stays below the header as the selection changes.
-Icons show their names on hover. The font control displays the measured size
-with a violet tint when Auto fit is on. The plus and minus controls switch
-to manual sizing. On small screens emphasis moves into the font menu.
-The left rail scrolls if the pinned tools exceed the available height.
+Open **Diagrams** for a flowchart, mind map or org chart. To turn text into
+editable shapes, open **More tools → Diagram code**, enter this mol example
+and choose **Expand** or press Ctrl/Cmd + Enter.
 
 ```text
-[board title] [Diagrams]                       [Present] [Share]
-[tools]      [fill] [T] [− 25 +] [B I U S] [copy] […]
-             ┌───────────────┐
-             │    Release    │ ──────────▶  ◇ Ready?
-             │     plan      │
-             └───────────────┘                    [map] [zoom]
+flow "Review" {
+  draft[Draft]
+  review[Review]
+  publish[Publish]
+  draft --> review
+  review --> publish : Approved
+}
 ```
 
-Ink #23253A, violet #5346D7, selection tint #ECEAFF and paper #FFFFFF
-keep the interface quiet beside lemon #F7E97B and mint #AEEED6 notes.
-Ubuntu Light carries headings and everyday labels. Hack gives technical
-labels fixed-width characters. Keep motion in the camera and respect the
-existing reduced motion setting.
+You can also import Mermaid. After expansion, edit the objects on the board.
+Reapplying the source regenerates the diagram. Use the
+[animation editor](ANIMATION.md#write-a-script) for motion.
 
-## Boundaries
+Open **Templates** to browse workshop boards, workflows, BPMN diagrams and
+presentations. Use Ctrl/Cmd + F to search. Enter inserts the first match
+beside your work. Shift + Enter presents it. Preview colors with the Iris,
+Coast, Citrus and Midnight swatches. Undo removes a whole insertion.
 
-Text formatting applies to the whole label. Partial-word rich text would
-need a separate document representation for styled spans. Manually sized labels scale on resize and only reflow on typing. Auto fit also adjusts the size as you type. The diagram
-starters are freely editable graphs. They do not automatically rearrange
-siblings when a node is added. The autoplay interval belongs to the current session. Authored move durations
-travel with the document. Presenter-only speaker notes remain an open journey.
+On Agile boards, drag a sticky until its center crosses into a new column.
+The badges count visible cards. Editing a badge switches it to a manual label.
 
-## Project a workshop
+## Find and reuse work
 
-| Journey | Interaction to check |
+Click the minimap icon beside **Frames and layers**. Click the map to jump or
+drag the violet viewport to pan. Toggle the icon again to close it. Use **Fit**
+to bring the entire board into view.
+
+Press Ctrl/Cmd + F to search the board. Enter and Shift + Enter cycle through
+visible matches. Escape closes the results. Copy or duplicate a frame to
+include its artwork and nested slides. Cut and Delete affect selected objects.
+
+## Build a presentation on the board
+
+Open **Presentations** with the screen icon at the top right. On a phone,
+open **Scenes** first. Start with **+**, choose a template, or select frames
+and choose **Create from selected frames**. Use the pen beside the presentation
+name to rename the entire deck. The pen beside **Slides** renames one slide.
+
+- **Arrange** — Add a slide beside, below or inside the selected slide. Pan to
+  another part of the board and use the plus under the map to add a slide there.
+  Drag a slide on the map to move it with its nested slides and attached layers.
+  The map icon below the preview moves the entire presentation to your view.
+- **Sequence** — The numbers on the map show playback order. Use the arrows in
+  the slide list to change that order without moving anything. Click a map region
+  or a row to focus it. The fit icon shows the whole presentation.
+- **Animate** — Use the motion, timeline and code icons beside the active title.
+  Under **Layers**, choose an object to edit its click action. The timeline icon
+  next to the Layers tab adds the selected object to the slide's entry animation.
+- **Rehearse** — Play the whole deck or start at a slide. Click a nested slide
+  to enter it, use ↑ to go up a level and Escape to return to the panel.
+  On a custom deck with two or more slides, enable **∞**. Advancing past the
+  last slide zooms through a miniature of the first and starts the next lap.
+
+## Interactive presentations
+
+Press the play icon on a presentation tile to insert it and start presenting.
+
+| Template | How to explore |
 | --- | --- |
-| Present on a TV | Choose the cast icon next to Overview. Select a display, then jump between two animation cues. Check the picture and caption on the receiver while the timeline stays on the laptop. Leaving playback must end this session before the editor appears. |
-| Draw for a room | Open the audience window from Share. Move it onto the second display, press F and draw on the board. Open a menu, then pan the camera. The board moves on both displays and menus stay private. Close the window and check that the cast icon resets. |
-| Recover from a blocked connection | Deny pop-ups or cancel the device chooser. Check for an explanation and another chance to choose a destination. Escape dismisses the picker and keeps the slide open. |
+| Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
+| Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |
+| Falcon 9 launch | Follow [Demo-2](ANIMATION.md#falcon-9-flight-film) from Kennedy to the space station. Jump to any of 40 shots, from the engine layout to Dragon’s final approach and docking. |
+| Storyboard | Edit three shots and their camera transitions before presenting. |
+| Cutscene | Open the sunrise scene to animate the title, sun and camera on independent tracks. |
+| Linked animation | Follow a signal across three slides with automatic handoffs. |
+| Infinite zoom | Dive through a repeating geometric scene. Select Infinite out in the timeline to reverse it. |
+| Project pitch | Click **Next chapter** to follow a two-step camera move. |
+| Zoomable topics | Click a topic to enter it. Click **Map** or press ↑ to return to its parent. |
+| Ultrazoom | Travel from orbit to a cell. On the last slide, click the miniature or press → to dive into the first slide again. |
+| Infinite garden | Watch a continuous loop of six editable floral patterns. Pause to explore. Reduce motion starts it paused. |
 
-## Preview, direct and share a film
+Open the **Scenes** clapperboard at the top right to find scenes and actions across
+the page. Click a name to locate it, the pen to edit, or Play to
+test it. The counts filter scenes, triggers and scripts. Select an active count
+again to show everything. The gallery icon opens the four scene templates.
 
-| Journey | Interaction to check |
+Each insertion has its own presentation path. Use **Presentations** in the top
+right to switch between them after exiting a talk. To group your own frames,
+select them together and choose **Arrange → Create presentation**. Use
+**Release from presentation** to detach selected custom frames.
+
+## Add motion and buttons
+
+**Choreograph a presentation** with the **Camera moves** icon in the selection
+toolbar. On narrow screens, use **Arrange → Slide motion…** on a frame or
+**Arrange → Presentation button…** on a shape, note or label. The board needs
+at least one visible frame.
+
+1. Select a frame to define how the camera enters it during slide navigation.
+   Select a button to build a separate route through one or more frames.
+2. Click the preview to center the view. Drag a corner to zoom and turn, or
+   type the zoom, angle and offsets. Set the duration and easing for each move.
+3. Duplicate a move, change its framing and use the arrows to reorder it.
+   Play rehearses the sequence on the canvas. Escape brings the draft back.
+4. Save once for the whole sequence. Click the button while presenting or
+   use **Arrange → Test button**. Delete all moves and save to clear the action.
+
+**Add keyframes** with the timeline icon inside Camera moves. Scrub the
+ruler, add an object and reposition it on the stage. Use **Transition** for
+a quick slide change, or open **Code** to write motion with variables,
+arithmetic, repeat blocks and links to other slides. Select an object track
+and open **Actions** to group parts, change text, visibility or color, or name
+a cue at the playhead. Add captions to explain close-ups during playback. The [animation
+guide](ANIMATION.md) walks through a cutscene, a script and an infinite zoom.
+The top playback controls scrub the animation. The bottom controls navigate
+the slide path. The board remains editable after you exit.
+
+## Navigate a presentation
+
+Select a frame and choose **Present**. Without a selection, playback
+starts at the first visible frame. Use **Frames and layers** to pick another.
+
+| Task | Control |
 | --- | --- |
-| Explore a deck | Move across a gallery cover. Inspect different scenes without inserting a board or starting playback. Repeat with reduced motion and a stationary cover. |
-| Study the launch | Start Falcon 9 launch, open the cue list and jump to Merlin bells. Scrub across ignition and return to an earlier cue. The rocket stays vertical until clear of the tower. Compare the shock diamonds with the expanding vacuum plume and check that captions stay readable during both camera moves. |
-| Keep a close-up in context | Jump to Engine layout. Check that the inset outlines the engine diagram and returns to a wide view after Center bell. Pause on Contact in Rendezvous and step to Hard capture. Both times should survive a paused-link reload. |
-| Direct a group | Add an object lane, choose Actions and Move together, then rotate the group. Seek backward through a visibility or label change and verify that leaving playback restores the board. |
-| Review remotely | Pause the flight on a close-up and reload the URL. Compare its camera and cue with the API's paused state. The original source stays editable in Code. |
+| See the path | Home opens the overview. Click a frame to fly there. End jumps to the last frame. |
+| Step through slides | Use Left and Right or Page Up and Page Down. Enter advances. Click the counter to jump by name. |
+| Pause or resume | Space toggles an animation and advances an ordinary slide. Pan and zoom to inspect details. |
+| Rewind an action | **Back** returns to the start of the current move, then steps through earlier moves. Outside a script it goes to the previous slide. |
+| Play automatically | The clock sets speed and looping. Playback starts at five seconds per frame by default. |
+| Hide controls | Press H or choose **Hide controls** in the clock menu. Press H again or tap empty space to restore them. |
+| Return | Use the house icon to return to the gallery or board. Escape leaves playback. |
+
+Enable **Reduce motion** in the zoom menu for instant transitions.
+
+## Project to a TV or second display
+
+On the website, choose the **cast icon** at the top right or **Share → Project
+to a display**. During a presentation, use the cast icon beside Overview. On very
+narrow screens it lives in **Playback settings**.
+
+- **TV or projector** opens the browser’s [device picker](https://developer.chrome.com/blog/present-web-pages-to-secondary-attached-displays/).
+  Use HTTPS or localhost. Support depends on the browser and the receiver.
+- **Audience window** opens a clean view. Move it to a connected display.
+  Press **F**, double-click, or use the full-screen icon. Allow pop-ups for
+  the site if prompted. For Chromecast, use [Chrome’s Cast command](https://support.google.com/chrome/answer/3228332)
+  in the audience window and choose the tab source.
+
+You can switch tabs while projecting. Playback and captions continue from the
+same clock while the browser lets the page run. Freezing or discarding the
+tab, or putting the computer to sleep, can still interrupt projection.
+Use the original tab to draw, pan, zoom, navigate slides
+or scrub an animation. Viewers see the current board view and scripted
+captions. Toolbars, selection handles, collaborator cursors and camera insets
+stay on your screen. The audience view uses browser fonts and SVG rendering,
+so type and sketch effects can differ slightly.
+
+Choose the active cast icon and **Stop projecting** to disconnect.
+Projection started during playback ends when you leave the presentation.
+Projection started from the board continues when you return to editing.
+Closing the audience window or leaving the site ends the session.
+
+## Share a board or a view
+
+In the web app, use **Share** to create a room and copy the edit link.
+Only the creator can copy a separate view-only link. Treat both links as
+secrets. Participants share edits, comments and cursors. The timer runs
+on your own device.
+
+For local testing, [start the relay](CONTRIBUTING.md#run-the-app) at
+`http://127.0.0.1:8480`. To collaborate across devices, open the app with
+`?relay=https://your-relay.example`, replacing the example address with a
+[trusted relay](SECURITY.md#protect-your-board) reachable by everyone.
+
+**Share a specific view** by copying the browser address after selecting a
+demo item, opening a slide or zooming into a detail. For example, open
+[slide three of Ultrazoom](https://e6qu.github.io/e6paint/?demo=1#demo/ultrazoom/coast/slide/3).
+A fresh tab rebuilds that example in a temporary board with playback paused.
+Demo links show the built-in content. To share your own slides or edits, use
+a collaboration room and copy the view link at the destination. A local
+`#board/…` address alone only points into your own saved board.
+
+## Save and export
+
+The regular editor restores your local board from browser storage or the
+desktop cache. On desktop, set `E6PAINT_BOARD_DIR` to choose a folder for
+`board.e6p` and exports. If the editor cannot read a local board, autosave
+pauses to protect the original. Export new work before closing. A confirmed
+local reset replaces the board.
+
+Use the three-dot menu to export SVG, PNG or JSON. SVG and PNG include
+uploaded images. Use SVG for widely spaced objects. The browser PNG worker
+limits the output buffer to 256 MiB, or 8192 × 8192 pixels for a square.
+
+## Shortcuts and gestures
+
+Use Ctrl on Windows and Linux or Cmd on macOS for the shortcuts below.
+
+| Task | Shortcut |
+| --- | --- |
+| Pan | Wheel, two fingers, Space + drag, middle drag or right drag |
+| Zoom around the pointer | Pinch or Ctrl/Cmd + wheel |
+| Select or pan | V for Select, H for Hand |
+| Draw | P Pen, E Eraser, S Shapes, O Ellipse, A Arrow, L Line |
+| Add content | N Sticky, T Text, F Frame, C Comment |
+| Switch by number | Keys 1–9 activate Select, Hand, Pen, Rectangle, Ellipse, Arrow, Text, Sticky and Frame in order |
+| Select several | Drag on blank space or Shift-click objects. Ctrl/Cmd + A selects all visible unlocked objects. |
+| Move | Arrow keys nudge. Hold Shift for ten-point steps. |
+| Copy, cut or paste | Ctrl/Cmd + C, X or V |
+| Duplicate | Alt/Option + drag or Ctrl/Cmd + D |
+| Group or ungroup | Ctrl/Cmd + G or Ctrl/Cmd + Shift + G |
+| Rotate or reorder | R rotates 15°. Use `]` to bring to front and `[` to send to back. |
+| Edit a label | Enter, F2 or double-click. Escape finishes editing. |
+| Bold, italic or underline | Ctrl/Cmd + B, I or U |
+| Undo or redo | Ctrl/Cmd + Z or Ctrl/Cmd + Shift + Z |
+| Search | Ctrl/Cmd + F |
+| Expand diagram code | Ctrl/Cmd + Enter |
+| Export SVG or PNG | Ctrl/Cmd + E or Ctrl/Cmd + Shift + E |
+
+[Quickstart](docs/quickstart.md) · [Board API](API.md) · [All guides](README.md)

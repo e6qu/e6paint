@@ -1,11 +1,17 @@
 # Connect an agent to e6paint
 
-Start with the **private board** to try scripting and screenshots. Choose
-**shared board** to see edits in the desktop app or a local browser tab.
-The two modes use separate boards unless you explicitly connect to a host.
+[Private board](#private-board-in-codex) · [Shared board](#shared-board-in-codex) · [Test a connection](#verify-the-connection) · [Troubleshooting](#troubleshooting)
+
+Choose how your Model Context Protocol (MCP) client reaches a board.
+
+| Goal | Connection |
+| --- | --- |
+| Give the agent its own board | Start `e6-app mcp` over stdio. |
+| See edits in the CLI, desktop app or a local browser | Connect to the running host at `http://127.0.0.1:7456/mcp`. |
+| Share a host with a stdio-only client | Start `e6-app mcp --connect` with the host's token and port. |
 
 Build the native executable from the repository root with the project's
-[Rust toolchain and build prerequisites](README.md#quick-start). Run these
+[build prerequisites](CONTRIBUTING.md#prerequisites). Run these
 commands in a macOS or Linux shell.
 
 ```sh
@@ -51,8 +57,7 @@ arguments in clients with a graphical stdio setup screen.
 
 ## Shared board in Codex
 
-Use this **instead of the private registration**. If you already registered
-the private server under this name, remove that entry first with
+If you already registered a private server under this name, remove that entry with
 `codex mcp remove e6paint`.
 
 From the repository root, start a local host and register its Streamable
@@ -62,19 +67,22 @@ Codex from the same shell so it inherits the same token.
 ```sh
 export E6PAINT_API_TOKEN="$(openssl rand -hex 32)"
 target/debug/e6-app --api &
-codex mcp add e6paint --url http://127.0.0.1:7456/mcp --bearer-token-env-var E6PAINT_API_TOKEN
+```
+
+When the host reports that it is listening, verify access and start Codex.
+
+```sh
 target/debug/e6-app read
+codex mcp add e6paint --url http://127.0.0.1:7456/mcp --bearer-token-env-var E6PAINT_API_TOKEN
 codex
 ```
 
-Wait for the host to report that it is listening before running `read`.
 The configuration stores the token variable's name. If the host restarts
 with a new token, restart the client with the same value. Keep the token
 out of chat, URLs, source control and logs. A connected client can edit,
 export, reset the board and obtain available room links.
 
-Choose **one** host on a port. Replace the desktop launch line above
-with the desired host command.
+Run one host per port. Choose the launch command for your board.
 
 | Command | What the agent controls |
 | --- | --- |
@@ -125,7 +133,8 @@ For every operation, `board_<op>` takes the fields you pass to
 `e6-app <op>`. HTTP clients add `"op":"<op>"` to the same fields and POST
 to `/api/v1/command`. Inspect the complete catalog with `e6-app tools`
 or one operation with `e6-app create --help`. The [API reference](API.md)
-includes gestures, diagrams, templates, decks, scripts, lessons and export.
+covers drawing, presentations, scripts, lessons and export. See the
+[CLI example](README.md#cli) to edit the same board from a terminal.
 
 ## Troubleshooting
 

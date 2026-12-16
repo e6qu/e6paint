@@ -1,34 +1,43 @@
-# Security Policy
+# Security policy
 
 ## Supported versions
 
-| version | support |
-|---------|---------|
-| 1.0.x   | security fixes |
+The 1.0.x series receives security fixes.
 
 ## Reporting a vulnerability
 
-Please use [GitHub Security Advisories](https://github.com/e6qu/e6paint/security/advisories/new)
-to report vulnerabilities privately. Do not open public issues for security reports.
+Report vulnerabilities privately through
+[GitHub Security Advisories](https://github.com/e6qu/e6paint/security/advisories/new).
+Include the version, affected host, reproduction steps and impact. Remove
+tokens, room URLs and private board content. Keep security reports out of
+public issues.
 
-You will get an acknowledgment within a few days, and a fix or a mitigation plan
-before any public disclosure.
+Expect an acknowledgment within a few days and a fix or mitigation plan
+before public disclosure.
 
-## Scope notes
+## Protect your board
 
-- The **relay** (`e6-relay`) is the trusted server component: it holds room
-  snapshots in SQLite and gates writes with capability tokens (write token) and
-  presence-only participation (read token). Tokens are opaque UUIDs minted at
-  room creation and carried in share links — treat share links as secrets.
-- The **web client** is static WASM served from GitHub Pages; it stores the
-  board in the browser's OPFS (local-only) and talks to the relay configured
-  via `?relay=` (default: `http://127.0.0.1:8480` for local development).
-- Board content is **not encrypted** in transit beyond TLS termination at your
-  proxy, and **not encrypted at rest** in the relay's SQLite file — deploy the
-  relay on infrastructure you trust.
+- **Local storage.** The web editor saves your board in the browser's
+  origin private file system. Clearing site data can remove your work.
+  Protect desktop board directories and exported files as private data.
+- **Room links.** Anyone with an edit link can change the room. A viewer
+  can read the board and participate in presence. Protect both links as
+  secrets. The [relay](DESIGN.md#9-collaboration) stores unencrypted
+  snapshots in SQLite. Host it on infrastructure you trust and use TLS
+  through a reverse proxy for remote access. The default development relay
+  is `http://127.0.0.1:8480`.
+- **API and MCP.** Only authorize trusted clients. They can read board
+  content, capture screenshots, export data and make destructive changes.
+  Keep the [API listener](API.md#choose-a-host) on loopback. Without a token,
+  local processes can control the board. Set `E6PAINT_API_TOKEN` on the host
+  and client. The [browser bridge](API.md#connect-a-local-web-board) requires
+  a token. Enter it only in the trusted local tab.
+- **Projection.** Check the audience view before presenting. Anyone watching
+  the display sees the current viewport and captions. [Stop projection](UX.md#project-to-a-tv-or-second-display)
+  before moving to private material.
 
 ## Known accepted risk
 
-- RUSTSEC unmaintained advisories on the transitive `loro -> im/sized-chunks`
-  chain are documented as accepted upstream (no fix exists); `cargo audit`
-  runs in CI and must stay free of vulnerabilities.
+CI runs `cargo audit` and must stay free of vulnerabilities. The project
+accepts the unmaintained dependency advisories for `im` and `sized-chunks`
+in the transitive Loro dependency chain. [Audit instructions](CONTRIBUTING.md#dependency-audit)

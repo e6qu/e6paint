@@ -1,16 +1,25 @@
 # Build your first animated scene
 
-[Start on an empty canvas](https://e6qu.github.io/e6paint/#demo/lesson/1). Click the book beside Templates to open the same workshop from the board. On a phone, open Templates and tap the book. Practice runs in a separate document. You make every frame and object. Each lesson has a working example, a small change to make and the syntax for that change. The lesson menu lets you revisit your work and skip ahead. A link shares the lesson number only.
+[Open lesson one](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Animation reference](ANIMATION.md#reference) · [Terminology](docs/terminology.md)
+
+From the board, click the book beside **Templates**. On a phone, open
+**Templates** first. You start with a blank practice canvas. Build a scene,
+run an example and change one instruction at a time. Use the lesson menu to
+return to a draft or skip ahead. Sharing a lesson link shares its number only.
 
 ## Before you write a script
 
-1. **Make a frame.** Pick a background color and create a frame. A frame sets the edges of a shot. The area inside it is your stage. The dotted work surface outside the frame will never appear in the film.
-2. **Draw an object.** Pick a circle, a rectangle or a triangle. Pick a contrasting color and drag inside the frame to size the shape, or tap to place one. Leave some room above it and to its right. For example, draw a gold circle in a dark blue sky. This could become a rising sun.
-3. **Inspect your work.** Look at the objects list. Each item has a script name starting with @. Click a name to rename it. For example, change @circle to @sun. Select an object to find it on the canvas. Drag to move it. You can draw more objects or undo a change.
-4. **Animate.** Open the script editor. It starts empty. Type one line at a time or choose **Try example** to preview a working script in the empty editor. Compare it with the numbered example. Follow **Your turn** to add or change a line, then choose **Run script**. The unchanged example previews the starting point. Only your edit can meet the goal. Return to the drawing tools whenever you want to change the scene.
-5. **Keep your work.** Drafts last for this session. Use Keep on board to copy your scene and last checked draft to the real board. In a shared room that is a shared edit. Export a temporary demo board before leaving it.
+1. **Make a frame.** Choose a background and create a frame. Its edges define the shot.
+2. **Draw an object.** Pick a circle, rectangle or triangle. For a sunrise, try a gold circle against a dark sky. Drag inside the frame to size it or tap to place it. Leave room above and to the right for movement.
+3. **Name it.** In **Objects in this scene**, click a name such as `@circle` and rename it `@sun`. Select an object to locate it on the canvas. Drag to move it.
+4. **Animate.** Open the empty script editor. Type the numbered example or choose **Try example**. Follow **Your turn** to add or change a line. Choose **Run script** to check your edit. Running the unchanged example previews the motion and leaves the exercise open.
+5. **Keep your work.** Drafts last for this session. **Keep on board** copies the scene and last checked draft to your board. Everyone in a shared room sees this edit. Export a temporary demo board before leaving it.
 
-The examples use @stage for the first frame, @circle and @partner for two shapes, @label for text and @destination for the second frame. The guide uses the names of the objects you drew. Type @ to see suggestions and press Tab to complete a name. Replace ms with a time in milliseconds. Square brackets mark optional parts. The sample edit is one possibility. Try your own values, wording and timing.
+The examples below use `@stage` for the frame, `@circle` and `@partner` for
+two shapes, `@label` for text and `@destination` for a second frame. The
+interactive guide substitutes your names. Type `@` for suggestions and
+press Tab to complete a name. Replace `ms` with milliseconds. Square brackets
+mark optional parts. Each sample edit is one way to solve the exercise.
 
 | Section | Start here |
 | --- | --- |
@@ -20,7 +29,10 @@ The examples use @stage for the first frame, @circle and @partner for two shapes
 | Generating motion | [Reuse a number](https://e6qu.github.io/e6paint/#demo/lesson/12) |
 | Camera effects and linked scenes | [Skew the view](https://e6qu.github.io/e6paint/#demo/lesson/15) |
 
-Use Space to pause or continue and the arrow keys to change lessons outside the text editor. Ctrl/Cmd + Enter runs your draft. Drag the time slider to inspect a pose. On desktop click a diamond to jump to a key. With reduced motion on, use the slider or the linked scene arrow. [Full language reference](ANIMATION.md#reference).
+Press **Ctrl/Cmd + Enter** to run a draft. Outside the editor, Space pauses
+or resumes playback and the arrow keys change lessons. Drag the time slider
+to inspect a pose. On desktop, click a diamond to jump to a keyframe.
+With reduced motion on, use the slider or the linked scene arrow.
 
 ## First movement
 

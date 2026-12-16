@@ -1,6 +1,8 @@
 # e6paint board API
 
-[Set up MCP in Codex or another client](MCP.md) · [Test an animated scene](MCP.md#verify-the-connection)
+[CLI quickstart](README.md#cli) · [MCP setup](MCP.md) · [Terminology](docs/terminology.md)
+
+[Commands](#send-commands) · [Names](#address-elements-by-name) · [Screenshots](#see-the-current-board) · [Drawing](#draw-and-present) · [Styles](#resize-and-reuse-a-style) · [Presentations](#arrange-presentations) · [Scenes](#inspect-scenes) · [Scripts](#animation-programs) · [Lessons](#interactive-lessons)
 
 Every board host accepts the same JSON command objects. A command acts on the
 current board, including its selection, camera, undo history and presentation.
@@ -9,7 +11,10 @@ another client may be editing. Separate commands can interleave.
 
 ## Choose a host
 
-Build with `cargo build -p e6-app`. The examples assume `target/debug` is on PATH.
+Build with `cargo build --locked -p e6-app` from the repository root.
+Start one host before using the CLI. For a temporary board, run
+`target/debug/e6-app serve` and use another terminal for the examples.
+For a token-protected example, follow the [README](README.md#cli).
 
 | Command | Board owner |
 | --- | --- |
@@ -223,7 +228,7 @@ Any member slide identifies its presentation. All indices are zero-based.
 | `layer` | `slide`, layer `id`, `index` counting from the front. Use toolbar `Panel.ToggleLock` and `Panel.ToggleHidden` with a layer ID to lock or hide it. |
 | `infinite` | `slide`, `enabled`. Link the last visible slide of a custom deck back to the first through a zoom transition. |
 
-## Inspect a page
+## Inspect scenes
 
 Use `{"op":"scenes"}`, `e6-app scenes` or the MCP tool `board_scenes` with
 `{}` to inspect the whole board, including other decks. Open the visual panel
@@ -231,7 +236,7 @@ with `{"op":"panel","tab":"Scenes"}`. The query is read-only and available to
 viewers. It returns counts and a single `entries` array. The counts overlap.
 
 - `scenes` counts all frames. A visible frame has a zero-based `index` in the
-  full page order. Use it with toolbar `BeginPresentation` from the board.
+  board-wide playback order. Use it with toolbar `BeginPresentation` from the board.
 - `triggers` counts objects with a saved action. A frame runs it on `enter`.
   A button runs it on `click` via `activate_button` with the entry's `id`.
   `source_frame` identifies where the button lives. `targets` lists camera
@@ -318,10 +323,10 @@ shows live playback and supports editor screenshots.
 
 | Action kind | Extra fields and result |
 | --- | --- |
-| `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. Once the scene is ready, `example` and `edit` use the actual IDs. The response includes the argument pattern in `syntax`, instructions in `task` and the line number in `location`. |
+| `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. Once the scene is ready, `example` and `edit` use the practice objects’ current `@name` references. The response includes the argument pattern in `syntax`, instructions in `task` and the line number in `location`. |
 | `open`, `close` | Resume practice or return to the board. |
 | `select` | `lesson` from 1 through 17 restores that draft. Fresh drafts are empty. Nothing runs automatically. |
-| `frame` | Choose an opaque ARGB `fill` to create a 960 × 540 frame. Up to two frames fit in the workshop. |
+| `frame` | Choose an opaque ARGB `fill` to create a 960 × 540 frame. The practice canvas holds up to two frames. |
 | `build` | Edit the first or second frame by ordinal `frame` (1 or 2). |
 | `draw` | Supply `shape` (ellipse, rect, triangle or label), `fill`, `x`, `y`, `width` and `height`. For labels also supply `text`. |
 | `move` | Move an object by `id` to `x`, `y`. Drawing and moving use the top left corner relative to the active frame. Returned bounds use board coordinates. |
@@ -329,16 +334,16 @@ shows live playback and supports editor screenshots.
 | `undo` | Undo the last practice drawing change or rename. |
 | `write` | Open the editor once the required objects exist. |
 | `run` | Supply `source` to preview and check the goal. Errors keep the draft available for correction. |
-| `reset` | Clear the current script. Read the example separately. The former `answer` action has been removed. |
+| `reset` | Clear the draft. Use `read` to retrieve the example. |
 | `play`, `pause`, `replay` | Resume, pause or restart the last valid run. |
 | `seek` | `time_ms` samples the active scene and pauses it. |
 | `follow` | Open the linked frame, including when reduced motion prevents automatic advance. |
-| `keep` | Insert a copy of the scene and current previewed script on the actual board as one edit. Requires write access. |
+| `keep` | Insert a copy of the scene and current previewed script on your board as one undoable edit. Requires write access. |
 
-After opening the course on an empty practice document, send these commands
+After selecting lesson one on an empty practice canvas, send these commands
 one at a time. Use the returned `elements[].reference` for script targets.
 
-```json
+```jsonl
 {"op":"tutorial","action":{"kind":"frame","fill":4280624723}}
 {"op":"tutorial","action":{"kind":"draw","shape":"ellipse","x":400,"y":320,"width":120,"height":120,"fill":4294950212}}
 {"op":"tutorial","action":{"kind":"write"}}
@@ -359,7 +364,7 @@ practice artwork, drafts and progress in memory. A new host starts fresh.
 
 Use the [animation language](ANIMATION.md) for a single scene and write
 general board automation in your own client. The following example uses
-JavaScript to create a board, find a card by its text and animate that card
+JavaScript to insert a Kanban board, find a card by its text and animate it
 and the camera independently. Run it in the browser app.
 
 ```js
@@ -388,7 +393,7 @@ await send({op: "toolbar", command: {Animation: {time_ms: 900, playing: false}}}
 
 | Operation | Fields and behavior |
 | --- | --- |
-| `get_script` | `id` or @name in the `id` field. Returns the ID, reference, numeric `script`, `named_script` and simple `button` steps. |
+| `get_script` | Pass a numeric ID or `@name` in the `id` field. Returns the ID, reference, numeric `script`, `named_script` and simple `button` steps. |
 | `name_element` | `id`, `name`. Set a unique script name like `@sun`. The leading @ is optional here. Saved scripts keep their targets. |
 | `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks`, total `events`, ordered `cues` and expanded `source` and `named_source`. Keep the original text to retain expressions. |
 | `preview_script` | `source`, optional `time_ms` to open paused. Preview leaves the document intact. Use `ExitPresentation` to return. |
@@ -399,7 +404,7 @@ await send({op: "toolbar", command: {Animation: {time_ms: 900, playing: false}}}
 Use the same fields with the CLI subcommands or the named MCP tools
 `board_name_element`, `board_check_script`, `board_preview_script`, `board_set_script` and
 `board_toolbar`. A viewer can check, rehearse and seek. Only an editor can
-save. `read.elements[].reference` gives the current @name. Use `named_script`
+save. `read.elements[].reference` gives the current `@name`. Use `named_script`
 to edit a script by name or `script` to access the same program with stable
 numeric IDs. The API accepts either form, including mixed scripts. Inspect
 `read.presentation.animation` for the stage, time, duration, mode, next
@@ -407,8 +412,7 @@ frame and running state. It is null outside an animation. Slide autoplay
 has its own `presentation.playing` flag. For a reproducible screenshot,
 seek to a paused time before calling `board_screenshot`.
 
-The same [animation language](ANIMATION.md#reference) works in the studio,
-browser, CLI and MCP. Each entry in `presentation.animation.cues` contains
+Each entry in `presentation.animation.cues` contains
 `label` and `time_ms`. The current `cue` is the latest label at or before
 the playhead, or null before the first cue. The sampled `caption` holds
 the current subtitle, or null during a gap. The `locator` boolean indicates
@@ -416,16 +420,22 @@ whether the script requests a scene inset at the playhead. To inspect a named mo
 fresh board, use the same commands as the player.
 
 ```js
+const send = request => window.e6paint.command(request)
 await send({op: "settings", reduced_motion: true})
 await send({op: "insert_template", template: "LaunchSequence", present: true})
 const {presentation} = await send({op: "read"})
 const stop = presentation.animation.cues.find(c => c.label === "Merlin bells")
 if (!stop) throw new Error("Missing engine close-up")
 await send({op: "toolbar", command: {Animation: {time_ms: stop.time_ms, playing: false}}})
-const photo = await send({op: "screenshot", scope: "editor"})
+const photo = await send({op: "screenshot", scope: "viewport"})
+console.log(photo.width, photo.height, photo.mimeType)
 ```
 
-The example changes the host’s reduced-motion preference. Restore the prior
+The PNG is in `photo.base64`. To include playback controls, use `scope: "editor"`
+in a visible, running editor. If a browser capture times out, bring the tab
+to the foreground or use `viewport` for the artwork alone.
+
+This example changes the host’s reduced-motion preference. Restore the prior
 setting when finished. Events change display copies only, so the authored
 labels in `read.elements` stay intact.
 
@@ -499,9 +509,9 @@ object. A resize, undo, selection change or explicit override on `create` leaves
 them alone. Read `settings.defaults` to inspect the defaults. The `defaults`
 field on `settings` replaces the entire set, so send the previous object with
 the desired changes to retain the remaining choices. An empty object resets
-the tools. The existing top-level settings such as `pen` still work individually.
+the tools. To change one tool, set a top-level field such as `pen`.
 
-```json
+```jsonl
 {"op":"settings","pen":{"width":6,"color":4280189440}}
 {"op":"settings","defaults":{}}
 ```
@@ -513,7 +523,7 @@ defaults preserves pins. Passing `defaults: {}` through the API clears them.
 The minimap is a separate session setting. Toggle it through the toolbar
 or set visibility explicitly.
 
-```json
+```jsonl
 {"op":"settings","minimap":true}
 {"op":"toolbar","command":"ToggleMinimap"}
 ```
@@ -542,7 +552,7 @@ trusted app tab at a loopback HTTP origin, enter the following in the console.
 const disconnect = await window.e6paint.attach(7456, prompt("API token"))
 ```
 
-The CLI, HTTP and MCP now target that tab. Only one tab can attach. Call
+The CLI, HTTP and MCP target the attached tab. Only one tab can attach. Call
 `disconnect()` to end the connection. Closing the tab also disconnects it.
 The bridge grants clients the tab's board access, including the ability to
 obtain room links from an editing session. Protect the token like an edit link.
@@ -561,7 +571,9 @@ supports `server/discover`, `ping`, `tools/list`, `tools/call`, `resources/list`
 `resources/read` and `resources/templates/list`. Discovery and documentation
 responses include private cache metadata. Older clients can send `initialize`
 and use the negotiated 2025-06-18 or 2025-11-25 version in the HTTP header.
-See the [setup guide](MCP.md) for stdio and HTTP configuration. Each command has a named tool, such as `board_select`,
+See [MCP setup](MCP.md) for stdio and HTTP configuration.
+
+Each command has a named tool, such as `board_select`,
 `board_settings` or `board_screenshot`. Supply just its fields as arguments.
 The compatible `board_command` accepts the full command including `op`.
 Keep the `Mcp-Name` header equal to the requested tool name or resource URI

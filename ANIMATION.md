@@ -1,21 +1,19 @@
 # Animate a board
 
-**New to scripting?** [Open lesson one](https://e6qu.github.io/e6paint/#demo/lesson/1)
-or follow the [written course](TUTORIAL.md). Start with a blank canvas.
-Create the frame and draw your own objects. Each lesson starts with
-an empty editor beside a numbered example. Type the script yourself or
-press **Try example**. Follow **Your turn** to change the highlighted line
-or add an instruction after it. The guide shows the argument order and
-a sample edit using your own objects’ names. Run the changed script to check it.
-The [reference](#reference) covers the 20
-instructions. For remote practice see [Interactive lessons](API.md#interactive-lessons).
+[Interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Written lessons](TUTORIAL.md) · [Terminology](docs/terminology.md)
+
+For your first animation, draw a frame and a shape in the tutorial. Run
+the example, then change one line using the syntax under **Your turn**.
+If you already have a scene, [add a keyframe](#first-keyframe),
+[write a script](#write-a-script) or [look up an instruction](#reference).
+
+[Linked scenes and infinite zoom](#infinite-zoom-and-linked-scenes) · [Example film](#falcon-9-flight-film) · [Practice API](API.md#interactive-lessons)
 
 ## From practice to your own slide
 
-Run your script in the workshop and choose **Keep on board** to insert
+Run your script in the tutorial and choose **Keep on board** to insert
 your work. Names already taken on the board get a numeric suffix. The other
-lessons stay in the workshop. To start directly on the board instead, follow
-these steps.
+lessons stay in the tutorial. To animate an existing slide, follow these steps.
 
 1. Draw a frame and place a shape inside it. Select the frame, open Camera
    moves, then Code. Use the book icon to revisit a lesson without closing
@@ -55,62 +53,6 @@ shows the subset written as animation programs. If the panel reports an issue,
 click the count to isolate the broken actions. Edit a target or unhide the
 missing scene in Layers, then check the panel again.
 
-## Falcon 9 flight film
-
-Choose **Templates → Scenes → Falcon 9 launch** and press the play icon.
-The four linked slides run for 5 minutes 43.6 seconds. Use the cue menu
-in the top bar to pause on a planned event or a detail shot. Press Space
-to continue. A paused link preserves the exact camera and object poses.
-
-| Slide | Playback | Details to inspect |
-| --- | --- | --- |
-| Countdown | 109.6 s | Crew access arm, escape and power status, engine chill, nine-engine layout, bell details, ignition, shock diamonds and vertical tower clearance |
-| Ascent | 110.2 s | Pitch-over, Max Q, cutoff, stage separation, vacuum engine, grid fins, landing legs and recovery |
-| Orbit | 51.8 s | Adapter, capsule and trunk separation, nosecone hinge and docking port |
-| Rendezvous | 72 s | Overnight jump, station-relative motion, Harmony, approach hold, soft and hard capture |
-
-The 40 cues include close-ups between mission milestones. Try **Shock diamonds**
-at 87.5 seconds in Countdown, then **Vacuum ignition** at 49 seconds in Ascent.
-Watch the bright cells in the first shot and the broad, fading fan in the
-second. The [ESA plume explainer](https://blogs.esa.int/cleanspace/2016/03/01/what-happens-in-a-rocket-plume/)
-describes how changing pressure affects exhaust expansion. Cell spacing,
-brightness and the fan profile are stylized to make that contrast legible.
-[SpaceX’s Dragon overview](https://www.spacex.com/vehicles/human-spaceflight/)
-describes the trunk’s solar panels and capsule escape system.
-
-Try **Engine layout** at 47.8 seconds. The inset shows the wider scene and
-outlines the camera view in gold. To add it to another presentation, open
-the timeline and use **Actions → Show scene inset** at the start of a close-up.
-Move the playhead to the wide shot and choose **Hide scene inset**.
-Press H during playback to hide all controls, including this inset.
-
-The amber mission clock interpolates between milestones at a variable rate.
-The smaller event stamp stays at the planned time of the last milestone.
-The attitude needle follows the illustrated upper stack in the plane of
-the screen. The engine diagram switches from the first stage to the upper
-stage. The recovery close-up follows the booster separately.
-
-The stamps follow [NASA's May 30 Demo-2 launch plan](https://www.nasa.gov/wp-content/uploads/2020/08/spacex_demo-2_launch_timeline_may30_3.pdf).
-The plan lists entry burn twice. The illustration uses the first entry at
-T+07:15 and leaves the later interval to the landing sequence.
-[NASA's launch photo](https://www.nasa.gov/image-article/launch-of-nasa-spacex-demo-2-mission/)
-informed the vertical departure. The [NASA recovery account](https://apod.nasa.gov/apod/ap200613.html)
-identifies the drone ship. The vehicle follows the [SpaceX Falcon 9 overview](https://www.spacex.com/vehicles/falcon-9/fairing)
-and [Falcon User’s Guide](https://www.spacex.com/assets/media/falcon-users-guide-2025-05-09.pdf)
-for stage architecture, engine count and fins. The scene uses original board
-geometry. Scale, screen positions, attitudes, camera cuts, intermediate times
-and control indicators are illustrative. No individual Demo-2 gimbal traces
-were available in these sources. The bells use a neutral orientation in
-vehicle coordinates and the exhaust follows their axis. The panel and the
-animation do not provide measured flight telemetry.
-
-The last chapter jumps to May 31. It uses the final approach decision in
-[NASA’s rendezvous plan](https://www.nasa.gov/news-release/nasa-astronauts-launch-from-america-in-historic-test-flight-of-spacex-crew-dragon/)
-and the [station team’s docking report](https://www.nasa.gov/blogs/spacestation/2020/05/31/crew-dragon-docks-to-space-station/).
-Soft capture occurred at 10:16 a.m. EDT. Hard capture was complete at 10:27.
-The schematic shows all twelve hooks closed together at the end. Individual
-hook times and the intervening orbital manoeuvres are omitted.
-
 ## First keyframe
 
 1. Insert **Cutscene** from **Templates → Animation**. Select the outer frame
@@ -141,9 +83,9 @@ to the next slide.
 
 ## Direct a group and add cues
 
-Select an object lane and choose **Actions → Move together**. Pick other
+Select an object track and choose **Actions → Move together**. Pick other
 objects in the same frame. The first object stays the pivot while the others
-rotate and scale around it. A member can belong to one motion lane at a time.
+rotate and scale around it. A member can belong to one motion track at a time.
 Remove a member in the same menu to animate it separately.
 
 Scrub to a time, open **Actions**, type a name and choose **Set cue**.
@@ -151,10 +93,10 @@ Choose **Set text** to update the selected object's label instead.
 For commentary that stays readable through a camera move, type a line and
 choose **Set caption**. Move to a later time and choose **End caption**.
 Press H during playback to hide captions and controls together.
-**Show**, **Hide** and **Set color** affect the lane's lead object. The
+**Show**, **Hide** and **Set color** affect the track's first object. The
 list beneath the buttons lets you remove individual events at that time.
 Click a cue in the menu beside the playhead to return to its exact time.
-An author can keep a camera still and use a script containing only events.
+For a still camera, write a script containing only events.
 
 ## Write a script
 
@@ -163,7 +105,7 @@ click a suggestion or use the arrow keys and Tab. **Element names** copies
 a name to your clipboard. Replace `@stage` below with the name of your frame.
 
 To name an object, right-click it and choose **Rename @…**, or use the
-code icon beside it in **Layers**. In the workshop click its name in
+code icon beside it in **Layers**. In the tutorial, click its name in
 **Objects in this scene**. A name is independent of the visible label.
 Renaming updates saved references and practice drafts. Comments and
 captions keep their original wording.
@@ -329,7 +271,7 @@ timeline choose **Once**, then replace **End here** with a destination.
 The top controls pause, resume and scrub the current clip. Bottom controls
 navigate the presentation. Back visits earlier cues, then earlier keys and the prior scene.
 With reduced motion enabled, clips open paused and links do not advance
-automatically. Cued scenes open at zero so you can step through the story. You can still seek or step through the slides.
+automatically. Cued scenes open at zero so you can step through the story. Use the timeline to seek or step through slides.
 
 To inspect a detail, pan or zoom during playback. Objects freeze at the
 current time and you can move the camera freely. Space resumes the authored
@@ -339,3 +281,59 @@ view, then press H again to bring the controls back.
 To share a moment, pause a saved slide and copy the URL. The link includes
 the playhead and any camera adjustments you made while inspecting it. A catalog link
 rebuilds the original example. Share a room link for customized content.
+
+## Falcon 9 flight film
+
+Choose **Templates → Scenes → Falcon 9 launch** and press the play icon.
+The four linked slides run for 5 minutes 43.6 seconds. Use the cue menu
+in the top bar to pause on a planned event or a detail shot. Press Space
+to continue. A paused link preserves the exact camera and object poses.
+
+| Slide | Playback | Details to inspect |
+| --- | --- | --- |
+| Countdown | 109.6 s | Crew access arm, escape and power status, engine chill, nine-engine layout, bell details, ignition, shock diamonds and vertical tower clearance |
+| Ascent | 110.2 s | Pitch-over, Max Q, cutoff, stage separation, vacuum engine, grid fins, landing legs and recovery |
+| Orbit | 51.8 s | Adapter, capsule and trunk separation, nosecone hinge and docking port |
+| Rendezvous | 72 s | Overnight jump, station-relative motion, Harmony, approach hold, soft and hard capture |
+
+The 40 cues include close-ups between mission milestones. Try **Shock diamonds**
+at 87.5 seconds in Countdown, then **Vacuum ignition** at 49 seconds in Ascent.
+Watch the bright cells in the first shot and the broad, fading fan in the
+second. The [ESA plume explainer](https://blogs.esa.int/cleanspace/2016/03/01/what-happens-in-a-rocket-plume/)
+describes how changing pressure affects exhaust expansion. Cell spacing,
+brightness and the fan profile are stylized to make that contrast legible.
+[SpaceX’s Dragon overview](https://www.spacex.com/vehicles/human-spaceflight/)
+describes the trunk’s solar panels and capsule escape system.
+
+Try **Engine layout** at 47.8 seconds. The inset shows the wider scene and
+outlines the camera view in gold. To add it to another presentation, open
+the timeline and use **Actions → Show scene inset** at the start of a close-up.
+Move the playhead to the wide shot and choose **Hide scene inset**.
+Press H during playback to hide all controls, including this inset.
+
+The amber mission clock interpolates between milestones at a variable rate.
+The smaller event stamp stays at the planned time of the last milestone.
+The attitude needle follows the illustrated upper stack in the plane of
+the screen. The engine diagram switches from the first stage to the upper
+stage. The recovery close-up follows the booster separately.
+
+The stamps follow [NASA's May 30 Demo-2 launch plan](https://www.nasa.gov/wp-content/uploads/2020/08/spacex_demo-2_launch_timeline_may30_3.pdf).
+The plan lists entry burn twice. The illustration uses the first entry at
+T+07:15 and leaves the later interval to the landing sequence.
+[NASA's launch photo](https://www.nasa.gov/image-article/launch-of-nasa-spacex-demo-2-mission/)
+informed the vertical departure. The [NASA recovery account](https://apod.nasa.gov/apod/ap200613.html)
+identifies the drone ship. The vehicle follows the [SpaceX Falcon 9 overview](https://www.spacex.com/vehicles/falcon-9/fairing)
+and [Falcon User’s Guide](https://www.spacex.com/assets/media/falcon-users-guide-2025-05-09.pdf)
+for stage architecture, engine count and fins. The scene uses original board
+geometry. Scale, screen positions, attitudes, camera cuts, intermediate times
+and control indicators are illustrative. No individual Demo-2 gimbal traces
+were available in these sources. The bells use a neutral orientation in
+vehicle coordinates and the exhaust follows their axis. The panel and the
+animation do not provide measured flight telemetry.
+
+The last chapter jumps to May 31. It uses the final approach decision in
+[NASA’s rendezvous plan](https://www.nasa.gov/news-release/nasa-astronauts-launch-from-america-in-historic-test-flight-of-spacex-crew-dragon/)
+and the [station team’s docking report](https://www.nasa.gov/blogs/spacestation/2020/05/31/crew-dragon-docks-to-space-station/).
+Soft capture occurred at 10:16 a.m. EDT. Hard capture was complete at 10:27.
+The schematic shows all twelve hooks closed together at the end. Individual
+hook times and the intervening orbital manoeuvres are omitted.
