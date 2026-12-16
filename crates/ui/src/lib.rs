@@ -3,7 +3,8 @@
 //! Canvas text is drawn above the Vello scene in egui points. The overlay and canvas
 //! input share the same pixel-aligned viewport as the GPU callback. The selection strip
 //! and compact type menu dispatch the same alignment changes. Theme and stroke
-//! preferences are local to the editor.
+//! preferences are local to the editor. The tutorial and timeline share one
+//! syntax highlighter. Glyph layout stays in egui's scale-aware font cache.
 
 pub use e6_editor::Tool;
 use e6_scene::{Camera, Element, ElementId, ElementKind};
