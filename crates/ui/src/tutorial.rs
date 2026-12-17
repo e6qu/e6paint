@@ -80,7 +80,15 @@ pub enum LessonAction {
 }
 
 pub(super) fn launch(ui: &mut Ui, cmd: &mut HudCommand) {
-    if glyph(ui, Icon::Book, "Interactive animation tutorial", false, 32.).clicked() {
+    if glyph(
+        ui,
+        Icon::Tutorial,
+        "Interactive animation tutorial",
+        false,
+        32.,
+    )
+    .clicked()
+    {
         *cmd = HudCommand::Tutorial;
     }
 }
@@ -152,7 +160,7 @@ impl LessonView<'_> {
             ui.spacing_mut().item_spacing.x = 4.;
             if !narrow {
                 let r = ui.allocate_space(vec2(34., 34.)).1;
-                super::icons::paint(ui.painter(), r, Icon::Book, tint);
+                super::icons::paint(ui.painter(), r, Icon::Tutorial, tint);
                 ui.label(RichText::new("Animation tutorial").size(17.).strong());
                 ui.add_space(16.);
             }

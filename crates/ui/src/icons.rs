@@ -30,7 +30,7 @@ pub enum Icon {
     Redo,
     Layers,
     Map,
-    Book,
+    Tutorial,
     Help,
     Fit,
     Plus,
@@ -90,21 +90,18 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
     };
     match icon {
         Icon::Triangle => path(&[(12., 3.), (22., 20.), (2., 20.), (12., 3.)]),
-        Icon::Book => {
+        Icon::Tutorial => {
+            path(&[(1., 9.), (12., 4.), (23., 9.), (12., 14.), (1., 9.)]);
             path(&[
-                (12., 6.),
-                (8., 4.),
-                (2., 4.),
-                (2., 18.),
+                (5., 11.),
+                (5., 16.),
                 (8., 18.),
-                (12., 20.),
+                (12., 19.),
                 (16., 18.),
-                (22., 18.),
-                (22., 4.),
-                (16., 4.),
-                (12., 6.),
-                (12., 20.),
+                (19., 16.),
+                (19., 11.),
             ]);
+            path(&[(22., 10.), (22., 16.)]);
         }
         Icon::Lock(on) => {
             rect(5., 10., 14., 11.);
@@ -475,17 +472,32 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
             }
         }
         Icon::Help => {
-            circle(12., 12., 10.);
-            path(&[
-                (9., 9.),
-                (10., 7.),
-                (13., 7.),
-                (15., 9.),
-                (15., 11.),
-                (12., 13.),
-                (12., 15.),
-            ]);
-            p.circle_filled(pt(12., 18.), 1., color);
+            p.circle_filled(r.center(), 12. * s, color);
+            let ink = if color == Color32::WHITE {
+                super::chrome::ACCENT
+            } else {
+                Color32::WHITE
+            };
+            p.add(Shape::line(
+                [
+                    (8.6, 9.),
+                    (9., 7.6),
+                    (10.3, 6.5),
+                    (12., 6.2),
+                    (13.8, 6.5),
+                    (15., 7.5),
+                    (15.4, 8.9),
+                    (15., 10.4),
+                    (12.6, 12.4),
+                    (12., 13.3),
+                    (12., 14.1),
+                ]
+                .into_iter()
+                .map(|(x, y)| pt(x, y))
+                .collect(),
+                Stroke::new(2.2 * s, ink),
+            ));
+            p.circle_filled(pt(12., 17.8), 1.35 * s, ink);
         }
         Icon::Fit => {
             for (x, y) in [(3., 3.), (21., 3.), (3., 21.), (21., 21.)] {

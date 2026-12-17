@@ -16,7 +16,7 @@ your work. Names already taken on the board get a numeric suffix. The other
 lessons stay in the tutorial. To animate an existing slide, follow these steps.
 
 1. Draw a frame and place a shape inside it. Select the frame, open Camera
-   moves, then Code. Use the book icon to revisit a lesson without closing
+   moves, then Code. Use the graduation cap to revisit a lesson without closing
    your draft.
 2. Keep the frame name shown in your draft. Copy a lesson and substitute your
    own frame and object names from Element names. Choose a second frame before

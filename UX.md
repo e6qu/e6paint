@@ -4,15 +4,19 @@
 
 ## Find your tools
 
+Click or tap the **?** at the top right of the board for **Help**. Open the
+[animation tutorial](TUTORIAL.md) there, or scroll down for gestures and keyboard
+shortcuts. The question mark stays in place when you select an object or draw.
+
 Hover over an icon to see its name. Narrow screens move some controls into menus.
 
 | Location | What you can do |
 | --- | --- |
 | Top left | Rename the board, open Diagrams or use the three-dot menu to search, export and change settings. |
 | Left | Select, draw, erase, add objects or frames, leave comments and undo. Open More tools for image upload and diagram code. |
-| Top center | Browse Templates and the tutorial when nothing is selected. Select an object to change its style, label, order, grouping or actions. |
-| Top right | Open Presentations or Scenes, present, project, start a timer, view comments and participants, share, change theme or reset local state. |
-| Bottom right | Pan, open the minimap or layers, fit the board and check shortcuts. Click the zoom percentage for grid and motion settings. |
+| Top center | On wide screens, browse Templates or use the graduation cap to launch the tutorial when nothing is selected. Select an object to change its style, label, order, grouping or actions. |
+| Top right | Open Help, Presentations or Scenes, present, project, start a timer, view comments and participants, share, change theme or reset local state. |
+| Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
 ## Use a touchscreen
 

@@ -16,7 +16,8 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
   and press Play on a presentation. The demo is temporary. To keep a layout,
   open **Templates** on your own board and insert it there.
 - **Animate** — [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
-  or open the book beside **Templates**. Build a scene from scratch, then
+  or choose **? Help** at the top right of the board and select **Animation tutorial**.
+  Build a scene from scratch, then
   make it move. Pause the example and drag a shape to set a position key in your script.
   [Follow the lessons](TUTORIAL.md) or [look up an instruction](ANIMATION.md#reference).
 

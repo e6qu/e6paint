@@ -175,3 +175,25 @@ test("play an animated demo, rotate during playback and pause", async ({ page })
   await page.touchscreen.tap(110, 36);
   await expect.poll(async () => (await clip()).playing).toBe(false);
 });
+
+for (const [boardType, url, helpX] of [
+  ["local", "/", 117],
+  ["demo", "/?demo=1#demo/kanban/iris", 148],
+]) {
+  test("Help opens the tutorial on a narrow " + boardType + " board", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await open(page, url);
+    const board = await read(page);
+    await page.touchscreen.tap(helpX, 36);
+    await expect.poll(async () => (await read(page)).panel).toBe("Help");
+    await waitForFrame(page);
+    await page.touchscreen.tap(190, 145);
+    await expect(page).toHaveURL(/#demo\/lesson\/1$/);
+    await waitForFrame(page);
+    await page.touchscreen.tap(292, 28);
+    await expect(page).not.toHaveURL(/#demo\/lesson/);
+    const restored = await read(page);
+    expect(restored.panel).toBeNull();
+    expect(restored.elements).toEqual(board.elements);
+  });
+}

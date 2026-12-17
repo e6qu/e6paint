@@ -169,6 +169,8 @@ fn glyph_with_sense(
         ui.visuals().text_color().gamma_multiply(0.38)
     } else if active {
         Color32::WHITE
+    } else if icon == Icon::Help {
+        ACCENT
     } else {
         ui.visuals().text_color()
     };
@@ -381,6 +383,7 @@ impl Chrome {
         let mut cmd = HudCommand::None;
         let size = ctx.content_rect().size();
         let compact = size.x < 740.;
+        let show_decks = size.x >= 460.;
         let hud = view.hud;
         let a = view.available;
         if self.confirm_reset.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -404,7 +407,7 @@ impl Chrome {
                     ui.separator();
                 }
                 let width = if compact {
-                    (size.x - 302.).clamp(32., 135.)
+                    (size.x - if show_decks { 384. } else { 346. }).clamp(32., 135.)
                 } else {
                     (size.x - 650.).clamp(64., 228.)
                 };
@@ -496,7 +499,7 @@ impl Chrome {
                         cmd = HudCommand::Tutorial;
                         ui.close();
                     }
-                    if ui.button("Keyboard shortcuts").clicked() {
+                    if ui.button("Help and keyboard shortcuts").clicked() {
                         self.panel = Some(DrawerTab::Help);
                     }
                 });
@@ -533,10 +536,21 @@ impl Chrome {
             |ui| {
                 ui.horizontal(|ui| {
                     let side = if compact { 28. } else { 34. };
+                    if glyph(
+                        ui,
+                        Icon::Help,
+                        "Help",
+                        self.panel == Some(DrawerTab::Help),
+                        36.,
+                    )
+                    .clicked()
+                    {
+                        self.toggle(DrawerTab::Help);
+                    }
                     if cfg!(target_arch = "wasm32") && size.x >= 1040. {
                         project_button(ui, self.projecting, &mut cmd);
                     }
-                    if size.x >= 460. {
+                    if show_decks {
                         self.presentations(ui, side);
                     }
                     if glyph(
@@ -738,12 +752,13 @@ impl Chrome {
             && !view.read_only
             && view.active == Tool::Select
         {
+            let compact_previews = size.x < 1260. || self.timer.is_some();
             bar(
                 ctx,
                 "gallery previews",
                 Align2::CENTER_TOP,
-                vec2(40., 12.),
-                |ui| self.showcase(ui, &mut cmd),
+                vec2(if compact_previews { 0. } else { 40. }, 12.),
+                |ui| self.showcase(ui, &mut cmd, compact_previews),
             );
         }
         self.button_dialog(ctx, view, &mut cmd);
@@ -1068,10 +1083,6 @@ impl Chrome {
                     if glyph(ui, Icon::Fit, "Fit to screen", false, side).clicked() {
                         *cmd = HudCommand::Fit;
                     }
-                    ui.separator();
-                    if glyph(ui, Icon::Help, "Help", false, side).clicked() {
-                        self.toggle(DrawerTab::Help);
-                    }
                 });
             },
         );
@@ -1181,7 +1192,7 @@ impl Chrome {
             Layers => ("Frames and layers", true),
             Code => ("Diagram code", true),
             Comments => ("Comments", true),
-            Help => ("Keyboard shortcuts", true),
+            Help => ("Help", true),
         };
         let size = ctx.content_rect().size();
         // Leave the map reachable even while a panel is open.
@@ -1191,7 +1202,7 @@ impl Chrome {
         } else {
             0.
         };
-        let pin_top = above_map || matches!(tab, Layers | Comments);
+        let pin_top = above_map || matches!(tab, Layers | Comments | Help);
         let align = match (right, pin_top) {
             (true, true) => Align2::RIGHT_TOP,
             (false, true) => Align2::LEFT_TOP,
@@ -1477,26 +1488,10 @@ impl Chrome {
                                 }
                             }
                             Help => {
-                                for line in [
-                                    "V / H     Select / hand",
-                                    "N / T     Sticky note / text",
-                                    "S / L     Shape / line",
-                                    "P / E     Pen / eraser",
-                                    "F / C     Frame / comment",
-                                    "Shift     Constrain shape or line",
-                                    "Space + drag     Pan",
-                                    "Pinch or Ctrl / Cmd + wheel     Zoom",
-                                    "Ctrl / Cmd + F     Find on board",
-                                    "R     Rotate selection",
-                                    "Ctrl / Cmd + D     Duplicate",
-                                    "Ctrl / Cmd + G     Group",
-                                    "Ctrl / Cmd + Z     Undo",
-                                    "Esc     Close or cancel",
-                                ] {
-                                    ui.label(line);
+                                if help_panel(ui,view) {
+                                    self.panel = None;
+                                    *cmd = HudCommand::Tutorial;
                                 }
-                                ui.separator();
-                                ui.small(format_status(view.hud));
                             }
                         });
                 });
@@ -1674,6 +1669,70 @@ impl Chrome {
             },
         );
     }
+}
+
+fn help_panel(ui: &mut Ui, view: &BoardView<'_>) -> bool {
+    let tutorial = ui.add_sized(
+        vec2(ui.available_width(), 38.),
+        egui::Button::new(
+            egui::RichText::new("Animation tutorial")
+                .color(Color32::WHITE)
+                .strong(),
+        )
+        .fill(ACCENT),
+    );
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(
+            tutorial.rect.left_center() + vec2(20., 0.),
+            Vec2::splat(30.),
+        ),
+        Icon::Tutorial,
+        Color32::WHITE,
+    );
+    ui.label("Build a scene and make it move on a private practice canvas.");
+    ui.separator();
+    ui.strong("On the board");
+    if !view.read_only {
+        ui.label("Choose a tool, then click or tap to place an object. Drag to set its size. Double-click or double-tap to edit its label.");
+    }
+    ui.label("Drag with two fingers or hold Space and drag to pan. Pinch to zoom.");
+    ui.separator();
+    ui.strong("Keyboard shortcuts");
+    let modifier = if ui.ctx().os() == egui::os::OperatingSystem::Mac {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    egui::Grid::new("board shortcuts")
+        .min_row_height(18.)
+        .spacing(vec2(12., 5.))
+        .show(ui, |ui| {
+            let mut row = |keys: &str, action: &str| {
+                ui.monospace(keys);
+                ui.label(action);
+                ui.end_row();
+            };
+            row("Space + drag", "Pan");
+            row(&format!("{modifier} + wheel"), "Zoom");
+            row(&format!("{modifier} + F"), "Find on board");
+            row("Esc", "Close or cancel");
+            if !view.read_only {
+                row("V / H", "Select / hand");
+                row("N / T", "Sticky note / text");
+                row("S / L", "Shape / line");
+                row("P / E", "Pen / eraser");
+                row("F / C", "Frame / comment");
+                row("Shift", "Constrain drawing");
+                row("R", "Rotate selection");
+                row(&format!("{modifier} + D"), "Duplicate");
+                row(&format!("{modifier} + G"), "Group");
+                row(&format!("{modifier} + Z"), "Undo");
+            }
+        });
+    ui.separator();
+    ui.small(format_status(view.hud));
+    tutorial.clicked()
 }
 
 fn align_menu(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {

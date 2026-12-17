@@ -2,8 +2,9 @@
 
 [Open lesson one](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Animation reference](ANIMATION.md#reference) · [Terminology](docs/terminology.md)
 
-From the board, click the book beside **Templates**. On a phone, open
-**Templates** first. You start with a blank practice canvas. Build a scene,
+Click or tap the **?** at the top right of the board, then choose **Animation tutorial**.
+You can also use the graduation cap beside **Templates**.
+You start with a blank practice canvas. Build a scene,
 run an example and change one instruction at a time. Use the lesson menu to
 return to a draft or skip ahead. Sharing a lesson link shares its number only.
 

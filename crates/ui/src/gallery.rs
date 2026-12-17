@@ -423,7 +423,7 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: 
 }
 
 impl Chrome {
-    pub(super) fn showcase(&mut self, ui: &mut Ui, cmd: &mut HudCommand) {
+    pub(super) fn showcase(&mut self, ui: &mut Ui, cmd: &mut HudCommand, compact: bool) {
         ui.horizontal(|ui| {
             if glyph(ui, Icon::Templates, "Browse all templates", false, 34.).clicked() {
                 self.panel = Some(DrawerTab::Library);
@@ -434,7 +434,10 @@ impl Chrome {
                 Preset::Bpmn,
                 Preset::UltraZoom,
                 Preset::InfiniteArt,
-            ] {
+            ]
+            .into_iter()
+            .take(if compact { 3 } else { 4 })
+            {
                 let (r, _) = ui.allocate_exact_size(vec2(49., 32.), Sense::hover());
                 let a = action(ui, r, &format!("Browse {}", t.title()))
                     .on_hover_text(format!("{} · Browse templates", t.title()));
