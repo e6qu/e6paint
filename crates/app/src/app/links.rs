@@ -2,6 +2,7 @@
 //! entry also remembers the exact local copy, which is not part of a shared URL.
 use super::*;
 use e6_editor::catalog::{CATEGORIES, Preset, Scheme};
+use e6_scene::CameraStep;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -168,9 +169,37 @@ struct Example {
     source: Source,
     objects: Vec<ElementId>,
     frames: Vec<ElementId>,
+    camera_steps: BTreeMap<ElementId, CameraStep>,
 }
 
 impl Example {
+    fn new(source: Source, objects: Vec<ElementId>, frames: Vec<ElementId>) -> Self {
+        // A portable link rebuilds the catalog example, so edits to the local
+        // camera still need a pose even when they match the current slide's entry.
+        let camera_steps = if let Source::Template(template, palette) = source {
+            template
+                .build(palette)
+                .elements
+                .into_iter()
+                .filter(|e| e.kind == ElementKind::Frame)
+                .zip(&frames)
+                .filter_map(|(e, &id)| {
+                    let mut step = e.button.last().copied().filter(|s| s.target == e.id)?;
+                    step.target = id;
+                    Some((id, step))
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        Self {
+            source,
+            objects,
+            frames,
+            camera_steps,
+        }
+    }
+
     fn number(&self, id: ElementId, frame: bool) -> Option<u64> {
         let ids = if frame { &self.frames } else { &self.objects };
         ids.iter().position(|v| *v == id).map(|i| i as u64 + 1)
@@ -207,11 +236,11 @@ impl Links {
         if let Some(root) = frames.first() {
             self.examples.insert(
                 *root,
-                Example {
-                    source: Source::Template(template, palette),
+                Example::new(
+                    Source::Template(template, palette),
                     objects,
-                    frames: frames.to_vec(),
-                },
+                    frames.to_vec(),
+                ),
             );
         }
     }
@@ -222,15 +251,15 @@ impl Links {
         if let Some(first) = elements.first() {
             self.examples.insert(
                 first.id,
-                Example {
-                    source: Source::Welcome,
-                    objects: elements.iter().map(|e| e.id).collect(),
-                    frames: elements
+                Example::new(
+                    Source::Welcome,
+                    elements.iter().map(|e| e.id).collect(),
+                    elements
                         .iter()
                         .filter(|e| e.kind == ElementKind::Frame)
                         .map(|e| e.id)
                         .collect(),
-                },
+                ),
             );
         }
     }
@@ -300,7 +329,7 @@ impl BoardApi {
                 Route {
                     source: Source::Board,
                     target,
-                    pose: self.link_pose(),
+                    pose: self.link_pose(Source::Board),
                     time: self.link_time(),
                 }
                 .fragment()
@@ -317,7 +346,7 @@ impl BoardApi {
 
     // Center and zoom are relative to the frame, so the same link fits a
     // different viewport or a template inserted at another world coordinate.
-    fn link_pose(&self) -> Option<Pose> {
+    fn link_pose(&self, source: Source) -> Option<Pose> {
         if self.overview
             || self.auto_play.is_some()
             || self
@@ -331,7 +360,20 @@ impl BoardApi {
         let frame = self.presentation_frames().get(index)?.clone();
         let bounds = frame.bounds;
         let fit = self.slide_camera(bounds, self.last_viewport);
-        let step = self.default_camera_step(index, &frame);
+        let step = self
+            .links
+            .examples
+            .values()
+            .find(|e| e.source == source && e.frames.contains(&frame.id))
+            .map_or_else(
+                || self.default_camera_step(index, &frame),
+                |e| {
+                    e.camera_steps
+                        .get(&frame.id)
+                        .copied()
+                        .unwrap_or_else(|| CameraStep::fit(frame.id))
+                },
+            );
         let normal = self.camera_for_step(bounds, self.last_viewport, step);
         let (camera, angle, shear) = self
             .camera_tween
@@ -425,7 +467,7 @@ impl BoardApi {
             Route {
                 source,
                 target,
-                pose: self.link_pose(),
+                pose: self.link_pose(source),
                 time: self.link_time(),
             },
             Some(id),
@@ -590,14 +632,9 @@ impl BoardApi {
                 serde_json::from_str(&mapping)
                     .map_err(|e| format!("Invalid local history entry: {e}"))?;
             let root = *objects.first().ok_or("Empty local history entry")?;
-            self.links.examples.insert(
-                root,
-                Example {
-                    source: route.source,
-                    objects,
-                    frames,
-                },
-            );
+            self.links
+                .examples
+                .insert(root, Example::new(route.source, objects, frames));
         }
         let id = match route.source {
             Source::Gallery(category, palette) => {
