@@ -9,7 +9,7 @@ use e6_scene::{
 mod agile;
 pub mod planets;
 mod shaders;
-pub use shaders::SHADERS;
+pub use shaders::{SHADERS, ShaderExample};
 mod stories;
 pub use stories::{ULTRA, art_inset, inset, looping_camera_step};
 
@@ -210,7 +210,7 @@ impl Preset {
     pub fn description(self) -> &'static str {
         match self {
             Self::ShaderLab => {
-                "Explore nine editable shaders, from fire and fluid simulation to fog and terrain."
+                "Explore 20 editable shaders, from liquid ink and chrome to a neon tunnel."
             }
             Self::Planets => {
                 "Fly a delta-v map to 20 landing sites and float above Venus in 24m 50s."
@@ -245,7 +245,7 @@ impl Preset {
         }
         let keywords = match self {
             Self::ShaderLab => {
-                "glsl fragment shader effects procedural animation script code presentation silk eclipse contours isobaths fire flame smoke fluid simulation ink dye fog terrain generation landscape noise height map aurora dissolve transition"
+                "glsl fragment shader effects procedural animation script code presentation silk eclipse contours isobaths fire flame smoke fluid simulation ink dye fog terrain generation landscape noise height map aurora dissolve transition caustics water reflection chrome sphere metaballs kaleidoscope warp star flight radar sweep circuit truchet tiles halftone print rain night city arcs lightning electric tunnel"
             }
             Self::Planets => {
                 "prezi infinite zoom orbit solar system space astronomy rocket flight planet radar mission isru"

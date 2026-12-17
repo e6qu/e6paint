@@ -322,6 +322,19 @@ impl Shader {
         })
     }
 
+    pub(crate) fn swatch(body: &str, color: u32) -> Result<ImageAsset, String> {
+        Sample {
+            program: Arc::new(Self::compile(body)?),
+            elapsed: 2600,
+            duration: 10000,
+            width: 96,
+            height: 80,
+            ellipse: false,
+            color,
+        }
+        .image(&mut fluid::Tank::default())
+    }
+
     pub fn accepts(e: &Element) -> bool {
         e.text.is_empty()
             && e.bounds.size().is_positive()
@@ -333,7 +346,6 @@ impl Shader {
 
 #[derive(Clone, PartialEq)]
 struct Sample {
-    id: ElementId,
     program: Arc<Shader>,
     elapsed: u32,
     duration: u32,
@@ -347,7 +359,7 @@ struct Sample {
 /// picture for each of the two allowed shader surfaces.
 #[derive(Clone, Default)]
 pub struct ShaderCache {
-    images: Vec<(Sample, ImageAsset)>,
+    images: Vec<(ElementId, Sample, ImageAsset)>,
     tank: fluid::Tank,
 }
 
@@ -363,7 +375,6 @@ impl ShaderCache {
         let size = e.bounds.size();
         let k = edge.clamp(1, 384) as f32 / size.width.max(size.height);
         let sample = Sample {
-            id: e.id,
             program: shader.clone(),
             elapsed: if elapsed >= duration {
                 duration
@@ -376,7 +387,11 @@ impl ShaderCache {
             ellipse: e.kind == ElementKind::Ellipse || e.diagram.form == Form::Ellipse,
             color: e.color,
         };
-        let asset = if let Some((_, image)) = self.images.iter().find(|(key, _)| *key == sample) {
+        let asset = if let Some((_, _, image)) = self
+            .images
+            .iter()
+            .find(|(id, key, _)| *id == e.id && *key == sample)
+        {
             image.clone()
         } else {
             let image = sample.image(&mut self.tank).map_err(|why| {
@@ -386,11 +401,11 @@ impl ShaderCache {
                     sample.elapsed
                 )
             })?;
-            self.images.retain(|(key, _)| key.id != e.id);
+            self.images.retain(|(id, _, _)| *id != e.id);
             if self.images.len() == 2 {
                 self.images.remove(0);
             }
-            self.images.push((sample, image.clone()));
+            self.images.push((e.id, sample, image.clone()));
             image
         };
         e.kind = ElementKind::Image;
@@ -633,8 +648,28 @@ mod tests {
     }
 
     #[test]
+    fn picker_swatches_have_unique_names_and_visible_detail() -> Test {
+        let mut names = std::collections::BTreeSet::new();
+        for example in crate::catalog::SHADERS {
+            assert!(names.insert(example.title), "duplicate thumbnail key");
+            let image = example.swatch()?;
+            assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
+            let colors = image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| pixel[3] > 0)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert!(colors.len() > 16, "empty preview for {}", example.title);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn catalog_shaders_animate_finite_colours() -> Test {
-        for (title, body) in crate::catalog::SHADERS {
+        for example in crate::catalog::SHADERS {
+            let (title, body) = (example.title, example.body);
             let shader = Shader::compile(body).map_err(|why| format!("{title} · {why}"))?;
             let mut cache = ShaderCache::default();
             let shader = Arc::new(shader);

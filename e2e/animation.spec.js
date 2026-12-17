@@ -87,7 +87,7 @@ test("scrub a shader draft, edit its formula and play it on the slide", async ({
   await expect.poll(async () => !(await surface()).equals(first)).toBe(true);
   const silk = await surface();
   await click(page, 457, 199); // + Shader
-  await click(page, 483, 288); // Eclipse on the same panel
+  await click(page, 553, 294); // Eclipse on the same panel
   await expect.poll(async () => !(await surface()).equals(silk)).toBe(true);
   await click(page, 319, 350);
   await page.keyboard.press(modKey + "+a");

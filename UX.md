@@ -141,7 +141,7 @@ Press the play icon on a presentation tile to insert it and start presenting.
 
 | Template | How to explore |
 | --- | --- |
-| Shader Lab | Play nine linked [fragment shaders](ANIMATION.md#fragment-shaders). Try **Ink** for a fluid simulation or **Dissolve** to reveal a layer underneath. To change a formula, insert the template, open a slide’s **Animation → Code** and drag the preview slider. |
+| Shader Lab | Play 20 linked [fragment shaders](ANIMATION.md#fragment-shaders). Try **Ink** for a fluid simulation or **Dissolve** to reveal a layer underneath. To change a formula, insert the template, open a slide’s **Animation → Code** and drag the preview slider. To add another effect at that moment, open **+ Shader**, choose the shape and select a thumbnail. |
 | Planets: Extended Edition | Follow the [delta-v map](docs/planets.md) through 20 landings and a Venus airship flight. Select a world and jump to **Observation**, **Sunset** or **Ascent**. Read mission time, trip progress, vehicle mass and propellant below the picture. Use the attitude sphere and stage gauges to follow the climb. |
 | Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
 | Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |

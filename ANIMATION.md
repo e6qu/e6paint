@@ -279,7 +279,10 @@ through the [board API](API.md#animation-programs).
 or insert **Shader Lab** from **Templates** to keep an editable copy. **Silk**
 bends waves into folds. **Eclipse** measures distance from a ring to light
 its edge. **Isobaths** slices a moving field into depth contours. Each slide
-runs for ten seconds. Follow the links below to try the other six.
+runs for ten seconds. The full sequence lasts 3 minutes 20 seconds.
+Open a scene below to try one technique. To edit an existing effect, change
+the formula in **Animation → Code**. To add a new effect, scrub to a new
+start time, open **+ Shader**, choose the surface and select a thumbnail.
 
 | Scene | What to change in Code |
 | --- | --- |
@@ -292,6 +295,22 @@ runs for ten seconds. Follow the links below to try the other six.
 
 Fire, Fog, Terrain and Aurora use procedural patterns. Ink computes velocity
 and transports two dyes on a grid. Terrain is a shaded overhead height map.
+
+### Light, motion and patterns
+
+| Scene | What to change in Code |
+| --- | --- |
+| [Caustics](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/10) | Lower both `13.0` factors to `7.0` to widen the pools of light. |
+| [Chrome](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/11) | Change `8.0 * rx` to `16.0 * rx` to double the reflected strips of light. |
+| [Metaballs](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/12) | Increase the first field’s numerator from `0.14` to `0.22` so it reaches its neighbors sooner. |
+| [Kaleido](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/13) | Replace `pi / 5.0` with `pi / 3.0` to fold the motif into six wedges. |
+| [Warp](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/14) | Reduce `216.0` to `108.0` to halve the number of star lanes. |
+| [Radar](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/15) | Set `time * 1.8` to `time * 0.9` to halve the sweep speed. |
+| [Circuit](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/16) | Change both `7.0` factors to `4.0` to draw a larger Truchet tile pattern. |
+| [Halftone](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/17) | Lower `ink * 0.62` to `ink * 0.38` to leave more paper between dots. |
+| [Rain](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/18) | Change `x + 0.16 * y` to `x - 0.16 * y` to reverse the wind over the skyline. |
+| [Arcs](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/19) | Increase `0.34 * fine` to `0.7 * fine` for a more jagged discharge. |
+| [Tunnel](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/20) | Change `z * 1.5 + t * 2.0` to `z * 1.5 - t * 2.0` to reverse the rings. |
 
 ### Paint your first wave
 

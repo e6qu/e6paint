@@ -73,7 +73,11 @@ test("Shader Lab deep links preserve the playhead through rotation and linked pl
   await expect.poll(async () => (await clip())?.cue).toBe("Isobaths");
   await checkStage(page, landscape);
   const toolbar = body => command(page, { op: "toolbar", command: body });
-  for (const [index, cue] of ["Fire", "Ink", "Fog", "Terrain", "Aurora", "Dissolve"].entries()) {
+  const effects = [
+    "Fire", "Ink", "Fog", "Terrain", "Aurora", "Dissolve", "Caustics", "Chrome",
+    "Metaballs", "Kaleido", "Warp", "Radar", "Circuit", "Halftone", "Rain", "Arcs", "Tunnel",
+  ];
+  for (const [index, cue] of effects.entries()) {
     await test.step(cue, async () => {
       await toolbar({ BeginPresentation: index + 3 });
       await toolbar({ Animation: { time_ms: 2600, playing: false } });
