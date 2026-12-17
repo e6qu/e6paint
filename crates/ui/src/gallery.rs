@@ -462,11 +462,11 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: 
         FontId::proportional(14.),
         ui.visuals().strong_text_color(),
     );
-    if count > 1 && play.left() - title.right() > 62. {
+    if story && count > 0 && play.left() - title.right() > 62. {
         ui.painter().text(
             play.left_center() - vec2(9., 0.),
             Align2::RIGHT_CENTER,
-            format!("{count} slides"),
+            "Edit copy",
             FontId::proportional(11.),
             ui.visuals().weak_text_color(),
         );
@@ -508,12 +508,11 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: 
 }
 
 impl Chrome {
-    pub(super) fn showcase(&mut self, ui: &mut Ui, cmd: &mut HudCommand, compact: bool) {
+    pub(super) fn showcase(&mut self, ui: &mut Ui, compact: bool) {
         ui.horizontal(|ui| {
             if glyph(ui, Icon::Templates, "Browse all templates", false, 34.).clicked() {
                 self.panel = Some(DrawerTab::Library);
             }
-            super::tutorial::launch(ui, cmd);
             for t in [
                 Preset::Retrospective,
                 Preset::Bpmn,
@@ -623,7 +622,9 @@ impl Chrome {
                 let mut submit = false;
                 ui.horizontal(|ui| {
                     ui.heading("Templates");
-                    super::tutorial::launch(ui,cmd);
+                    if super::tutorial::button(ui) {
+                        *cmd = HudCommand::Tutorial;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = glyph(ui, Icon::Close, "Close templates", false, 30.).clicked();
                         if !compact || short {

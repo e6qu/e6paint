@@ -11,7 +11,9 @@ use e6_editor::{
 };
 use e6_scene::{Element, ElementId, ElementKind};
 mod workshop;
-use egui::{Align, Color32, Key, Layout, Rect, RichText, Ui, UiBuilder, vec2};
+use egui::{
+    Align, Align2, Color32, FontId, Key, Layout, Rect, RichText, Stroke, Ui, UiBuilder, vec2,
+};
 pub use workshop::{Drawing, Workshop, name};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -91,6 +93,44 @@ pub(super) fn launch(ui: &mut Ui, cmd: &mut HudCommand) {
     {
         *cmd = HudCommand::Tutorial;
     }
+}
+
+pub(super) fn button(ui: &mut Ui) -> bool {
+    let ink = Color32::from_rgb(25, 45, 50);
+    let (rect, response) = ui.allocate_exact_size(vec2(92., 32.), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Tutorial"));
+    let fill = if response.hovered() || response.has_focus() {
+        Color32::from_rgb(166, 248, 219)
+    } else {
+        Color32::from_rgb(126, 226, 198)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 9., fill);
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            9.,
+            Stroke::new(2., super::chrome::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    super::icons::paint(
+        painter,
+        Rect::from_center_size(rect.left_center() + vec2(17., 0.), vec2(27., 27.)),
+        Icon::Tutorial,
+        ink,
+    );
+    painter.text(
+        rect.left_center() + vec2(34., 0.),
+        Align2::LEFT_CENTER,
+        "Tutorial",
+        FontId::proportional(14.),
+        ink,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Open the interactive animation tutorial")
+        .clicked()
 }
 
 pub struct LessonView<'a> {

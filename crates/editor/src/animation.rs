@@ -1,5 +1,6 @@
 //! Deterministic presentation timelines. Source expands into bounded, absolute
 //! keys and bounded fragment expressions before playback.
+use crate::catalog::planets::Instrument;
 use e6_scene::{Aabb, Easing, Element, ElementId, ElementKind, Point};
 mod parameters;
 mod script;
@@ -128,6 +129,13 @@ pub enum Action {
         from: i32,
         to: i32,
     },
+    Instrument {
+        target: ElementId,
+        end: u32,
+        from: u32,
+        to: u32,
+        instrument: Instrument,
+    },
 }
 impl Action {
     /// Events on the same property replace one another at the playhead.
@@ -143,7 +151,9 @@ impl Action {
     fn target(&self) -> Option<ElementId> {
         match self {
             Self::Cue(_) | Self::Caption(_) | Self::Locator(_) => None,
-            Self::Timer { target, .. } | Self::Shader { target, .. } => Some(*target),
+            Self::Timer { target, .. }
+            | Self::Shader { target, .. }
+            | Self::Instrument { target, .. } => Some(*target),
             Self::Text(id, _) | Self::Visible(id, _) | Self::Color(id, _) => Some(*id),
         }
     }
@@ -196,13 +206,20 @@ impl Timeline {
             .iter()
             .any(|(_, action)| matches!(action, Action::Shader { .. }))
     }
+    pub fn has_instruments(&self) -> bool {
+        self.events
+            .iter()
+            .any(|(_, a)| matches!(a, Action::Instrument { .. }))
+    }
     pub fn duration(&self) -> u32 {
         self.tracks
             .iter()
             .flat_map(|t| t.keys.last())
             .map(|k| k.ms)
             .chain(self.events.iter().map(|(ms, a)| match a {
-                Action::Timer { end, .. } | Action::Shader { end, .. } => *end,
+                Action::Timer { end, .. }
+                | Action::Shader { end, .. }
+                | Action::Instrument { end, .. } => *end,
                 _ => *ms,
             }))
             .max()
@@ -240,6 +257,27 @@ impl Timeline {
             return Err("Next must name a slide".into());
         }
         for (_, event) in &self.events {
+            if let Action::Instrument {
+                target, instrument, ..
+            } = event
+            {
+                let element = find(*target)?;
+                match instrument {
+                    Instrument::Survey { .. } if !Shader::accepts(element) => {
+                        return Err(format!(
+                            "Use an unlabelled rectangle or ellipse for survey {}",
+                            element.reference()
+                        ));
+                    }
+                    Instrument::Flight { .. } if !element.can_label() => {
+                        return Err(format!(
+                            "Use a label or shape for flight readout {}",
+                            element.reference()
+                        ));
+                    }
+                    _ => {}
+                }
+            }
             if let Action::Shader { target, .. } = event {
                 let surface = find(*target)?;
                 let has_text = self.events.iter().any(|(_, action)| {
@@ -345,7 +383,24 @@ impl Timeline {
                 Action::Cue(_)
                 | Action::Caption(_)
                 | Action::Locator(_)
-                | Action::Shader { .. } => {}
+                | Action::Shader { .. }
+                | Action::Instrument { .. } => {}
+            }
+        }
+        for (start, action) in &self.events {
+            if let Action::Instrument {
+                target,
+                end,
+                from,
+                to,
+                instrument: instrument @ Instrument::Flight { .. },
+            } = action
+                && let Some(&i) = index.get(target)
+                && !elements[i].hidden
+                && let Some(time) = instrument_time(ms, *start, *end, *from, *to)
+                && let Some(text) = instrument.read(time)
+            {
+                elements[i].text = text;
             }
         }
         // Resolve colour and visibility first, even if written later in source.
@@ -384,6 +439,15 @@ impl Timeline {
             max: p(stage.max),
         })
     }
+}
+
+/// Survey and flight tracks use the clip clock, including reverse and paused seeks.
+pub fn instrument_time(ms: u32, start: u32, end: u32, from: u32, to: u32) -> Option<u32> {
+    if ms < start || ms > end || start >= end {
+        return None;
+    }
+    let delta = (i64::from(to) - i64::from(from)) * i64::from(ms - start);
+    u32::try_from(i64::from(from) + delta / i64::from(end - start)).ok()
 }
 
 #[cfg(test)]

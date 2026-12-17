@@ -3,8 +3,8 @@
 //! Canvas text is drawn above the native Vello or web mesh scene in egui points. The overlay and canvas
 //! input share the same pixel-aligned viewport as the scene. The selection strip
 //! and compact type menu dispatch the same alignment changes. Theme and stroke
-//! preferences are local to the editor. The tutorial and timeline share one
-//! syntax highlighter. Glyph layout stays in egui's scale-aware font cache.
+//! preferences are local to the editor. The tutorial, timeline and playback
+//! source views share one syntax highlighter and egui's scale-aware font cache.
 
 pub use e6_editor::Tool;
 use e6_scene::{Camera, Element, ElementId, ElementKind};
@@ -21,11 +21,13 @@ mod gallery;
 pub use gallery::{inset_in, scene_inset};
 mod icons;
 mod motion;
+mod playback_code;
 mod scenes;
 mod timeline;
 pub mod tutorial;
 pub use chrome::*;
 pub use diagram::{Pins, Shortcut};
+pub use playback_code::{PlaybackCode, PlaybackCodeView};
 pub use timeline::animation_controls;
 pub use tutorial::{Drawing, LessonAction, LessonView, Workshop};
 
@@ -173,6 +175,9 @@ impl TextChange {
 pub enum HudCommand {
     None,
     Tutorial,
+    ShowSlideCode,
+    EditSlide,
+    AddStickyCounter(ElementId),
     Tool(Tool),
     Panel(PanelAction),
     Code(CodeAction),

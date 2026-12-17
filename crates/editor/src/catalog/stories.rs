@@ -320,6 +320,12 @@ impl Layout {
                 _ => (p.fills[i - 1], 0xFF22_2054, p.paper),
             };
             self.slide(ULTRA, b, title, bg);
+            if let Some(frame) = self.elements.last_mut() {
+                frame.button = vec![looping_camera_step(i, frame.id, false)];
+                if i == 0 {
+                    frame.diagram.playback = Some(crate::decks::legacy_playback("story:ultra:"));
+                }
+            }
             self.disc(b, (744., 281.5), 488., ring);
             self.disc(b, (744., 281.5), 452., bg);
             self.caption(b, [27., 45., 447., 56.], tag, 19., ink);
@@ -360,6 +366,17 @@ impl Layout {
             .enumerate()
         {
             self.slide("story:art", b, title, if i == 0 { ground } else { 0 });
+            if let Some(frame) = self.elements.last_mut() {
+                let mut step = looping_camera_step(i, frame.id, true);
+                if i != 0 {
+                    step.duration_ms = 5000;
+                    step.easing = e6_scene::Easing::Linear;
+                }
+                frame.button = vec![step];
+                if i == 0 {
+                    frame.diagram.playback = Some(crate::decks::legacy_playback("story:art:"));
+                }
+            }
             let light = p.fills[i % 4];
             let warm = p.fills[(i + 2) % 4];
             let n = [16, 12, 24, 10, 20, 14][i];

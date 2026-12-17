@@ -1341,6 +1341,16 @@ fn spatial_decks_move_reorder_and_rebase_without_changing_content() -> TestResul
         &mut api,
         deck(json!({"kind":"infinite","slide":right,"enabled":true})),
     )?;
+    let playback = e6_scene::PresentationPlayback {
+        portal_center: Point::new(0.35, 0.6),
+        portal_scale: 0.28,
+        caption_space: true,
+        ..Default::default()
+    };
+    run(
+        &mut api,
+        deck(json!({"kind":"playback","slide":right,"settings":playback})),
+    )?;
     let other = run(
         &mut api,
         deck(json!({"kind":"create","name":"Elsewhere","origin":{"x":-5000,"y":1000}})),
@@ -1368,6 +1378,7 @@ fn spatial_decks_move_reorder_and_rebase_without_changing_content() -> TestResul
     let key = root["deck"].as_str().ok_or("deck key")?;
     assert!(doc.deck_infinite(key));
     assert_eq!(doc.deck_name(key), "Board tour");
+    assert_eq!(before["presentations"][0]["playback"], json!(playback));
     run(
         &mut api,
         deck(json!({"kind":"move","slide":child,"whole":true,"origin":{"x":3000,"y":-900}})),
@@ -1814,28 +1825,49 @@ fn survey_map_opens_the_venus_timeline_and_renders_seekable_instruments() -> Tes
 
 #[test]
 fn survey_decodes_each_archived_observation_and_preserves_its_aspect() -> TestResult<()> {
-    use e6_editor::catalog::{Preset, Scheme, planets::Survey};
+    use e6_editor::{
+        animation::{Action, compile},
+        catalog::{
+            Preset, Scheme,
+            planets::{Instrument, Survey, SurveyView},
+        },
+    };
     let mut survey = Survey::default();
     let mut observations = 0;
-    for plate in Preset::Planets.build(Scheme::Iris).elements {
-        let Some(name) = plate
-            .provenance
-            .as_deref()
-            .and_then(|s| s.strip_prefix("template:survey:"))
-        else {
+    let elements = Preset::Planets.build(Scheme::Iris).elements;
+    for frame in elements.iter().filter(|e| e.story_frame()) {
+        let clip = compile(&frame.script)?;
+        let Some((id, world)) = clip.events.iter().find_map(|(_, event)| {
+            if let Action::Instrument {
+                target,
+                instrument:
+                    Instrument::Survey {
+                        world,
+                        view: SurveyView::Journey,
+                        ..
+                    },
+                ..
+            } = event
+            {
+                Some((*target, *world))
+            } else {
+                None
+            }
+        }) else {
             continue;
         };
-        if name == "cover" {
-            continue;
-        }
-        let extra = match name {
+        let plate = elements
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or("missing survey surface")?;
+        let extra = match world.name() {
             "Venus" => Some(27000),
             "Mars" => Some(49000),
             _ => None,
         };
         for ms in std::iter::once(9000).chain(extra) {
             let mut display = [plate.clone()];
-            survey.sample(&mut display, ms, |bytes| {
+            survey.sample_clip(&clip, ms, &mut display, |bytes| {
                 e6_doc::decode_image(bytes).map_err(|e| e.to_string())
             })?;
             let frame = &display[0];
@@ -1847,11 +1879,101 @@ fn survey_decodes_each_archived_observation_and_preserves_its_aspect() -> TestRe
                     < 0.0001
             );
             let mut repeat = [plate.clone()];
-            survey.sample(&mut repeat, ms, |_| Err("decoded twice".into()))?;
+            survey.sample_clip(&clip, ms, &mut repeat, |_| Err("decoded twice".into()))?;
             assert_eq!(repeat, display);
             observations += 1;
         }
     }
     assert_eq!(observations, 23);
+    Ok(())
+}
+
+#[test]
+fn author_a_survey_and_tune_vehicle_mass_without_a_template() -> TestResult<()> {
+    use e6_editor::{animation::compile, catalog::planets::Survey};
+    let mut api = BoardApi::empty();
+    let stage = run(
+        &mut api,
+        json!({"op":"deck","action":{"kind":"create","origin":{"x":0,"y":0}}}),
+    )?["slide"]
+        .clone();
+    let plate = make(&mut api, "Ellipse", 28)?;
+    let label = make(&mut api, "Text", 220)?;
+    let source = format!(
+        "frame {stage}\nsurvey id={plate} world=Earth view=orbit start=0 end=5000 from=1000 to=15000 payload=1500 dry=0.1 power=100 exhaust=4.4\nflight id={label} world=Earth field=mass start=0 end=5000 from=62000 to=62000 payload=1500 dry=0.1 power=100 exhaust=4.4\n"
+    );
+    run(
+        &mut api,
+        json!({"op":"set_script","id":stage,"source":source}),
+    )?;
+    let authoring = snapshot(&mut api)?.elements();
+    let frame = authoring
+        .iter()
+        .find(|e| json!(e.id) == stage)
+        .ok_or("missing stage")?;
+    let mut survey = Survey::default();
+    let mut masses = Vec::new();
+    for script in [frame.script.clone(), frame.script.replace("1500", "3000")] {
+        let clip = compile(&script)?;
+        assert_eq!(compile(&clip.source())?, clip);
+        clip.check(Some(frame.id), &authoring)?;
+        let mut display = authoring.clone();
+        clip.transform(2000, frame.bounds, &mut display)?;
+        survey.sample_clip(&clip, 2000, &mut display, |_| {
+            Err("Orbit should be generated".into())
+        })?;
+        let instrument = display
+            .iter()
+            .find(|e| json!(e.id) == plate)
+            .ok_or("missing survey")?;
+        let readout = display
+            .iter()
+            .find(|e| json!(e.id) == label)
+            .ok_or("missing readout")?;
+        assert!(instrument.image.is_some());
+        masses.push(
+            readout
+                .text
+                .split_whitespace()
+                .nth(1)
+                .ok_or("missing mass")?
+                .parse::<f64>()?,
+        );
+    }
+    assert!(matches!(masses.as_slice(), [light, heavy] if (heavy - 2. * light).abs() <= 1.));
+    assert_eq!(snapshot(&mut api)?.elements(), authoring);
+    Ok(())
+}
+
+#[test]
+fn author_a_sticky_counter_and_detach_it_by_editing_the_label() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let lane = make(&mut api, "Rect", 100)?;
+    let note = run(&mut api, json!({"op":"create","kind":"Sticky","bounds":{"min":{"x":120,"y":200},"max":{"x":160,"y":240}}}))?["id"].clone();
+    let cmd = run(
+        &mut api,
+        json!({"op":"toolbar","command":{"AddStickyCounter":lane}}),
+    )?;
+    let badge: ElementId = serde_json::from_value(cmd["selection"][0].clone())?;
+    let value = |api: &mut BoardApi| -> TestResult<String> {
+        Ok(snapshot(api)?
+            .elements()
+            .into_iter()
+            .find(|e| e.id == badge)
+            .ok_or("missing counter")?
+            .text)
+    };
+    assert_eq!(value(&mut api)?, "1");
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Panel":{"ToggleHidden":note}}}),
+    )?;
+    assert_eq!(value(&mut api)?, "0");
+    run(&mut api, json!({"op":"label","id":badge,"text":"Waiting"}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Panel":{"ToggleHidden":note}}}),
+    )?;
+    assert_eq!(value(&mut api)?, "Waiting");
     Ok(())
 }

@@ -39,6 +39,14 @@ pub(super) fn operands<'a>(words: &[&'a str]) -> Result<Vec<&'a str>, String> {
         "position" => &["id", "ms", "x", "y"],
         "color" => &["id", "ms", "hex"],
         "shader" => &["id", "start", "end"],
+        "survey" => &[
+            "id", "world", "view", "start", "end", "from", "to", "payload", "dry", "power",
+            "exhaust",
+        ],
+        "flight" => &[
+            "id", "world", "field", "start", "end", "from", "to", "payload", "dry", "power",
+            "exhaust",
+        ],
         "timer" => &["id", "start", "end", "from", "to"],
         "repeat" => &["count"],
         "let" => &["name", "value"],

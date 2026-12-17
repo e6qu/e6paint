@@ -113,7 +113,7 @@ impl Course {
             .reduced_motion
             .then(|| clip.mode.position(0, clip.duration()));
         self.stage.scripted_history.clear();
-        self.stage.start_animation(clip, at)?;
+        self.stage.start_animation(clip, source, at)?;
         self.building = false;
         self.last_run = source.into();
         self.completed[self.current] |= solved;
@@ -212,7 +212,7 @@ impl Course {
         };
         let clip = self.stage.validate_script(Some(a.clip.frame), &source)?;
         let solved = self.lessons[self.current].goal.achieved(&clip, &source);
-        self.stage.start_animation(clip, Some(ms))?;
+        self.stage.start_animation(clip, &source, Some(ms))?;
         if edit.is_some() {
             if self.drag_history.len() >= 32 {
                 self.drag_history.remove(0);

@@ -9,7 +9,7 @@ use e6_editor::{
     catalog::{inside, story_key},
     decks::{Action, Deck, Placement},
 };
-use e6_scene::Point;
+use e6_scene::{Point, PortalScene, PresentationPlayback};
 use egui::{Align2, Color32, Context, FontId, Rect, Sense, Stroke, Ui, vec2};
 
 #[derive(Default)]
@@ -427,6 +427,11 @@ impl Chrome {
                                 })
                                 .unwrap_or(active);
                             if edit && !source.locked && !source.hidden {
+                                if let Some(label) = super::motion::code_action(&source.script)
+                                    && ui.button(label).clicked()
+                                {
+                                    launch = Some((source, 2));
+                                }
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 3.;
                                     ui.add_sized(
@@ -660,8 +665,7 @@ fn placement_tools(
                 nav.layers = false;
             }
         }
-        if deck.custom
-            && deck.slides.len() > 1
+        if deck.slides.len() > 1
             && glyph(
                 ui,
                 Icon::Infinity,
@@ -675,6 +679,41 @@ fn placement_tools(
                 slide,
                 enabled: !deck.infinite,
             });
+        }
+        let draft_id = ui.make_persistent_id(("deck playback", &deck.key));
+        let menu = ui.menu_button("Playback…", |ui| {
+            let mut draft = ui
+                .data(|d| d.get_temp::<PresentationPlayback>(draft_id))
+                .unwrap_or(deck.playback);
+            ui.set_min_width(210.);
+            ui.strong("Loop portal");
+            ui.horizontal(|ui| {
+                for (scene, title) in [
+                    (PortalScene::Framed, "Framed"),
+                    (PortalScene::Nested, "Nested"),
+                    (PortalScene::Immersive, "Immersive"),
+                ] {
+                    ui.selectable_value(&mut draft.portal_scene, scene, title);
+                }
+            });
+            ui.add(
+                egui::Slider::new(&mut draft.portal_center.x, 0.0..=1.).text("Horizontal center"),
+            );
+            ui.add(egui::Slider::new(&mut draft.portal_center.y, 0.0..=1.).text("Vertical center"));
+            ui.add(egui::Slider::new(&mut draft.portal_scale, 0.05..=0.9).text("Portal scale"));
+            ui.checkbox(&mut draft.caption_space, "Extra space for captions");
+            ui.checkbox(&mut draft.continuous, "Play transitions continuously");
+            ui.data_mut(|d| d.insert_temp(draft_id, draft));
+            if ui.button("Save playback settings").clicked() {
+                *action = Some(Action::Playback {
+                    slide,
+                    settings: draft,
+                });
+                ui.close();
+            }
+        });
+        if menu.response.clicked() {
+            ui.data_mut(|d| d.remove::<PresentationPlayback>(draft_id));
         }
         if glyph(
             ui,

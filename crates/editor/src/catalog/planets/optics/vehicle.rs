@@ -232,7 +232,7 @@ fn scout(p: &mut Plate, x: f32, base: f32, k: f32, clearance: f32, t: f32) {
     }
 }
 
-pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32) -> Plate {
+pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32, settings: FlightSettings) -> Plate {
     let mut p = if let Some(bg) = &a.landscape {
         bg.clone()
     } else {
@@ -281,7 +281,7 @@ pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32) -> Plate {
         }
         // The returning stack is pre-positioned on a second pad. The
         // scout stays where it landed and does not receive the fuel.
-        let stack = flight::Stack::ascent(b);
+        let stack = flight::Stack::with_settings(b, settings);
         let x = 374.;
         let scale = 0.43 * (stack.wet as f32 / 1600.).cbrt();
         p.line(
@@ -359,7 +359,7 @@ fn vortex(a: &Atlas, t: f32) -> Plate {
     p
 }
 
-pub(super) fn venus(a: &Atlas, t: f32) -> Plate {
+pub(super) fn venus(a: &Atlas, t: f32, settings: FlightSettings) -> Plate {
     if t < 27. {
         return vortex(a, t - 18.);
     }
@@ -391,7 +391,7 @@ pub(super) fn venus(a: &Atlas, t: f32) -> Plate {
         return p;
     }
     if t >= 99. {
-        return ascent(a, b, t, (t - 99.) / 11.);
+        return ascent(a, b, t, (t - 99.) / 11., settings);
     }
     let air = Aerostat::new(b);
     let fill = flight::fraction(t.into(), 73., 91.);
@@ -475,7 +475,7 @@ pub(super) fn venus(a: &Atlas, t: f32) -> Plate {
     } else {
         cradle + 7.
     };
-    let stack = flight::Stack::ascent(b);
+    let stack = flight::Stack::with_settings(b, settings);
     draw_stack(
         &mut p,
         stack,
@@ -531,9 +531,15 @@ fn launch_pad(p: &mut Plate, progress: f32, start: f32, tower: bool) {
     p.line((C - 22., base + 8.), (C + 22., base + 8.), 9., DARK);
 }
 
-pub(super) fn ascent(a: &Atlas, b: &Body, t: f32, progress: f32) -> Plate {
+pub(super) fn ascent(
+    a: &Atlas,
+    b: &Body,
+    t: f32,
+    progress: f32,
+    settings: FlightSettings,
+) -> Plate {
     let mut p = Plate::new();
-    let stack = flight::Stack::ascent(b);
+    let stack = flight::Stack::with_settings(b, settings);
     let start = 0.1 / stack.count as f32;
     let climb = smooth((progress - start) * 1.8);
     let pitch = 1.48 * smooth((progress - 0.15) / 0.84);

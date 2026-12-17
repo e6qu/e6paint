@@ -63,10 +63,12 @@ impl Layout {
         };
         self.heading(tag, title);
         let width = (1120. / columns.len() as f32) - 16.;
+        let mut headers = Vec::new();
         for (i, (name, items)) in columns.iter().zip(cards.iter()).enumerate() {
             let x = 48. + i as f32 * (width + 16.);
             let color = p.fills[i % 4];
             let h = self.add(Kind::Rect, rect(x, 158., width, 58.), color);
+            headers.push(h.id);
             h.provenance = Some(format!("template:lane:{i}"));
             h.diagram.form = Form::Rounded;
             h.diagram.typography.align = TextAlign::Left;
@@ -117,6 +119,7 @@ impl Layout {
                 0xff191f40,
             );
             badge.provenance = Some(format!("template:count:{i}"));
+            badge.diagram.counter_for = headers.get(i).copied();
             badge.text = items.len().to_string();
             badge.font_size = 16.;
             badge.diagram.label_color = Some(0xffffffff);

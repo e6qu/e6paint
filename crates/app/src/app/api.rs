@@ -424,6 +424,7 @@ impl BoardApi {
                     | Zoom { .. }
                     | Toolbar {
                         command: H::Tutorial
+                            | H::ShowSlideCode
                             | H::Fit
                             | H::Present
                             | H::BeginPresentation(_)
@@ -585,7 +586,7 @@ impl BoardApi {
             }
             PreviewScript { source, time_ms } => {
                 let clip = self.validate_script(None, &source)?;
-                self.start_animation(clip, time_ms)?;
+                self.start_animation(clip, &source, time_ms)?;
                 self.auto_play = None;
                 self.scripted_history.clear();
             }
@@ -630,7 +631,7 @@ impl BoardApi {
                 if !e.hidden && e.is_node() && !e.script.is_empty() {
                     let clip = self.validate_script(Some(id), &e.script)?;
                     self.record_animation();
-                    self.start_animation(clip, None)?;
+                    self.start_animation(clip, &e.script, None)?;
                     self.auto_play = None;
                     return Ok(Value::Null);
                 }

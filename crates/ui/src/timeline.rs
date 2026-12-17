@@ -109,6 +109,10 @@ impl Studio {
             Err(_) => self.code = true,
         }
     }
+
+    pub(super) fn target_shader(&mut self, id: ElementId) {
+        self.shader_surface = Some(id);
+    }
     pub(super) fn dialog(
         &mut self,
         ctx: &egui::Context,
@@ -140,7 +144,9 @@ impl Studio {
                 if ui.selectable_label(self.code, "Code").clicked() {
                     self.code = true
                 }
-                super::tutorial::launch(ui, cmd);
+                if super::tutorial::button(ui) {
+                    *cmd = HudCommand::Tutorial;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = glyph(ui, Icon::Close, "Cancel", false, 30.).clicked();
                     if !narrow && let Some(e) = view.elements.iter().find(|e| e.id == id) {
@@ -351,6 +357,9 @@ impl Studio {
 
     fn editor(&mut self, ui: &mut Ui, view: &BoardView<'_>, narrow: bool) {
         let parsed = resolve(&self.source, view.elements).and_then(|s| compile(&s));
+        if super::motion::has_shader_script(&self.source) {
+            ui.label("Edit the lines between shader and end. Scrub the preview to see your changes, then save the animation.");
+        }
         ui.horizontal_wrapped(|ui| {
             ui.strong("Script");
             let taken = parsed
@@ -390,6 +399,39 @@ impl Studio {
             {
                 self.shader_error = None;
             }
+            ui.menu_button("+ Instrument", |ui| {
+                let Some(stage) = parsed.as_ref().ok().and_then(|clip| view.elements.iter().find(|e| e.id == clip.frame)) else {
+                    ui.label("Choose a frame first.");
+                    return;
+                };
+                for (title, survey) in [("Planet view", true), ("Flight readout", false)] {
+                    ui.menu_button(title, |ui| {
+                        let eligible = view.elements.iter().filter(|e| {
+                            !e.hidden && e.id != stage.id && stage.bounds.contains(e.bounds.center())
+                                && if survey { e6_editor::animation::Shader::accepts(e) } else { e.can_label() && e.kind != ElementKind::Frame }
+                        }).collect::<Vec<_>>();
+                        if eligible.is_empty() {
+                            ui.label(if survey { "Draw an empty rectangle or ellipse." } else { "Add a text label." });
+                        }
+                        let start = self.ms;
+                        let end = (start + 10000).min(600000);
+                        egui::ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                            for e in eligible {
+                                let id = e.reference();
+                                if ui.add_enabled(start < end, egui::Button::new(&id)).clicked() {
+                                    let source = if survey {
+                                        format!("survey id={id} world=Earth view=orbit start={start} end={end} from=0 to=18000 payload=1000 dry=0.1 power=100 exhaust=4.4129925")
+                                    } else {
+                                        format!("flight id={id} world=Earth field=mass start={start} end={end} from=0 to=64000 payload=1000 dry=0.1 power=100 exhaust=4.4129925")
+                                    };
+                                    self.source.push_str(&format!("\n{source}\n"));
+                                    ui.close_kind(egui::UiKind::Menu);
+                                }
+                            }
+                        });
+                    });
+                }
+            });
             ui.menu_button("Examples", |ui| {
                 if let Ok(clip) = &parsed {
                     for (title, script) in EXAMPLES {
@@ -831,6 +873,9 @@ impl Studio {
                             format!("{} · Shader", name(view, *target))
                         }
                         Action::Timer { target, .. } => format!("{} · Timer", name(view, *target)),
+                        Action::Instrument { target, .. } => {
+                            format!("{} · Instrument", name(view, *target))
+                        }
                     };
                     ui.horizontal(|ui| {
                         if glyph(ui, Icon::Trash, "Remove timed action", false, 26.).clicked() {
@@ -1311,7 +1356,8 @@ pub fn animation_controls(
                     160.
                 };
                 let controls = if available < 480. { 148. } else { 210. };
-                ui.spacing_mut().slider_width = (available - controls - extra).clamp(55., 290.);
+                ui.spacing_mut().slider_width =
+                    (available - controls - extra - 92.).clamp(55., 290.);
                 if ui
                     .add(egui::Slider::new(&mut t, 0..=duration).show_value(false))
                     .changed()
@@ -1335,6 +1381,21 @@ pub fn animation_controls(
                         time_ms: Some(time),
                         playing: false,
                     };
+                }
+                let code = if clip.has_shaders() {
+                    "Shader code"
+                } else {
+                    "Slide code"
+                };
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new(code).strong())
+                            .min_size(vec2(78., 30.)),
+                    )
+                    .on_hover_text("Pause to view and edit the code running on this slide")
+                    .clicked()
+                {
+                    cmd = HudCommand::ShowSlideCode;
                 }
             });
         },
@@ -1409,7 +1470,7 @@ fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, width: f32) -> std::sync::Ar
             } else {
                 match token.trim() {
                     "frame" | "camera" | "object" | "group" | "next" | "shader" | "float"
-                    | "return" => Color32::from_rgb(174, 242, 231),
+                    | "return" | "survey" | "flight" => Color32::from_rgb(174, 242, 231),
                     "at" | "after" | "position" | "cue" | "locator" | "caption" | "wait"
                     | "timer" | "show" | "hide" | "text" | "color" | "let" | "loop" | "repeat"
                     | "end" => Color32::from_rgb(198, 180, 255),

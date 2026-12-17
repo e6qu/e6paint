@@ -22,13 +22,14 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
   [Terrain](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/7),
   [Kaleido](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/13)
   or [Tunnel](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/20).
-  Use **Animation → Code → + Shader** to [animate a shape](ANIMATION.md#fragment-shaders).
+  Open **Shader code** during playback to change a formula and see the result.
+  Use **Animation → Code → + Shader** to [animate a shape you draw](ANIMATION.md#fragment-shaders).
 - **Explore** — [Planets: Extended Edition](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/1)
   runs for 24 minutes 50 seconds. Press Space to start. Follow the clocks, fuel
   and mass through 20 landings and a Venus balloon flight. The [mission notes](docs/planets.md)
   link to the route, sunsets and [archive observations](docs/flight-images.md).
 - **Animate** — [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
-  or choose **? Help** at the top right of the board and select **Animation tutorial**.
+  or choose **Tutorial** at the top left of the board.
   Build a scene from scratch, then
   make it move. Pause the example and drag a shape to set a position key in your script.
   [Follow the lessons](TUTORIAL.md) or [look up an instruction](ANIMATION.md#reference).
