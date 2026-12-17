@@ -60,6 +60,20 @@ test("every catalog demo opens directly and survives rotation", async ({ page })
   }
 });
 
+test("Shader Lab deep links preserve the playhead through rotation and linked playback", async ({ page }) => {
+  await open(page, "/?demo=1#demo/shader-lab/iris/slide/2/time/3800");
+  const clip = async () => (await read(page)).presentation.animation;
+  const paused = { cue: "Eclipse", time_ms: 3800, playing: false };
+  await expect.poll(clip).toMatchObject(paused);
+  await checkStage(page, portrait);
+  await page.setViewportSize(landscape);
+  await checkStage(page, landscape);
+  await expect.poll(clip).toMatchObject(paused);
+  await command(page, { op: "toolbar", command: { Animation: { time_ms: 9850, playing: true } } });
+  await expect.poll(async () => (await clip())?.cue).toBe("Isobaths");
+  await checkStage(page, landscape);
+});
+
 test("tap play, advance, go back and return to the board", async ({ page }) => {
   await open(page, "/?demo=1");
   await page.touchscreen.tap(308, 328);

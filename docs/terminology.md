@@ -31,6 +31,7 @@ the [API](../API.md) and [animation language](../ANIMATION.md).
 | Transition | The motion used to enter a slide. A transition can be a single move or a longer sequence. |
 | Trigger and action | A trigger starts an action. Entering a slide or clicking a presentation button can start a camera move or script. |
 | Script | Instructions that animate the camera or objects, change what appears or link scenes. [Language reference](../ANIMATION.md#reference) |
+| Fragment shader | A [formula](../ANIMATION.md#fragment-shaders) that paints each pixel of a rectangle or ellipse during playback. Its inputs include location, elapsed time and the shape’s color. |
 | Track | The sequence of changes for a target, such as the camera or a shape. Several tracks can run together. |
 | Pose and keyframe | A pose describes the target's transform. A keyframe sets a pose at a specific time. Easing controls how the target moves between poses. |
 | Playhead | The current time on the timeline. Scrub by dragging it to inspect a moment. |

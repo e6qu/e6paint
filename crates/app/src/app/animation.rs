@@ -248,7 +248,13 @@ impl BoardApi {
         let Some(a) = &self.animation else {
             return Ok(());
         };
-        a.clip.transform(a.ms, a.bounds, elements);
+        a.clip.transform_cached(
+            a.ms,
+            a.bounds,
+            elements,
+            &mut self.shaders.borrow_mut(),
+            384,
+        )?;
         if !self.overview && self.planetary_survey() {
             // Camera transitions retain neighbouring frames for context.
             // Only the active slide follows this clip's clock.

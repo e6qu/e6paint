@@ -1,9 +1,11 @@
 //! Deterministic presentation timelines. Source expands into bounded, absolute
-//! keyframes before playback. Sampling never runs the author's program.
+//! keys and bounded fragment expressions before playback.
 use e6_scene::{Aabb, Easing, Element, ElementId, ElementKind, Point};
 mod parameters;
 mod script;
+mod shader;
 pub use script::{compile, named, parse, remap, resolve, rewrite_refs};
+pub use shader::{Shader, ShaderCache};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -115,6 +117,11 @@ pub enum Action {
     Text(ElementId, String),
     Visible(ElementId, bool),
     Color(ElementId, u32),
+    Shader {
+        target: ElementId,
+        end: u32,
+        program: std::sync::Arc<Shader>,
+    },
     Timer {
         target: ElementId,
         end: u32,
@@ -136,7 +143,7 @@ impl Action {
     fn target(&self) -> Option<ElementId> {
         match self {
             Self::Cue(_) | Self::Caption(_) | Self::Locator(_) => None,
-            Self::Timer { target, .. } => Some(*target),
+            Self::Timer { target, .. } | Self::Shader { target, .. } => Some(*target),
             Self::Text(id, _) | Self::Visible(id, _) | Self::Color(id, _) => Some(*id),
         }
     }
@@ -184,13 +191,18 @@ impl Timeline {
             .flat_map(Track::objects)
             .chain(self.events.iter().filter_map(|(_, a)| a.target()))
     }
+    pub fn has_shaders(&self) -> bool {
+        self.events
+            .iter()
+            .any(|(_, action)| matches!(action, Action::Shader { .. }))
+    }
     pub fn duration(&self) -> u32 {
         self.tracks
             .iter()
             .flat_map(|t| t.keys.last())
             .map(|k| k.ms)
             .chain(self.events.iter().map(|(ms, a)| match a {
-                Action::Timer { end, .. } => *end,
+                Action::Timer { end, .. } | Action::Shader { end, .. } => *end,
                 _ => *ms,
             }))
             .max()
@@ -227,6 +239,20 @@ impl Timeline {
         {
             return Err("Next must name a slide".into());
         }
+        for (_, event) in &self.events {
+            if let Action::Shader { target, .. } = event {
+                let surface = find(*target)?;
+                let has_text = self.events.iter().any(|(_, action)| {
+                    matches!(action, Action::Text(id, _) | Action::Timer { target: id, .. } if id == target)
+                });
+                if !Shader::accepts(surface) || has_text {
+                    return Err(format!(
+                        "Use an unlabelled rectangle or ellipse for shader {}",
+                        surface.reference()
+                    ));
+                }
+            }
+        }
         for id in self.objects().collect::<std::collections::BTreeSet<_>>() {
             let e = find(id)?;
             if e.kind == ElementKind::Frame
@@ -243,9 +269,19 @@ impl Timeline {
     }
     /// Transform display copies only. Callers resolve connector ports after
     /// sampling all tracks so a link sees both endpoints at the same instant.
-    pub fn transform(&self, ms: u32, stage: Aabb, elements: &mut [Element]) {
+    pub fn transform(&self, ms: u32, stage: Aabb, elements: &mut [Element]) -> Result<(), String> {
+        self.transform_cached(ms, stage, elements, &mut ShaderCache::default(), 384)
+    }
+    pub fn transform_cached(
+        &self,
+        ms: u32,
+        stage: Aabb,
+        elements: &mut [Element],
+        cache: &mut ShaderCache,
+        edge: usize,
+    ) -> Result<(), String> {
         if self.events.is_empty() && self.tracks.iter().all(|t| t.object.is_none()) {
-            return;
+            return Ok(());
         }
         let index = elements
             .iter()
@@ -306,9 +342,29 @@ impl Timeline {
                     let sign = if seconds < 0 { "−" } else { "+" };
                     e.text = format!("{sign}{:02}:{:02}", seconds.abs() / 60, seconds.abs() % 60);
                 }
-                Action::Cue(_) | Action::Caption(_) | Action::Locator(_) => {}
+                Action::Cue(_)
+                | Action::Caption(_)
+                | Action::Locator(_)
+                | Action::Shader { .. } => {}
             }
         }
+        // Resolve colour and visibility first, even if written later in source.
+        let mut painted = std::collections::BTreeSet::new();
+        for (start, action) in self.events.iter().rev() {
+            if let Action::Shader {
+                target,
+                end,
+                program,
+            } = action
+                && *start <= ms
+                && painted.insert(*target)
+                && let Some(&i) = index.get(target)
+                && !elements[i].hidden
+            {
+                cache.paint(&mut elements[i], program, ms - start, end - start, edge)?;
+            }
+        }
+        Ok(())
     }
     pub fn portal(&self, stage: Aabb) -> Option<Aabb> {
         if !self.mode.recursive() {
@@ -407,23 +463,23 @@ mod tests {
             element(3, 115.),
         ];
         clip.check(Some(clip.frame), &base)?;
-        let sample = |ms| {
+        let sample = |ms| -> Result<_, String> {
             let mut items = base.clone();
-            clip.transform(ms, stage, &mut items);
-            items
+            clip.transform(ms, stage, &mut items)?;
+            Ok(items)
         };
-        let at = sample(1000);
+        let at = sample(1000)?;
         assert_eq!(at[1].text, "+00:00");
         assert_eq!(at[2].bounds.center(), Point::new(150., 140.));
         assert_eq!(at[2].text, "Docked");
         assert_eq!(at[2].color, 0xffffc046);
         assert!(!at[2].hidden);
-        let early = sample(499);
+        let early = sample(499)?;
         assert_eq!(early[1].text, "−00:02");
         assert_eq!(early[2].bounds, base[2].bounds);
         assert!(early[2].hidden);
         assert!(early[2].text.is_empty());
-        assert_eq!(sample(2000)[1].text, "+00:02");
+        assert_eq!(sample(2000)?[1].text, "+00:02");
         assert!(compile("frame 1\nhide 33 0")?.check(None, &base).is_err());
         Ok(())
     }

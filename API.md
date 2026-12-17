@@ -377,6 +377,15 @@ practice artwork, drafts and progress in memory. A new host starts fresh.
 
 ## Animation programs
 
+To inspect an animated shader, send
+`{"op":"insert_template","template":"ShaderLab","present":true}`.
+Use the first ID in `frames` with `get_script` and edit a formula in
+`named_script`. Pass the edited source to `check_script`, then `preview_script`
+with `time_ms: 3800`. Capture the result with
+`{"op":"screenshot","scope":"viewport"}`. Checking validates syntax and
+targets. Rendering also checks the arithmetic at the sampled time. Use
+`set_script` to save. See [shader inputs and examples](ANIMATION.md#fragment-shaders).
+
 Use the [animation language](ANIMATION.md) for a single scene and write
 general board automation in your own client. The following example uses
 JavaScript to insert a Kanban board, find a card by its text and animate it

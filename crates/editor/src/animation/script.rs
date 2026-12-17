@@ -32,6 +32,15 @@ impl Timeline {
                     from,
                     to,
                 } => format!("timer {} {ms} {end} {from} {to}\n", target.raw()),
+                Action::Shader {
+                    target,
+                    end,
+                    program,
+                } => format!(
+                    "shader {} {ms} {end}\n{}\nend\n",
+                    target.raw(),
+                    program.source
+                ),
                 Action::Color(id, c) => format!("color {} {ms} {c:08X}\n", id.raw()),
             });
         }
@@ -97,6 +106,7 @@ pub fn rewrite_refs(source: &str, mut lookup: impl FnMut(&str, usize) -> Option<
                 | "hide"
                 | "show"
                 | "color"
+                | "shader"
                 | "timer"
                 | "group"
                 | "position"
@@ -212,6 +222,8 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
     let mut pc = 0;
     let mut budget = 4096;
     let mut labels = 0;
+    let mut surfaces = std::collections::BTreeSet::new();
+    let mut shader_count = 0;
     while let Some(line) = lines.get(pc) {
         pc += 1;
         if budget == 0 {
@@ -267,6 +279,49 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                 }
                 [op @ ("show" | "hide"), target, ms] => {
                     events.push((time(ms)?, Action::Visible(id(target)?, *op == "show")));
+                }
+                ["shader", target, start, end] => {
+                    let target = id(target)?;
+                    let (start, end) = (time(start)?, time(end)?);
+                    if start >= end {
+                        return Err("Shader end must follow start".into());
+                    }
+                    surfaces.insert(target);
+                    shader_count += 1;
+                    if surfaces.len() > 2 || shader_count > 8 {
+                        return Err(
+                            "Use at most two shader surfaces and eight shader blocks per clip"
+                                .into(),
+                        );
+                    }
+                    if events.iter().any(|(t, a)| {
+                        *t == start
+                            && matches!(a, Action::Shader { target: other, .. } if *other == target)
+                    }) {
+                        return Err("Use one shader per object at a start time".into());
+                    }
+                    let mut source = String::new();
+                    loop {
+                        let line = lines.get(pc).ok_or("Close shader with end")?;
+                        pc += 1;
+                        let code = line.split_once('#').map_or(*line, |(s, _)| s).trim();
+                        if code == "end" {
+                            break;
+                        }
+                        if !code.is_empty() {
+                            source.push_str(code);
+                            source.push('\n');
+                        }
+                    }
+                    let program = Shader::compile(source.trim())?;
+                    events.push((
+                        start,
+                        Action::Shader {
+                            target,
+                            end,
+                            program: std::sync::Arc::new(program),
+                        },
+                    ));
                 }
                 ["timer", target, start, end, from, to] => {
                     let (start, end) = (time(start)?, time(end)?);

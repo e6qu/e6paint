@@ -72,6 +72,37 @@ test("edit the sun on the stage, then save an expression without expanding it", 
   expect(await source()).toBe(moved);
 });
 
+test("scrub a shader draft, edit its formula and play it on the slide", async ({ page }) => {
+  await open(page);
+  await send(page, { op: "settings", reduced_motion: true });
+  const { frames: [id] } = await send(page, { op: "insert_template", template: "ShaderLab" });
+  const source = async () => (await send(page, { op: "get_script", id })).script;
+  const original = await source();
+  await waitForFrame(page);
+  await click(page, 941, 92);
+  await click(page, 402, 175);
+  const surface = () => page.screenshot({ clip: { x: 1020, y: 270, width: 100, height: 110 } });
+  const first = await surface();
+  await click(page, 986, 235);
+  await expect.poll(async () => !(await surface()).equals(first)).toBe(true);
+  const silk = await surface();
+  await click(page, 457, 199); // + Shader
+  await click(page, 483, 288); // Eclipse on the same panel
+  await expect.poll(async () => !(await surface()).equals(silk)).toBe(true);
+  await click(page, 319, 350);
+  await page.keyboard.press(modKey + "+a");
+  const script = original.replace(/float x = p.x;[\s\S]*?\nend/, "return vec3(progress, uv.x, uv.y);\nend");
+  expect(script).not.toBe(original);
+  await page.keyboard.type(script);
+  await waitForFrame(page);
+  expect(await source()).toBe(original);
+  await click(page, 1101, 684);
+  await expect.poll(source).toBe(script);
+  await toolbar(page, "Present");
+  await seek(page, 4000);
+  expect((await read(page)).presentation.animation).toMatchObject({ cue: "Silk", time_ms: 4000 });
+});
+
 test("paired scenes hand off on time and a shared paused moment restores on a fresh page", async ({ page, browser }) => {
   await open(page);
   await send(page, { op: "insert_template", template: "LinkedAnimation", present: true });

@@ -250,6 +250,16 @@ copies. Cues, timers and event-only scripts share the same bounded clock,
 and the transport publishes cue timestamps and the sampled caption to remote
 clients. The player draws captions in screen space above the transport.
 They do not receive camera transforms or become clickable board objects.
+A [shader action](ANIMATION.md#fragment-shaders) compiles scalar expressions
+into a bounded sequence of register operations in the editor crate. The
+interpreter processes strips of pixels on the CPU. Board authors cannot
+submit code to graphics drivers. Native and web hosts pass the same RGBA
+display copies through their image renderers. Only the script and original
+shape persist. The board and preview widgets own separate two-surface caches
+keyed by program, local time, duration, geometry, target and color. The last
+block to start on each surface wins. Invalid arithmetic returns a render
+error with the surface name and sample time.
+
 The [planetary survey](docs/planets.md) uses the same playhead for a
 flight model, telemetry and imagery. Provenance tags identify the disc
 and readouts on each slide. The editor derives clocks, production and vehicle

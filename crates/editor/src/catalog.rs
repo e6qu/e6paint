@@ -8,6 +8,8 @@ use e6_scene::{
 
 mod agile;
 pub mod planets;
+mod shaders;
+pub use shaders::SHADERS;
 mod stories;
 pub use stories::{ULTRA, art_inset, inset, looping_camera_step};
 
@@ -30,6 +32,7 @@ pub enum Preset {
     StageCues,
     LaunchSequence,
     Planets,
+    ShaderLab,
     Storyboard,
     Standup,
     Flowchart,
@@ -111,12 +114,13 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 impl Preset {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::UltraZoom,
         Self::TopicMap,
         Self::Pitch,
         Self::InfiniteArt,
         Self::Planets,
+        Self::ShaderLab,
         Self::Cutscene,
         Self::LinkedAnimation,
         Self::InfiniteZoom,
@@ -137,6 +141,7 @@ impl Preset {
     /// Stable URL segments, independent of gallery copy or display order.
     pub fn slug(self) -> &'static str {
         match self {
+            Self::ShaderLab => "shader-lab",
             Self::Planets => "planets",
             Self::OceanExplorer => "ocean-explorer",
             Self::StageCues => "stage-cues",
@@ -163,6 +168,7 @@ impl Preset {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::ShaderLab => "Shader Lab",
             Self::Planets => "Planets: Extended Edition",
             Self::OceanExplorer => "Ocean explorer",
             Self::StageCues => "Stage cues",
@@ -192,7 +198,9 @@ impl Preset {
             Self::OceanExplorer | Self::StageCues | Self::LaunchSequence | Self::Storyboard => {
                 "Scenes"
             }
-            Self::Cutscene | Self::LinkedAnimation | Self::InfiniteZoom => "Animation",
+            Self::ShaderLab | Self::Cutscene | Self::LinkedAnimation | Self::InfiniteZoom => {
+                "Animation"
+            }
             Self::Planets | Self::InfiniteArt | Self::Pitch | Self::TopicMap | Self::UltraZoom => {
                 "Presentations"
             }
@@ -201,6 +209,9 @@ impl Preset {
     }
     pub fn description(self) -> &'static str {
         match self {
+            Self::ShaderLab => {
+                "Animate silk, fire and ocean contours with three editable fragment shaders."
+            }
             Self::Planets => {
                 "Fly a delta-v map to 20 landing sites and float above Venus in 24m 50s."
             }
@@ -233,6 +244,9 @@ impl Preset {
             return true;
         }
         let keywords = match self {
+            Self::ShaderLab => {
+                "glsl fragment shader effects procedural animation script code presentation silk eclipse contours"
+            }
             Self::Planets => {
                 "prezi infinite zoom orbit solar system space astronomy rocket flight planet radar mission isru"
             }
@@ -281,6 +295,7 @@ impl Preset {
             Self::StageCues => l.cues(),
             Self::LaunchSequence => l.launch(),
             Self::Planets => l.planets(),
+            Self::ShaderLab => l.shader_lab(),
             Self::Storyboard => l.storyboard(),
             Self::Cutscene => l.cutscene(),
             Self::LinkedAnimation => l.relay(),
