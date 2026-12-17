@@ -270,6 +270,9 @@ test("fly from the delta-v map to the Venus balloon and return through the porta
   const state = async () => (await read(page)).presentation;
   await expect.poll(state).toMatchObject({ index: 4, animation: { duration_ms: 110000 } });
   const toolbar = action => command(page, { op: "toolbar", command: action });
+  await toolbar({ Animation: { time_ms: 103000, playing: false } });
+  await expect.poll(async () => (await state()).animation?.cue).toBe("Ascent");
+  await checkStage(page, landscape);
   await toolbar({ Animation: { time_ms: 88000, playing: false } });
   await expect(page).toHaveURL(/#demo\/planets\/iris\/slide\/5\/time\/88000$/);
   await page.reload();

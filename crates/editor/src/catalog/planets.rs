@@ -219,7 +219,7 @@ impl Slide<'_> {
                 body.name,
                 match body.name {
                     "Moon" =>
-                        "Depart low Earth orbit. Follow the white ship to the moving orange target.",
+                        "Follow the dashed path. Meet the orange target at the diamond. The solid trail shows where you have flown.",
                     "Venus" =>
                         "Going inward means shedding heliocentric speed. On arrival, the atmosphere becomes our landing site.",
                     "Mercury" =>
@@ -358,11 +358,9 @@ impl Slide<'_> {
         }
         let climb = match body.name {
             "Earth" => {
-                "Two stages share the climb. Watch the empty booster fall away before upper stage ignition."
+                "Watch the bottom fuel bar drain. The empty booster detaches before the upper engine lights."
             }
-            _ => {
-                "The scout hands off to a fuelled ascent stage. Pitch toward the horizon to gain orbital speed."
-            }
+            _ => "Watch the horizon rise on the attitude sphere as the rocket tips toward orbit.",
         };
         set(52000, "ASCENT  /  MODEL", climb, "Launch");
         set(
@@ -376,7 +374,7 @@ impl Slide<'_> {
             body.r * 2.
         );
         let descent = format!(
-            "In {:.1}% of Earth gravity, the six metre lander brakes over 16 m. Each tick marks four metres.",
+            "In {:.1}% of Earth gravity, the six metre lander brakes over 16 m. Long ticks mark four metres, short ticks one.",
             100. * body.gravity() / BODIES[0].gravity()
         );
         let next = if i + 1 < BODIES.len() {

@@ -1,5 +1,6 @@
 use super::super::mission::Aerostat;
 use super::*;
+use craft::{Pose, draw_stack};
 
 // From the near side of a moon the primary's angular diameter depends
 // on orbital distance. A haze hides Saturn at Titan's surface.
@@ -96,7 +97,12 @@ fn landscape(a: &Atlas, b: &Body) -> Plate {
             if y < top {
                 let slope = h - a.height(u + 1.3, v + 1.3);
                 let shade = (0.79 + 0.21 * slope + 0.009 * h).clamp(0.13, 1.3);
-                let color = blend(light(b.tint, shade), atmosphere, z / 550.);
+                let tint = if b.name == "Earth" {
+                    blend([91, 145, 67], [185, 165, 109], (h - 2.) / 13.)
+                } else {
+                    b.tint
+                };
+                let color = blend(light(tint, shade), atmosphere, z / 550.);
                 for row in y.max(0)..top {
                     let grain = hash(x, row);
                     let rock = if grain < 0.03 {
@@ -114,25 +120,68 @@ fn landscape(a: &Atlas, b: &Body) -> Plate {
     p
 }
 
-fn rocket(p: &mut Plate, x: f32, base: f32, k: f32, clearance: f32, t: f32) {
+fn scout(p: &mut Plate, x: f32, base: f32, k: f32, clearance: f32, t: f32) {
     let pt = |u: f32, h: f32| (x + u * k, base - k * h);
     let metal = [115, 137, 165];
     let shadow = [40, 54, 76];
+    let copper = [246, 119, 38];
     if clearance > 0. {
-        let len = 2.2 + 0.26 * (t * 73.).sin();
+        let len = 2.6 + 0.12 * (47. * t).sin();
         for n in 0..(len.min(clearance + 0.6) * k) as i32 {
-            let z = n as f32 / (len * k);
-            let r = k * (0.2 + z * 0.45);
-            p.line(
-                (x - r, base - 0.6 * k + n as f32),
-                (x + r, base - 0.6 * k + n as f32),
-                0.,
-                blend(WHITE, [255, 121, 29], z.sqrt()),
-            );
+            let frac = n as f32 / (len * k);
+            let r = k * (0.29 + 0.25 * frac);
+            let y = base - 0.6 * k + n as f32;
+            for dx in -(r as i32)..=r as i32 {
+                let edge = (dx as f32 / r).abs();
+                if edge + frac * 0.8 < 1. {
+                    p.pixel(
+                        x as i32 + dx,
+                        y as i32,
+                        blend(WHITE, [76, 172, 255], edge * edge + frac * frac),
+                    );
+                }
+            }
+        }
+        let dust = smooth(1. - clearance / 2.);
+        let ground = base + k * clearance;
+        for i in 0..80 {
+            let f = (hash(i, 8) + t * 0.83).fract();
+            let speed = hash(i, 11) * 64. + 23.;
+            let dx = if i % 2 == 0 { -1. } else { 1. };
+            let y = ground - 4. * f * (1. - f) * dust * hash(i, 5) * 28.;
+            if dust > 0. {
+                p.disc(
+                    x + dx * (8. + f * speed),
+                    y,
+                    dust * (1. - f) * 2.,
+                    blend(metal, WHITE, hash(i, 9)),
+                );
+            }
         }
     }
     for sign in [-1., 1.] {
-        p.line(pt(sign * 0.47, 2.4), pt(sign * 1.7, 0.07), k * 0.079, metal);
+        p.line(pt(sign * 0.47, 2.4), pt(sign * 1.7, 0.07), k * 0.13, shadow);
+        p.line(pt(sign * 0.47, 2.4), pt(sign * 1.7, 0.07), k * 0.07, WHITE);
+        p.line(
+            pt(sign * 1.33, 0.78),
+            pt(sign * 1.65, 0.18),
+            k * 0.095,
+            copper,
+        );
+        for j in -5..=5 {
+            let dx = j as f32 / 5.;
+            let h = (1. - dx * dx).sqrt();
+            let u = sign * 1.02 + dx * 0.29;
+            p.line(
+                pt(u, 2.78 - h),
+                pt(u, 2.78 + h),
+                0.,
+                light(copper, 0.56 + 0.5 * h - 0.28 * dx),
+            );
+        }
+        for y in [2.26, 3.35] {
+            p.line(pt(sign * 0.6, y), pt(sign * 1.31, y), 1., shadow);
+        }
         p.line(pt(sign * 0.6, 1.4), pt(sign * 1.58, 0.27), k * 0.043, WHITE);
         p.line(
             pt(sign * 1.42, 0.06),
@@ -152,9 +201,9 @@ fn rocket(p: &mut Plate, x: f32, base: f32, k: f32, clearance: f32, t: f32) {
         let radius = if h < 4.2 {
             0.79
         } else {
-            0.79 * (1. - ((h - 4.2) / 1.8).powi(2)).max(0.).sqrt()
+            0.79 - 0.30 * (h - 4.2)
         };
-        let base_color = if h < 1.6 || (3.4..3.73).contains(&h) {
+        let base_color = if h < 1.6 || (3.4..3.73).contains(&h) || h > 5.85 {
             GOLD
         } else if (4.15..4.57).contains(&h) || (1.7..1.83).contains(&h) {
             shadow
@@ -170,8 +219,17 @@ fn rocket(p: &mut Plate, x: f32, base: f32, k: f32, clearance: f32, t: f32) {
             );
         }
     }
-    p.disc(x - 0.15 * k, base - 2.7 * k, k * 0.34, shadow);
-    p.disc(x - 0.15 * k, base - 2.7 * k, k * 0.22, ICE);
+    for (dy, r, ink) in [
+        (0., 0.38, shadow),
+        (0., 0.26, [46, 126, 185]),
+        (0.08, 0.17, ICE),
+    ] {
+        p.disc(x - 0.10 * k, base - (4.8 + dy) * k, k * r, ink);
+    }
+    for j in 0..4 {
+        let y = 2. + 0.34 * j as f32;
+        p.line(pt(-0.3, y), pt(0.24, y), 1., shadow);
+    }
 }
 
 pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32) -> Plate {
@@ -194,6 +252,11 @@ pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32) -> Plate {
             0.,
             [42, 47, 63],
         );
+    }
+    for side in [-1., 1.] {
+        let x = C + side * 48.;
+        p.line((x, ground), (x, ground - 6.), 2., DARK);
+        p.disc(x, ground - 7., 3., if h > 0. { GOLD } else { ICE });
     }
     if t >= 39. {
         let fill = (t - 39.) / 7.;
@@ -257,13 +320,11 @@ pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32) -> Plate {
             t,
         );
     }
-    rocket(&mut p, C, ground - h * k, k, h, t);
-    for j in 0..=4 {
-        let y = ground - 4. * j as f32 * k;
-        p.line((472., y), (487., y), 1., WHITE);
+    scout(&mut p, C, ground - h * k, k, h, t);
+    if t < 39. {
+        hud::attitude(&mut p, std::f32::consts::FRAC_PI_2);
+        hud::height_tape(&mut p, ground, k, h);
     }
-    p.line((479., ground), (479., ground - 16. * k), 0., WHITE);
-    p.line((459., ground - h * k), (478., ground - h * k), 2., GOLD);
     p
 }
 
@@ -330,7 +391,7 @@ pub(super) fn venus(a: &Atlas, t: f32) -> Plate {
         return p;
     }
     if t >= 99. {
-        return ascent(b, t, (t - 99.) / 11.);
+        return ascent(a, b, t, (t - 99.) / 11.);
     }
     let air = Aerostat::new(b);
     let fill = flight::fraction(t.into(), 73., 91.);
@@ -436,118 +497,41 @@ pub(super) fn venus(a: &Atlas, t: f32) -> Plate {
     p
 }
 
-// Vehicle-local coordinates run aft from the payload fairing. Keep the
-// nozzle axis aligned with the stage even as the tracking camera pitches.
-struct Pose {
-    x: f32,
-    y: f32,
-    tilt: f32,
-    scale: f32,
-}
-impl Pose {
-    fn point(&self, u: f32, v: f32) -> (f32, f32) {
-        let (s, c) = self.tilt.sin_cos();
-        (
-            self.x + self.scale * (u * c - v * s),
-            self.y + self.scale * (u * s + v * c),
-        )
+fn launch_pad(p: &mut Plate, progress: f32, start: f32, tower: bool) {
+    let rise = smooth((progress - start) / 0.28);
+    let base = 396. + rise * 370.;
+    let rail = if tower { 249. } else { 74. };
+    if base - rail > 512. {
+        return;
     }
-    fn band(&self, p: &mut Plate, v: f32, r: f32, ink: Ink) {
-        let pt = |u| self.point(u, v);
+    let steel = [72, 89, 102];
+    let x = 169.;
+    for dx in [-12., 12.] {
+        p.line((x + dx, base), (x + dx, base - rail), 3., steel);
+        p.line((x + dx - 2., base), (x + dx - 2., base - rail), 0., WHITE);
+    }
+    for i in 0..(rail / 25.) as i32 {
+        let y = base - i as f32 * 25.;
+        p.line((x - 12., y), (x + 12., y - 25.), 1., steel);
+        p.line((x + 12., y), (x - 12., y - 25.), 1., steel);
+    }
+    let retraction = smooth(progress / start);
+    for f in [0.35, 0.88] {
+        let y = base - rail * f;
+        p.line((x - 16., y), (C - 18. - retraction * 49., y), 3., steel);
         p.line(
-            pt(-r),
-            pt(r),
-            if self.scale > 1. { 2. } else { 1. },
-            light(ink, 0.4),
+            (x - 16., y - 3.),
+            (C - 18. - retraction * 49., y - 3.),
+            1.,
+            GOLD,
         );
-        p.line(pt(-r * 0.93), pt(r * 0.68), 1., light(ink, 0.74));
-        p.line(pt(-r * 0.74), pt(r * 0.19), 1., ink);
-        p.line(pt(-r * 0.49), pt(-r * 0.26), 1., blend(ink, WHITE, 0.36));
     }
+    p.disc(x - 12., base - rail, 4., [255, 80, 40]);
+    p.line((127., base + 9.), (351., base + 9.), 10., steel);
+    p.line((C - 22., base + 8.), (C + 22., base + 8.), 9., DARK);
 }
 
-fn draw_stack(p: &mut Plate, stack: flight::Stack, progress: f32, pose: Pose, t: f32) {
-    let burn = stack.burn(progress.into());
-    let count = stack.count;
-    let height = 262. / count as f32;
-    let dark = [51, 63, 80];
-    for j in 0..57 {
-        let h = j as f32;
-        let r = 17. * (1. - (1. - h / 56.).powi(2)).sqrt();
-        pose.band(p, h, r, if (39..46).contains(&j) { dark } else { WHITE });
-    }
-    for j in 0..count {
-        let number = count - j;
-        if number + 1 < burn.stage {
-            continue;
-        }
-        let sep = if number < burn.stage {
-            burn.progress as f32
-        } else {
-            0.
-        };
-        if sep > 0.49 {
-            continue;
-        }
-        let v = 56. + j as f32 * height;
-        let r = 17. + j as f32 * 4.;
-        let stage = Pose {
-            x: pose.x - sep * 210.,
-            y: pose.y + sep * 318.,
-            tilt: pose.tilt + sep * 0.45,
-            scale: pose.scale,
-        };
-        for n in 0..(height - 19.) as i32 {
-            let h = n as f32;
-            let col = if n < 6 || h > height - 28. {
-                dark
-            } else if n < 10 || (h - height * 0.57).abs() < 3. {
-                GOLD
-            } else if j > 0 && n % 19 == 0 {
-                [168, 186, 197]
-            } else {
-                WHITE
-            };
-            stage.band(p, v + h, r, col);
-        }
-        let bell = v + height - 18.;
-        if number > burn.stage {
-            // The interstage skirt encloses the dormant upper engine.
-            for n in -1..19 {
-                stage.band(
-                    p,
-                    bell + n as f32,
-                    r + (n + 1) as f32 * 0.2,
-                    if n == 0 { GOLD } else { dark },
-                );
-            }
-            continue;
-        }
-        for n in 0..18 {
-            let k = n as f32 / 18.;
-            stage.band(
-                p,
-                bell + n as f32,
-                r * (0.29 + 0.48 * k.sqrt()),
-                if n == 16 { GOLD } else { dark },
-            );
-        }
-        if burn.stage == number && burn.firing {
-            let len = 103. + 7. * (t * 65.).sin();
-            for n in 0..len as i32 {
-                let k = n as f32 / len;
-                let radius = r * (0.64 + k * (0.55 + progress * 1.35));
-                let at = |u| stage.point(u, bell + 18. + n as f32);
-                let col = blend([155, 206, 255], DARK, k.sqrt());
-                p.line(at(-radius), at(radius), 1., col);
-                let core = radius * (1. - k).powi(2);
-                p.line(at(-core), at(core), 1., blend(WHITE, col, k));
-            }
-        }
-    }
-}
-
-pub(super) fn ascent(b: &Body, t: f32, progress: f32) -> Plate {
+pub(super) fn ascent(a: &Atlas, b: &Body, t: f32, progress: f32) -> Plate {
     let mut p = Plate::new();
     let stack = flight::Stack::ascent(b);
     let start = 0.1 / stack.count as f32;
@@ -559,15 +543,34 @@ pub(super) fn ascent(b: &Body, t: f32, progress: f32) -> Plate {
         "Venus" | "Titan" => [216, 139, 64],
         _ => DARK,
     };
-    let horizon = 396. + climb * 74.;
+    let horizon = 396. - climb * 62.;
+    let rim = if sky == DARK { 2. } else { 22. };
+    let ground = if b.name == "Earth" {
+        [82, 134, 66]
+    } else {
+        b.tint
+    };
     for y in 0..512 {
         let haze = blend(DARK, sky, (1. - climb) * (0.5 + y as f32 / 650.));
         for x in 0..512 {
             let d = y as f32 - horizon - (x as f32 - C).powi(2) * climb / 910.;
             let color = if d >= 0. {
-                light(b.tint, 0.5 + 0.25 * hash(x / 4, y / 2))
+                let u = (x as f32 - C) * 0.00087 + progress * 0.39;
+                let v = 0.25 + (d * 0.003).sqrt();
+                let land = a.color(u, v);
+                let shade = 0.94 - x as f32 * 0.00072;
+                let surface = blend(ground, light(land, shade), climb);
+                blend(
+                    surface,
+                    [164, 210, 239],
+                    climb * rim / 22. * 0.68 * (1. - d / 45.).max(0.),
+                )
             } else {
-                blend(haze, b.tint, climb * (1. + d / 24.).max(0.))
+                blend(
+                    haze,
+                    [135, 208, 255],
+                    climb * (1. + d / rim).max(0.).powi(2),
+                )
             };
             p.pixel(x, y, color);
         }
@@ -602,6 +605,11 @@ pub(super) fn ascent(b: &Body, t: f32, progress: f32) -> Plate {
         tilt: pitch,
         scale,
     };
+    if b.name != "Venus" {
+        launch_pad(&mut p, progress, start, b.name == "Earth");
+    }
     draw_stack(&mut p, stack, progress, pose, t);
+    hud::attitude(&mut p, std::f32::consts::FRAC_PI_2 - pitch);
+    hud::stages(&mut p, stack.count, &burn);
     p
 }

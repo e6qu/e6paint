@@ -82,9 +82,11 @@ detaches. The final dry stage stays with the payload. This is a relay
 with hardware already in place. The displayed mass excludes the refinery,
 airship, prior stages, cargo deliveries and any other vehicle.
 
-- **Transfer.** The white vehicle follows a half ellipse. The orange target
-  moves on the destination circle. Distances share a scale within each plot.
-  Dots and line widths are symbols. Each transfer runs for nine seconds on
+- **Transfer.** The white arrow points along the path of flight. The solid
+  turquoise trail marks the completed arc. The dashed line leads to the
+  diamond where the craft meets the moving orange target. Orbital distances
+  share a scale within each plot. Body markers and the foreground tug on
+  the cover are enlarged for visibility. Each transfer runs for nine seconds on
   screen, regardless of the coast time printed beside it.
 - **Observation.** Each stop includes a [credited archive image](flight-images.md).
   The set includes enhanced colour, mosaics and a radar reconstruction.
@@ -102,12 +104,22 @@ airship, prior stages, cargo deliveries and any other vehicle.
   of its radius divided by orbital distance. The observing direction, sky,
   lighting and geological detail are illustrative. Magellan measured the radar
   echoes over Maxwell Montes. The landing sites are hypothetical.
-- **Landing and ascent.** Each tick marks four metres. The six-metre
+- **Landing.** Read the orange height pointer against the tape on the right.
+  Short ticks mark one metre and long ticks mark four. The six-metre
   demonstrator brakes from 4 m/s at 16 m above the pad to rest in eight
   seconds. Height is 0.25 times the square of seconds remaining. Thrust
-  per unit mass is local gravity plus 0.5 m/s². Ascent shows the separate
-  return vehicle. The pitch, separation distances, plume and camera path
-  illustrate the sequence. They do not predict an actual trajectory.
+  per unit mass is local gravity plus 0.5 m/s². The pad lights turn from
+  amber to turquoise at touchdown.
+- **Attitude.** The fixed amber sight shows the direction of the nose.
+  Blue represents sky and brown represents ground. During a vertical
+  descent the nose still points up. As the return vehicle pitches over
+  during ascent, the white horizon approaches the sight.
+- **Staging.** Read the engine gauges from the bottom up. The amber outline
+  marks the active stage and the flame indicates firing. Green segments
+  show its remaining propellant. Grey rows are waiting and empty rows
+  represent depleted stages. **Plan** gives the total ascent velocity
+  budget. The pitch, separation distances, plume and camera path illustrate
+  the sequence. They do not predict an actual trajectory.
 - **Sunset.** In the telephoto view the solar diameter is twice the arcsine
   of 695,700 km divided by mean orbital distance. Exposure, colour, relief
   and speed are illustrative. Expect a dark sky on airless bodies, diffuse

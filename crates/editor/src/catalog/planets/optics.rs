@@ -3,6 +3,8 @@
 use super::{BODIES, Body, flight, mission::PARK, photos, transfer};
 use e6_scene::{Aabb, Element, ElementKind, ImageAsset, Point, Size};
 use std::{f32::consts::TAU, sync::Arc};
+mod craft;
+mod hud;
 mod sunset;
 mod terrain;
 mod vehicle;
@@ -99,30 +101,91 @@ impl Plate {
             let (x, y) = project((r * angle.cos(), r * angle.sin()));
             markers.push((x, y, color));
         }
+        let sun = leg.focus == "Sun";
+        let tint = match leg.focus {
+            "Earth" => [61, 152, 236],
+            "Jupiter" => [225, 180, 118],
+            "Saturn" => [231, 206, 142],
+            "Uranus" => ICE,
+            "Pluto" => [196, 147, 118],
+            _ => GOLD,
+        };
+        let radius = if sun { 16. } else { 12. };
+        if sun {
+            for j in (16..54).rev() {
+                self.disc(
+                    C,
+                    C,
+                    j as f32,
+                    blend(DARK, [255, 146, 23], (1. - (j - 16) as f32 / 38.).powi(4)),
+                );
+            }
+        }
+        for y in -16..=16 {
+            for x in -16..=16 {
+                let (u, v) = (x as f32 / radius, y as f32 / radius);
+                let d = u * u + v * v;
+                if d > 1. {
+                    continue;
+                }
+                let color = if sun {
+                    blend(WHITE, GOLD, d * d)
+                } else {
+                    let band = if leg.focus == "Jupiter" {
+                        0.15 * (v * 22.).sin()
+                    } else {
+                        0.
+                    };
+                    light(
+                        tint,
+                        0.28 + 0.74 * (1. - d).sqrt() - 0.47 * u - 0.21 * v + band,
+                    )
+                };
+                self.pixel(256 + x, 256 + y, color);
+            }
+        }
         let mut last = project(leg.position(0.));
         for n in 1..=240 {
             let f = n as f64 / 240.;
             let next = project(leg.position(f));
-            self.line(
-                last,
-                next,
-                if f <= f64::from(t) { 1.5 } else { 0. },
-                if f <= f64::from(t) {
-                    ICE
-                } else {
-                    [85, 129, 145]
-                },
-            );
+            if f <= f64::from(t) {
+                self.line(last, next, 2., [20, 94, 105]);
+                self.line(last, next, 1., ICE);
+            } else if n % 6 < 4 {
+                self.line(last, next, 1., [123, 182, 239]);
+            }
             last = next;
         }
-        self.disc(C, C, if leg.focus == "Sun" { 9. } else { 5. }, GOLD);
-        self.ring(C, C, 15., [173, 112, 70]);
-        for (x, y, col) in markers {
-            self.disc(x, y, 5., col);
+        let (ix, iy) = last;
+        let mut prev = (ix, iy - 12.);
+        for (u, v) in [(12., 0.), (0., 12.), (-12., 0.), (0., -12.)] {
+            self.line(prev, (ix + u, iy + v), 1., GOLD);
+            prev = (ix + u, iy + v);
         }
+        for (x, y, col) in markers {
+            self.disc(x, y, 9., DARK);
+            self.disc(x, y, 7., light(col, 0.5));
+            self.disc(x - 1., y - 1., 5., col);
+            self.disc(x - 3., y - 3., 2., WHITE);
+        }
+        // The craft points along its instantaneous direction of travel.
         let (x, y) = project(leg.position(f64::from(t)));
-        self.disc(x, y, 5., WHITE);
-        self.ring(x, y, 11., WHITE);
+        let ahead = project(leg.position((f64::from(t) + 0.001).min(1.)));
+        let (s, c) = (ahead.1 - y).atan2(ahead.0 - x).sin_cos();
+        self.disc(x, y, 17., DARK);
+        self.ring(x, y, 17., ICE);
+        for n in -9..=9 {
+            let w = n as f32;
+            self.line(
+                (x + 12. * c, y + 12. * s),
+                (
+                    x - (5. + 0.46 * w.abs()) * c - w * s,
+                    y - (5. + 0.46 * w.abs()) * s + w * c,
+                ),
+                1.,
+                WHITE,
+            );
+        }
     }
 
     fn globe(&mut self, a: &Atlas, b: &Body, t: f32, zoom: f32, spin: f32) {
@@ -144,10 +207,21 @@ impl Plate {
         };
         let rad = r * orbit;
         if rad < 370. && b.name == "Earth" {
-            self.ring(C, C, rad, [59, 91, 117]);
+            if rad < 245. {
+                for j in (0..15).rev() {
+                    self.ring(
+                        C,
+                        C,
+                        r + j as f32,
+                        blend(DARK, [71, 174, 255], (1. - j as f32 / 15.).powi(3)),
+                    );
+                }
+            }
+            self.ring(C, C, rad, [82, 166, 214]);
             let period = TAU as f64 * ((b.r + PARK).powi(3) / b.mu).sqrt();
             let (s, c) = (TAU * t * (900. / period as f32)).sin_cos();
             self.disc(C + rad * c, C - rad * s, 5., GOLD);
+            self.ring(C + rad * c, C - rad * s, 8., GOLD);
         }
         // Each octave swaps a regional relief model for a closer one at the
         // same projected scale. The final field is exactly the radar footprint.
@@ -236,7 +310,7 @@ impl Survey {
                 let active = if name == "Venus" {
                     (73000..91000).contains(&ms) || ms >= 99000
                 } else {
-                    (39000..46000).contains(&ms) || (52000..62000).contains(&ms)
+                    (31000..46000).contains(&ms) || (52000..62000).contains(&ms)
                 };
                 if index != 3 || active {
                     if !matches!(telemetry,Some((j,_)) if j==i) {
@@ -317,7 +391,7 @@ fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
         return sunset::view(a, b, t);
     }
     if !cover && (52.0..62.).contains(&t) {
-        return vehicle::ascent(b, t, (t - 52.) / 10.);
+        return vehicle::ascent(a, b, t, (t - 52.) / 10.);
     }
     if !cover && (31.0..46.).contains(&t) {
         return vehicle::surface(a, b, t);
@@ -350,5 +424,8 @@ fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
         ((t - 14.5) * (0.75 / 3.5)).clamp(0., 0.75)
     };
     p.globe(a, b, t, zoom, spin);
+    if cover {
+        craft::tug(&mut p, t);
+    }
     p
 }

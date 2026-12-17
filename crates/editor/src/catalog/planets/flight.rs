@@ -25,6 +25,7 @@ pub(super) struct Burn {
     pub mass: f64,
     pub progress: f64,
     pub firing: bool,
+    pub remaining: f64,
 }
 
 impl Stack {
@@ -62,6 +63,7 @@ impl Stack {
         Burn {
             stage: index + 1,
             mass: initial - prop * used,
+            remaining: 1. - used,
             progress,
             firing: (0.10..0.94).contains(&progress),
         }
@@ -237,7 +239,15 @@ pub(super) fn readouts(i: usize, t: f64) -> [String; 4] {
     } else {
         format!("{:.2} / {:.2} d", f.trip, f.coast)
     };
-    let operation = if f.ascending {
+    let operation = if f.supply != Supply::Atmosphere && (31.0..39.).contains(&t) {
+        let dt = 39. - t;
+        format!(
+            "Height {:.2} m  /  {:.1} m/s down\nThrust {:.2} N/kg",
+            0.25 * dt * dt,
+            dt * 0.5,
+            BODIES[i].gravity() + 0.5
+        )
+    } else if f.ascending {
         let burn = f.stack.burn(f.launch);
         let status = if f.launch == 1. {
             "Orbit"
@@ -251,8 +261,11 @@ pub(super) fn readouts(i: usize, t: f64) -> [String; 4] {
             "Ignition"
         };
         format!(
-            "Stage {} of {}  /  {status}\nBudget {:.2} km/s",
-            burn.stage, f.stack.count, f.stack.dv
+            "Stage {} of {}  /  {status}\nFuel {:.0}% / Plan {:.2} km/s",
+            burn.stage,
+            f.stack.count,
+            burn.remaining * 100.,
+            f.stack.dv
         )
     } else {
         f.process()
@@ -286,6 +299,12 @@ mod tests {
                 let end = burn(0.99);
                 assert_eq!(start.stage, j + 1);
                 assert!(!start.firing && burn(0.5).firing && !end.firing);
+                assert_eq!(start.remaining, 1.);
+                assert_eq!(end.remaining, 0.);
+                let mid = burn(0.5);
+                assert!(
+                    (mid.mass - end.mass - (start.mass - end.mass) * mid.remaining).abs() < 1e-7
+                );
                 assert!(start.mass > end.mass && end.mass > PAYLOAD);
                 let consumed = start.mass - end.mass;
                 used += consumed;
