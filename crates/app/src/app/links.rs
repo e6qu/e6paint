@@ -331,11 +331,7 @@ impl BoardApi {
         let frame = self.presentation_frames().get(index)?.clone();
         let bounds = frame.bounds;
         let fit = self.slide_camera(bounds, self.last_viewport);
-        let step = if self.builtin_zoom() {
-            e6_editor::catalog::looping_camera_step(index, frame.id, self.art())
-        } else {
-            e6_scene::CameraStep::fit(frame.id)
-        };
+        let step = self.default_camera_step(index, &frame);
         let normal = self.camera_for_step(bounds, self.last_viewport, step);
         let (camera, angle, shear) = self
             .camera_tween

@@ -183,6 +183,10 @@ pub struct Diagram {
     /// A frame path authored on the board, separate from generator provenance.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub presentation: Option<ElementId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback: Option<PresentationPlayback>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counter_for: Option<ElementId>,
     pub form: Form,
     pub pattern: Pattern,
     pub fill_style: FillStyle,
@@ -192,6 +196,52 @@ pub struct Diagram {
     pub label_color: Option<u32>,
     pub label_position: LabelPosition,
     pub typography: Typography,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortalScene {
+    #[default]
+    Framed,
+    Nested,
+    Immersive,
+}
+
+/// Authoring options carried by the frame that owns a presentation path.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresentationPlayback {
+    pub portal_center: Point,
+    pub portal_scale: f32,
+    pub portal_scene: PortalScene,
+    pub continuous: bool,
+    pub caption_space: bool,
+}
+
+impl Default for PresentationPlayback {
+    fn default() -> Self {
+        Self {
+            portal_center: Point::new(0.76, 0.5),
+            portal_scale: 0.36,
+            portal_scene: PortalScene::Framed,
+            continuous: false,
+            caption_space: false,
+        }
+    }
+}
+
+impl PresentationPlayback {
+    pub fn check(self) -> Result<(), String> {
+        if !(0.05..=0.9).contains(&self.portal_scale)
+            || !(0.0..=1.).contains(&self.portal_center.x)
+            || !(0.0..=1.).contains(&self.portal_center.y)
+        {
+            return Err("Use a portal scale of 5–90% and a center within the slide".into());
+        }
+        Ok(())
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]

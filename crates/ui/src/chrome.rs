@@ -572,6 +572,10 @@ impl Chrome {
                             }
                         });
                 }
+                if size.x >= 600. && super::tutorial::button(ui) {
+                    self.panel = None;
+                    cmd = HudCommand::Tutorial;
+                }
             });
         });
         bar(
@@ -725,6 +729,23 @@ impl Chrome {
                 });
             },
         );
+        if size.x < 600.
+            && self.panel.is_none()
+            && view.selection_rect.is_none()
+            && matches!(view.active, Tool::Select | Tool::Pan)
+        {
+            bar(
+                ctx,
+                "tutorial entry",
+                Align2::LEFT_TOP,
+                vec2(12., 65.),
+                |ui| {
+                    if super::tutorial::button(ui) {
+                        cmd = HudCommand::Tutorial;
+                    }
+                },
+            );
+        }
         let navigation_width = self.navigation(ctx, view, &mut cmd);
         if !view.read_only {
             self.rail(ctx, view, &mut cmd, navigation_width);
@@ -794,7 +815,7 @@ impl Chrome {
                 "gallery previews",
                 Align2::CENTER_TOP,
                 vec2(if compact_previews { 0. } else { 40. }, 12.),
-                |ui| self.showcase(ui, &mut cmd, compact_previews),
+                |ui| self.showcase(ui, compact_previews),
             );
         }
         self.button_dialog(ctx, view, &mut cmd);
@@ -1606,7 +1627,18 @@ impl Chrome {
                     .iter()
                     .any(|f| f.kind == ElementKind::Frame && !f.hidden)
         });
-        let direct = motion.is_some() && !compact;
+        let slide = motion.and_then(|selected| {
+            view.elements.iter().find(|e| {
+                e.kind == ElementKind::Frame
+                    && !e.locked
+                    && !e.hidden
+                    && (e.id == selected.id
+                        || selected.frame.as_deref() == Some(&format!("el_{}", e.id.raw())))
+            })
+        });
+        let code_slide =
+            slide.and_then(|e| super::motion::code_action(&e.script).map(|label| (e, label)));
+        let direct = (motion.is_some() && !compact) || code_slide.is_some();
         bar(
             ctx,
             "selection",
@@ -1685,8 +1717,20 @@ impl Chrome {
                     {
                         *cmd = HudCommand::Duplicate;
                     }
+                    if let Some((slide, label)) = code_slide
+                        && ui
+                            .add(
+                                egui::Button::new(egui::RichText::new(label).strong())
+                                    .min_size(vec2(76., 32.)),
+                            )
+                            .on_hover_text("Open the slide’s code and preview")
+                            .clicked()
+                    {
+                        self.edit_motion(slide, view);
+                    }
                     if !compact
                         && let Some(e) = motion
+                        && code_slide.is_none_or(|(slide, _)| slide.id != e.id)
                         && glyph(
                             ui,
                             Icon::Motion,
@@ -1723,6 +1767,22 @@ impl Chrome {
                                 }
                             }
                             if let Some(e) = motion {
+                                if let Some(frame) = slide
+                                    && e6_editor::animation::Shader::accepts(e)
+                                    && ui.button("Add shader to slide…").clicked()
+                                {
+                                    self.edit_motion(frame, view);
+                                    if let Some((_, moves)) = &self.button_editor {
+                                        let mut studio = super::timeline::Studio::new(
+                                            moves,
+                                            &frame.script,
+                                            true,
+                                        );
+                                        studio.target_shader(e.id);
+                                        self.studio = Some(studio);
+                                    }
+                                    ui.close();
+                                }
                                 let slide = e.kind == ElementKind::Frame;
                                 if ui
                                     .button(if slide {
@@ -1742,6 +1802,15 @@ impl Chrome {
                                     *cmd = HudCommand::PlayButton(e.id);
                                     ui.close();
                                 }
+                            }
+                            if let Some(lane) = selected.clone().next().filter(|e| {
+                                view.selection.len() == 1
+                                    && e.kind == ElementKind::Rect
+                                    && !e.locked
+                            }) && ui.button("Add sticky counter").clicked()
+                            {
+                                *cmd = HudCommand::AddStickyCounter(lane.id);
+                                ui.close();
                             }
                             arrange(ui, view, cmd);
                             if !view.available.any_selected_locked {
@@ -2094,6 +2163,34 @@ pub struct PlaybackControls {
     pub overview: bool,
     pub playing: bool,
     pub projecting: bool,
+}
+
+pub fn edit_slide_control(ctx: &Context, animated: bool) -> HudCommand {
+    let mut command = HudCommand::None;
+    let offset = if animated && ctx.content_rect().width() < 940. {
+        62.
+    } else {
+        14.
+    };
+    bar(
+        ctx,
+        "edit current slide",
+        Align2::RIGHT_TOP,
+        vec2(-12., offset),
+        |ui| {
+            if ui
+                .add(
+                    egui::Button::new(egui::RichText::new("Edit slide").strong())
+                        .min_size(vec2(78., 30.)),
+                )
+                .on_hover_text("Open this slide and its layers on the board")
+                .clicked()
+            {
+                command = HudCommand::EditSlide;
+            }
+        },
+    );
+    command
 }
 
 pub fn presentation(

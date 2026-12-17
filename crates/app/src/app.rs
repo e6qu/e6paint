@@ -904,7 +904,7 @@ impl BoardApi {
         if !frame.script.is_empty() {
             if let Err(e) = self
                 .validate_script(Some(frame.id), &frame.script)
-                .and_then(|clip| self.start_animation(clip, None))
+                .and_then(|clip| self.start_animation(clip, &frame.script, None))
             {
                 self.auto_play = None;
                 self.fail(e);
@@ -920,13 +920,9 @@ impl BoardApi {
             return;
         }
         self.present = Some(index);
-        if self.builtin_zoom() {
-            let step = e6_editor::catalog::looping_camera_step(index, frame.id, self.art());
-            let to = self.camera_for_step(frame.bounds, viewport, step);
-            self.fly_to_pose(to, step.rotation.to_radians(), PRESENT_TWEEN);
-        } else {
-            self.fly_to(self.slide_camera(frame.bounds, viewport));
-        }
+        let step = self.default_camera_step(index, frame);
+        let to = self.camera_for_step(frame.bounds, viewport, step);
+        self.fly_to_pose(to, step.rotation.to_radians(), PRESENT_TWEEN);
     }
 
     fn slide_camera(&self, bounds: Aabb, viewport: Size) -> Camera {
@@ -936,7 +932,7 @@ impl BoardApi {
                 zoom: viewport.width / bounds.size().width,
             };
         }
-        if self.art() {
+        if self.immersive() {
             let zoom = (viewport.width.min(viewport.height) / bounds.size().height)
                 .clamp(MIN_ZOOM, MAX_ZOOM);
             return Camera {
@@ -950,7 +946,7 @@ impl BoardApi {
         // The survey's instrument strip sits at the bottom of the slide.
         // Leave the caption and transport their own space throughout a shot,
         // including the gaps between captions, to avoid a moving camera.
-        let (height, shift) = if self.planetary_survey() && !self.hide_controls {
+        let (height, shift) = if self.presentation_settings().caption_space && !self.hide_controls {
             (
                 (viewport.height - 192. * self.pixels_per_point).max(viewport.height * 0.5),
                 (52. * self.pixels_per_point).min(viewport.height * 0.12),
@@ -1045,7 +1041,9 @@ impl BoardApi {
                 self.present_at(index, viewport);
             }
         }
-        if egui::Popup::is_any_open(ctx) {
+        if self.animation.as_ref().is_some_and(|a| a.code.is_some())
+            || egui::Popup::is_any_open(ctx)
+        {
             return true;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::H)) {
@@ -1154,11 +1152,12 @@ impl BoardApi {
             && !self.animation.as_ref().is_some_and(|a| a.running())
         {
             let frames = self.presentation_frames();
-            // The unedited garden is continuous. A custom track can consist
-            // entirely of cuts, so give those slides their normal dwell time.
-            let continuous = self.art()
+            // Give instantaneous cuts a dwell time even in continuous playback.
+            let continuous = self.presentation_settings().continuous
                 && !self.chrome.reduced_motion
-                && frames.get(i).is_some_and(|f| f.button.is_empty());
+                && frames.get(i).is_some_and(|f| {
+                    f.button.is_empty() || f.button.iter().any(|s| s.duration_ms > 0)
+                });
             if !continuous
                 && start.elapsed() < Duration::from_secs(u64::from(self.playback_seconds))
             {
@@ -1174,7 +1173,7 @@ impl BoardApi {
             } else {
                 self.auto_play = None;
             }
-            if self.art()
+            if self.presentation_settings().continuous
                 && self
                     .present
                     .and_then(|i| frames.get(i))
@@ -1323,6 +1322,35 @@ impl BoardApi {
                     self.fail(message)
                 }
             }
+            HudCommand::ShowSlideCode => {
+                if let Some(a) = &mut self.animation {
+                    a.pause();
+                    self.auto_play = None;
+                    if a.code.is_none() {
+                        a.code = Some(e6_ui::PlaybackCode::new(&a.source));
+                    }
+                } else {
+                    self.fail("The active slide has no script");
+                }
+            }
+            HudCommand::EditSlide => {
+                if let Some(frame) = self
+                    .present
+                    .and_then(|i| self.presentation_frames().into_iter().nth(i))
+                {
+                    self.exit_present();
+                    self.chrome.panel = None;
+                    self.selection.set([frame.id]);
+                    self.deck_fit(frame.bounds);
+                } else {
+                    self.fail("Open a slide to edit it");
+                }
+            }
+            HudCommand::AddStickyCounter(id) => {
+                if let Err(message) = self.add_sticky_counter(id) {
+                    self.fail(message);
+                }
+            }
             HudCommand::Project | HudCommand::StopProjection => {
                 if let Err(message) =
                     projection::command(command, self.present.is_some(), self.chrome.dark)
@@ -1417,7 +1445,7 @@ impl BoardApi {
                     let i = self.present.unwrap_or(0);
                     if self.present.is_none() {
                         self.begin_path(0);
-                    } else if !self.art() || self.overview {
+                    } else if !self.presentation_settings().continuous || self.overview {
                         self.present_at(
                             if i + 1 == self.presentation_frames().len() && !self.ultra() {
                                 0
@@ -1428,7 +1456,7 @@ impl BoardApi {
                         );
                     }
                     self.auto_play = Some(Instant::now());
-                } else if self.art() {
+                } else if self.presentation_settings().continuous {
                     self.camera_tween = None;
                 }
             }
@@ -3130,6 +3158,15 @@ impl BoardApi {
                     return self.fail(err);
                 }
             }
+            if let Some(bound) = e.diagram.counter_for
+                && let Some(&target) = ids.get(&bound)
+                && let Some(&id) = ids.get(&e.id)
+            {
+                e.diagram.counter_for = Some(target);
+                if let Err(error) = self.doc.set_diagram(id, e.diagram) {
+                    return self.fail(error);
+                }
+            }
             if !e.script.is_empty()
                 && let Some(&id) = ids.get(&e.id)
             {
@@ -4522,13 +4559,63 @@ impl BoardApi {
         }
         let elements = self.doc.elements();
         if self.present_step(ui.ctx(), viewport.size()) {
+            let editing_code = if let Some(a) = &mut self.animation
+                && let Some(code) = &mut a.code
+            {
+                let mut preview = std::borrow::Cow::Borrowed(elements.as_slice());
+                if a.clip.has_instruments()
+                    && let Err(message) = self.survey.get_mut().sample_clip(
+                        &a.clip,
+                        a.ms,
+                        preview.to_mut(),
+                        |bytes| e6_doc::decode_image(bytes).map_err(api::error),
+                    )
+                {
+                    code.error = Some(message);
+                }
+                let result = code.show(
+                    ui.ctx(),
+                    e6_ui::PlaybackCodeView {
+                        source: &a.source,
+                        clip: &a.clip,
+                        ms: a.ms,
+                        bounds: a.bounds,
+                        elements: &preview,
+                    },
+                );
+                let outcome = if result.run {
+                    let draft = code.draft.clone();
+                    self.rehearse_code(draft, &elements)
+                } else if let Some(time) = result.seek {
+                    self.control_animation(Some(time), false)
+                } else {
+                    Ok(())
+                };
+                if let Some(a) = &mut self.animation {
+                    if result.close {
+                        a.code = None;
+                    } else if (result.run || result.seek.is_some())
+                        && let Some(code) = &mut a.code
+                    {
+                        code.error = outcome.err();
+                        ui.ctx().request_repaint();
+                    }
+                }
+                true
+            } else {
+                false
+            };
             let response = ui.interact(
                 viewport.rect,
                 egui::Id::unique("presentation_canvas"),
-                egui::Sense::click_and_drag(),
+                if editing_code {
+                    egui::Sense::hover()
+                } else {
+                    egui::Sense::click_and_drag()
+                },
             );
-            let pinching = self.pinch(&response, viewport);
-            if !pinching {
+            let pinching = !editing_code && self.pinch(&response, viewport);
+            if !editing_code && !pinching {
                 self.handle_camera_input(&response, viewport);
             }
             if !pinching && response.dragged() {
@@ -4537,8 +4624,15 @@ impl BoardApi {
                     delta: Point::new(d.x, d.y),
                 });
             }
-            let mut elements = elements;
-            if let Err(message) = self.filter_slide(&mut elements) {
+            let mut display = elements;
+            if let Err(message) = self.filter_slide(&mut display) {
+                if let Some(code) = self.animation.as_mut().and_then(|a| a.code.as_mut()) {
+                    if code.error.as_deref() != Some(&message) {
+                        code.error = Some(message);
+                        ui.ctx().request_repaint();
+                    }
+                    return;
+                }
                 self.exit_present();
                 self.fail(message);
                 return;
@@ -4547,22 +4641,23 @@ impl BoardApi {
                 && !self.overview
                 && let Some(animation) = &self.animation
                 && animation.clip.locator(animation.ms)
-                && let Some(stage) = elements.iter().find(|e| e.id == animation.clip.frame)
+                && let Some(stage) = display.iter().find(|e| e.id == animation.clip.frame)
             {
                 let bounds = self.camera.viewport_aabb(viewport.size());
                 let (lo, hi) = (bounds.min, bounds.max);
                 let corners = [lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y)]
                     .map(|p| self.unturn(p));
-                e6_ui::scene_inset(ui.ctx(), stage.bounds, &elements, corners);
+                e6_ui::scene_inset(ui.ctx(), stage.bounds, &display, corners);
             }
-            self.turn_scene(&mut elements);
-            if !pinching
+            self.turn_scene(&mut display);
+            if !editing_code
+                && !pinching
                 && let Some(pos) = response
                     .interact_pointer_pos()
                     .or_else(|| response.hover_pos())
             {
-                let display = self.camera.screen_to_world(viewport.local_pixels(pos));
-                let p = self.unturn(display);
+                let position = self.camera.screen_to_world(viewport.local_pixels(pos));
+                let p = self.unturn(position);
                 let frames = self.presentation_frames();
                 let child = self.pointed_slide(&frames, p);
                 let portal = !self.overview
@@ -4571,12 +4666,12 @@ impl BoardApi {
                 if !self.overview
                     && !portal
                     && child.is_none()
-                    && let Some(button) = elements.iter().rev().find(|e| {
+                    && let Some(button) = display.iter().rev().find(|e| {
                         e.is_node()
                             && !e.hidden
                             && (!e.button.is_empty() || !e.script.is_empty())
                             && e.bounds.contains(
-                                e.to_local(self.unskew(display, self.viewport_center_world())),
+                                e.to_local(self.unskew(position, self.viewport_center_world())),
                             )
                     })
                 {
@@ -4602,8 +4697,8 @@ impl BoardApi {
                 }
             }
 
-            self.paint(renderer, ui, viewport, &elements, None);
-            if self.hide_controls {
+            self.paint(renderer, ui, viewport, &display, None);
+            if self.hide_controls || editing_code {
                 return;
             }
             if let Some(index) = self.present {
@@ -4644,6 +4739,16 @@ impl BoardApi {
                     },
                 );
                 self.run_hud_command(c);
+                #[cfg(target_arch = "wasm32")]
+                let editable = self.collab.as_ref().is_none_or(|s| !s.read_only);
+                #[cfg(not(target_arch = "wasm32"))]
+                let editable = true;
+                if editable {
+                    self.run_hud_command(e6_ui::edit_slide_control(
+                        ui.ctx(),
+                        self.animation.is_some(),
+                    ));
+                }
             }
             return;
         }

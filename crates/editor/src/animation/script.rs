@@ -1,6 +1,7 @@
 //! Each instruction is one line. The only control flow is a bounded repeat.
 //! IDs are parsed as integers separately from numeric expressions.
 use super::*;
+use crate::catalog::planets::{FlightSettings, Readout, SurveyView, World};
 use std::collections::BTreeMap;
 
 pub const CURVES: [(&str, Easing); 5] = [
@@ -42,6 +43,16 @@ impl Timeline {
                     program.source
                 ),
                 Action::Color(id, c) => format!("color {} {ms} {c:08X}\n", id.raw()),
+                Action::Instrument {target, end, from, to, instrument} => match instrument {
+                    Instrument::Survey {world, view, settings} => format!(
+                        "survey id={} world={} view={} start={ms} end={end} from={from} to={to} payload={} dry={} power={} exhaust={}\n",
+                        target.raw(), world.name(), view.name(), settings.payload_kg,
+                        settings.dry_fraction, settings.power_kw, settings.exhaust_kms),
+                    Instrument::Flight {world, readout, settings} => format!(
+                        "flight id={} world={} field={} start={ms} end={end} from={from} to={to} payload={} dry={} power={} exhaust={}\n",
+                        target.raw(), world.name(), readout.name(), settings.payload_kg,
+                        settings.dry_fraction, settings.power_kw, settings.exhaust_kms),
+                },
             });
         }
         for t in &self.tracks {
@@ -107,6 +118,8 @@ pub fn rewrite_refs(source: &str, mut lookup: impl FnMut(&str, usize) -> Option<
                 | "show"
                 | "color"
                 | "shader"
+                | "survey"
+                | "flight"
                 | "timer"
                 | "group"
                 | "position"
@@ -224,6 +237,7 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
     let mut labels = 0;
     let mut surfaces = std::collections::BTreeSet::new();
     let mut shader_count = 0;
+    let mut instruments = std::collections::BTreeSet::new();
     while let Some(line) = lines.get(pc) {
         pc += 1;
         if budget == 0 {
@@ -342,6 +356,63 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                             end,
                             from: seconds(from)?,
                             to: seconds(to)?,
+                        },
+                    ));
+                }
+                [
+                    op @ ("survey" | "flight"),
+                    target,
+                    world,
+                    field,
+                    start,
+                    end,
+                    from,
+                    to,
+                    payload,
+                    dry,
+                    power,
+                    exhaust,
+                ] => {
+                    let target = id(target)?;
+                    let (start, end) = (time(start)?, time(end)?);
+                    if start >= end {
+                        return Err("Instrument end must follow start".into());
+                    }
+                    let world = world.parse::<World>()?;
+                    let settings = FlightSettings {
+                        payload_kg: value(payload)?,
+                        dry_fraction: value(dry)?,
+                        power_kw: value(power)?,
+                        exhaust_kms: value(exhaust)?,
+                    };
+                    settings.check(world)?;
+                    let instrument = if *op == "survey" {
+                        instruments.insert(target);
+                        if instruments.len() > 2 {
+                            return Err("Use at most two survey surfaces per clip".into());
+                        }
+                        let view = field.parse::<SurveyView>()?;
+                        view.check(world)?;
+                        Instrument::Survey {
+                            world,
+                            view,
+                            settings,
+                        }
+                    } else {
+                        Instrument::Flight {
+                            world,
+                            readout: field.parse::<Readout>()?,
+                            settings,
+                        }
+                    };
+                    events.push((
+                        start,
+                        Action::Instrument {
+                            target,
+                            end,
+                            from: time(from)?,
+                            to: time(to)?,
+                            instrument,
                         },
                     ));
                 }

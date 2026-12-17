@@ -1,10 +1,12 @@
 //! Planets: Extended Edition. Timelines own cuts, text, navigation and camera
 //! motion. The instrument on each slide is sampled from the same clock.
 mod flight;
+mod instrument;
 mod mission;
 mod optics;
 mod photos;
 use super::*;
+pub use instrument::{FlightSettings, Instrument, Readout, SurveyView, World};
 use mission::{Aerostat, BODIES, Body, EXHAUST, Leg};
 pub use optics::Survey;
 
@@ -41,6 +43,13 @@ impl Slide<'_> {
         self.layout.caption(self.b, area, text, size, color);
         self.layout.elements.len()
     }
+    fn mission_settings(&mut self) {
+        let settings = FlightSettings::STOCK;
+        self.script.push_str(&format!(
+            "let payload {}\nlet dry {}\nlet power {}\nlet exhaust {}\n",
+            settings.payload_kg, settings.dry_fraction, settings.power_kw, settings.exhaust_kms
+        ));
+    }
     fn plate(&mut self, name: &str, body: &Body) {
         let (y, diameter) = if name == "cover" {
             (281., 540.)
@@ -50,8 +59,23 @@ impl Slide<'_> {
         self.layout.disc(self.b, (719., y), diameter, shade(body));
         if let Some(e) = self.layout.elements.last_mut() {
             e.diagram.fill_style = e6_scene::FillStyle::Shade;
-            e.provenance = Some(format!("template:survey:{name}"));
+            let (view, end) = match name {
+                "cover" => ("cover", 16000),
+                "Venus" => ("journey", 110000),
+                _ => ("journey", 64000),
+            };
+            self.script.push_str(&format!(
+                "survey id={} world={} view={view} start=0 end={end} from=0 to={end} payload=payload dry=dry power=power exhaust=exhaust\n",
+                e.id.raw(),
+                body.name,
+            ));
         }
+    }
+    fn flight(&mut self, id: usize, body: &Body, field: Readout, start: u32, end: u32) {
+        self.script.push_str(&format!(
+            "flight id={id} world={} field={} start={start} end={end} from={start} to={end} payload=payload dry=dry power=power exhaust=exhaust\n",
+            body.name, field.name(),
+        ));
     }
     fn notes(&mut self, lines: &[(u32, &str, &str)]) {
         for (t, cue, note) in lines {
@@ -139,6 +163,7 @@ impl Slide<'_> {
     fn visit(&mut self, i: usize) {
         let body = &BODIES[i];
         let venus = body.name == "Venus";
+        self.mission_settings();
         self.plate(body.name, body);
         self.text(
             [32., 25., 408., 32.],
@@ -170,8 +195,14 @@ impl Slide<'_> {
         let stage = self.text([33., 257., 410., 44.], "TRANSFER", 21., AMBER);
         let line = self.text([32., 306., 412., 92.], body.feature, 23., MILK);
         let data = self.text([33., 419., 410., 60.], "", 19., SEA);
-        self.layout.elements[data - 1].provenance =
-            Some(format!("template:flight:{}:3", body.name));
+        let windows = if venus {
+            [(73000, 90999), (99000, 110000)]
+        } else {
+            [(31000, 45999), (52000, 61999)]
+        };
+        for (start, end) in windows {
+            self.flight(data, body, Readout::Operations, start, end);
+        }
         for (index, (x, w, label)) in [
             (208., 210., "MISSION ELAPSED"),
             (420., 263., "TRIP / TOTAL"),
@@ -182,8 +213,13 @@ impl Slide<'_> {
         {
             self.text([x, 478., w, 30.], label, 15., SEA);
             let id = self.text([x, 508., w, 36.], "", 17., MILK);
-            self.layout.elements[id - 1].provenance =
-                Some(format!("template:flight:{}:{index}", body.name));
+            self.flight(
+                id,
+                body,
+                [Readout::Clock, Readout::Trip, Readout::Mass][index],
+                0,
+                if venus { 110000 } else { 64000 },
+            );
         }
         let mut panel = |t: u32, title: &str, copy: &str, readout: &str| {
             self.script.push_str(&format!(
@@ -580,6 +616,11 @@ impl Layout {
             let b = rect((i % 6) as f32 * 1080., (i / 6) as f32 * 620., 1000., 562.5);
             let index = self.elements.len();
             self.slide("story:planets", b, name, NIGHT);
+            if i == 0
+                && let Some(frame) = self.elements.last_mut()
+            {
+                frame.diagram.playback = Some(crate::decks::legacy_playback("story:planets:"));
+            }
             frames.push(index);
             let mut s = Slide {
                 layout: self,
@@ -589,6 +630,7 @@ impl Layout {
             };
             match i {
                 0 => {
+                    s.mission_settings();
                     s.plate("cover", &BODIES[0]);
                     s.text([36., 82., 405., 40.], "SOLAR SYSTEM   /   24:50", 20., SEA);
                     s.text([28., 139., 420., 115.], "Planets:", 92., MILK);

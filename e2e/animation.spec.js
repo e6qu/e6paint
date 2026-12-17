@@ -79,15 +79,14 @@ test("scrub a shader draft, edit its formula and play it on the slide", async ({
   const source = async () => (await send(page, { op: "get_script", id })).script;
   const original = await source();
   await waitForFrame(page);
-  await click(page, 941, 92);
-  await click(page, 402, 175);
+  await click(page, 941, 92); // Edit shader opens Code directly
   const surface = () => page.screenshot({ clip: { x: 1020, y: 270, width: 100, height: 110 } });
   const first = await surface();
-  await click(page, 986, 235);
+  await click(page, 986, 245);
   await expect.poll(async () => !(await surface()).equals(first)).toBe(true);
   const silk = await surface();
-  await click(page, 457, 199); // + Shader
-  await click(page, 553, 294); // Eclipse on the same panel
+  await click(page, 457, 209); // + Shader
+  await click(page, 553, 304); // Eclipse on the same panel
   await expect.poll(async () => !(await surface()).equals(silk)).toBe(true);
   await click(page, 319, 350);
   await page.keyboard.press(modKey + "+a");
@@ -96,11 +95,45 @@ test("scrub a shader draft, edit its formula and play it on the slide", async ({
   await page.keyboard.type(script);
   await waitForFrame(page);
   expect(await source()).toBe(original);
-  await click(page, 1101, 684);
+  await click(page, 1101, 696);
   await expect.poll(source).toBe(script);
   await toolbar(page, "Present");
   await seek(page, 4000);
   expect((await read(page)).presentation.animation).toMatchObject({ cue: "Silk", time_ms: 4000 });
+});
+
+test("open the running shader source, rehearse a change and return to the editable slide", async ({ page }) => {
+  await page.addInitScript(() => {
+    Clipboard.prototype.writeText = async text => { window.copiedSource = text; };
+  });
+  await open(page);
+  await send(page, { op: "settings", reduced_motion: true });
+  const { frames: [id] } = await send(page, { op: "insert_template", template: "ShaderLab", present: true });
+  const source = async () => (await send(page, { op: "get_script", id })).script;
+  const original = await source();
+  await seek(page, 4000);
+  await waitForFrame(page);
+  const surface = () => page.screenshot({ clip: { x: 1020, y: 270, width: 100, height: 110 } });
+  const first = await surface();
+  await click(page, 970, 36); // Shader code
+  await click(page, 320, 276);
+  await page.keyboard.press(modKey + "+a");
+  await page.keyboard.press(modKey + "+c");
+  await expect.poll(() => page.evaluate(() => window.copiedSource)).toBe(original);
+  const edited = original
+    .replace("words=Silk", "words=Silk variation")
+    .replace("return vec3(red, green, blue);", "return vec3(1.0, 0.0, 1.0);");
+  await page.keyboard.type(edited);
+  await click(page, 265, 725); // Run code
+  await expect.poll(async () => (await read(page)).presentation.animation).toMatchObject({
+    cue: "Silk variation", time_ms: 4000, playing: false,
+  });
+  await click(page, 1126, 116); // Done
+  await expect.poll(async () => !(await surface()).equals(first)).toBe(true);
+  await click(page, 1300, 36); // Edit slide
+  await expect.poll(async () => (await read(page)).selection).toEqual([id]);
+  expect((await read(page)).presentation.index).toBeNull();
+  expect(await source()).toBe(original);
 });
 
 test("paired scenes hand off on time and a shared paused moment restores on a fresh page", async ({ page, browser }) => {
@@ -240,7 +273,7 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   await page.keyboard.press("Escape");
   await waitForFrame(page);
   const board = await read(page);
-  await click(page, 635, 34);
+  await click(page, 438, 36); // Tutorial in the board toolbar
   await expect(page).toHaveURL(/#demo\/lesson\/1$/);
   const start = await practice(page, "read");
   expect(start.lessons).toHaveLength(18);

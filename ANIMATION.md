@@ -273,6 +273,30 @@ expanded instructions and 600,000 ms per scene. Loops and links need at least
 100 ms. For general board automation, run JavaScript in your own client
 through the [board API](API.md#animation-programs).
 
+## Planet views and flight readouts
+
+Planets uses the same slide scripts you can write on a blank board. Draw a
+frame, an unlabelled rectangle or ellipse for the view, and a label for a
+readout. Open the frame's **Animation → Code** and use **+ Instrument** to
+bind either one. During playback, **Slide code** shows the instructions and
+**Run code** recompiles your edits at the paused time.
+
+```text
+frame id=@scene
+let payload 1500
+survey id=@planet world=Mars view=orbit start=0 end=8000 from=14500 to=18000 payload=payload dry=0.1 power=100 exhaust=4.4
+flight id=@mass world=Mars field=mass start=0 end=8000 from=52000 to=62000 payload=payload dry=0.1 power=100 exhaust=4.4
+```
+
+`start` and `end` place the instrument in the slide. `from` and `to` choose
+its model time in milliseconds. Use equal values to hold or reverse them to
+run backward. You can arrange separate `orbit`, `transfer`, `radar`, `surface`,
+`sunset`, `ascent` or Venus `airship` views, or use `journey` to follow the
+model's full sequence. `cover` shows a world with the transfer tug. The flight
+fields are `clock`, `trip`, `mass` and `operations`. Change `payload` in kg,
+`dry` as a fraction, `power` in kW and `exhaust` in km/s. Share a `let` variable
+between the view and its readouts to change them together.
+
 ## Fragment shaders
 
 [Play Shader Lab](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/1)
@@ -280,9 +304,16 @@ or insert **Shader Lab** from **Templates** to keep an editable copy. **Silk**
 bends waves into folds. **Eclipse** measures distance from a ring to light
 its edge. **Isobaths** slices a moving field into depth contours. Each slide
 runs for ten seconds. The full sequence lasts 3 minutes 20 seconds.
-Open a scene below to try one technique. To edit an existing effect, change
-the formula in **Animation → Code**. To add a new effect, scrub to a new
-start time, open **+ Shader**, choose the surface and select a thumbnail.
+Open **Shader code** during playback to see the source at the current playhead.
+Change a formula between `shader` and `end`, choose **Run code**, then scrub the
+preview or choose **Done** to continue on the slide. Playback edits last for
+the session.
+
+To save a variation, choose **Edit slide**, then **Edit shader** on the selected
+frame. Change the formula and choose **Save animation**. To add a new effect,
+scrub to a new start time, open **+ Shader**, choose the surface and select a
+thumbnail. The same tools work on a frame and shape you draw on a blank board.
+Insert the template on your local board to keep edits after reloading.
 
 | Scene | What to change in Code |
 | --- | --- |
@@ -315,7 +346,7 @@ and transports two dyes on a grid. Terrain is a shaded overhead height map.
 ### Paint your first wave
 
 1. Draw an empty rectangle or ellipse inside a slide. Keep labels in separate
-   objects. Open the slide’s **Animation → Code**.
+   objects. Select the shape and choose **Arrange → Add shader to slide…**.
 2. Choose **+ Shader** and select **Silk** under the shape’s name. This inserts a
    ten-second effect at the playhead. Keep the `shader` line and its `end`.
    Replace the lines between them with the three lines below.

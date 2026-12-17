@@ -1,6 +1,10 @@
 //! Slide membership follows the editable canvas. Only a story's path is scoped.
 use super::*;
-use e6_editor::catalog::{ULTRA, inset, inside, parent_of, story_key};
+use e6_editor::{
+    catalog::{inside, parent_of, story_key},
+    decks::legacy_playback,
+};
+use e6_scene::{CameraStep, PortalScene, PresentationPlayback};
 
 impl BoardApi {
     pub(super) fn begin_path(&mut self, index: usize) {
@@ -21,51 +25,81 @@ impl BoardApi {
         self.present_at(index, self.last_viewport);
     }
 
-    pub(super) fn planetary_survey(&self) -> bool {
+    pub(super) fn stored_playback(&self, key: &str) -> Option<PresentationPlayback> {
+        self.doc.with_elements(|elements| {
+            elements.iter().find_map(|frame| {
+                frame
+                    .diagram
+                    .playback
+                    .filter(|_| story_key(frame).as_deref() == Some(key))
+            })
+        })
+    }
+
+    pub(super) fn presentation_settings(&self) -> PresentationPlayback {
         self.deck
             .as_deref()
-            .is_some_and(|k| k.starts_with("story:planets:"))
+            .map_or_else(PresentationPlayback::default, |key| {
+                self.stored_playback(key)
+                    .unwrap_or_else(|| legacy_playback(key))
+            })
     }
-    pub(super) fn art(&self) -> bool {
-        self.deck
-            .as_deref()
-            .is_some_and(|s| s.starts_with("story:art"))
+
+    pub(super) fn deck_infinite(&self, key: &str) -> bool {
+        self.doc
+            .deck_infinite_setting(key)
+            .unwrap_or_else(|| key.starts_with("story:ultra:") || key.starts_with("story:art:"))
     }
+
+    pub(super) fn immersive(&self) -> bool {
+        self.presentation_settings().portal_scene == PortalScene::Immersive
+    }
+
     pub(super) fn ultra(&self) -> bool {
-        self.builtin_zoom()
-            || self
-                .deck
-                .as_deref()
-                .is_some_and(|k| self.doc.deck_infinite(k))
+        self.deck
+            .as_deref()
+            .is_some_and(|key| self.deck_infinite(key))
     }
-    pub(super) fn builtin_zoom(&self) -> bool {
-        self.art() || self.deck.as_deref().is_some_and(|d| d.starts_with(ULTRA))
+
+    pub(super) fn default_camera_step(&self, index: usize, frame: &Element) -> CameraStep {
+        if let Some(step) = frame.button.last().filter(|s| s.target == frame.id) {
+            return *step;
+        }
+        if let Some(key) = self.deck.as_deref()
+            && self.stored_playback(key).is_none()
+        {
+            let style = legacy_playback(key).portal_scene;
+            if style != PortalScene::Framed {
+                return e6_editor::catalog::looping_camera_step(
+                    index,
+                    frame.id,
+                    style == PortalScene::Immersive,
+                );
+            }
+        }
+        CameraStep::fit(frame.id)
     }
 
     pub(super) fn portal(&self, frames: &[Element]) -> Option<Aabb> {
+        let settings = self.presentation_settings();
         if !self.ultra()
             || frames.len() < 2
-            || (self.builtin_zoom() && !frames.windows(2).all(|p| inside(p[0].bounds, p[1].bounds)))
+            || (settings.portal_scene != PortalScene::Framed
+                && !frames.windows(2).all(|p| inside(p[0].bounds, p[1].bounds)))
         {
             return None;
         }
         let b = frames.last()?.bounds;
-        if !self.builtin_zoom() {
-            let size = frames.first()?.bounds.size();
-            let scale = 0.36 * (b.size().width / size.width).min(b.size().height / size.height);
-            return Some(Aabb::from_min_size(
-                Point::new(
-                    b.max.x - b.size().width * 0.06 - size.width * scale,
-                    b.center().y - size.height * scale * 0.5,
-                ),
-                Size::new(size.width * scale, size.height * scale),
-            ));
-        }
-        Some(if self.art() {
-            e6_editor::catalog::art_inset(b)
-        } else {
-            inset(b)
-        })
+        let size = frames.first()?.bounds.size();
+        let scale = settings.portal_scale
+            * (b.size().width / size.width).min(b.size().height / size.height);
+        Some(Aabb::from_min_size(
+            Point::new(
+                b.min.x + b.size().width * settings.portal_center.x - size.width * scale * 0.5,
+                b.min.y + b.size().height * settings.portal_center.y - size.height * scale * 0.5,
+            ),
+            Size::new(size.width * scale, size.height * scale),
+        ))
     }
 
     pub(super) fn dive(&mut self, frames: &[Element], portal: Aabb) {
@@ -138,11 +172,11 @@ impl BoardApi {
             && let Some(root) = frames.first()
         {
             let mut copy = elements.clone();
-            if !self.builtin_zoom() {
+            if self.presentation_settings().portal_scene == PortalScene::Framed {
                 copy.retain(|e| e.id == root.id || inside(root.bounds, e.bounds));
             }
             project_layer(&mut copy, root.bounds, portal);
-            if self.art()
+            if self.immersive()
                 && let Some(last) = frames.last()
             {
                 // Keep the outside of the aperture continuous too. The final
@@ -164,7 +198,7 @@ impl BoardApi {
             }
             elements.extend(copy);
         }
-        if self.art() || self.overview || self.camera_tween.is_some() {
+        if self.immersive() || self.overview || self.camera_tween.is_some() {
             return self.animate_display(elements);
         }
         let active = selected.bounds;
@@ -255,6 +289,7 @@ impl BoardApi {
         ScriptedView {
             animation: self.animation.clone().map(|mut a| {
                 a.pause();
+                a.code = None;
                 a
             }),
             camera: self.camera,
@@ -268,20 +303,6 @@ impl BoardApi {
     }
     pub(super) fn play_button(&mut self, steps: Vec<e6_scene::CameraStep>) -> Result<(), String> {
         self.steps.clear();
-        // The survey map links to complete chapters, including their clocks.
-        if self.planetary_survey()
-            && let [step] = steps.as_slice()
-            && *step == e6_scene::CameraStep::fit(step.target)
-            && let Some(target) = self
-                .presentation_frames()
-                .iter()
-                .find(|f| f.id == step.target)
-            && !target.script.is_empty()
-        {
-            let clip = self.validate_script(Some(target.id), &target.script)?;
-            self.record_animation();
-            return self.start_animation(clip, None);
-        }
         // Follow a plain last-to-first link through the nested portal.
         if self.ultra()
             && let [step] = steps.as_slice()
@@ -295,6 +316,16 @@ impl BoardApi {
                 self.scripted_history.push(self.scripted_view(&frames));
                 self.dive(&frames, portal);
                 return Ok(());
+            }
+        }
+        if let [step] = steps.as_slice()
+            && *step == CameraStep::fit(step.target)
+        {
+            let target = self.element(step.target)?;
+            if !target.script.is_empty() {
+                let clip = self.validate_script(Some(target.id), &target.script)?;
+                self.record_animation();
+                return self.start_animation(clip, &target.script, None);
             }
         }
         self.steps = steps.into();

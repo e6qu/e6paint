@@ -1,6 +1,10 @@
 //! A bounded, seekable software instrument. Retain one world's relief and
 //! one sampled frame per board, never a sequence of animation frames.
-use super::{BODIES, Body, flight, mission::PARK, photos, transfer};
+use super::{
+    BODIES, Body, FlightSettings, Instrument, SurveyView, World, flight, mission::PARK, photos,
+    transfer,
+};
+use crate::animation::{Action, Timeline, instrument_time};
 use e6_scene::{Aabb, Element, ElementKind, ImageAsset, Point, Size};
 use std::{f32::consts::TAU, sync::Arc};
 mod craft;
@@ -283,7 +287,14 @@ impl Plate {
 pub struct Survey {
     photo: Option<(&'static [u8], ImageAsset)>,
     atlas: Option<(usize, Atlas)>,
-    last: Option<(usize, u32, Arc<Vec<u8>>)>,
+    last: Option<(PlateKey, Arc<Vec<u8>>)>,
+}
+#[derive(Clone, Copy, PartialEq)]
+struct PlateKey {
+    world: World,
+    view: SurveyView,
+    settings: FlightSettings,
+    frame: u32,
 }
 impl Survey {
     /// Sample only the active stage. The generated pixels live on the display
@@ -337,75 +348,129 @@ impl Survey {
             let Some(i) = BODIES.iter().position(|b| b.name == name || cover) else {
                 continue;
             };
-            if let Some(photo) = photos::at(name, ms) {
-                if !matches!(self.photo,Some((id,_)) if std::ptr::eq(id,photo.bytes)) {
-                    self.photo = Some((photo.bytes, decode(photo.bytes)?));
-                }
-                if let Some((_, image)) = &self.photo {
-                    let center = e.bounds.center();
-                    let bounds = e.bounds.size();
-                    let k = (bounds.width / image.width as f32)
-                        .min(bounds.height / image.height as f32);
-                    let (w, h) = (k * image.width as f32, k * image.height as f32);
-                    e.bounds = Aabb::from_min_size(
-                        Point::new(center.x - w / 2., center.y - h / 2.),
-                        Size::new(w, h),
-                    );
-                    e.kind = ElementKind::Image;
-                    e.image = Some(image.clone());
-                }
-                continue;
-            }
-            let key = if cover { BODIES.len() } else { i };
-            // 25 fps keeps the software raster work independent of refresh rate.
-            let frame = ms / 40;
-            if !matches!(self.last, Some((j, f, _)) if j == key && f == frame) {
-                if !matches!(self.atlas, Some((j, _)) if j == i) {
-                    self.atlas = Some((i, Atlas::new(i)));
-                }
-                if let Some((_, atlas)) = &mut self.atlas {
-                    let p = render(i, atlas, frame as f32 / 25., cover);
-                    self.last = Some((key, frame, Arc::new(p.0)));
-                }
-            }
-            if let Some((_, _, pixels)) = &self.last {
-                e.kind = ElementKind::Image;
-                e.image = Some(ImageAsset {
-                    width: N as u32,
-                    height: N as u32,
-                    rgba: pixels.clone(),
-                    encoded: Arc::default(),
-                });
+            let view = if cover {
+                SurveyView::Cover
+            } else {
+                SurveyView::Journey
+            };
+            self.paint(e, World(i), view, FlightSettings::STOCK, ms, &decode)?;
+        }
+        Ok(())
+    }
+
+    pub fn sample_clip(
+        &mut self,
+        clip: &Timeline,
+        ms: u32,
+        elements: &mut [Element],
+        decode: impl Fn(&[u8]) -> Result<ImageAsset, String>,
+    ) -> Result<(), String> {
+        let mut painted = std::collections::BTreeSet::new();
+        for (start, action) in clip.events.iter().rev() {
+            if let Action::Instrument {
+                target,
+                end,
+                from,
+                to,
+                instrument:
+                    Instrument::Survey {
+                        world,
+                        view,
+                        settings,
+                    },
+            } = action
+                && let Some(time) = instrument_time(ms, *start, *end, *from, *to)
+                && painted.insert(*target)
+                && let Some(element) = elements.iter_mut().find(|e| e.id == *target && !e.hidden)
+            {
+                self.paint(element, *world, *view, *settings, time, &decode)?;
             }
         }
         Ok(())
     }
+
+    fn paint(
+        &mut self,
+        element: &mut Element,
+        world: World,
+        view: SurveyView,
+        settings: FlightSettings,
+        ms: u32,
+        decode: &impl Fn(&[u8]) -> Result<ImageAsset, String>,
+    ) -> Result<(), String> {
+        if view == SurveyView::Journey
+            && let Some(photo) = photos::at(world.name(), ms)
+        {
+            if !matches!(self.photo, Some((id, _)) if std::ptr::eq(id, photo.bytes)) {
+                self.photo = Some((photo.bytes, decode(photo.bytes)?));
+            }
+            let (_, image) = self.photo.as_ref().ok_or("Missing decoded survey photo")?;
+            let center = element.bounds.center();
+            let bounds = element.bounds.size();
+            let k = (bounds.width / image.width as f32).min(bounds.height / image.height as f32);
+            let (w, h) = (k * image.width as f32, k * image.height as f32);
+            element.bounds = Aabb::from_min_size(
+                Point::new(center.x - w / 2., center.y - h / 2.),
+                Size::new(w, h),
+            );
+            element.kind = ElementKind::Image;
+            element.image = Some(image.clone());
+            return Ok(());
+        }
+        // 25 fps keeps the software raster work independent of refresh rate.
+        let frame = ms / 40;
+        let key = PlateKey {
+            world,
+            view,
+            settings,
+            frame,
+        };
+        if !matches!(self.last, Some((last, _)) if last == key) {
+            if !matches!(self.atlas, Some((i, _)) if i == world.0) {
+                self.atlas = Some((world.0, Atlas::new(world.0)));
+            }
+            let (_, atlas) = self.atlas.as_mut().ok_or("Missing survey terrain")?;
+            let plate = render(world.0, atlas, frame as f32 / 25., view, settings);
+            self.last = Some((key, Arc::new(plate.0)));
+        }
+        let (_, pixels) = self.last.as_ref().ok_or("Missing sampled survey plate")?;
+        element.kind = ElementKind::Image;
+        element.image = Some(ImageAsset {
+            width: N as u32,
+            height: N as u32,
+            rgba: pixels.clone(),
+            encoded: Arc::default(),
+        });
+        Ok(())
+    }
 }
 
-fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
+fn render(i: usize, a: &mut Atlas, t: f32, view: SurveyView, settings: FlightSettings) -> Plate {
     let b = &BODIES[i];
-    if b.name == "Venus" && t >= 18. {
-        return vehicle::venus(a, t);
+    let journey = view == SurveyView::Journey;
+    let cover = view == SurveyView::Cover;
+    if view == SurveyView::Airship || (journey && b.name == "Venus" && t >= 18.) {
+        return vehicle::venus(a, t, settings);
     }
-    if !cover && (46.0..52.).contains(&t) {
+    if view == SurveyView::Sunset || (journey && (46.0..52.).contains(&t)) {
         return sunset::view(a, b, t);
     }
-    if !cover && (52.0..62.).contains(&t) {
-        return vehicle::ascent(a, b, t, (t - 52.) / 10.);
+    if view == SurveyView::Ascent || (journey && (52.0..62.).contains(&t)) {
+        return vehicle::ascent(a, b, t, ((t - 52.) / 10.).clamp(0., 1.), settings);
     }
-    if !cover && (31.0..46.).contains(&t) {
-        return vehicle::surface(a, b, t);
+    if view == SurveyView::Surface || (journey && (31.0..46.).contains(&t)) {
+        return vehicle::surface(a, b, t, settings);
     }
-    if !cover && (24.0..31.).contains(&t) {
-        return a.radar(t - 24., false);
+    if view == SurveyView::Radar || (journey && (24.0..31.).contains(&t)) {
+        return a.radar((t - 24.).max(0.), false);
     }
     let mut p = Plate::new();
     p.stars();
-    if !cover && i != 0 && t < 9. {
-        p.transfer(i, t / 9.);
+    if view == SurveyView::Transfer || (journey && i != 0 && t < 9.) {
+        p.transfer(i, (t / 9.).clamp(0., 1.));
         return p;
     }
-    let progress = if cover {
+    let progress = if cover || view == SurveyView::Orbit {
         0.
     } else if t >= 62. {
         smooth((64. - t) / 2.)

@@ -1,7 +1,7 @@
 //! Deck order and layout are independent. A slide's nearest enclosing slide
 //! in the same path is its parent, even after reordering.
 use crate::catalog::story_key;
-use e6_scene::{Aabb, Element, ElementId, Point, Size};
+use e6_scene::{Aabb, Element, ElementId, Point, PortalScene, PresentationPlayback, Size};
 use serde::{Deserialize, Serialize};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -57,6 +57,10 @@ pub enum Action {
         slide: ElementId,
         enabled: bool,
     },
+    Playback {
+        slide: ElementId,
+        settings: PresentationPlayback,
+    },
     Attach {
         slide: ElementId,
         frame: ElementId,
@@ -80,6 +84,25 @@ pub struct Deck {
     pub bounds: Aabb,
     pub infinite: bool,
     pub custom: bool,
+    pub playback: PresentationPlayback,
+}
+
+/// Initial settings for paths saved before presentation playback was authored.
+pub fn legacy_playback(key: &str) -> PresentationPlayback {
+    let mut settings = PresentationPlayback::default();
+    if key.starts_with("story:art:") {
+        settings.portal_center = Point::new(0.5, 0.5);
+        settings.portal_scale = 0.4;
+        settings.portal_scene = PortalScene::Immersive;
+        settings.continuous = true;
+    } else if key.starts_with("story:ultra:") {
+        settings.portal_center = Point::new(0.744, 281.5 / 562.5);
+        settings.portal_scale = 0.4;
+        settings.portal_scene = PortalScene::Nested;
+    } else if key.starts_with("story:planets:") {
+        settings.caption_space = true;
+    }
+    settings
 }
 
 pub fn decks(frames: &[Element], metadata: impl Fn(&str) -> (String, bool)) -> Vec<Deck> {
@@ -99,6 +122,7 @@ pub fn decks(frames: &[Element], metadata: impl Fn(&str) -> (String, bool)) -> V
                 };
             }
             list.push(Deck {
+                playback: legacy_playback(&key),
                 key,
                 name,
                 infinite,
@@ -110,6 +134,9 @@ pub fn decks(frames: &[Element], metadata: impl Fn(&str) -> (String, bool)) -> V
         });
         let deck = &mut list[i];
         deck.slides.push(frame.id);
+        if let Some(settings) = frame.diagram.playback {
+            deck.playback = settings;
+        }
         deck.bounds = deck.bounds.union(frame.bounds);
     }
     list

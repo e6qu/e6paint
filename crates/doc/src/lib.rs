@@ -70,6 +70,27 @@ impl BoardState {
             .iter()
             .enumerate()
             .filter_map(|(i, e)| {
+                if let Some(id) = e.diagram.counter_for {
+                    let count = self
+                        .elements
+                        .iter()
+                        .find(|lane| lane.id == id && !lane.hidden)
+                        .map_or(0, |lane| {
+                            self.elements
+                                .iter()
+                                .filter(|card| {
+                                    let p = card.bounds.center();
+                                    card.kind == ElementKind::Sticky
+                                        && !card.hidden
+                                        && card.frame == lane.frame
+                                        && p.x >= lane.bounds.min.x
+                                        && p.x < lane.bounds.max.x
+                                        && p.y >= lane.bounds.max.y
+                                })
+                                .count()
+                        });
+                    return Some((i, count));
+                }
                 let key = e.provenance.as_deref()?.strip_prefix("template:count:")?;
                 let count = e
                     .frame
@@ -87,9 +108,10 @@ impl BoardState {
 }
 
 fn is_counter(e: &Element) -> bool {
-    e.provenance
-        .as_deref()
-        .is_some_and(|p| p.starts_with("template:count:"))
+    e.diagram.counter_for.is_some()
+        || e.provenance
+            .as_deref()
+            .is_some_and(|p| p.starts_with("template:count:"))
 }
 
 fn write_button(map: &LoroMap, steps: &[CameraStep]) -> Result<(), DocError> {
@@ -100,6 +122,9 @@ fn write_button(map: &LoroMap, steps: &[CameraStep]) -> Result<(), DocError> {
 }
 
 fn write_diagram(map: &LoroMap, diagram: Diagram) -> Result<(), DocError> {
+    if let Some(playback) = diagram.playback {
+        playback.check().map_err(DocError::Corrupt)?;
+    }
     let json = serde_json::to_string(&diagram).map_err(|err| DocError::Corrupt(err.to_string()))?;
     map.insert("diagram", json.as_str())?;
     Ok(())
@@ -435,7 +460,10 @@ impl BoardDoc {
         Ok(())
     }
     pub fn deck_infinite(&self, key: &str) -> bool {
-        self.meta_str(&format!("deck.infinite.{key}")) == "true"
+        self.deck_infinite_setting(key) == Some(true)
+    }
+    pub fn deck_infinite_setting(&self, key: &str) -> Option<bool> {
+        self.meta_str(&format!("deck.infinite.{key}")).parse().ok()
     }
     pub fn set_deck_infinite(&self, key: &str, enabled: bool) -> Result<(), DocError> {
         self.doc.get_map("meta").insert(
@@ -907,7 +935,9 @@ impl BoardDoc {
         let reconnect =
             slot.diagram.form != diagram.form || slot.diagram.anchors != diagram.anchors;
         write_diagram(&map, diagram)?;
+        let binding_changed = slot.diagram.counter_for != diagram.counter_for;
         slot.diagram = diagram;
+        state.lanes_dirty |= binding_changed;
         if reconnect {
             resolve_links(&mut state.elements, None);
         }
@@ -967,8 +997,20 @@ impl BoardDoc {
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
         if is_counter(slot) {
-            element.insert("prov", "template")?;
-            slot.provenance = Some("template".into());
+            if slot
+                .provenance
+                .as_deref()
+                .is_some_and(|s| s.starts_with("template:count:"))
+            {
+                element.insert("prov", "template")?;
+                slot.provenance = Some("template".into());
+            }
+            if slot.diagram.counter_for.is_some() {
+                let mut diagram = slot.diagram;
+                diagram.counter_for = None;
+                write_diagram(&element, diagram)?;
+                slot.diagram = diagram;
+            }
         }
         slot.text = text.to_owned();
         Ok(())
@@ -1527,6 +1569,9 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
             .map_err(|err| DocError::Corrupt(format!("{key:?} diagram: {err}")))?,
         Some(_) => return Err(DocError::Corrupt(format!("{key:?} invalid diagram"))),
     };
+    if let Some(playback) = diagram.playback {
+        playback.check().map_err(DocError::Corrupt)?;
+    }
     let button = match fields.get("button") {
         None => Vec::new(),
         Some(LoroValue::String(data)) => {

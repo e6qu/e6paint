@@ -34,6 +34,19 @@ fn viewers_keep_navigation_without_editing() -> Result<(), Box<dyn std::error::E
 }
 
 #[test]
+fn tutorial_is_a_direct_toolbar_action() -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = board(Board {
+        active: Tool::Pen,
+        ..Default::default()
+    });
+    h.get_by_label("Tutorial").click();
+    h.run();
+    assert_eq!(h.state().command, HudCommand::Tutorial);
+    assert_eq!(h.state().chrome.panel, None);
+    Ok(())
+}
+
+#[test]
 fn pin_a_shape_switch_tools_then_unpin() -> Result<(), Box<dyn std::error::Error>> {
     let mut h = board(Board::default());
     for label in [

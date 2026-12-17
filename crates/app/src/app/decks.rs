@@ -15,16 +15,37 @@ fn title(name: String) -> Result<String, String> {
 }
 
 impl BoardApi {
+    pub(super) fn add_sticky_counter(&mut self, id: ElementId) -> Result<(), String> {
+        let lane = self.element(id)?;
+        if lane.kind != ElementKind::Rect || lane.hidden || lane.locked {
+            return Err("Select a visible, unlocked rectangle as the column header".into());
+        }
+        let size = lane.bounds.size();
+        let side = size.height.min(size.width) * 0.6;
+        let b = Aabb::from_min_size(
+            Point::new(
+                lane.bounds.max.x - side * 1.4,
+                lane.bounds.center().y - side * 0.5,
+            ),
+            Size::new(side, side),
+        );
+        api::check_bounds(b)?;
+        let mut spec = ElementSpec::simple(ElementKind::Ellipse, b, 0xff191f40)
+            .with_text("0".into(), side * 0.48);
+        spec.diagram.counter_for = Some(lane.id);
+        spec.diagram.label_color = Some(0xffffffff);
+        let badge = self.doc.insert_element(&spec).map_err(api::error)?;
+        self.doc.commit();
+        self.dirty = true;
+        self.selection.set([badge]);
+        Ok(())
+    }
+
     pub(super) fn decks(&self) -> Vec<Deck> {
         let mut frames = self.doc.frames();
         frames.sort_by_key(|e| e.diagram.order.unwrap_or(u32::MAX));
         decks::decks(&frames, |key| {
-            (
-                self.doc.deck_name(key),
-                self.doc.deck_infinite(key)
-                    || key.starts_with("story:ultra")
-                    || key.starts_with("story:art"),
-            )
+            (self.doc.deck_name(key), self.deck_infinite(key))
         })
     }
     pub(super) fn deck_fit(&mut self, bounds: Aabb) {
@@ -160,6 +181,7 @@ impl BoardApi {
             | Layer { slide, .. }
             | Reorder { slide, .. }
             | Infinite { slide, .. }
+            | Playback { slide, .. }
             | Attach { slide, .. }
             | Detach { slide }
             | Center { slide }
@@ -195,14 +217,27 @@ impl BoardApi {
                 .set_text(slide, &title(name)?)
                 .map_err(api::error)?,
             Infinite { enabled, .. } => {
-                if base.story_frame() {
-                    return Err("Use a custom presentation for infinite playback".into());
-                }
                 if enabled && frames.iter().filter(|f| !f.hidden).count() < 2 {
                     return Err("Add a second visible slide to loop".into());
                 }
                 self.doc
                     .set_deck_infinite(&key, enabled)
+                    .map_err(api::error)?;
+            }
+            Playback { settings, .. } => {
+                settings.check()?;
+                let owner = frames
+                    .iter()
+                    .find(|f| f.diagram.playback.is_some())
+                    .or_else(|| frames.first())
+                    .ok_or("Missing presentation")?;
+                if owner.locked {
+                    return Err("Unlock the presentation layout first".into());
+                }
+                let mut diagram = owner.diagram;
+                diagram.playback = Some(settings);
+                self.doc
+                    .set_diagram(owner.id, diagram)
                     .map_err(api::error)?;
             }
             Center { .. } => {

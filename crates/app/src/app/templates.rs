@@ -66,6 +66,9 @@ impl BoardApi {
             for a in e.diagram.anchors.iter_mut().flatten() {
                 a.id = *ids.get(&a.id).ok_or("Unknown template anchor")?;
             }
+            if let Some(counter) = &mut e.diagram.counter_for {
+                *counter = *ids.get(counter).ok_or("Unknown counter column")?;
+            }
             let local = e.id;
             if !e.button.is_empty() {
                 buttons.push((local, std::mem::take(&mut e.button)));
@@ -116,8 +119,11 @@ impl BoardApi {
             self.links
                 .register(template, scheme, ids.values().copied().collect(), &frames);
         }
-        if template == Some(Preset::Planets) {
-            let path = deck.as_deref().ok_or("Missing survey path")?;
+        if matches!(
+            template,
+            Some(Preset::Planets | Preset::UltraZoom | Preset::InfiniteArt)
+        ) {
+            let path = deck.as_deref().ok_or("Missing presentation path")?;
             self.doc.set_deck_infinite(path, true).map_err(api::error)?;
         }
         self.doc.commit();
@@ -134,7 +140,7 @@ impl BoardApi {
                 .position(|f| f.id == root)
                 .ok_or("Missing template frame")?;
             self.begin_path(start);
-            if self.art() && !self.chrome.reduced_motion {
+            if self.presentation_settings().continuous && !self.chrome.reduced_motion {
                 self.auto_play = Some(Instant::now());
             }
         } else {

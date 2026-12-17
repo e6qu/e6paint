@@ -4,9 +4,9 @@
 
 ## Find your tools
 
-Click or tap the **?** at the top right of the board for **Help**. Open the
-[animation tutorial](TUTORIAL.md) there, or scroll down for gestures and keyboard
-shortcuts. The question mark stays in place when you select an object or draw.
+Choose **Tutorial** at the top left to start the [interactive animation course](TUTORIAL.md).
+Click or tap **?** at the top right for gestures and keyboard shortcuts. The
+question mark stays in place when you select an object or draw.
 It glows for the first 30 seconds after opening the page or until you open Help.
 The glow stays off if you enable **Reduce motion** in the zoom menu or your browser.
 
@@ -14,9 +14,9 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 
 | Location | What you can do |
 | --- | --- |
-| Top left | Rename the board, open Diagrams or use the three-dot menu to search, export and change settings. |
+| Top left | Start the Tutorial, rename the board, open Diagrams or use the three-dot menu to search, export and change settings. |
 | Left | Select, draw, erase, add objects or frames, leave comments and undo. Open More tools for image upload and diagram code. |
-| Top center | On wide screens, browse Templates or use the graduation cap to launch the tutorial when nothing is selected. Select an object to change its style, label, order, grouping or actions. |
+| Top center | Browse Templates on wide screens. Select an object to change its style, label, order, grouping or actions. |
 | Top right | Open Help, Presentations or Scenes, present, project, start a timer, view comments and participants, share, change theme or reset local state. |
 | Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
@@ -101,7 +101,9 @@ beside your work. Shift + Enter presents it. Preview colors with the Iris,
 Coast, Citrus and Midnight swatches. Undo removes a whole insertion.
 
 On Agile boards, drag a sticky until its center crosses into a new column.
-The badges count visible cards. Editing a badge switches it to a manual label.
+The badges count visible cards. To make your own column, draw a rectangle as
+the header and choose **Arrange → Add sticky counter**. Editing the badge text
+switches it to a manual label.
 
 ## Find and reuse work
 
@@ -132,17 +134,21 @@ name to rename the entire deck. The pen beside **Slides** renames one slide.
   next to the Layers tab adds the selected object to the slide's entry animation.
 - **Rehearse** — Play the whole deck or start at a slide. Click a nested slide
   to enter it, use ↑ to go up a level and Escape to return to the panel.
-  On a custom deck with two or more slides, enable **∞**. Advancing past the
-  last slide zooms through a miniature of the first and starts the next lap.
+  On a deck with two or more slides, enable **∞** to zoom through the last slide
+  into the first. Open **Playback…** to set the portal position, scale and
+  framing, reserve space for captions, or run transitions continuously.
 
 ## Interactive presentations
 
 Press the play icon on a presentation tile to insert it and start presenting.
+Choose **Edit slide** during playback to select that slide on the board.
+For scripted slides, **Slide code** opens the code running in the presentation.
+Edit it and choose **Run code** to try a variation at the same playhead.
 
 | Template | How to explore |
 | --- | --- |
-| Shader Lab | Play 20 linked [fragment shaders](ANIMATION.md#fragment-shaders). Try **Ink** for a fluid simulation or **Dissolve** to reveal a layer underneath. To change a formula, insert the template, open a slide’s **Animation → Code** and drag the preview slider. To add another effect at that moment, open **+ Shader**, choose the shape and select a thumbnail. |
-| Planets: Extended Edition | Follow the [delta-v map](docs/planets.md) through 20 landings and a Venus airship flight. Select a world and jump to **Observation**, **Sunset** or **Ascent**. Read mission time, trip progress, vehicle mass and propellant below the picture. Use the attitude sphere and stage gauges to follow the climb. |
+| Shader Lab | Play 20 linked [fragment shaders](ANIMATION.md#fragment-shaders). Open **Shader code** during playback to change a formula and see it run. On the board, select a slide and choose **Edit shader** to save changes. Use **+ Shader** to add an effect at the playhead. |
+| Planets: Extended Edition | Follow the [delta-v map](docs/planets.md) through 20 landings and a Venus airship flight. Open **Slide code** to edit the [planetary instruments](ANIMATION.md#planet-views-and-flight-readouts), or use **+ Instrument** to build your own scene. |
 | Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
 | Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |
 | Falcon 9 launch | Follow [Demo-2](ANIMATION.md#falcon-9-flight-film) from Kennedy to the space station. Jump to any of 40 shots, from the engine layout to Dragon’s final approach and docking. |

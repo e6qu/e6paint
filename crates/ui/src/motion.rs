@@ -9,6 +9,25 @@ use e6_editor::catalog::{ULTRA, inside, looping_camera_step, story_key};
 use e6_scene::{CameraStep, Easing, Point, geom::rotate_about};
 use egui::{Color32, Context, Rect, Stroke, Ui, vec2};
 
+pub(super) fn has_shader_script(source: &str) -> bool {
+    source
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("shader"))
+}
+
+pub(super) fn code_action(source: &str) -> Option<&'static str> {
+    if has_shader_script(source) {
+        Some("Edit shader")
+    } else if source
+        .lines()
+        .any(|line| matches!(line.split_whitespace().next(), Some("survey" | "flight")))
+    {
+        Some("Edit instruments")
+    } else {
+        None
+    }
+}
+
 impl Chrome {
     pub(super) fn edit_motion(&mut self, source: &Element, view: &BoardView<'_>) {
         let frames = visible_frames(view);
@@ -45,8 +64,13 @@ impl Chrome {
             }
             moves.push(first);
         }
-        self.studio = (!source.script.is_empty())
-            .then(|| crate::timeline::Studio::new(&moves, &source.script, false));
+        self.studio = (!source.script.is_empty()).then(|| {
+            crate::timeline::Studio::new(
+                &moves,
+                &source.script,
+                code_action(&source.script).is_some(),
+            )
+        });
         self.button_editor = Some((source.id, moves));
         self.motion_index = 0;
     }

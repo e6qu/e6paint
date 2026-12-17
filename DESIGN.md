@@ -214,6 +214,13 @@ the root frame ID. Custom paths store a shared frame ID in diagram metadata.
 Order remains independent of paint order. Containment determines a topic's
 immediate parent. Ordinary documents without paths retain board-wide playback.
 
+Demos are editable examples of what someone can build from a blank board.
+Every script and configurable setting used by a demo needs a path through
+the normal authoring controls so users can reproduce it and make variations.
+Playback exposes the authored source of the active clip. Running a draft
+replaces the runtime clip at the paused playhead. The board editor saves
+changes to the scene and its script.
+
 Animation references use `@name` in the authoring view. A Loro element can
 carry a unique `alias`. Unnamed elements derive a reference from their kind
 and handle. The editor resolves only reference operands before compiling or
@@ -225,11 +232,16 @@ Copy and duplicate expand a selected frame to its members and contained frames.
 After allocating all the new IDs the app restores membership, group boundaries,
 connector targets and script references in a single document commit.
 
-New Agile layouts pair lane headers and badges by frame and lane ordinal in
-generator provenance. The document derives counts in its materialized read
-model from visible sticky centers. Geometry, visibility, membership, deletion
-and snapshot changes invalidate the counts. Editing a badge clears its
-counter role in the same commit, so undo restores the live count.
+Counter badges bind to a rectangle by element ID. Templates populate the same
+binding users create from a column header. The document derives counts from
+visible sticky centers below the header in the same frame. Geometry,
+visibility, membership, deletion and snapshot changes invalidate the counts.
+Editing a badge clears the binding in the same commit, so undo restores it.
+
+Presentation playback settings persist on a frame in the path. They define
+portal position, scale and framing, caption clearance and continuous playback.
+Catalog paths author their camera moves with the same steps available to
+custom paths. Older snapshots retain their original framing defaults.
 
 Named parameters lower to the same operands as positional animation instructions.
 Only reference operands are rewritten, including comma-separated group members.
@@ -269,6 +281,13 @@ velocity with eight pressure iterations. The cache keeps a checkpoint every
 25 steps and the latest grid. Each step starts with zero pressure so
 resuming from a checkpoint reproduces forward playback. The solver has no
 wall clock, board state or stored image dependency.
+
+Planet views and flight readouts bind to ordinary slide elements with timed
+`survey` and `flight` actions. Both use a source interval mapped from the
+slide clock and explicit vehicle inputs. The player supplies image decoding
+for the bundled observations. Planetary rendering retains only the current
+terrain, sampled plate and decoded photograph. Older Planets documents retain
+playback of their original instrument bindings.
 
 The [planetary survey](docs/planets.md) uses the same playhead for a
 flight model, telemetry and imagery. Provenance tags identify the disc

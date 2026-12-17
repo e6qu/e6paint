@@ -1,5 +1,6 @@
 //! Runtime for authored clips. A single clock samples every track. Linked
 //! scenes advance on a later tick, never recursively inside navigation.
+//! The player keeps the authored source with the clip for in-place rehearsal.
 use super::*;
 use e6_editor::{
     animation::{Mode, Timeline, compile},
@@ -13,10 +14,12 @@ pub(super) struct Animation {
     pub(super) saved_slide: bool,
     pub(super) inspecting: bool,
     pub(super) clip: Timeline,
-    bounds: Aabb,
+    pub(super) source: String,
+    pub(super) bounds: Aabb,
     elapsed: u64,
     running: Option<Instant>,
     pub(super) ms: u32,
+    pub(super) code: Option<e6_ui::PlaybackCode>,
 }
 
 pub(super) fn cues(clip: &Timeline) -> Value {
@@ -60,6 +63,7 @@ impl BoardApi {
     pub(super) fn start_animation(
         &mut self,
         clip: Timeline,
+        source: &str,
         at: Option<u32>,
     ) -> Result<(), String> {
         let frame = self.element(clip.frame)?;
@@ -99,12 +103,46 @@ impl BoardApi {
             inspecting: false,
             elapsed: u64::from(if clip.mode == Mode::Out { d - ms } else { ms }),
             clip,
+            source: source.to_owned(),
             bounds: frame.bounds,
             ms,
+            code: None,
             running: play.then(Instant::now),
         });
         self.sample_pose();
         Ok(())
+    }
+
+    pub(super) fn rehearse_code(
+        &mut self,
+        source: String,
+        elements: &[Element],
+    ) -> Result<(), String> {
+        let clip = self.validate_script(None, &source)?;
+        let a = self.animation.as_mut().ok_or("No active animation")?;
+        if clip.frame != a.clip.frame {
+            return Err("Keep the current slide as the frame for this preview".into());
+        }
+        let ms = a.ms.min(clip.duration());
+        if clip.has_shaders() {
+            let mut display = elements
+                .iter()
+                .filter(|e| a.bounds.contains(e.bounds.center()))
+                .cloned()
+                .collect::<Vec<_>>();
+            clip.transform_cached(ms, a.bounds, &mut display, self.shaders.get_mut(), 384)?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            a.saved_slide = elements.iter().any(|e| {
+                e.id == clip.frame
+                    && !e.script.is_empty()
+                    && compile(&e.script).is_ok_and(|saved| saved == clip)
+            });
+        }
+        a.source = source;
+        a.clip = clip;
+        self.control_animation(Some(ms), false)
     }
 
     /// Inspecting a detail suspends both clocks while retaining the sampled
@@ -255,7 +293,18 @@ impl BoardApi {
             &mut self.shaders.borrow_mut(),
             384,
         )?;
-        if !self.overview && self.planetary_survey() {
+        if a.clip.has_instruments() {
+            self.survey
+                .borrow_mut()
+                .sample_clip(&a.clip, a.ms, elements, |bytes| {
+                    e6_doc::decode_image(bytes).map_err(api::error)
+                })?;
+        } else if !self.overview
+            && self
+                .deck
+                .as_deref()
+                .is_some_and(|key| key.starts_with("story:planets:"))
+        {
             // Camera transitions retain neighbouring frames for context.
             // Only the active slide follows this clip's clock.
             let active = elements
