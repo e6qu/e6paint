@@ -243,7 +243,8 @@ impl LessonView<'_> {
         let mut panel = bounds;
         panel.min.y = header.bottom();
         let mut stage = panel;
-        if narrow {
+        let landscape = bounds.width() >= 600. && bounds.height() < 480.;
+        if narrow && !landscape {
             let mut height = (bounds.width() * 0.5625 + 54.).min(panel.height() * 0.47);
             if !self.building {
                 // Leave room for the first example, its edit and Run on a phone.
@@ -252,7 +253,12 @@ impl LessonView<'_> {
             stage.set_height(height);
             panel.min.y = stage.bottom();
         } else {
-            panel.min.x = panel.right() - (bounds.width() * 0.36).clamp(380., 530.);
+            let width = if landscape {
+                (bounds.width() * 0.47).clamp(300., 390.)
+            } else {
+                (bounds.width() * 0.36).clamp(380., 530.)
+            };
+            panel.min.x = panel.right() - width;
             stage.max.x = panel.left();
         }
         ui.painter().rect_filled(stage, 0., desk);
@@ -267,7 +273,10 @@ impl LessonView<'_> {
         }
         let w = area.width().min(area.height() * 16. / 9.).max(1.);
         let screen = Rect::from_center_size(area.center(), vec2(w, w * 9. / 16.));
-        let control = Rect::from_min_size(screen.left_bottom() + vec2(0., 6.), vec2(w, 42.));
+        let control = Rect::from_center_size(
+            egui::pos2(stage.center().x, screen.bottom() + 27.),
+            vec2(area.width().min(w.max(260.)), 42.),
+        );
         if self.building {
             let edit = self.build(ui, stage, screen, panel, tint);
             return (screen, action.or(edit));

@@ -1487,6 +1487,8 @@ impl BoardApi {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 const queue = [];
+let wake;
+export function installWake(callback) { wake = callback; }
 function attach(port, token) {
     return new Promise((resolve,reject) => {
         if (!Number.isInteger(port) || port < 1 || port > 65535 || !token)
@@ -1523,7 +1525,10 @@ export function finishCapture(id, output, ok) {
 }
 export function nextCommand() {
     if (!window.e6paint) window.e6paint = {attach,command(body) {
-        return new Promise((resolve,reject) => queue.push({body:JSON.stringify(body) ?? "null",resolve,reject}));
+        return new Promise((resolve,reject) => {
+            queue.push({body:JSON.stringify(body) ?? "null",resolve,reject});
+            wake();
+        });
     }};
     return pendingCapture ? undefined : queue[0]?.body;
 }
@@ -1556,10 +1561,17 @@ export function finishCommand(output,ok) {
 }
 "#)]
 extern "C" {
+    fn installWake(callback: wasm_bindgen::JsValue);
     fn nextCommand() -> Option<String>;
     fn beginCapture() -> u32;
     fn finishCapture(id: u32, output: &str, ok: bool);
     fn finishCommand(output: &str, ok: bool);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn install_wake(ctx: egui::Context) {
+    let wake = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || ctx.request_repaint());
+    installWake(wake.into_js_value());
 }
 
 #[cfg(target_arch = "wasm32")]

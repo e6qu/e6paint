@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
 
 <head>
     <title>e6paint</title>
@@ -16,6 +16,7 @@
     <style>
         html {
             touch-action: none;
+            overscroll-behavior: none;
         }
 
         html,
@@ -23,7 +24,7 @@
             overflow: hidden;
             margin: 0 !important;
             padding: 0 !important;
-            height: 100%;
+            height: 100dvh;
             width: 100%;
         }
 
@@ -36,7 +37,26 @@
             position: absolute;
             inset: 0;
             width: 100%;
-            height: 100%;
+            height: 100dvh;
+        }
+        #startup {
+            position: fixed;
+            inset: 0;
+            margin: auto;
+            width: min(85vw, 26rem);
+            height: fit-content;
+            font: 16px/1.5 system-ui, sans-serif;
+            color: #23253a;
+            text-align: center;
+        }
+
+        #startup button {
+            border: 0;
+            border-radius: 8px;
+            padding: 12px 20px;
+            color: white;
+            background: #5346d7;
+            font: inherit;
         }
     </style>
 </head>
@@ -45,15 +65,34 @@
     <script src="display/controller.js"></script>
     <!-- The WASM code resizes the canvas dynamically; the id is hardcoded in main.rs. -->
     <canvas id="e6paint_canvas"></canvas>
-    <div id="e6paint_gpu_note" hidden
-        style="position:fixed;inset:auto 16px 16px 16px;color:#854a10;font:14px/1.5 system-ui,sans-serif;">
-        This browser does not expose WebGPU — e6paint renders through WebGPU and will not
-        start here. Try a current Chrome, Edge, or Safari 26+.
+    <div id="startup" role="status">
+        <p>Opening e6paint…</p>
+        <button type="button" hidden>Try again</button>
     </div>
     <script>
-        if (!("gpu" in navigator)) {
-            document.getElementById("e6paint_gpu_note").hidden = false;
+        const startup = document.getElementById("startup");
+        const retry = startup.querySelector("button");
+        retry.onclick = () => location.reload();
+        function showError(message) {
+            startup.hidden = false;
+            startup.querySelector("p").textContent = message;
+            retry.hidden = false;
         }
+        const failed = () => showError("Couldn’t load the editor. Check your connection and reload.");
+        window.addEventListener("error", failed, true);
+        window.addEventListener("unhandledrejection", failed);
+        const slow = setTimeout(() => {
+            if (retry.hidden) showError("Still loading the editor. You can wait or try again.");
+        }, 20000);
+        window.e6paintStarted = error => {
+            clearTimeout(slow);
+            window.removeEventListener("error", failed, true);
+            window.removeEventListener("unhandledrejection", failed);
+            if (error) showError(error);
+            else startup.hidden = true;
+        };
+        document.getElementById("e6paint_canvas").addEventListener("webglcontextlost", () =>
+            showError("Graphics context lost. Reload to reopen the board."));
     </script>
 </body>
 

@@ -3,7 +3,7 @@ const { collector, waitPainted, waitForFrame } = require("./helpers");
 
 test.use({
   viewport: { width: 1360, height: 840 },
-  launchOptions: { headless: false, args: ["--enable-unsafe-webgpu", "--force-device-scale-factor=1"] },
+  launchOptions: { headless: false, args: ["--force-device-scale-factor=1"] },
 });
 
 const send = (page, request) => page.evaluate(cmd => window.e6paint.command(cmd), request);

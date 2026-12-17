@@ -1,7 +1,7 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
 //!
-//! Canvas text is drawn above the Vello scene in egui points. The overlay and canvas
-//! input share the same pixel-aligned viewport as the GPU callback. The selection strip
+//! Canvas text is drawn above the native Vello or web mesh scene in egui points. The overlay and canvas
+//! input share the same pixel-aligned viewport as the scene. The selection strip
 //! and compact type menu dispatch the same alignment changes. Theme and stroke
 //! preferences are local to the editor. The tutorial and timeline share one
 //! syntax highlighter. Glyph layout stays in egui's scale-aware font cache.
@@ -10,6 +10,10 @@ pub use e6_editor::Tool;
 use e6_scene::{Camera, Element, ElementId, ElementKind};
 
 mod canvas;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod web_renderer;
+#[cfg(any(test, target_arch = "wasm32"))]
+pub use web_renderer::{WebRenderer, WebStyle};
 mod chrome;
 mod decks;
 mod diagram;

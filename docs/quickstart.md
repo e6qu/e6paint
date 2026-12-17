@@ -1,8 +1,15 @@
 # Quickstart
 
-[Open e6paint](https://e6qu.github.io/e6paint/) in a browser with WebGPU.
+[Open e6paint](https://e6qu.github.io/e6paint/) in a browser with WebGL 2.
 You can draw and present without an account or a server of your own.
 For a local build, see [Contributing](../CONTRIBUTING.md#run-the-app).
+
+## Try a demo on your phone
+
+Open the [demo gallery](https://e6qu.github.io/e6paint/?demo=1). Swipe up to
+browse, then tap the triangle beside a presentation to play it. Tap a thumbnail
+to edit a template on a temporary board. Rotate your phone for a wider view.
+Use two fingers to move around and pinch to zoom. See the [touch controls](../UX.md#use-a-touchscreen).
 
 ## Make a two-step diagram
 

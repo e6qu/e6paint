@@ -19,7 +19,6 @@ const modKey = isMac ? "Meta" : "Control";
 const test = base.test.extend({
   browser: async ({ playwright }, use) => {
     const instance = await playwright.chromium.launch({
-      args: ["--enable-unsafe-webgpu"],
     });
     await use(instance);
     await instance.close();

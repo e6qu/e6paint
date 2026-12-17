@@ -36,17 +36,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     use wasm_bindgen::JsCast;
 
-    console_error_panic_hook::set_once();
-    eframe::WebLogger::init(log::LevelFilter::Info).ok();
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = window, js_name = e6paintStarted)]
+        fn started(error: Option<&str>);
+    }
 
-    let web_options = eframe::WebOptions::default();
+    console_error_panic_hook::set_once();
+    if let Err(error) = eframe::WebLogger::init(log::LevelFilter::Info) {
+        started(Some(&format!("Could not start logging. {error}")));
+        return;
+    }
+
+    let web_options = eframe::WebOptions {
+        renderer: eframe::Renderer::Glow,
+        webgl_context_option: eframe::WebGlContextOption::WebGl2,
+        ..Default::default()
+    };
     wasm_bindgen_futures::spawn_local(async move {
         let canvas = web_sys::window()
             .and_then(|window| window.document())
             .and_then(|document| document.get_element_by_id("e6paint_canvas"))
             .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok());
         let Some(canvas) = canvas else {
-            log::error!("canvas #e6paint_canvas not found in the document");
+            started(Some("The editor canvas is missing. Reload the page."));
             return;
         };
         let runner = eframe::WebRunner::new();
@@ -62,8 +75,12 @@ fn main() {
             .await
         {
             log::error!("failed to start eframe: {err:?}");
+            started(Some(
+                "Could not start the editor. Check that WebGL 2 and hardware acceleration are available.",
+            ));
         } else {
             e6_app::E6App::install_projection_clock(runner);
+            started(None);
         }
     });
 }

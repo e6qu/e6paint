@@ -991,8 +991,8 @@ fn cue_picker(ui: &mut Ui, clip: &Timeline, ms: u32) -> Option<u32> {
     let mut seek = None;
     let narrow = ui.ctx().content_rect().width() < 580.;
     egui::ComboBox::from_id_salt("cue jump")
-        .width(if narrow { 58. } else { 144. })
-        .height(365.)
+        .width(if narrow { 80. } else { 144. })
+        .height((ui.ctx().content_rect().height() - 88.).clamp(72., 365.))
         .truncate()
         .selected_text(if narrow {
             "Cues"
@@ -1076,11 +1076,12 @@ pub fn animation_controls(
                 let extra = if clip.cues().next().is_none() {
                     0.
                 } else if available < 580. {
-                    72.
+                    88.
                 } else {
                     160.
                 };
-                ui.spacing_mut().slider_width = (available - 210. - extra).clamp(55., 290.);
+                let controls = if available < 480. { 148. } else { 210. };
+                ui.spacing_mut().slider_width = (available - controls - extra).clamp(55., 290.);
                 if ui
                     .add(egui::Slider::new(&mut t, 0..=duration).show_value(false))
                     .changed()
@@ -1090,7 +1091,7 @@ pub fn animation_controls(
                         playing: false,
                     };
                 }
-                if available < 375. {
+                if available < 480. {
                     ui.monospace(format!("{:.1}s", ms as f32 / 1000.));
                 } else {
                     ui.monospace(format!(
