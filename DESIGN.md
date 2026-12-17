@@ -260,6 +260,16 @@ keyed by program, local time, duration, geometry, target and color. The last
 block to start on each surface wins. Invalid arithmetic returns a render
 error with the surface name and sample time.
 
+Noise uses a deterministic integer hash with smooth interpolation. The
+shader compiler budgets up to 16 field samples per pixel, counting four
+octaves per `fbm`. Fluid calls lazily sample a shared 80 × 80 velocity and
+dye grid. Each of 250 normalized steps backtraces the velocity and dyes,
+injects two moving jets, applies vorticity confinement and projects the
+velocity with eight pressure iterations. The cache keeps a checkpoint every
+25 steps and the latest grid. Each step starts with zero pressure so
+resuming from a checkpoint reproduces forward playback. The solver has no
+wall clock, board state or stored image dependency.
+
 The [planetary survey](docs/planets.md) uses the same playhead for a
 flight model, telemetry and imagery. Provenance tags identify the disc
 and readouts on each slide. The editor derives clocks, production and vehicle

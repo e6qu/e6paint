@@ -379,8 +379,10 @@ practice artwork, drafts and progress in memory. A new host starts fresh.
 
 To inspect an animated shader, send
 `{"op":"insert_template","template":"ShaderLab","present":true}`.
-Use the first ID in `frames` with `get_script` and edit a formula in
-`named_script`. Pass the edited source to `check_script`, then `preview_script`
+Choose an ID in `frames` and use `get_script` to edit its `named_script`.
+The fifth frame (`frames[4]`) is the Ink fluid simulation. Change
+`dyeA(x, y)` to `dyeA(1.0 - x, y)` to mirror the first dye horizontally.
+Pass the edited source to `check_script`, then `preview_script`
 with `time_ms: 3800`. Capture the result with
 `{"op":"screenshot","scope":"viewport"}`. Checking validates syntax and
 targets. Rendering also checks the arithmetic at the sampled time. Use

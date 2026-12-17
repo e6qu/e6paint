@@ -1,6 +1,8 @@
 //! A bounded scalar fragment language shared by native, web and exports.
 //! Compile expressions once into a straight-line register program. Evaluate
 //! across a strip of pixels per instruction to amortize interpreter dispatch.
+mod fluid;
+
 use e6_scene::{Element, ElementId, ElementKind, Form, ImageAsset};
 use std::sync::Arc;
 
@@ -15,6 +17,7 @@ enum Op {
     Input(Input),
     Unary(Unary, Reg),
     Binary(Binary, Reg, Reg),
+    Fluid(usize, Reg, Reg),
     Ternary(Ternary, Reg, Reg, Reg),
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +55,8 @@ enum Binary {
     Length,
     Step,
     Mod,
+    Noise,
+    Fbm,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Ternary {
@@ -190,6 +195,10 @@ impl<'a> Expr<'a, '_> {
                         },
                         a,
                     ),
+                    [a, b] if name == "flowX" => Op::Fluid(0, a, b),
+                    [a, b] if name == "flowY" => Op::Fluid(1, a, b),
+                    [a, b] if name == "dyeA" => Op::Fluid(2, a, b),
+                    [a, b] if name == "dyeB" => Op::Fluid(3, a, b),
                     [a, b] => Op::Binary(
                         match name {
                             "min" => Binary::Min,
@@ -199,6 +208,8 @@ impl<'a> Expr<'a, '_> {
                             "length" => Binary::Length,
                             "step" => Binary::Step,
                             "mod" => Binary::Mod,
+                            "noise" => Binary::Noise,
+                            "fbm" => Binary::Fbm,
                             _ => return Err(format!("Unknown two-argument function {name}")),
                         },
                         a,
@@ -292,6 +303,18 @@ impl Shader {
         if !expr.rest.is_empty() {
             return Err("Unexpected shader code after return".into());
         }
+        let samples: usize = compiler
+            .code
+            .iter()
+            .map(|op| match op {
+                Op::Binary(Binary::Fbm, ..) => 4,
+                Op::Binary(Binary::Noise, ..) | Op::Fluid(..) => 1,
+                _ => 0,
+            })
+            .sum();
+        if samples > 16 {
+            return Err("Use at most 16 field samples per pixel. Each fbm uses four.".into());
+        }
         Ok(Self {
             source: source.into(),
             code: compiler.code,
@@ -323,7 +346,10 @@ struct Sample {
 /// The caller owns the cache. An arbitrary seek only needs the current
 /// picture for each of the two allowed shader surfaces.
 #[derive(Clone, Default)]
-pub struct ShaderCache(Vec<(Sample, ImageAsset)>);
+pub struct ShaderCache {
+    images: Vec<(Sample, ImageAsset)>,
+    tank: fluid::Tank,
+}
 
 impl ShaderCache {
     pub(super) fn paint(
@@ -350,21 +376,21 @@ impl ShaderCache {
             ellipse: e.kind == ElementKind::Ellipse || e.diagram.form == Form::Ellipse,
             color: e.color,
         };
-        let asset = if let Some((_, image)) = self.0.iter().find(|(key, _)| *key == sample) {
+        let asset = if let Some((_, image)) = self.images.iter().find(|(key, _)| *key == sample) {
             image.clone()
         } else {
-            let image = sample.image().map_err(|why| {
+            let image = sample.image(&mut self.tank).map_err(|why| {
                 format!(
                     "Shader on {} at {} ms · {why}",
                     e.reference(),
                     sample.elapsed
                 )
             })?;
-            self.0.retain(|(key, _)| key.id != e.id);
-            if self.0.len() == 2 {
-                self.0.remove(0);
+            self.images.retain(|(key, _)| key.id != e.id);
+            if self.images.len() == 2 {
+                self.images.remove(0);
             }
-            self.0.push((sample, image.clone()));
+            self.images.push((sample, image.clone()));
             image
         };
         e.kind = ElementKind::Image;
@@ -373,8 +399,43 @@ impl ShaderCache {
     }
 }
 
+// Hash integer lattice points with wrapping arithmetic. Smooth interpolation
+// across negative coordinates must use floor, not truncation toward zero.
+fn noise(x: f32, y: f32) -> f32 {
+    let (a, b) = (x.floor(), y.floor());
+    let (i, j) = (a as i32 as u32, b as i32 as u32);
+    let hash = |x: u32, y: u32| {
+        let n = x.wrapping_mul(0x9e3779b9) ^ y.wrapping_mul(0x85ebca6b);
+        let n = (n ^ (n >> 16)).wrapping_mul(0x7feb352d);
+        let n = (n ^ (n >> 15)).wrapping_mul(0x846ca68b);
+        ((n ^ (n >> 16)) >> 8) as f32 / 16777215.
+    };
+    let smooth = |t: f32| t * t * (3. - 2. * t);
+    let dx = smooth(x - a);
+    let dy = smooth(y - b);
+    let row = |k| {
+        let v = hash(i, k);
+        v + (hash(i.wrapping_add(1), k) - v) * dx
+    };
+    let bottom = row(j);
+    bottom + dy * (row(j.wrapping_add(1)) - bottom)
+}
+
+fn fbm(mut x: f32, mut y: f32) -> f32 {
+    let mut value = 0.;
+    let mut weight = 8.;
+    for _ in 0..4 {
+        value += weight * noise(x, y);
+        // Rotate between octaves to break up horizontal grid lines.
+        (x, y) = (1.6 * x - 1.2 * y + 13.7, 1.2 * x + 1.6 * y + 5.3);
+        weight *= 0.5;
+    }
+    value / 15.
+}
+
 impl Sample {
-    fn image(&self) -> Result<ImageAsset, String> {
+    fn image(&self, tank: &mut fluid::Tank) -> Result<ImageAsset, String> {
+        let mut grid = None;
         let (w, h) = (self.width, self.height);
         let aspect = w as f32 / h as f32;
         let [a, r, g, b] = self.color.to_be_bytes();
@@ -432,8 +493,17 @@ impl Sample {
                                     }
                                 }
                                 Binary::Mod => a - b * (a / b).floor(),
+                                Binary::Noise => noise(a, b),
+                                Binary::Fbm => fbm(a, b),
                             }
                         }),
+                        Op::Fluid(channel, a, b) => {
+                            let cells =
+                                grid.get_or_insert_with(|| tank.seek(self.elapsed, self.duration));
+                            std::array::from_fn(|i| {
+                                fluid::sample(cells, rows[a][i], rows[b][i], channel)
+                            })
+                        }
                         Op::Ternary(op, a, b, c) => std::array::from_fn(|i| {
                             let (a, b, c) = (rows[a][i], rows[b][i], rows[c][i]);
                             match op {
@@ -560,6 +630,33 @@ mod tests {
         assert_eq!(&blue.rgba[16..20], &[0, 102, 255, 255]);
         assert!(sample(300)?.image.is_none());
         Ok(())
+    }
+
+    #[test]
+    fn catalog_shaders_animate_finite_colours() -> Test {
+        for (title, body) in crate::catalog::SHADERS {
+            let shader = Shader::compile(body).map_err(|why| format!("{title} · {why}"))?;
+            let mut cache = ShaderCache::default();
+            let shader = Arc::new(shader);
+            let mut images = Vec::new();
+            for ms in [0, 3800, 7600, 10000] {
+                let mut surface = scene()[1].clone();
+                cache.paint(&mut surface, &shader, ms, 10000, 32)?;
+                images.push(surface.image.ok_or("missing shader sample")?);
+            }
+            assert_ne!(images[1].rgba, images[2].rgba, "static {title}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn noise_is_continuous_across_negative_cells_and_charges_per_octave() {
+        for x in [-4., -1., 0., 2.] {
+            assert!((noise(x - 0.001, -1.5) - noise(x + 0.001, -1.5)).abs() < 0.0001);
+            assert!((0.0..=1.0).contains(&fbm(x, -0.75)));
+        }
+        let program = "return vec3(fbm(1,1) + fbm(2,2), fbm(3,3), fbm(4,4) + dyeA(0,0));";
+        assert!(Shader::compile(program).is_err());
     }
 
     #[test]

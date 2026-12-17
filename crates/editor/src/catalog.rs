@@ -210,7 +210,7 @@ impl Preset {
     pub fn description(self) -> &'static str {
         match self {
             Self::ShaderLab => {
-                "Animate silk, fire and ocean contours with three editable fragment shaders."
+                "Explore nine editable shaders, from fire and fluid simulation to fog and terrain."
             }
             Self::Planets => {
                 "Fly a delta-v map to 20 landing sites and float above Venus in 24m 50s."
@@ -245,7 +245,7 @@ impl Preset {
         }
         let keywords = match self {
             Self::ShaderLab => {
-                "glsl fragment shader effects procedural animation script code presentation silk eclipse contours"
+                "glsl fragment shader effects procedural animation script code presentation silk eclipse contours isobaths fire flame smoke fluid simulation ink dye fog terrain generation landscape noise height map aurora dissolve transition"
             }
             Self::Planets => {
                 "prezi infinite zoom orbit solar system space astronomy rocket flight planet radar mission isru"

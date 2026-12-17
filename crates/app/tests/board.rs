@@ -1734,7 +1734,7 @@ fn shader_lab_seeks_reproducibly_and_keeps_source_editable() -> TestResult<()> {
         json!({"op":"insert_template","template":"ShaderLab","present":true}),
     )?;
     let frames = result["frames"].as_array().ok_or("missing shader slides")?;
-    assert_eq!(frames.len(), 3);
+    assert_eq!(frames.len(), e6_editor::catalog::SHADERS.len());
     for id in frames {
         let script = run(&mut api, json!({"op":"get_script", "id":id}))?;
         let source = script["named_script"].as_str().ok_or("missing source")?;
@@ -1745,6 +1745,12 @@ fn shader_lab_seeks_reproducibly_and_keeps_source_editable() -> TestResult<()> {
         )?;
         assert_eq!(check["duration_ms"], 10000);
     }
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"BeginPresentation":4}}),
+    )?;
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["presentation"]["animation"]["cue"], "Ink");
     let original = snapshot(&mut api)?.elements();
     let mut shot = |time: u32| -> TestResult<Value> {
         run(

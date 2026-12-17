@@ -72,6 +72,15 @@ test("Shader Lab deep links preserve the playhead through rotation and linked pl
   await command(page, { op: "toolbar", command: { Animation: { time_ms: 9850, playing: true } } });
   await expect.poll(async () => (await clip())?.cue).toBe("Isobaths");
   await checkStage(page, landscape);
+  const toolbar = body => command(page, { op: "toolbar", command: body });
+  for (const [index, cue] of ["Fire", "Ink", "Fog", "Terrain", "Aurora", "Dissolve"].entries()) {
+    await test.step(cue, async () => {
+      await toolbar({ BeginPresentation: index + 3 });
+      await toolbar({ Animation: { time_ms: 2600, playing: false } });
+      await expect.poll(clip).toMatchObject({ cue, time_ms: 2600, playing: false });
+      await checkStage(page, landscape);
+    });
+  }
 });
 
 test("tap play, advance, go back and return to the board", async ({ page }) => {

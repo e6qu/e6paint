@@ -403,6 +403,12 @@ impl Studio {
             ui.monospace("shader id=@panel start=0 end=5000\nfloat a = sin(time + p.x);\nreturn vec3(uv.x, uv.y, 0.5 + 0.5*a);\nend");
             ui.label("Use + Shader for presets. Each pixel has uv.x and uv.y from 0 to 1, centred p.x and p.y, time in seconds and progress from 0 to 1. Shader angles use radians.");
             ui.separator();
+            ui.label("Use noise(x,y) for smooth variation and fbm(x,y) for four layers of detail.");
+            ui.monospace(
+                "float a = dyeA(uv.x, uv.y);\nfloat b = dyeB(uv.x, uv.y);\nreturn vec3(b, a, a);",
+            );
+            ui.label("Ink simulates two dyes. Sample current speed with length(flowX(x,y), flowY(x,y)). The simulation follows progress.");
+            ui.separator();
             ui.strong("Tracks and playback");
             ui.monospace("frame id=@frame1\ncamera\nat ms=0\nat ms=1200 scale=2 turn=15 curve=out\nobject id=@sun\nafter ms=900 turn=360 x=0.2");
             ui.label(

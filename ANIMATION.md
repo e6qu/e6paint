@@ -278,7 +278,20 @@ through the [board API](API.md#animation-programs).
 [Play Shader Lab](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/1)
 or insert **Shader Lab** from **Templates** to keep an editable copy. **Silk**
 bends waves into folds. **Eclipse** measures distance from a ring to light
-its edge. **Isobaths** slices a moving field into depth contours.
+its edge. **Isobaths** slices a moving field into depth contours. Each slide
+runs for ten seconds. Follow the links below to try the other six.
+
+| Scene | What to change in Code |
+| --- | --- |
+| [Fire](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/4) | Change `time * 1.45` to `time * 0.6` to slow the turbulent flames and sparks. |
+| [Ink](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/5) | Two jets inject dye into a simulated fluid. Swap `dyeA` and `dyeB` to exchange their colors. |
+| [Fog](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/6) | Raise the mist by changing `y - 0.41` to `y - 0.58` in the bank formula. |
+| [Terrain](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/7) | Change the final `0.12` in the height formula to `0.23` to flood the lowlands. The slope comes from two nearby height samples. |
+| [Aurora](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/8) | Change `u * 18.0` to `u * 6.0` to broaden the light columns. |
+| [Dissolve](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/9) | Replace `uv.x` with `uv.y` to uncover the striped sun vertically. On your own slide, put the artwork you want to reveal behind the surface. |
+
+Fire, Fog, Terrain and Aurora use procedural patterns. Ink computes velocity
+and transports two dyes on a grid. Terrain is a shaded overhead height map.
 
 ### Paint your first wave
 
@@ -339,6 +352,37 @@ a comment. Each shader has its own variables. Timeline variables can set
   `step(edge,value)` and `mod(value,divisor)`.
 - Three arguments — `clamp(value,low,high)`, `mix(a,b,fraction)` and
   `smoothstep(low,high,value)`.
+
+### Noise and fluid fields
+
+`noise(x,y)` returns smooth value noise from 0 to 1. `fbm(x,y)` combines four
+rotated noise layers of increasing frequency and decreasing amplitude.
+Multiply coordinates to shrink details or add time to move the pattern.
+For example, `fbm(uv.x * 4.0, uv.y * 6.0 - time)` drifts upward.
+
+`dyeA(u,v)` and `dyeB(u,v)` return the two dye concentrations from 0 to 1.
+`flowX(u,v)` and `flowY(u,v)` return signed velocity components in grid
+cells per simulation step. All four functions sample the same 80 × 80 tank
+with bilinear interpolation. Coordinates outside 0–1 clamp to its edges.
+
+To see the flow itself, replace the body of **Ink** with the following lines.
+Fast currents brighten, and the color shows which dye they carry.
+
+```text
+float x = uv.x;
+float y = uv.y;
+float speed = length(flowX(x,y), flowY(x,y));
+float shine = smoothstep(0.0, 1.8, speed);
+return vec3(dyeB(x,y), shine, dyeA(x,y));
+```
+
+The two jets follow fixed paths. You control the sampling, colors and
+duration. The solver advances 250 steps over the block. Increase the
+duration to slow it down. Scrubbing back restores the same flow at the same
+progress. A shader can use up to 16 distinct field samples per pixel.
+Each `fbm` costs four samples. The other field functions cost one each.
+
+### Timing and limits
 
 Before the first block the shape has its board appearance. Each new block
 replaces the preceding one on that shape and holds its final sample after
