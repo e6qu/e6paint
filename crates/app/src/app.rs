@@ -4527,7 +4527,10 @@ impl BoardApi {
                 });
             }
             let mut elements = elements;
-            self.filter_slide(&mut elements);
+            if let Err(message) = self.filter_slide(&mut elements) {
+                self.fail(message);
+                return;
+            }
             if !self.hide_controls
                 && !self.overview
                 && let Some(animation) = &self.animation

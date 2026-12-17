@@ -689,7 +689,7 @@ impl BoardApi {
                 };
                 let id = if self.present.is_some() {
                     let mut visible = self.doc.elements();
-                    self.filter_slide(&mut visible);
+                    self.filter_slide(&mut visible)?;
                     hit(&visible)
                 } else {
                     self.doc.with_elements(hit)

@@ -244,11 +244,20 @@ impl BoardApi {
             .push(self.scripted_view(&self.presentation_frames()));
     }
 
-    pub(super) fn animate_display(&self, elements: &mut Vec<Element>) {
-        let Some(a) = &self.animation else { return };
+    pub(super) fn animate_display(&self, elements: &mut Vec<Element>) -> Result<(), String> {
+        let Some(a) = &self.animation else {
+            return Ok(());
+        };
         a.clip.transform(a.ms, a.bounds, elements);
         if !self.overview && self.planetary_survey() {
-            self.survey.borrow_mut().sample(elements, a.ms);
+            // Camera transitions retain neighbouring frames for context.
+            // Only the active slide follows this clip's clock.
+            let active = elements
+                .iter_mut()
+                .filter(|e| a.bounds.contains(e.bounds.center()));
+            self.survey.borrow_mut().sample(active, a.ms, |bytes| {
+                e6_doc::decode_image(bytes).map_err(api::error)
+            })?;
         }
         e6_doc::resolve_display_links(elements);
         if let Some(mut portal) = a.clip.portal(a.bounds) {
@@ -275,5 +284,6 @@ impl BoardApi {
                 portal = smaller;
             }
         }
+        Ok(())
     }
 }

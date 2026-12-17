@@ -202,7 +202,7 @@ impl Preset {
     pub fn description(self) -> &'static str {
         match self {
             Self::Planets => {
-                "Fly a delta-v map to 20 landing sites and float above Venus in 22 minutes."
+                "Fly a delta-v map to 20 landing sites and float above Venus in 24m 50s."
             }
             Self::OceanExplorer => "Choose a dive, explore a habitat and return to the surface.",
             Self::StageCues => "Trigger a spin, bounce or close-up from the stage.",

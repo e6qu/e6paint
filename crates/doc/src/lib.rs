@@ -1438,7 +1438,7 @@ impl BoardDoc {
 pub const MAX_IMAGE_SIDE: f32 = 480.0;
 
 /// Decode an encoded image into the scene payload (straight-alpha RGBA8).
-fn decode_image(encoded: &[u8]) -> Result<ImageAsset, DocError> {
+pub fn decode_image(encoded: &[u8]) -> Result<ImageAsset, DocError> {
     let decoded = image::load_from_memory(encoded)
         .map_err(|err| DocError::Corrupt(format!("image decode failed: {err}")))?;
     let rgba = decoded.to_rgba8();

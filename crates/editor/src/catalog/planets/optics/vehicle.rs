@@ -182,7 +182,7 @@ pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32) -> Plate {
         a.landscape = Some(bg.clone());
         bg
     };
-    let dt = if t < 39. { 39. - t } else { (t - 46.).max(0.) };
+    let dt = (39. - t).max(0.);
     let h = 0.25 * dt * dt;
     let k = 420. / 24.;
     let ground = 368. + 1.7 * k;
@@ -193,6 +193,68 @@ pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32) -> Plate {
             (C + w, ground + y as f32),
             0.,
             [42, 47, 63],
+        );
+    }
+    if t >= 39. {
+        let fill = (t - 39.) / 7.;
+        let supply = flight::Supply::for_body(b);
+        if supply == flight::Supply::Ice {
+            let depth = smooth(fill * 3.) * 32.;
+            p.line((89., 314.), (89., ground + depth), 4., [141, 163, 183]);
+            for i in 0..8 {
+                let y = ground + depth - (i as f32 + (t * 3.).fract()) * 5.;
+                p.line((81., y + 4.), (97., y), 1., GOLD);
+            }
+            p.line((89., 321.), (136., 321.), 3., WHITE);
+            p.line((89., 321.), (62., ground), 2., WHITE);
+        }
+        // Separate cryogenic reservoirs. The two gauges use independent
+        // capacities so each reaches its design load at the same instant.
+        for (x, color) in [(140., GOLD), (178., ICE)] {
+            p.line((x, ground - 81.), (x, ground - 14.), 15., WHITE);
+            p.line((x, ground - 81.), (x, ground - 14.), 11., DARK);
+            p.line((x, ground - 14.), (x, ground - 14. - 67. * fill), 8., color);
+            p.line((x, ground - 9.), (x, ground + 14.), 2., [102, 132, 147]);
+        }
+        // The returning stack is pre-positioned on a second pad. The
+        // scout stays where it landed and does not receive the fuel.
+        let stack = flight::Stack::ascent(b);
+        let x = 374.;
+        let scale = 0.43 * (stack.wet as f32 / 1600.).cbrt();
+        p.line(
+            (140., ground + 14.),
+            (x - 37., ground + 14.),
+            2.,
+            [102, 132, 147],
+        );
+        p.line(
+            (x - 37., ground + 14.),
+            (x - 37., ground - 89.),
+            3.,
+            [102, 132, 147],
+        );
+        for i in 0..4 {
+            let y = ground - 23. - i as f32 * 20.;
+            p.line(
+                (x - 37., y),
+                (x, y),
+                1.,
+                if i % 2 == 0 { ICE } else { GOLD },
+            );
+            p.disc(x - 36. + ((t * 1.25).fract() * 28.), y, 2., WHITE);
+        }
+        p.line((x - 35., ground), (x + 34., ground), 4., [42, 47, 63]);
+        draw_stack(
+            &mut p,
+            stack,
+            0.,
+            Pose {
+                x,
+                y: ground - 318. * scale,
+                tilt: 0.,
+                scale,
+            },
+            t,
         );
     }
     rocket(&mut p, C, ground - h * k, k, h, t);
@@ -267,68 +329,279 @@ pub(super) fn venus(a: &Atlas, t: f32) -> Plate {
         p.disc(C + v * r, C + u * r, 6., WHITE);
         return p;
     }
+    if t >= 99. {
+        return ascent(b, t, (t - 99.) / 11.);
+    }
     let air = Aerostat::new(b);
-    let fill = smooth((t - 73.) / 18.);
+    let fill = flight::fraction(t.into(), 73., 91.);
     let deploy = smooth((t - 36.) / 9.);
-    let release = (t - 91.).max(0.);
-    let k = 6.9;
-    let r = air.diameter(fill.into()) as f32 * k * 0.5 * deploy;
-    let cx = C - release * 42.;
-    let y = 189. - release * 15. - deploy * 12.;
-    let ship = 445. - (1. - deploy) * 164. + release.min(1.5).powi(2) * 18.
-        - (release - 1.5).max(0.).powi(2) * 12.;
+    let release = (t - 97.).max(0.);
+    let run = smooth(release / 2.);
+    let k = 415. / air.length(1.) as f32;
+    let rx = air.length(fill) as f32 * k * 0.5 * deploy;
+    let ry = rx / 2.4;
+    let cx = C - run * 205.;
+    let y = 157. - run * 54. + 2. * t.sin();
+    let cradle = y + ry + 61. * deploy;
+    let dusk = smooth((t - 91.) / 6.);
     for row in 0..512 {
+        let h = row as f32 / 512.;
+        let glow = (1. - (h - 0.64).abs() * 1.7).max(0.);
+        let shade = blend([49, 25, 48], [233, 103, 30], glow);
         for x in 0..512 {
-            let h = row as f32 / 512.;
             let cloud = a.color((x as f32 + t * 12.) / 512., h * 2. - 1.);
             let gas = blend([91, 47, 47], cloud, 0.27 + h * 0.75);
-            p.pixel(x, row, gas);
-        }
-    }
-    if release == 0. {
-        for j in -2..=2 {
-            p.line(
-                (cx + r * j as f32 * 0.48, y),
-                (C, ship - 12. * k),
-                0.,
-                WHITE,
+            p.pixel(
+                x,
+                row,
+                blend(gas, light(shade, 0.3 + cloud[1] as f32 / 320.), dusk),
             );
         }
     }
-    for dy in -(r as i32)..=r as i32 {
-        let span = (r * r - (dy * dy) as f32).sqrt() as i32;
+    let rig = [58, 55, 64];
+    for j in -3..=3 {
+        let offset = j as f32 / 4.;
+        p.line((cx + rx * offset, y), (cx + offset * 55., cradle), 0., rig);
+    }
+    for sign in [-1., 1.] {
+        let fin = (cx - rx * 0.98, y + sign * ry * 0.96);
+        for i in 0..26 {
+            let f = i as f32 / 25.;
+            p.line(
+                (fin.0 + f * rx * 0.17, fin.1),
+                (cx - rx * (1. - f * 0.38), y),
+                1.,
+                light(GOLD, 0.68 + 0.28 * f),
+            );
+        }
+    }
+    for dy in -(ry as i32)..=ry as i32 {
+        let v = dy as f32 / ry.max(1.);
+        let span = (rx * (1. - v * v).sqrt()) as i32;
         for dx in -span..=span {
-            let u = dx as f32 / r.max(1.);
-            let v = dy as f32 / r.max(1.);
+            let u = dx as f32 / rx.max(1.);
             let z = (1. - u * u - v * v).max(0.).sqrt();
-            let seam = (u.atan2(z) * 12.).cos();
-            let cloth = if seam < -0.95 {
-                [90, 108, 119]
-            } else if v.abs() < 0.08 {
+            let seam = (v.atan2(z) * 24.).cos();
+            let cloth = if seam < -0.965 || (u.abs() - 0.72).abs() < 0.008 {
+                [129, 137, 142]
+            } else if v.abs() < 0.075 || u < -0.78 {
                 GOLD
             } else {
                 WHITE
             };
-            p.pixel(
-                cx as i32 + dx,
-                y as i32 + dy,
-                light(cloth, 0.52 + 0.45 * z - 0.29 * u - 0.33 * v + seam * 0.04),
-            );
+            let lit = (0.50 + 0.46 * z - 0.22 * u - 0.43 * v + seam * 0.035) * (1. - 0.45 * dusk);
+            p.pixel(cx as i32 + dx, y as i32 + dy, light(cloth, lit));
         }
     }
-    rocket(
+    p.line((cx - 48., cradle), (cx + 48., cradle), 6., rig);
+    for j in -3..=3 {
+        let x = cx + j as f32 * 12.;
+        p.line(
+            (x - 5., cradle - 2.),
+            (x + 3., cradle - 2.),
+            2.,
+            if j < 2 { GOLD } else { ICE },
+        );
+    }
+    for sign in [-1., 1.] {
+        let x = cx + sign * 52.;
+        p.line((x, cradle), (x, cradle + 12.), 2., rig);
+        p.line((x - 5., cradle + 12.), (x + 6., cradle + 12.), 4., WHITE);
+        p.line((x - 7., cradle + 1.), (x - 7., cradle + 23.), 0., DARK);
+    }
+    let ship_top = if release > 0. {
+        157. + 415. / 4.8 + 68. + run * 46.
+    } else {
+        cradle + 7.
+    };
+    let stack = flight::Stack::ascent(b);
+    draw_stack(
         &mut p,
-        C,
-        ship,
-        2. * k,
-        if release > 1.5 { 3. } else { 0. },
+        stack,
+        0.,
+        Pose {
+            x: C + run * 69.,
+            y: ship_top,
+            tilt: 0.,
+            scale: 0.43,
+        },
         t,
     );
     if (73.0..91.).contains(&t) {
         for (x, amount, ink) in [(55., 28. / 44., GOLD), (456., 16. / 44., ICE)] {
-            p.line((x, 406.), (x, 406. - 240. * amount), 10., DARK);
-            p.line((x, 406.), (x, 406. - 240. * amount * fill), 7., ink);
+            p.line((x, 451.), (x, 451. - 240. * amount), 10., DARK);
+            p.line((x, 451.), (x, 451. - 240. * amount * fill as f32), 7., ink);
         }
     }
+    p
+}
+
+// Vehicle-local coordinates run aft from the payload fairing. Keep the
+// nozzle axis aligned with the stage even as the tracking camera pitches.
+struct Pose {
+    x: f32,
+    y: f32,
+    tilt: f32,
+    scale: f32,
+}
+impl Pose {
+    fn point(&self, u: f32, v: f32) -> (f32, f32) {
+        let (s, c) = self.tilt.sin_cos();
+        (
+            self.x + self.scale * (u * c - v * s),
+            self.y + self.scale * (u * s + v * c),
+        )
+    }
+    fn band(&self, p: &mut Plate, v: f32, r: f32, ink: Ink) {
+        let pt = |u| self.point(u, v);
+        p.line(
+            pt(-r),
+            pt(r),
+            if self.scale > 1. { 2. } else { 1. },
+            light(ink, 0.4),
+        );
+        p.line(pt(-r * 0.93), pt(r * 0.68), 1., light(ink, 0.74));
+        p.line(pt(-r * 0.74), pt(r * 0.19), 1., ink);
+        p.line(pt(-r * 0.49), pt(-r * 0.26), 1., blend(ink, WHITE, 0.36));
+    }
+}
+
+fn draw_stack(p: &mut Plate, stack: flight::Stack, progress: f32, pose: Pose, t: f32) {
+    let burn = stack.burn(progress.into());
+    let count = stack.count;
+    let height = 262. / count as f32;
+    let dark = [51, 63, 80];
+    for j in 0..57 {
+        let h = j as f32;
+        let r = 17. * (1. - (1. - h / 56.).powi(2)).sqrt();
+        pose.band(p, h, r, if (39..46).contains(&j) { dark } else { WHITE });
+    }
+    for j in 0..count {
+        let number = count - j;
+        if number + 1 < burn.stage {
+            continue;
+        }
+        let sep = if number < burn.stage {
+            burn.progress as f32
+        } else {
+            0.
+        };
+        if sep > 0.49 {
+            continue;
+        }
+        let v = 56. + j as f32 * height;
+        let r = 17. + j as f32 * 4.;
+        let stage = Pose {
+            x: pose.x - sep * 210.,
+            y: pose.y + sep * 318.,
+            tilt: pose.tilt + sep * 0.45,
+            scale: pose.scale,
+        };
+        for n in 0..(height - 19.) as i32 {
+            let h = n as f32;
+            let col = if n < 6 || h > height - 28. {
+                dark
+            } else if n < 10 || (h - height * 0.57).abs() < 3. {
+                GOLD
+            } else if j > 0 && n % 19 == 0 {
+                [168, 186, 197]
+            } else {
+                WHITE
+            };
+            stage.band(p, v + h, r, col);
+        }
+        let bell = v + height - 18.;
+        if number > burn.stage {
+            // The interstage skirt encloses the dormant upper engine.
+            for n in -1..19 {
+                stage.band(
+                    p,
+                    bell + n as f32,
+                    r + (n + 1) as f32 * 0.2,
+                    if n == 0 { GOLD } else { dark },
+                );
+            }
+            continue;
+        }
+        for n in 0..18 {
+            let k = n as f32 / 18.;
+            stage.band(
+                p,
+                bell + n as f32,
+                r * (0.29 + 0.48 * k.sqrt()),
+                if n == 16 { GOLD } else { dark },
+            );
+        }
+        if burn.stage == number && burn.firing {
+            let len = 103. + 7. * (t * 65.).sin();
+            for n in 0..len as i32 {
+                let k = n as f32 / len;
+                let radius = r * (0.64 + k * (0.55 + progress * 1.35));
+                let at = |u| stage.point(u, bell + 18. + n as f32);
+                let col = blend([155, 206, 255], DARK, k.sqrt());
+                p.line(at(-radius), at(radius), 1., col);
+                let core = radius * (1. - k).powi(2);
+                p.line(at(-core), at(core), 1., blend(WHITE, col, k));
+            }
+        }
+    }
+}
+
+pub(super) fn ascent(b: &Body, t: f32, progress: f32) -> Plate {
+    let mut p = Plate::new();
+    let stack = flight::Stack::ascent(b);
+    let start = 0.1 / stack.count as f32;
+    let climb = smooth((progress - start) * 1.8);
+    let pitch = 1.48 * smooth((progress - 0.15) / 0.84);
+    let sky = match b.name {
+        "Earth" => [94, 166, 224],
+        "Mars" => [212, 139, 92],
+        "Venus" | "Titan" => [216, 139, 64],
+        _ => DARK,
+    };
+    let horizon = 396. + climb * 74.;
+    for y in 0..512 {
+        let haze = blend(DARK, sky, (1. - climb) * (0.5 + y as f32 / 650.));
+        for x in 0..512 {
+            let d = y as f32 - horizon - (x as f32 - C).powi(2) * climb / 910.;
+            let color = if d >= 0. {
+                light(b.tint, 0.5 + 0.25 * hash(x / 4, y / 2))
+            } else {
+                blend(haze, b.tint, climb * (1. + d / 24.).max(0.))
+            };
+            p.pixel(x, y, color);
+        }
+    }
+    if sky == DARK || climb > 0.9 {
+        for i in 0..400 {
+            let x = hash(i, 6) * 512.;
+            let y = hash(i, 2) * 512.;
+            if y < horizon {
+                p.pixel(x as i32, y as i32, light(WHITE, 0.12 + hash(i, 4) * 0.45));
+            }
+        }
+    }
+    let burn = stack.burn(progress.into());
+    let dropped = if burn.stage == 1 {
+        0.
+    } else {
+        (burn.stage - 2) as f32 + smooth(burn.progress as f32 / 0.4)
+    };
+    let remaining = 318. - 262. * dropped / stack.count as f32;
+    let lift = smooth((progress - start) / 0.18);
+    let scale = 0.86 + lift * (318. / remaining - 1.) * 0.32;
+    let offset = remaining * scale * 0.5;
+    let y = if b.name == "Venus" {
+        201.
+    } else {
+        259. - lift * 63.
+    };
+    let pose = Pose {
+        x: C + offset * pitch.sin(),
+        y: y - offset * pitch.cos(),
+        tilt: pitch,
+        scale,
+    };
+    draw_stack(&mut p, stack, progress, pose, t);
     p
 }

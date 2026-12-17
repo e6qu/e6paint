@@ -1,8 +1,9 @@
 //! A bounded, seekable software instrument. Retain one world's relief and
 //! one sampled frame per board, never a sequence of animation frames.
-use super::{BODIES, Body, mission::PARK, transfer};
-use e6_scene::{Element, ElementKind, ImageAsset};
+use super::{BODIES, Body, flight, mission::PARK, photos, transfer};
+use e6_scene::{Aabb, Element, ElementKind, ImageAsset, Point, Size};
 use std::{f32::consts::TAU, sync::Arc};
+mod sunset;
 mod terrain;
 mod vehicle;
 use terrain::Atlas;
@@ -206,17 +207,51 @@ impl Plate {
 }
 #[derive(Default)]
 pub struct Survey {
+    photo: Option<(&'static [u8], ImageAsset)>,
     atlas: Option<(usize, Atlas)>,
     last: Option<(usize, u32, Arc<Vec<u8>>)>,
 }
 impl Survey {
     /// Sample only the active stage. The generated pixels live on the display
     /// copy. The document retains an editable, shaded disc for overview mode.
-    pub fn sample(&mut self, objects: &mut [Element], ms: u32) {
-        for e in objects
-            .iter_mut()
-            .filter(|e| !e.hidden && e.kind == ElementKind::Ellipse)
-        {
+    pub fn sample<'a>(
+        &mut self,
+        objects: impl IntoIterator<Item = &'a mut Element>,
+        ms: u32,
+        decode: impl Fn(&[u8]) -> Result<ImageAsset, String>,
+    ) -> Result<(), String> {
+        let mut telemetry = None;
+        for e in objects.into_iter().filter(|e| !e.hidden) {
+            if let Some(tag) = e
+                .provenance
+                .as_deref()
+                .and_then(|s| s.strip_prefix("template:flight:"))
+            {
+                let (name, field) = tag.split_once(':').ok_or("Malformed flight label")?;
+                let i = BODIES
+                    .iter()
+                    .position(|b| b.name == name)
+                    .ok_or("Unknown flight destination")?;
+                let index = field.parse::<usize>().map_err(|e| e.to_string())?;
+                let active = if name == "Venus" {
+                    (73000..91000).contains(&ms) || ms >= 99000
+                } else {
+                    (39000..46000).contains(&ms) || (52000..62000).contains(&ms)
+                };
+                if index != 3 || active {
+                    if !matches!(telemetry,Some((j,_)) if j==i) {
+                        telemetry = Some((i, flight::readouts(i, f64::from(ms) / 1000.)));
+                    }
+                    if let Some((_, values)) = &telemetry {
+                        e.text
+                            .clone_from(values.get(index).ok_or("Invalid flight field")?);
+                    }
+                }
+                continue;
+            }
+            if e.kind != ElementKind::Ellipse {
+                continue;
+            }
             let Some(name) = e
                 .provenance
                 .as_deref()
@@ -228,6 +263,25 @@ impl Survey {
             let Some(i) = BODIES.iter().position(|b| b.name == name || cover) else {
                 continue;
             };
+            if let Some(photo) = photos::at(name, ms) {
+                if !matches!(self.photo,Some((id,_)) if std::ptr::eq(id,photo.bytes)) {
+                    self.photo = Some((photo.bytes, decode(photo.bytes)?));
+                }
+                if let Some((_, image)) = &self.photo {
+                    let center = e.bounds.center();
+                    let bounds = e.bounds.size();
+                    let k = (bounds.width / image.width as f32)
+                        .min(bounds.height / image.height as f32);
+                    let (w, h) = (k * image.width as f32, k * image.height as f32);
+                    e.bounds = Aabb::from_min_size(
+                        Point::new(center.x - w / 2., center.y - h / 2.),
+                        Size::new(w, h),
+                    );
+                    e.kind = ElementKind::Image;
+                    e.image = Some(image.clone());
+                }
+                continue;
+            }
             let key = if cover { BODIES.len() } else { i };
             // 25 fps keeps the software raster work independent of refresh rate.
             let frame = ms / 40;
@@ -250,21 +304,28 @@ impl Survey {
                 });
             }
         }
+        Ok(())
     }
 }
 
 fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
     let b = &BODIES[i];
-    let mut p = Plate::new();
     if b.name == "Venus" && t >= 18. {
         return vehicle::venus(a, t);
     }
-    if !cover && (31.0..54.).contains(&t) {
+    if !cover && (46.0..52.).contains(&t) {
+        return sunset::view(a, b, t);
+    }
+    if !cover && (52.0..62.).contains(&t) {
+        return vehicle::ascent(b, t, (t - 52.) / 10.);
+    }
+    if !cover && (31.0..46.).contains(&t) {
         return vehicle::surface(a, b, t);
     }
     if !cover && (24.0..31.).contains(&t) {
         return a.radar(t - 24., false);
     }
+    let mut p = Plate::new();
     p.stars();
     if !cover && i != 0 && t < 9. {
         p.transfer(i, t / 9.);
@@ -272,8 +333,8 @@ fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
     }
     let progress = if cover {
         0.
-    } else if t >= 54. {
-        smooth((56. - t) / 2.)
+    } else if t >= 62. {
+        smooth((64. - t) / 2.)
     } else {
         smooth((t - 18.) / 6.)
     };
@@ -286,7 +347,7 @@ fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
     let spin = if i == 0 {
         t.min(18.) * 900. / (b.spin_days as f32 * 86400.) - 0.07
     } else {
-        ((t - 9.) / 12.).clamp(0., 0.75)
+        ((t - 14.5) * (0.75 / 3.5)).clamp(0., 0.75)
     };
     p.globe(a, b, t, zoom, spin);
     p
