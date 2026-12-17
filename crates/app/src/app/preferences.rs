@@ -4,6 +4,16 @@ use super::*;
 use e6_scene::{Diagram, Typography};
 use e6_ui::{DrawingDefaults, PenSettings};
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+export function prefersReducedMotion() { return reducedMotion.matches; }
+"#)]
+extern "C" {
+    #[wasm_bindgen::prelude::wasm_bindgen(js_name = prefersReducedMotion)]
+    pub(super) fn prefers_reduced_motion() -> bool;
+}
+
 pub(super) fn validate(d: DrawingDefaults) -> Result<(), String> {
     if d.font_size.is_some_and(|s| !(1.0..=1024.).contains(&s))
         || [Some(d.pen), d.frame_stroke]

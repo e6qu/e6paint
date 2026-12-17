@@ -64,7 +64,8 @@ impl LessonView<'_> {
     ) -> Option<LessonAction> {
         use LessonAction::*;
         let mut action = None;
-        let small = ui.ctx().content_rect().width() < 820.;
+        let small = ui.ctx().content_rect().width() < 820.
+            || super::super::compact_landscape(ui.ctx().content_rect().size());
         let p = ui.painter().with_clip_rect(area);
         let dot = ui.visuals().weak_text_color().gamma_multiply(0.26);
         for x in (10..area.width() as usize).step_by(20) {

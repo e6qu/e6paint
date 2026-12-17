@@ -214,6 +214,12 @@ pub fn minimap_controls(ui: &mut Ui) -> HudCommand {
     command
 }
 
+/// Use the current viewport, including split-screen and browser controls.
+/// A short phone in landscape has room for a bottom rail and two help columns.
+pub fn compact_landscape(size: Vec2) -> bool {
+    size.x > size.y && size.y < 600. && size.x >= 480.
+}
+
 pub fn minimap_height(height: f32) -> f32 {
     (height * 0.22).clamp(70., 136.)
 }
@@ -290,6 +296,8 @@ pub struct Controls {
 #[derive(Default)]
 pub struct Chrome {
     pub projecting: bool,
+    pub system_reduced_motion: bool,
+    help_seen: bool,
     pub name_edit: Option<(ElementId, String)>,
     pub(super) motion_index: usize,
     pub(super) studio: Option<crate::timeline::Studio>,
@@ -375,6 +383,44 @@ impl Chrome {
         };
     }
 
+    fn help_button(&mut self, ui: &mut Ui) {
+        let open = self.panel == Some(DrawerTab::Help);
+        let halo = ui.painter().add(egui::Shape::Noop);
+        let button = glyph(ui, Icon::Help, "Help", open, 36.);
+        if button.clicked() {
+            self.toggle(DrawerTab::Help);
+        }
+        self.help_seen |= open || button.clicked();
+        if self.help_seen
+            || self.reduced_motion
+            || self.system_reduced_motion
+            || self.panel == Some(DrawerTab::Library)
+            || !ui.memory(|m| m.is_above_modal_layer(ui.layer_id()))
+        {
+            return;
+        }
+
+        // eframe supplies performance.now() in seconds on the web. Time spent
+        // in a background tab or presentation counts toward the same deadline.
+        let pulse = help_pulse(ui.input(|i| i.time));
+        if pulse > 0. {
+            let color = if self.dark {
+                Color32::from_rgb(172, 159, 255)
+            } else {
+                ACCENT
+            };
+            let glow = egui::epaint::RectShape::filled(
+                button.rect.shrink(4.),
+                14.,
+                color.gamma_multiply(0.7 * pulse),
+            )
+            .with_blur_width(10.);
+            ui.painter().set(halo, glow);
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(80));
+        }
+    }
+
     pub fn draw(&mut self, ctx: &Context, view: &BoardView<'_>) -> HudCommand {
         if self.panel != Some(DrawerTab::Presentations) {
             self.navigator.rename = None;
@@ -382,7 +428,7 @@ impl Chrome {
         crate::diagram::begin_tool_frame(ctx);
         let mut cmd = HudCommand::None;
         let size = ctx.content_rect().size();
-        let compact = size.x < 740.;
+        let compact = size.x < 740. || compact_landscape(size);
         let show_decks = size.x >= 460.;
         let hud = view.hud;
         let a = view.available;
@@ -536,17 +582,7 @@ impl Chrome {
             |ui| {
                 ui.horizontal(|ui| {
                     let side = if compact { 28. } else { 34. };
-                    if glyph(
-                        ui,
-                        Icon::Help,
-                        "Help",
-                        self.panel == Some(DrawerTab::Help),
-                        36.,
-                    )
-                    .clicked()
-                    {
-                        self.toggle(DrawerTab::Help);
-                    }
+                    self.help_button(ui);
                     if cfg!(target_arch = "wasm32") && size.x >= 1040. {
                         project_button(ui, self.projecting, &mut cmd);
                     }
@@ -689,10 +725,10 @@ impl Chrome {
                 });
             },
         );
+        let navigation_width = self.navigation(ctx, view, &mut cmd);
         if !view.read_only {
-            self.rail(ctx, view, &mut cmd);
+            self.rail(ctx, view, &mut cmd, navigation_width);
         }
-        self.navigation(ctx, view, &mut cmd);
         if self.panel == Some(DrawerTab::Library) {
             self.gallery(ctx, &mut cmd);
         } else if self.panel.is_some() {
@@ -833,11 +869,39 @@ impl Chrome {
         ui.checkbox(&mut self.reduced_motion, "Reduce motion");
     }
 
-    fn rail(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
+    fn rail(
+        &mut self,
+        ctx: &Context,
+        view: &BoardView<'_>,
+        cmd: &mut HudCommand,
+        navigation_width: f32,
+    ) {
         use DrawerTab as D;
-        let height = ctx.content_rect().height();
-        let side =
-            ((height - 195.) / (12. + self.drawing.pins.tools().count() as f32)).clamp(30., 39.);
+        let size = ctx.content_rect().size();
+        let horizontal = compact_landscape(size);
+        let count = 12. + self.drawing.pins.tools().count() as f32;
+        let (anchor, offset, scroll, side, available) = if horizontal {
+            // Reserve the measured zoom controls plus both margins and a gutter.
+            let width = (size.x - navigation_width - 34.).max(80.);
+            let side = ((width - 56.) / count).clamp(28., 38.);
+            (
+                Align2::LEFT_BOTTOM,
+                vec2(12., -12.),
+                egui::ScrollArea::horizontal().max_width(width),
+                side,
+                vec2(width, side + 12.),
+            )
+        } else {
+            let height = (size.y - 140.).max(80.);
+            let side = ((height - 55.) / count).clamp(30., 39.);
+            (
+                Align2::LEFT_CENTER,
+                vec2(12., 0.),
+                egui::ScrollArea::vertical().max_height(height),
+                side,
+                vec2(side + 12., height),
+            )
+        };
         let active = view.active;
         let tools = [
             (
@@ -880,16 +944,14 @@ impl Chrome {
             ),
             (Icon::More, "More tools", Some(D::Tools), None),
         ];
-        egui::Area::new(egui::Id::unique("rail"))
-            .anchor(Align2::LEFT_CENTER, vec2(12., 0.))
+        egui::Area::new(egui::Id::unique(("rail", horizontal)))
+            .anchor(anchor, offset)
             .default_size(Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = vec2(2., 2.);
-                ui.set_max_size(vec2(side + 12., (height - 140.).max(80.)));
-                egui::ScrollArea::vertical()
-                    .max_height((height - 140.).max(80.))
-                    .auto_shrink([true, true])
-                    .show(ui, |ui| {
+                ui.set_max_size(available);
+                scroll.auto_shrink([true, true]).show(ui, |ui| {
+                    let mut contents = |ui: &mut Ui| {
                         surface(ui.ctx(), 5).show(ui, |ui| {
                             for (icon, label, panel, tool) in tools {
                                 let on = match icon {
@@ -1018,16 +1080,21 @@ impl Chrome {
                                 });
                             }
                         });
-                    });
+                    };
+                    if horizontal {
+                        ui.horizontal(contents);
+                    } else {
+                        contents(ui);
+                    }
+                });
             });
     }
 
-    fn navigation(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
-        let side = if ctx.content_rect().width() < 400. {
-            28.
-        } else {
-            34.
-        };
+    fn navigation(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) -> f32 {
+        let mut width = 0.;
+        let size = ctx.content_rect().size();
+        let fold_zoom = compact_landscape(size) && size.x < 760.;
+        let side = if size.x < 400. || fold_zoom { 28. } else { 34. };
         bar(
             ctx,
             "navigation",
@@ -1052,7 +1119,9 @@ impl Chrome {
                         });
                         self.panel = None;
                     }
-                    if glyph(ui, Icon::Map, "Minimap", self.minimap, side).clicked() {
+                    if !(fold_zoom && size.x < 620.)
+                        && glyph(ui, Icon::Map, "Minimap", self.minimap, side).clicked()
+                    {
                         *cmd = HudCommand::ToggleMinimap;
                     }
                     if glyph(
@@ -1067,7 +1136,7 @@ impl Chrome {
                         self.toggle(DrawerTab::Layers);
                     }
                     ui.separator();
-                    if glyph(ui, Icon::Minus, "Zoom out", false, side).clicked() {
+                    if !fold_zoom && glyph(ui, Icon::Minus, "Zoom out", false, side).clicked() {
                         *cmd = HudCommand::Zoom(1. / 1.2);
                     }
                     let zoom = ui.add(
@@ -1076,7 +1145,22 @@ impl Chrome {
                             .frame(false),
                     );
                     let zoom = zoom.on_hover_text("Zoom and view options");
-                    egui::Popup::menu(&zoom).show(|ui| self.view_options(ui, view.available, cmd));
+                    egui::Popup::menu(&zoom).show(|ui| {
+                        if fold_zoom {
+                            ui.horizontal(|ui| {
+                                if glyph(ui, Icon::Minus, "Zoom out", false, 34.).clicked() {
+                                    *cmd = HudCommand::Zoom(1. / 1.2);
+                                }
+                                if glyph(ui, Icon::Plus, "Zoom in", false, 34.).clicked() {
+                                    *cmd = HudCommand::Zoom(1.2);
+                                }
+                            });
+                        }
+                        self.view_options(ui, view.available, cmd);
+                    });
+                    if fold_zoom {
+                        return;
+                    }
                     if glyph(ui, Icon::Plus, "Zoom in", false, side).clicked() {
                         *cmd = HudCommand::Zoom(1.2);
                     }
@@ -1084,8 +1168,10 @@ impl Chrome {
                         *cmd = HudCommand::Fit;
                     }
                 });
+                width = ui.min_rect().width() + 12.;
             },
         );
+        width
     }
     fn find_field(
         &mut self,
@@ -1196,7 +1282,8 @@ impl Chrome {
         };
         let size = ctx.content_rect().size();
         // Leave the map reachable even while a panel is open.
-        let above_map = self.minimap && (right || size.x < 740.);
+        let landscape_help = tab == Help && compact_landscape(size);
+        let above_map = self.minimap && !landscape_help && (right || size.x < 740.);
         let reserve = if above_map {
             minimap_height(size.y) + 62.
         } else {
@@ -1209,8 +1296,12 @@ impl Chrome {
             (true, false) => Align2::RIGHT_CENTER,
             (false, false) => Align2::LEFT_CENTER,
         };
-        let width = (size.x - 120.).clamp(185., if tab == Code { 340. } else { 244. });
-        egui::Area::new(egui::Id::unique(("inspector", title)))
+        let width = if landscape_help {
+            (size.x - 52.).min(590.)
+        } else {
+            (size.x - 120.).clamp(185., if tab == Code { 340. } else { 244. })
+        };
+        egui::Area::new(egui::Id::unique(("inspector", title, landscape_help)))
             .anchor(
                 align,
                 vec2(
@@ -1232,6 +1323,13 @@ impl Chrome {
                         });
                     });
                     ui.separator();
+                    if tab == Help {
+                        if help_body(ui, view, landscape_help, (size.y - reserve - 205.).max(60.)) {
+                            self.panel = None;
+                            *cmd = HudCommand::Tutorial;
+                        }
+                        return;
+                    }
                     let searching = matches!(tab, Layers | Comments);
                     if searching {
                         self.find_field(ui, view, tab == Comments, cmd);
@@ -1240,7 +1338,7 @@ impl Chrome {
                         .id_salt((title, searching && !self.search.is_empty()))
                         .max_height((size.y - reserve - 220.).max(60.))
                         .show(ui, |ui| match tab {
-                            Scenes | Presentations => {}
+                            Scenes | Presentations | Help => {}
                             Library => {
                                 if let Some(action) = draw_library_content(ui) {
                                     *cmd = HudCommand::Panel(action);
@@ -1487,12 +1585,6 @@ impl Chrome {
                                     ui.label("No matches");
                                 }
                             }
-                            Help => {
-                                if help_panel(ui,view) {
-                                    self.panel = None;
-                                    *cmd = HudCommand::Tutorial;
-                                }
-                            }
                         });
                 });
             });
@@ -1500,7 +1592,7 @@ impl Chrome {
 
     fn selection_bar(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
         let size = ctx.content_rect().size();
-        let compact = size.x < 760.;
+        let compact = size.x < 760. || compact_landscape(size);
         let selected = view
             .elements
             .iter()
@@ -1671,7 +1763,40 @@ impl Chrome {
     }
 }
 
-fn help_panel(ui: &mut Ui, view: &BoardView<'_>) -> bool {
+fn help_pulse(seconds: f64) -> f32 {
+    if seconds >= 30. {
+        return 0.;
+    }
+    let wave = (seconds * std::f64::consts::TAU / 3.).cos();
+    ((0.6 + 0.4 * wave) * (30. - seconds).min(1.)) as f32
+}
+
+fn help_body(ui: &mut Ui, view: &BoardView<'_>, landscape: bool, height: f32) -> bool {
+    let scroll = || egui::ScrollArea::vertical().max_height(height);
+    if landscape {
+        ui.spacing_mut().item_spacing.x = 18.;
+        ui.columns(2, |cols| {
+            let tutorial = scroll()
+                .id_salt("intro")
+                .show(&mut cols[0], |ui| help_intro(ui, view));
+            scroll()
+                .id_salt("shortcuts")
+                .show(&mut cols[1], |ui| help_shortcuts(ui, view));
+            tutorial.inner
+        })
+    } else {
+        scroll()
+            .show(ui, |ui| {
+                let clicked = help_intro(ui, view);
+                ui.separator();
+                help_shortcuts(ui, view);
+                clicked
+            })
+            .inner
+    }
+}
+
+fn help_intro(ui: &mut Ui, view: &BoardView<'_>) -> bool {
     let tutorial = ui.add_sized(
         vec2(ui.available_width(), 38.),
         egui::Button::new(
@@ -1690,14 +1815,25 @@ fn help_panel(ui: &mut Ui, view: &BoardView<'_>) -> bool {
         Icon::Tutorial,
         Color32::WHITE,
     );
-    ui.label("Build a scene and make it move on a private practice canvas.");
-    ui.separator();
-    ui.strong("On the board");
-    if !view.read_only {
-        ui.label("Choose a tool, then click or tap to place an object. Drag to set its size. Double-click or double-tap to edit its label.");
+    if compact_landscape(ui.ctx().content_rect().size()) {
+        ui.add_space(4.);
+        if !view.read_only {
+            ui.label("Tap to place. Drag to size. Double-tap to edit a label.");
+        }
+        ui.label("Pan with two fingers. Pinch to zoom.");
+    } else {
+        ui.label("Build a scene and make it move on a private practice canvas.");
+        ui.separator();
+        ui.strong("On the board");
+        if !view.read_only {
+            ui.label("Choose a tool, then click or tap to place an object. Drag to set its size. Double-click or double-tap to edit its label.");
+        }
+        ui.label("Drag with two fingers or hold Space and drag to pan. Pinch to zoom.");
     }
-    ui.label("Drag with two fingers or hold Space and drag to pan. Pinch to zoom.");
-    ui.separator();
+    tutorial.clicked()
+}
+
+fn help_shortcuts(ui: &mut Ui, view: &BoardView<'_>) {
     ui.strong("Keyboard shortcuts");
     let modifier = if ui.ctx().os() == egui::os::OperatingSystem::Mac {
         "Cmd"
@@ -1732,7 +1868,6 @@ fn help_panel(ui: &mut Ui, view: &BoardView<'_>) -> bool {
         });
     ui.separator();
     ui.small(format_status(view.hud));
-    tutorial.clicked()
 }
 
 fn align_menu(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {

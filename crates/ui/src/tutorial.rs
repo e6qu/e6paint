@@ -127,7 +127,8 @@ impl LessonView<'_> {
     pub fn show(mut self, ui: &mut Ui) -> (Rect, Option<LessonAction>) {
         use LessonAction::*;
         let bounds = ui.available_rect_before_wrap();
-        let narrow = bounds.width() < 820.;
+        let landscape = super::compact_landscape(bounds.size());
+        let narrow = bounds.width() < 820. || landscape;
         let mut action = None;
         let popup = egui::Popup::is_any_open(ui.ctx());
         let editor_id = ui.scope_id().with(("lesson source", self.current));
@@ -251,7 +252,6 @@ impl LessonView<'_> {
         let mut panel = bounds;
         panel.min.y = header.bottom();
         let mut stage = panel;
-        let landscape = bounds.width() >= 600. && bounds.height() < 480.;
         if narrow && !landscape {
             let mut height = (bounds.width() * 0.5625 + 54.).min(panel.height() * 0.47);
             if !self.building {
@@ -262,7 +262,7 @@ impl LessonView<'_> {
             panel.min.y = stage.bottom();
         } else {
             let width = if landscape {
-                (bounds.width() * 0.47).clamp(300., 390.)
+                (bounds.width() * 0.47).clamp(248., 390.)
             } else {
                 (bounds.width() * 0.36).clamp(380., 530.)
             };
@@ -495,7 +495,8 @@ impl LessonView<'_> {
         editor_id: egui::Id,
         run: bool,
     ) -> Option<LessonAction> {
-        let narrow = ui.ctx().content_rect().width() < 820.;
+        let narrow = ui.ctx().content_rect().width() < 820.
+            || super::compact_landscape(ui.ctx().content_rect().size());
         let tint = if ui.visuals().dark_mode {
             Color32::from_rgb(172, 159, 255)
         } else {

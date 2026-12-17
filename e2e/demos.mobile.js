@@ -197,3 +197,63 @@ for (const [boardType, url, helpX] of [
     expect(restored.elements).toEqual(board.elements);
   });
 }
+
+test("the Help glow respects motion preferences and the page deadline", async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page, "/");
+  await read(page);
+  // Read just outside the question mark, clear of the icon and the bar's edge.
+  const glowing = () => page.evaluate(async () => {
+    const {base64} = await window.e6paint.command({op: "screenshot", scope: "editor"});
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+    ctx.drawImage(image, 171 * devicePixelRatio, 36 * devicePixelRatio, 1, 1, 0, 0, 1, 1);
+    image.close();
+    const [red, , blue] = ctx.getImageData(0,0,1,1).data;
+    return blue - red > 4;
+  });
+  await expect.poll(glowing).toBe(true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(glowing).toBe(false);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect.poll(glowing).toBe(true);
+  await command(page, {op: "settings", reduced_motion: true});
+  await expect.poll(glowing).toBe(false);
+  await command(page, {op: "settings", reduced_motion: false});
+  await expect.poll(glowing).toBe(true);
+  await page.clock.fastForward(31000);
+  await expect.poll(glowing).toBe(false);
+  await page.setViewportSize(landscape);
+  await waitForFrame(page);
+  await page.setViewportSize(portrait);
+  await waitForFrame(page);
+  await expect.poll(glowing).toBe(false);
+});
+
+test("rotate the phone with Help open and use both tool layouts", async ({page}) => {
+  await open(page, "/");
+  await read(page);
+  const rotate = async size => {
+    await page.setViewportSize(size);
+    await expect.poll(async () => (await read(page)).view.viewport.width).toBe(size.width * 2);
+    await waitForFrame(page);
+  };
+  await page.touchscreen.tap(157, 36);
+  await expect.poll(async () => (await read(page)).panel).toBe("Help");
+  await rotate(landscape);
+  await expect.poll(async () => (await read(page)).panel).toBe("Help");
+  await page.touchscreen.tap(280, 145);
+  await expect(page).toHaveURL(/#demo\/lesson\/1$/);
+  await waitForFrame(page);
+  await page.touchscreen.tap(752, 28);
+  await expect(page).not.toHaveURL(/#demo\/lesson/);
+  await waitForFrame(page);
+  await page.touchscreen.tap(108, 325);
+  await expect.poll(async () => (await read(page)).tool).toBe("Sticky");
+  await rotate(portrait);
+  expect((await read(page)).tool).toBe("Sticky");
+  await page.touchscreen.tap(36, 319);
+  await expect.poll(async () => (await read(page)).tool).toBe("Rect");
+});

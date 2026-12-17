@@ -4279,6 +4279,7 @@ impl eframe::App for E6App {
         #[cfg(target_arch = "wasm32")]
         {
             self.api.chrome.projecting = projection::active();
+            self.api.chrome.system_reduced_motion = preferences::prefers_reduced_motion();
         }
         self.api.board_ui(ui, &self.renderer);
         if self.api.in_motion() || self.api.pending_capture.is_some() {
@@ -4858,7 +4859,10 @@ impl BoardApi {
         };
         self.reveal_editor(viewport, &elements);
         self.paint(renderer, ui, viewport, &elements, response.hover_pos());
-        if self.chrome.minimap {
+        if self.chrome.minimap
+            && !(self.chrome.panel == Some(DrawerTab::Help)
+                && e6_ui::compact_landscape(viewport.rect.size()))
+        {
             self.draw_minimap(ui, viewport, &elements);
         } else {
             self.map_drag = None;

@@ -142,11 +142,14 @@ impl BoardApi {
     pub(super) fn template_camera(&mut self, bounds: Aabb, viewport: Size) -> Camera {
         let scale = self.pixels_per_point;
         let small = viewport.width < 740. * scale || viewport.height < 460. * scale;
-        let (left, right, top, bottom) = if small {
-            (68., 8., 118., 66.)
-        } else {
-            (80., 80., 168., 120.)
-        };
+        let (left, right, top, bottom) =
+            if e6_ui::compact_landscape(egui::vec2(viewport.width, viewport.height) / scale) {
+                (8., 8., 118., 66.)
+            } else if small {
+                (68., 8., 118., 66.)
+            } else {
+                (80., 80., 168., 120.)
+            };
         let area = Size::new(
             (viewport.width - (left + right) * scale).max(viewport.width * 0.6),
             (viewport.height - (top + bottom) * scale).max(viewport.height * 0.4),

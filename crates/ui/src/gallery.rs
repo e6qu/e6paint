@@ -513,7 +513,7 @@ impl Chrome {
         let cols = ((width + 12.) / 202.).floor().clamp(1., 4.) as usize;
         let card = (width + 12.) / cols as f32 - 12.;
         let compact = width < 830.;
-        let short = size.y < 460. && width >= 440.;
+        let short = compact_landscape(size);
         let header_footer = if short {
             132.
         } else if compact {

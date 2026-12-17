@@ -7,6 +7,8 @@
 Click or tap the **?** at the top right of the board for **Help**. Open the
 [animation tutorial](TUTORIAL.md) there, or scroll down for gestures and keyboard
 shortcuts. The question mark stays in place when you select an object or draw.
+It glows for the first 30 seconds after opening the page or until you open Help.
+The glow stays off if you enable **Reduce motion** in the zoom menu or your browser.
 
 Hover over an icon to see its name. Narrow screens move some controls into menus.
 
@@ -19,6 +21,12 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 | Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
 ## Use a touchscreen
+
+The board adapts as you rotate your phone. In portrait, tools run down the left
+edge. In landscape, they run across the bottom and Help shows the tutorial beside
+the shortcuts. Tap the zoom percentage for zoom and minimap controls if the
+screen is too narrow to show them all. The tutorial stacks the practice canvas
+above the lesson in portrait and puts them side by side in landscape.
 
 Tap a tool and then tap the canvas to place an object. Drag with one finger
 to draw or move a selection. Use two fingers to pan and pinch to zoom, even
