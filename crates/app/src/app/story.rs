@@ -111,11 +111,13 @@ impl BoardApi {
             .map(|(i, _)| i)
     }
 
-    pub(super) fn filter_slide(&self, elements: &mut Vec<Element>) {
-        let Some(index) = self.present else { return };
+    pub(super) fn filter_slide(&self, elements: &mut Vec<Element>) -> Result<(), String> {
+        let Some(index) = self.present else {
+            return Ok(());
+        };
         let frames = self.presentation_frames();
         let Some(selected) = frames.get(index) else {
-            return;
+            return Ok(());
         };
         if self.deck.is_some() {
             let tags: std::collections::BTreeSet<_> = frames
@@ -163,8 +165,7 @@ impl BoardApi {
             elements.extend(copy);
         }
         if self.art() || self.overview || self.camera_tween.is_some() {
-            self.animate_display(elements);
-            return;
+            return self.animate_display(elements);
         }
         let active = selected.bounds;
         let allowed: std::collections::HashSet<_> = frames
@@ -179,7 +180,7 @@ impl BoardApi {
             active.contains(e.bounds.center())
                 && e.frame.as_ref().is_none_or(|tag| allowed.contains(tag))
         });
-        self.animate_display(elements);
+        self.animate_display(elements)
     }
 }
 

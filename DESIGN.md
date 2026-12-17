@@ -251,11 +251,15 @@ and the transport publishes cue timestamps and the sampled caption to remote
 clients. The player draws captions in screen space above the transport.
 They do not receive camera transforms or become clickable board objects.
 The [planetary survey](docs/planets.md) uses the same playhead for a
-procedural view. The catalog identifies a survey disc by provenance.
-The editor samples orbital and surface geometry on the display copy at
-25 fps. Each board retains one terrain atlas and its latest RGBA sample.
-Viewport export encodes those pixels as PNG in the application shell.
-The document stores only the editable shape and chapter script.
+flight model, telemetry and imagery. Provenance tags identify the disc
+and readouts on each slide. The editor derives clocks, production and vehicle
+mass from absolute clip time and the ordered route. Seeking requires no replay.
+It samples geometry at 25 fps and requests archive decoding through the host,
+which supplies the document image decoder. Errors reach the interactive or
+API boundary. A board caches one terrain atlas, one rendered frame and one
+decoded observation. The board document stores the editable elements and
+script. Only display copies receive these images and instrument readings,
+including in viewport captures.
 
 Display copies receive transforms and updated connector ports
 before camera rotation. The document, undo log and collaboration stream stay

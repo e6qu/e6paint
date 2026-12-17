@@ -2,7 +2,7 @@
 //! The circular reference orbits are comparison cases, not launch windows.
 use std::f64::consts::PI;
 
-const AU: f64 = 149_597_870.7;
+pub const AU: f64 = 149_597_870.7;
 const SUN: f64 = 132_712_440_041.;
 pub const PARK: f64 = 200.;
 pub const EXHAUST: f64 = 450. * 0.00980665;
@@ -229,7 +229,7 @@ pub static BODIES: [Body; 21] = [
         [226, 105, 64],
         "Rift valleys cut into rusty highlands. Dust storms can hide the surface.",
         "Buried midlatitude ice supplies water. The air supplies carbon dioxide.",
-        "Split water for hydrogen and oxygen. Add carbon dioxide to make methane."
+        "Heat shallow ice, trap the vapour and split purified water for the return stage."
     ),
     world!(
         JUPITER,
@@ -425,16 +425,19 @@ pub static BODIES: [Body; 21] = [
     ),
 ];
 
-// Venus design point. A one tonne end mass gives a scalable ideal lower bound.
+// The support rig remains aloft when the ascent stack departs.
 // The balloon carries its rig separately and is discarded before ascent.
 pub struct Aerostat {
+    dry: f64,
     pub fuel: f64,
     pub oxygen: f64,
 }
 impl Aerostat {
     pub fn new(venus: &Body) -> Self {
-        let propellant = 1000. * ((venus.surface() / (260. * 0.00980665)).exp() - 1.);
+        let stack = super::flight::Stack::ascent(venus);
+        let propellant = stack.propellant;
         Self {
+            dry: stack.wet - propellant,
             fuel: propellant * 28. / 44.,
             oxygen: propellant * 16. / 44.,
         }
@@ -448,10 +451,13 @@ impl Aerostat {
         let v = PI * self.diameter(1.).powi(3) / 6.;
         v * 100000. * (0.79 * 0.028014 + 0.21 * 0.031998) / (8.314 * 323.)
     }
+    pub fn length(&self, fraction: f64) -> f64 {
+        self.diameter(fraction) * 2.4_f64.powf(2. / 3.)
+    }
     pub fn diameter(&self, fraction: f64) -> f64 {
         // Ideal gas at 1 bar, 323 K. Net lift in kg per m³, after subtracting air.
         let lift = Self::lift(323.);
-        let mass = 1000. + 3000. + fraction * (self.fuel + self.oxygen);
+        let mass = self.dry + 12000. + fraction * (self.fuel + self.oxygen);
         (6. * mass / (PI * lift)).cbrt()
     }
 }

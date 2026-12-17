@@ -1,8 +1,11 @@
 //! A bounded, seekable software instrument. Retain one world's relief and
 //! one sampled frame per board, never a sequence of animation frames.
-use super::{BODIES, Body, mission::PARK, transfer};
-use e6_scene::{Element, ElementKind, ImageAsset};
+use super::{BODIES, Body, flight, mission::PARK, photos, transfer};
+use e6_scene::{Aabb, Element, ElementKind, ImageAsset, Point, Size};
 use std::{f32::consts::TAU, sync::Arc};
+mod craft;
+mod hud;
+mod sunset;
 mod terrain;
 mod vehicle;
 use terrain::Atlas;
@@ -98,30 +101,91 @@ impl Plate {
             let (x, y) = project((r * angle.cos(), r * angle.sin()));
             markers.push((x, y, color));
         }
+        let sun = leg.focus == "Sun";
+        let tint = match leg.focus {
+            "Earth" => [61, 152, 236],
+            "Jupiter" => [225, 180, 118],
+            "Saturn" => [231, 206, 142],
+            "Uranus" => ICE,
+            "Pluto" => [196, 147, 118],
+            _ => GOLD,
+        };
+        let radius = if sun { 16. } else { 12. };
+        if sun {
+            for j in (16..54).rev() {
+                self.disc(
+                    C,
+                    C,
+                    j as f32,
+                    blend(DARK, [255, 146, 23], (1. - (j - 16) as f32 / 38.).powi(4)),
+                );
+            }
+        }
+        for y in -16..=16 {
+            for x in -16..=16 {
+                let (u, v) = (x as f32 / radius, y as f32 / radius);
+                let d = u * u + v * v;
+                if d > 1. {
+                    continue;
+                }
+                let color = if sun {
+                    blend(WHITE, GOLD, d * d)
+                } else {
+                    let band = if leg.focus == "Jupiter" {
+                        0.15 * (v * 22.).sin()
+                    } else {
+                        0.
+                    };
+                    light(
+                        tint,
+                        0.28 + 0.74 * (1. - d).sqrt() - 0.47 * u - 0.21 * v + band,
+                    )
+                };
+                self.pixel(256 + x, 256 + y, color);
+            }
+        }
         let mut last = project(leg.position(0.));
         for n in 1..=240 {
             let f = n as f64 / 240.;
             let next = project(leg.position(f));
-            self.line(
-                last,
-                next,
-                if f <= f64::from(t) { 1.5 } else { 0. },
-                if f <= f64::from(t) {
-                    ICE
-                } else {
-                    [85, 129, 145]
-                },
-            );
+            if f <= f64::from(t) {
+                self.line(last, next, 2., [20, 94, 105]);
+                self.line(last, next, 1., ICE);
+            } else if n % 6 < 4 {
+                self.line(last, next, 1., [123, 182, 239]);
+            }
             last = next;
         }
-        self.disc(C, C, if leg.focus == "Sun" { 9. } else { 5. }, GOLD);
-        self.ring(C, C, 15., [173, 112, 70]);
-        for (x, y, col) in markers {
-            self.disc(x, y, 5., col);
+        let (ix, iy) = last;
+        let mut prev = (ix, iy - 12.);
+        for (u, v) in [(12., 0.), (0., 12.), (-12., 0.), (0., -12.)] {
+            self.line(prev, (ix + u, iy + v), 1., GOLD);
+            prev = (ix + u, iy + v);
         }
+        for (x, y, col) in markers {
+            self.disc(x, y, 9., DARK);
+            self.disc(x, y, 7., light(col, 0.5));
+            self.disc(x - 1., y - 1., 5., col);
+            self.disc(x - 3., y - 3., 2., WHITE);
+        }
+        // The craft points along its instantaneous direction of travel.
         let (x, y) = project(leg.position(f64::from(t)));
-        self.disc(x, y, 5., WHITE);
-        self.ring(x, y, 11., WHITE);
+        let ahead = project(leg.position((f64::from(t) + 0.001).min(1.)));
+        let (s, c) = (ahead.1 - y).atan2(ahead.0 - x).sin_cos();
+        self.disc(x, y, 17., DARK);
+        self.ring(x, y, 17., ICE);
+        for n in -9..=9 {
+            let w = n as f32;
+            self.line(
+                (x + 12. * c, y + 12. * s),
+                (
+                    x - (5. + 0.46 * w.abs()) * c - w * s,
+                    y - (5. + 0.46 * w.abs()) * s + w * c,
+                ),
+                1.,
+                WHITE,
+            );
+        }
     }
 
     fn globe(&mut self, a: &Atlas, b: &Body, t: f32, zoom: f32, spin: f32) {
@@ -143,10 +207,21 @@ impl Plate {
         };
         let rad = r * orbit;
         if rad < 370. && b.name == "Earth" {
-            self.ring(C, C, rad, [59, 91, 117]);
+            if rad < 245. {
+                for j in (0..15).rev() {
+                    self.ring(
+                        C,
+                        C,
+                        r + j as f32,
+                        blend(DARK, [71, 174, 255], (1. - j as f32 / 15.).powi(3)),
+                    );
+                }
+            }
+            self.ring(C, C, rad, [82, 166, 214]);
             let period = TAU as f64 * ((b.r + PARK).powi(3) / b.mu).sqrt();
             let (s, c) = (TAU * t * (900. / period as f32)).sin_cos();
             self.disc(C + rad * c, C - rad * s, 5., GOLD);
+            self.ring(C + rad * c, C - rad * s, 8., GOLD);
         }
         // Each octave swaps a regional relief model for a closer one at the
         // same projected scale. The final field is exactly the radar footprint.
@@ -206,17 +281,51 @@ impl Plate {
 }
 #[derive(Default)]
 pub struct Survey {
+    photo: Option<(&'static [u8], ImageAsset)>,
     atlas: Option<(usize, Atlas)>,
     last: Option<(usize, u32, Arc<Vec<u8>>)>,
 }
 impl Survey {
     /// Sample only the active stage. The generated pixels live on the display
     /// copy. The document retains an editable, shaded disc for overview mode.
-    pub fn sample(&mut self, objects: &mut [Element], ms: u32) {
-        for e in objects
-            .iter_mut()
-            .filter(|e| !e.hidden && e.kind == ElementKind::Ellipse)
-        {
+    pub fn sample<'a>(
+        &mut self,
+        objects: impl IntoIterator<Item = &'a mut Element>,
+        ms: u32,
+        decode: impl Fn(&[u8]) -> Result<ImageAsset, String>,
+    ) -> Result<(), String> {
+        let mut telemetry = None;
+        for e in objects.into_iter().filter(|e| !e.hidden) {
+            if let Some(tag) = e
+                .provenance
+                .as_deref()
+                .and_then(|s| s.strip_prefix("template:flight:"))
+            {
+                let (name, field) = tag.split_once(':').ok_or("Malformed flight label")?;
+                let i = BODIES
+                    .iter()
+                    .position(|b| b.name == name)
+                    .ok_or("Unknown flight destination")?;
+                let index = field.parse::<usize>().map_err(|e| e.to_string())?;
+                let active = if name == "Venus" {
+                    (73000..91000).contains(&ms) || ms >= 99000
+                } else {
+                    (31000..46000).contains(&ms) || (52000..62000).contains(&ms)
+                };
+                if index != 3 || active {
+                    if !matches!(telemetry,Some((j,_)) if j==i) {
+                        telemetry = Some((i, flight::readouts(i, f64::from(ms) / 1000.)));
+                    }
+                    if let Some((_, values)) = &telemetry {
+                        e.text
+                            .clone_from(values.get(index).ok_or("Invalid flight field")?);
+                    }
+                }
+                continue;
+            }
+            if e.kind != ElementKind::Ellipse {
+                continue;
+            }
             let Some(name) = e
                 .provenance
                 .as_deref()
@@ -228,6 +337,25 @@ impl Survey {
             let Some(i) = BODIES.iter().position(|b| b.name == name || cover) else {
                 continue;
             };
+            if let Some(photo) = photos::at(name, ms) {
+                if !matches!(self.photo,Some((id,_)) if std::ptr::eq(id,photo.bytes)) {
+                    self.photo = Some((photo.bytes, decode(photo.bytes)?));
+                }
+                if let Some((_, image)) = &self.photo {
+                    let center = e.bounds.center();
+                    let bounds = e.bounds.size();
+                    let k = (bounds.width / image.width as f32)
+                        .min(bounds.height / image.height as f32);
+                    let (w, h) = (k * image.width as f32, k * image.height as f32);
+                    e.bounds = Aabb::from_min_size(
+                        Point::new(center.x - w / 2., center.y - h / 2.),
+                        Size::new(w, h),
+                    );
+                    e.kind = ElementKind::Image;
+                    e.image = Some(image.clone());
+                }
+                continue;
+            }
             let key = if cover { BODIES.len() } else { i };
             // 25 fps keeps the software raster work independent of refresh rate.
             let frame = ms / 40;
@@ -250,21 +378,28 @@ impl Survey {
                 });
             }
         }
+        Ok(())
     }
 }
 
 fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
     let b = &BODIES[i];
-    let mut p = Plate::new();
     if b.name == "Venus" && t >= 18. {
         return vehicle::venus(a, t);
     }
-    if !cover && (31.0..54.).contains(&t) {
+    if !cover && (46.0..52.).contains(&t) {
+        return sunset::view(a, b, t);
+    }
+    if !cover && (52.0..62.).contains(&t) {
+        return vehicle::ascent(a, b, t, (t - 52.) / 10.);
+    }
+    if !cover && (31.0..46.).contains(&t) {
         return vehicle::surface(a, b, t);
     }
     if !cover && (24.0..31.).contains(&t) {
         return a.radar(t - 24., false);
     }
+    let mut p = Plate::new();
     p.stars();
     if !cover && i != 0 && t < 9. {
         p.transfer(i, t / 9.);
@@ -272,8 +407,8 @@ fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
     }
     let progress = if cover {
         0.
-    } else if t >= 54. {
-        smooth((56. - t) / 2.)
+    } else if t >= 62. {
+        smooth((64. - t) / 2.)
     } else {
         smooth((t - 18.) / 6.)
     };
@@ -286,8 +421,11 @@ fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
     let spin = if i == 0 {
         t.min(18.) * 900. / (b.spin_days as f32 * 86400.) - 0.07
     } else {
-        ((t - 9.) / 12.).clamp(0., 0.75)
+        ((t - 14.5) * (0.75 / 3.5)).clamp(0., 0.75)
     };
     p.globe(a, b, t, zoom, spin);
+    if cover {
+        craft::tug(&mut p, t);
+    }
     p
 }

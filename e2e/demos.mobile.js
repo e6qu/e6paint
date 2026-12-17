@@ -268,8 +268,11 @@ test("fly from the delta-v map to the Venus balloon and return through the porta
   const target = board.elements.find(e => e.text === "03 Venus");
   await command(page, { op: "activate_button", id: target.id });
   const state = async () => (await read(page)).presentation;
-  await expect.poll(state).toMatchObject({ index: 4, animation: { duration_ms: 100000 } });
+  await expect.poll(state).toMatchObject({ index: 4, animation: { duration_ms: 110000 } });
   const toolbar = action => command(page, { op: "toolbar", command: action });
+  await toolbar({ Animation: { time_ms: 103000, playing: false } });
+  await expect.poll(async () => (await state()).animation?.cue).toBe("Ascent");
+  await checkStage(page, landscape);
   await toolbar({ Animation: { time_ms: 88000, playing: false } });
   await expect(page).toHaveURL(/#demo\/planets\/iris\/slide\/5\/time\/88000$/);
   await page.reload();
@@ -277,6 +280,11 @@ test("fly from the delta-v map to the Venus balloon and return through the porta
   await expect.poll(state).toMatchObject({ animation: { playing: false, cue: "Lift budget" } });
   await page.setViewportSize(portrait);
   await checkStage(page, portrait);
+  for (const [time_ms, cue] of [[30000, "Mountains"], [94500, "Sunset"], [103000, "Ascent"]]) {
+    await toolbar({ Animation: { time_ms, playing: false } });
+    await expect.poll(async () => (await state()).animation?.cue).toBe(cue);
+    await checkStage(page, portrait);
+  }
   await toolbar({ BeginPresentation: 23 });
   await command(page, { op: "navigate", direction: "next" });
   await expect.poll(state).toMatchObject({ index: 0, laps: 1 });

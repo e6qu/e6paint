@@ -58,7 +58,7 @@ impl BoardApi {
 
     pub(super) fn viewport_svg(&self) -> Result<String, String> {
         let mut elements = self.doc.elements();
-        self.filter_slide(&mut elements);
+        self.filter_slide(&mut elements)?;
         // Live survey textures need a PNG only at the SVG export boundary.
         for e in &mut elements {
             if let Some(asset) = &mut e.image

@@ -3,11 +3,14 @@
 [Open the tour](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/1) · [Delta-v map](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/2/time/5000) · [Venus balloon](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/5/time/88000)
 
 Use **Space** or the upper play button to run the film. The first minute
-introduces the map. Twenty 56-second landing chapters, a 100-second balloon
-flight and a 40-second flight log bring one pass to **22 minutes**.
+introduces the map. Twenty 64-second landing chapters, a 110-second balloon
+flight and a 40-second flight log bring one pass to **24 minutes 50 seconds**.
 
-Select any name on the map. Use the cue menu to jump to radar, descent or ascent.
-Pause and copy the URL to share that moment. The flight log at 21:20 contains
+Select any name on the map. Use **Observation** for archive imagery or
+**Sunset** for a view of dusk. Try the [Martian sunset](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/7/time/50000),
+[Venus stage separation](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/5/time/103000)
+or [lunar ice plant](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/4/time/42500).
+Pause and copy the URL to share that moment. The flight log at 24:10 contains
 a miniature of Earth. Click it to zoom into another lap. To edit the deck, open
 **Templates → Presentations** on your own board and search for **Planets**.
 
@@ -31,26 +34,26 @@ can change what an observer actually sees.
 | Start | World | Diameter km | In km/s | Up km/s | Horizon km |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 01:00 | Earth | 12742 | 0.00 | 8.03 | 4.65 |
-| 01:56 | Moon | 3475 | 3.94 | 1.77 | 2.43 |
-| 02:52 | Venus | 12104 | 4.67 | 7.38 | 780 at altitude |
-| 04:32 | Mercury | 4879 | 9.53 | 3.12 | 2.88 |
-| 05:28 | Mars | 6779 | 16.93 | 3.66 | 3.39 |
-| 06:24 | Callisto | 4821 | 7.31 | 1.79 | 2.86 |
-| 07:20 | Ganymede | 5262 | 2.11 | 2.01 | 2.99 |
-| 08:16 | Europa | 3122 | 2.16 | 1.52 | 2.30 |
-| 09:12 | Io | 3643 | 2.54 | 1.90 | 2.49 |
-| 10:08 | Rhea | 1527 | 9.18 | 0.50 | 1.61 |
-| 11:04 | Titan | 5150 | 2.28 | 1.94 | 2.96 |
-| 12:00 | Iapetus | 1469 | 1.73 | 0.45 | 1.58 |
-| 12:56 | Titania | 1578 | 2.63 | 0.59 | 1.64 |
-| 13:52 | Oberon | 1523 | 0.48 | 0.58 | 1.61 |
-| 14:48 | Triton | 2705 | 2.38 | 1.10 | 2.14 |
-| 15:44 | Pluto | 2377 | 1.69 | 0.92 | 2.01 |
-| 16:40 | Charon | 1212 | 0.46 | 0.47 | 1.44 |
-| 17:36 | Haumea | 1596 | 0.38 | 0.64 | 1.65 |
-| 18:32 | Makemake | 1428 | 0.40 | 0.56 | 1.56 |
-| 19:28 | Gonggong | 1230 | 0.57 | 0.49 | 1.45 |
-| 20:24 | Eris | 2326 | 0.53 | 1.05 | 1.99 |
+| 02:04 | Moon | 3475 | 3.94 | 1.77 | 2.43 |
+| 03:08 | Venus | 12104 | 4.67 | 7.38 | 780 at altitude |
+| 04:58 | Mercury | 4879 | 9.53 | 3.12 | 2.88 |
+| 06:02 | Mars | 6779 | 16.93 | 3.66 | 3.39 |
+| 07:06 | Callisto | 4821 | 7.31 | 1.79 | 2.86 |
+| 08:10 | Ganymede | 5262 | 2.11 | 2.01 | 2.99 |
+| 09:14 | Europa | 3122 | 2.16 | 1.52 | 2.30 |
+| 10:18 | Io | 3643 | 2.54 | 1.90 | 2.49 |
+| 11:22 | Rhea | 1527 | 9.18 | 0.50 | 1.61 |
+| 12:26 | Titan | 5150 | 2.28 | 1.94 | 2.96 |
+| 13:30 | Iapetus | 1469 | 1.73 | 0.45 | 1.58 |
+| 14:34 | Titania | 1578 | 2.63 | 0.59 | 1.64 |
+| 15:38 | Oberon | 1523 | 0.48 | 0.58 | 1.61 |
+| 16:42 | Triton | 2705 | 2.38 | 1.10 | 2.14 |
+| 17:46 | Pluto | 2377 | 1.69 | 0.92 | 2.01 |
+| 18:50 | Charon | 1212 | 0.46 | 0.47 | 1.44 |
+| 19:54 | Haumea | 1596 | 0.38 | 0.64 | 1.65 |
+| 20:58 | Makemake | 1428 | 0.40 | 0.56 | 1.56 |
+| 22:02 | Gonggong | 1230 | 0.57 | 0.49 | 1.45 |
+| 23:06 | Eris | 2326 | 0.53 | 1.05 | 1.99 |
 
 The model totals **71.9 km/s** between parking orbits, **80.9 km/s** for
 powered descents and ascents and **977.7 years** of coasting. Totals use
@@ -60,12 +63,37 @@ the feasibility of flying one ship through every encounter.
 
 ## How to read the simulation
 
-- **Transfer.** The white vehicle follows a half ellipse. The orange target
-  moves on the destination circle. Distances share a scale within each plot.
-  Dots and line widths are symbols. Each transfer runs for nine seconds on
+The bar above the film shows playback time within the chapter. The three
+instruments along the bottom show the model at the selected instant. You
+can pause, rewind or open a shared link to inspect the same readings.
+
+| Instrument | What it measures |
+| --- | --- |
+| Mission elapsed | Earth days and hours, minutes and seconds since the first Earth checkout. Includes previous coasts, one day per stop for local operations including ten minutes for ascent, the four-day Venus circuit and the time to fill each return vehicle. |
+| Trip / total | Elapsed time on the incoming transfer alongside the full scheduled coast time. Both values use Earth days or Julian years of 365.25 days for long trips. The clock stops at arrival. |
+| Mass / propellant | Mass in kg of the active vehicle including remaining propellant. H2 is hydrogen, CO is carbon monoxide and O2 is the oxidizer, oxygen. S2/3 means the second of three stages is active. |
+
+**Follow the handoffs.** During coast the tug carries the capture stages
+after the departure burn. At arrival the readout switches to the scout
+with its terminal braking supply, or directly to the ascent stack on Venus.
+At touchdown a separate return stack on the right takes over. Its mass increases as
+the tanks fill, falls during firing and steps down when a spent stage
+detaches. The final dry stage stays with the payload. This is a relay
+with hardware already in place. The displayed mass excludes the refinery,
+airship, prior stages, cargo deliveries and any other vehicle.
+
+- **Transfer.** The white arrow points along the path of flight. The solid
+  turquoise trail marks the completed arc. The dashed line leads to the
+  diamond where the craft meets the moving orange target. Orbital distances
+  share a scale within each plot. Body markers and the foreground tug on
+  the cover are enlarged for visibility. Each transfer runs for nine seconds on
   screen, regardless of the coast time printed beside it.
+- **Observation.** Each stop includes a [credited archive image](flight-images.md).
+  The set includes enhanced colour, mosaics and a radar reconstruction.
+  Hubble resolves the outer four systems as points. The rotating globes
+  and close terrain are visual models.
 - **Spin.** Earth's orange orbiter and globe run at 900 times real time.
-  The other globes show three quarters of a rotation in nine seconds.
+  The other globes show three quarters of a rotation in 3.5 seconds.
   The displayed hours give the physical spin period. Haumea uses an
   ellipsoidal silhouette and its ring is shown at a radius of 2,287 km.
 - **Zoom and radar.** The camera moves through successively smaller fields
@@ -74,14 +102,31 @@ the feasibility of flying one ship through every encounter.
   relief, a level pad 24 m ahead and an eye height of 1.7 m. The parent
   planet's apparent diameter on a moon is approximately twice the arcsine
   of its radius divided by orbital distance. The observing direction, sky,
-  lighting and geological detail are illustrative. No radar or terrain image
-  here is a measured site survey.
-- **Landing and ascent.** Each tick marks four metres. The six-metre
+  lighting and geological detail are illustrative. Magellan measured the radar
+  echoes over Maxwell Montes. The landing sites are hypothetical.
+- **Landing.** Read the orange height pointer against the tape on the right.
+  Short ticks mark one metre and long ticks mark four. The six-metre
   demonstrator brakes from 4 m/s at 16 m above the pad to rest in eight
-  seconds. Height is 0.25 times the square of seconds remaining. Takeoff
-  reverses that motion. Thrust per unit mass is local gravity plus 0.5 m/s².
-  These are terminal segments. The film omits entry, the pitch programme,
-  staging and most of the climb to orbital speed.
+  seconds. Height is 0.25 times the square of seconds remaining. Thrust
+  per unit mass is local gravity plus 0.5 m/s². The pad lights turn from
+  amber to turquoise at touchdown.
+- **Attitude.** The fixed amber sight shows the direction of the nose.
+  Blue represents sky and brown represents ground. During a vertical
+  descent the nose still points up. As the return vehicle pitches over
+  during ascent, the white horizon approaches the sight.
+- **Staging.** Read the engine gauges from the bottom up. The amber outline
+  marks the active stage and the flame indicates firing. Green segments
+  show its remaining propellant. Grey rows are waiting and empty rows
+  represent depleted stages. **Plan** gives the total ascent velocity
+  budget. The pitch, separation distances, plume and camera path illustrate
+  the sequence. They do not predict an actual trajectory.
+- **Sunset.** In the telephoto view the solar diameter is twice the arcsine
+  of 695,700 km divided by mean orbital distance. Exposure, colour, relief
+  and speed are illustrative. Expect a dark sky on airless bodies, diffuse
+  light on Titan and Venus and a blue halo on Mars. Compare the model
+  with [Curiosity's Gale crater photograph](https://science.nasa.gov/resource/sunset-at-mars-gale-crater-curiosity/)
+  and [NASA's atmospheric simulations](https://www.nasa.gov/solar-system/nasa-scientist-simulates-sunsets-on-other-worlds/).
+  The sunset is a cutaway. It adds no wait for local dusk.
 
 ### Delta-v and propellant
 
@@ -110,15 +155,47 @@ the inclined, eccentric routes to Gonggong and Eris. A small number there
 does not imply an easy encounter. An actual trajectory study would need
 dated [Horizons ephemerides](https://ssd.jpl.nasa.gov/horizons/).
 
-The [ideal rocket equation](https://www.nasa.gov/aeronautics/aeronautics-stem/bga/ideal-rocket-equation/)
-gives tonnes of propellant per tonne at burnout as exp(Δv / (0.00980665 Isp)) − 1
-with Δv in km/s. The landers use 450 s as a hydrogen/oxygen comparison.
-A refinery would need to extract and purify ice, split it, liquefy both
-products and keep them cold. [NASA's lunar water assessment](https://ntrs.nasa.gov/citations/20230005189)
-describes the systems involved. Pre-position tankers and power plants,
-measure yield before departure and carry reserves where water is inaccessible
-or drilling risks contamination. The diagram does not assume all sites can
-refuel the ship. Tanker deliveries and depot construction have separate costs.
+The [flight model](../crates/editor/src/catalog/planets/flight.rs) works backwards
+from a 1,000 kg payload using the [rocket equation](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/mass-ratios/).
+For n equal velocity increments, R = exp(Δv / (n × 0.00980665 × Isp)).
+If dry hardware accounts for 10% of each stage, its wet mass excluding
+everything above it is the mass above times (R − 1) / (1 − 0.1R).
+Propellant flows at a constant rate from 10% to 94% of each stage interval.
+The remaining time allows for cutoff, separation and ignition. The tug
+uses hydrogen and oxygen at 450 s with at most 4 km/s per capture stage.
+The terminal scout uses the same specific impulse and reaches 1,000 kg
+at touchdown. Earlier braking and entry hardware are outside this model.
+
+| Return vehicle | Stages | Assumed Isp, seconds | Added loss allowance, km/s |
+| --- | ---: | ---: | ---: |
+| Earth | 2 | 410 | 1.45 |
+| Venus | 3 | 260 | 1.20 |
+| Mars | 1 | 450 | 0.50 |
+| Titan | 1 | 450 | 0.60 |
+| Other surfaces | 1 | 450 | 0.15 |
+
+The map retains the ideal comparison. Only the return vehicle adds these
+illustrative allowances. No stage design or loss estimate is flight-qualified.
+
+### Making fuel at a stop
+
+**Resources** shows how much feedstock has been processed and how much
+propellant has reached the tanks. In-situ resource utilization (ISRU)
+depends on local geology and available power. A successful assay is assumed
+at the selected ice sites. The tour assumes a continuous 100 kW plant
+and fixed energy costs including processing. These are scenario inputs.
+
+| Source | Processing model |
+| --- | --- |
+| Earth water or recovered ice | For each 9 kg of purified water, electrolysis yields 1 kg hydrogen and 8 kg oxygen. The tanks take 1 kg hydrogen and 6 kg oxygen. The remaining 2 kg oxygen goes to storage. Allow 8 kWh/kg for water or 10 kWh/kg including ice extraction. |
+| Venus atmosphere | Allow 6 kWh per kg of filtered CO₂. Both products go into the ascent tanks. |
+| Waiting depot | On Europa, Io, Haumea, Makemake, Gonggong and Eris, transfer 1,000 kg per hour with no local extraction. |
+
+Processing time in hours equals feedstock mass times energy per kg divided
+by plant power. The model omits ore grade, downtime, losses, cryogenic
+boil-off and the cost of building and resupplying depots. [NASA's lunar water
+assessment](https://ntrs.nasa.gov/citations/20230005189) describes the
+extraction, purification and storage systems that would be needed.
 
 ## Venus without a landing
 
@@ -149,15 +226,16 @@ are design choices for this tour.
    monoxide and the blue gauge tracks oxygen. [MOXIE](https://pds.nasa.gov/ds-view/pds/viewContext.jsp?identifier=urn%3Anasa%3Apds%3Acontext%3Ainstrument%3Amars2020.moxie&version=1.2)
    demonstrated CO₂ electrolysis on Mars. [Subscale engine experiments](https://ntrs.nasa.gov/citations/19910014990)
    demonstrated CO/O₂ combustion. Neither demonstration qualifies an airborne
-   Venus refinery. A 260 s assumed specific impulse and 1 t burnout mass
-   give 10.9 t CO and 6.2 t oxygen for the ideal climb.
-4. **Expand and release.** With 3 t allowed for the detachable rig, the
-   spherical envelope grows from 24.1 m to 42.0 m in diameter. At full lift
-   it contains another 41.7 t of air, separate from propellant. Net lift
-   already accounts for this gas. Sourcing the initial air, separating more
-   nitrogen, delivering power, cooling tanks and staging the ascent remain
-   unsolved engineering requirements. The twelve-metre vehicle drops clear
-   before ignition. Its release path is illustrative.
+   Venus refinery. With the staging assumptions above, a full load requires
+   35.8 t CO and 20.5 t oxygen. Processing takes about 141 Earth days.
+4. **Expand and release.** The suspended vehicle reaches 63.55 t. With a
+   12 t allowance for the detachable rig, a 2.4 to 1 prolate envelope grows
+   from 73 m to 115 m long. Its volume is π × length × diameter² / 6.
+   At full lift it contains about 149 t of air, separate from the propellant.
+   Net lift already accounts for this gas. Sourcing that air, feeding the
+   cells during production, controlling temperature and safely releasing
+   the vehicle remain engineering challenges. The animation shows the
+   balloon clearing the ascent path before ignition.
 
 The two eyes in the polar animation depict one evolving state of the
 [Venus Express south polar vortex](https://www.esa.int/ESA_Multimedia/Images/2006/06/Infrared_views_of_south_polar_double-vortex).

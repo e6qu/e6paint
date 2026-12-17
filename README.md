@@ -16,8 +16,9 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
   and press Play on a presentation. The demo is temporary. To keep a layout,
   open **Templates** on your own board and insert it there.
 - **Explore** — [Planets: Extended Edition](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/1)
-  takes 22 minutes. Press Space to start, or use the [mission notes](docs/planets.md)
-  to jump to the route map or the balloon above Venus.
+  runs for 24 minutes 50 seconds. Press Space to start. Follow the clocks, fuel
+  and mass through 20 landings and a Venus balloon flight. The [mission notes](docs/planets.md)
+  link to the route, sunsets and [archive observations](docs/flight-images.md).
 - **Animate** — [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
   or choose **? Help** at the top right of the board and select **Animation tutorial**.
   Build a scene from scratch, then

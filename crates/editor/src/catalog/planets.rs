@@ -1,7 +1,9 @@
 //! Planets: Extended Edition. Timelines own cuts, text, navigation and camera
 //! motion. The instrument on each slide is sampled from the same clock.
+mod flight;
 mod mission;
 mod optics;
+mod photos;
 use super::*;
 use mission::{Aerostat, BODIES, Body, EXHAUST, Leg};
 pub use optics::Survey;
@@ -40,7 +42,12 @@ impl Slide<'_> {
         self.layout.elements.len()
     }
     fn plate(&mut self, name: &str, body: &Body) {
-        self.layout.disc(self.b, (719., 281.), 540., shade(body));
+        let (y, diameter) = if name == "cover" {
+            (281., 540.)
+        } else {
+            (244., 456.)
+        };
+        self.layout.disc(self.b, (719., y), diameter, shade(body));
         if let Some(e) = self.layout.elements.last_mut() {
             e.diagram.fill_style = e6_scene::FillStyle::Shade;
             e.provenance = Some(format!("template:survey:{name}"));
@@ -163,6 +170,21 @@ impl Slide<'_> {
         let stage = self.text([33., 257., 410., 44.], "TRANSFER", 21., AMBER);
         let line = self.text([32., 306., 412., 92.], body.feature, 23., MILK);
         let data = self.text([33., 419., 410., 60.], "", 19., SEA);
+        self.layout.elements[data - 1].provenance =
+            Some(format!("template:flight:{}:3", body.name));
+        for (index, (x, w, label)) in [
+            (208., 210., "MISSION ELAPSED"),
+            (420., 263., "TRIP / TOTAL"),
+            (686., 310., "MASS / PROPELLANT"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.text([x, 478., w, 30.], label, 15., SEA);
+            let id = self.text([x, 508., w, 36.], "", 17., MILK);
+            self.layout.elements[id - 1].provenance =
+                Some(format!("template:flight:{}:{index}", body.name));
+        }
         let mut panel = |t: u32, title: &str, copy: &str, readout: &str| {
             self.script.push_str(&format!(
                 "text {stage} {t} {title}\ntext {line} {t} {copy}\ntext {data} {t} {readout}\n"
@@ -175,7 +197,7 @@ impl Slide<'_> {
                 "Check the ship above Earth before relying on a distant fuel depot.",
                 "Altitude 200 km",
             );
-            "The orange marker circles Earth at 900 times real speed. We begin and end each sortie in orbit.".to_string()
+            "Follow the scout down, then watch a separate return vehicle fill. H2 means hydrogen, O2 means oxygen and CO means carbon monoxide.".to_string()
         } else {
             let l = transfer(i);
             let from = BODIES[i - 1].name;
@@ -197,7 +219,7 @@ impl Slide<'_> {
                 body.name,
                 match body.name {
                     "Moon" =>
-                        "Depart low Earth orbit. Follow the white ship to the moving orange target.",
+                        "Follow the dashed path. Meet the orange target at the diamond. The solid trail shows where you have flown.",
                     "Venus" =>
                         "Going inward means shedding heliocentric speed. On arrival, the atmosphere becomes our landing site.",
                     "Mercury" =>
@@ -240,9 +262,17 @@ impl Slide<'_> {
                 }
             )
         };
+        if let Some(photo) = photos::observation(body.name) {
+            panel(
+                9000,
+                &format!("ARCHIVE  /  {}", photo.instrument),
+                photo.detail,
+                photo.reference,
+            );
+        }
         panel(
-            9000,
-            "ROTATION",
+            14500,
+            "ROTATION  /  MODEL",
             body.feature,
             &format!(
                 "Spin {:.2} h{}",
@@ -255,7 +285,7 @@ impl Slide<'_> {
             ),
         );
         self.script.push_str(&format!(
-            "cue 0 Transfer\ncaption 0 {departure}\ncue 9000 Globe\ncaption 9000 {}\n",
+            "cue 0 Transfer\ncaption 0 {departure}\ncue 9000 Observation\ncaption 9000 Archive observation. The next view models the rotation and relief.\ncue 14500 Globe\ncaption 14500 {}\n",
             body.feature
         ));
         let turn = if i.is_multiple_of(2) { 9. } else { -12. };
@@ -265,8 +295,6 @@ impl Slide<'_> {
             return;
         }
         let horizon = format!("Eye 1.7 m / horizon {:.2} km", body.horizon());
-        let fuel = (body.surface() / EXHAUST).exp() - 1.;
-        let burn = format!("{fuel:.2} t propellant per t dry");
         let boost = format!("Thrust per kg  {:.2} N", body.gravity() + 0.5);
         let mut set = |t: u32, name: &str, s: &str, d: &str| {
             self.script.push_str(&format!(
@@ -285,27 +313,68 @@ impl Slide<'_> {
             "Brake from 4 m/s to rest over the last 16 metres.",
             &boost,
         );
-        let ground = if body.orbit > 0. && body.name != "Titan" {
-            format!("SKY  /  {}", body.system.name.to_uppercase())
+        let ground = if flight::Supply::for_body(body) == flight::Supply::Depot {
+            "DEPOT TRANSFER".into()
+        } else if body.orbit > 0. && body.name != "Titan" {
+            format!("ICE  /  {}", body.system.name.to_uppercase())
         } else {
-            "ON THE GROUND".into()
+            "WATER PLANT  /  100 kW".into()
         };
         set(39000, &ground, body.plan, &horizon);
+        let dusk = match body.name {
+            "Earth" => "A long path through the air scatters blue light away, leaving a warm rim.",
+            "Mars" => {
+                "The dust gives the sky its rust colour but scatters blue light near the Sun."
+            }
+            "Titan" => {
+                "Thick organic haze diffuses the sunlight. Watch the sky dim through the mist."
+            }
+            "Pluto" | "Triton" => "A thin haze catches the last light above the frozen landscape.",
+            "Mercury" => "The Sun spans more than twice its apparent diameter at Earth.",
+            _ => {
+                "With little gas to scatter light the sky stays dark as the Sun slips behind the ridge."
+            }
+        };
+        let arc = 2.
+            * (695700. / (mission::AU * body.system.au))
+                .asin()
+                .to_degrees()
+            * 3600.;
         set(
             46000,
-            "ASCENT",
-            &format!(
-                "At 450 s specific impulse, a {:.2} km/s climb needs at least",
-                body.surface()
-            ),
-            &burn,
+            "SUNSET  /  MODEL",
+            dusk,
+            &format!("Sun {:.1} arcsec  /  mean orbit", arc),
+        );
+        if body.name == "Mars"
+            && let Some(photo) = photos::observation("Gale")
+        {
+            set(
+                49000,
+                "CURIOSITY  /  ARCHIVE",
+                photo.detail,
+                photo.reference,
+            );
+        }
+        let climb = match body.name {
+            "Earth" => {
+                "Watch the bottom fuel bar drain. The empty booster detaches before the upper engine lights."
+            }
+            _ => "Watch the horizon rise on the attitude sphere as the rocket tips toward orbit.",
+        };
+        set(52000, "ASCENT  /  MODEL", climb, "Launch");
+        set(
+            62000,
+            "PARKING ORBIT",
+            "The spent upper stage and its one tonne payload reach orbit together.",
+            &horizon,
         );
         let approach = format!(
             "Shrink the field of view from {:.0} km to 600 m. The final terrain is synthetic.",
             body.r * 2.
         );
         let descent = format!(
-            "In {:.1}% of Earth gravity, the six metre lander brakes over 16 m. Each tick marks four metres.",
+            "In {:.1}% of Earth gravity, the six metre lander brakes over 16 m. Long ticks mark four metres, short ticks one.",
             100. * body.gravity() / BODIES[0].gravity()
         );
         let next = if i + 1 < BODIES.len() {
@@ -322,12 +391,19 @@ impl Slide<'_> {
             (18000, "Approach", &approach),
             (24000, "Radar", body.water),
             (31000, "Descent", &descent),
-            (39000, "Resources", body.plan),
-            (46000, "Ascent", &next),
-            (54000, "Pull back", ""),
+            (39000, "Resources", if flight::Supply::for_body(body)==flight::Supply::Depot { "A waiting depot fills a separate return vehicle with hydrogen and oxygen." } else {"A 100 kW plant splits purified water. The tanks take six kilograms of oxygen per kilogram of hydrogen."}),
+            (46000,"Sunset",dusk),
         ]);
+        if body.name == "Mars" {
+            self.notes(&[(
+                49000,
+                "Gale crater",
+                "Curiosity photographed this sunset from the floor of Gale crater.",
+            )]);
+        }
+        self.notes(&[(52000, "Ascent", climb), (62000, "Pull back", &next)]);
         self.script.push_str(&format!(
-            "at 53700 1 0 0 0\nat 54900 1.5 {} 0.2 0\nat 56000 1 0 0 0\n",
+            "at 61700 1 0 0 0\nat 62900 1.5 {} 0.2 0\nat 64000 1 0 0 0\n",
             -turn
         ));
     }
@@ -339,15 +415,11 @@ impl Slide<'_> {
             air.fuel / 1000.,
             air.oxygen / 1000.
         );
-        let width = format!(
-            "Envelope {:.1} to {:.1} m",
-            air.diameter(0.),
-            air.diameter(1.)
-        );
+        let width = format!("Length {:.0} to {:.0} m", air.length(0.), air.length(1.));
         let heat = format!("Net lift {:.2} kg/m³ at 323 K", Aerostat::lift(323.));
         let gas = format!("At 343 K  /  {:.2} kg/m³", Aerostat::lift(343.));
         let load = format!(
-            "The model assumes 260 s specific impulse and a one tonne burnout mass. The envelope holds another {:.1} tonnes of air.",
+            "Three stages carry a one tonne payload. The separate envelope holds {:.1} tonnes of air.",
             air.gas_mass() / 1000.
         );
         let drift = format!("52° N  /  {wind:.1} m/s west");
@@ -365,7 +437,7 @@ impl Slide<'_> {
                 "Mountains",
                 "MAXWELL MONTES",
                 "High ridges return a strong radar echo. What coats the summits?",
-                "Radar model  /  northern peaks",
+                "Magellan  /  NASA PIA00149",
                 "One idea is metallic snow, possibly lead sulfide or bismuth sulfide. Bright radar echoes alone cannot identify it.",
             ),
             (
@@ -404,7 +476,7 @@ impl Slide<'_> {
                 73000,
                 "Electrolysis",
                 "REFUEL IN FLIGHT",
-                "Split atmospheric carbon dioxide. Store carbon monoxide and oxygen apart.",
+                "A 100 kW plant splits carbon dioxide. Store carbon monoxide and oxygen apart.",
                 "2 CO2  ->  2 CO  +  O2",
                 "Remove acid first. Electrical power drives the split. Compress or chill the products and reject waste heat.",
             ),
@@ -418,18 +490,34 @@ impl Slide<'_> {
             ),
             (
                 91000,
+                "Sunset",
+                "SUNSET  /  MODEL",
+                "Sulfuric acid droplets scatter the last daylight into a diffuse glow.",
+                "Cloud deck  /  50 km",
+                "At this depth the sky dims through cloud. A sharp solar disc would be unlikely.",
+            ),
+            (
+                97000,
                 "Release",
                 "DROP CLEAR",
                 "Separate from the rig before ignition. The balloon never goes to orbit.",
-                "50 km to 200 km  /  ideal",
-                "An actual ascent would need staging and reserves. The first seconds shown here are a separation concept.",
+                "CO + O2  /  260 s",
+                "The launch cradle releases the stack. The airship turns away before ignition.",
+            ),
+            (
+                99000,
+                "Ascent",
+                "THREE STAGES",
+                "Each stage cuts off and separates before the next engine lights. The last stage stays with the payload.",
+                "CO + O2",
+                "The budget adds 1.2 km/s to the ideal climb for losses. This is a conceptual staging study.",
             ),
         ];
         for (t, cue, title, copy, datum, note) in scenes {
             self.script.push_str(&format!("cue {t} {cue}\ncaption {t} {note}\ntext {stage} {t} {title}\ntext {line} {t} {copy}\ntext {data} {t} {datum}\n"));
         }
         self.script
-            .push_str("at 97000 1 0 0 0\nat 100000 1.1 -3 0.05 0\n");
+            .push_str("at 97000 1 0 0 0\nat 110000 1 0 0 0\n");
     }
     fn finish(&mut self) {
         let mut coast = 0.;
@@ -461,7 +549,10 @@ impl Slide<'_> {
         self.text([575., 123., 400., 42.], "ZOOM BACK TO EARTH", 19., SEA);
         self.text(
             [45., 408., 910., 50.],
-            "Circular model only. No waiting, plane changes or losses.",
+            &format!(
+                "Mission elapsed  /  {} including stops",
+                days(flight::Flight::at(BODIES.len() - 1, 64.).elapsed)
+            ),
             25.,
             AMBER,
         );
@@ -499,7 +590,7 @@ impl Layout {
             match i {
                 0 => {
                     s.plate("cover", &BODIES[0]);
-                    s.text([36., 82., 405., 40.], "SOLAR SYSTEM   /   22 MIN", 20., SEA);
+                    s.text([36., 82., 405., 40.], "SOLAR SYSTEM   /   24:50", 20., SEA);
                     s.text([28., 139., 420., 115.], "Planets:", 92., MILK);
                     s.text([31., 248., 425., 68.], "Extended Edition", 45., AMBER);
                     s.text(
@@ -544,7 +635,7 @@ mod tests {
     use crate::animation::compile;
 
     #[test]
-    fn tour_visits_twenty_surfaces_and_one_airship_in_twenty_two_minutes() -> Result<(), String> {
+    fn tour_visits_twenty_surfaces_and_one_airship_within_time_budget() -> Result<(), String> {
         let layout = Preset::Planets.build(Scheme::Iris);
         let frames = layout
             .elements
@@ -559,6 +650,11 @@ mod tests {
             clip.check(Some(frame.id), &layout.elements)?;
             assert_eq!(clip.next, frames.get(index + 1).map(|f| f.id));
             duration += clip.duration();
+            if (2..23).contains(&index) {
+                for shot in ["Observation", "Sunset", "Ascent"] {
+                    assert!(clip.cues().any(|(_, label)| label == shot));
+                }
+            }
             if frame.text == "Venus" {
                 assert!(clip.cues().any(|(_, label)| label == "Four days"));
                 assert!(!clip.cues().any(|(_, label)| label == "Descent"));
@@ -570,7 +666,7 @@ mod tests {
             }
         }
         assert_eq!(landings, 20);
-        assert_eq!(duration, 22 * 60 * 1000);
+        assert_eq!(duration, 1_490_000);
         Ok(())
     }
 
@@ -593,7 +689,7 @@ mod tests {
         }
         let ship = Aerostat::new(&BODIES[2]);
         assert!((ship.fuel / ship.oxygen - 28. / 16.).abs() < 1e-6);
-        assert!((ship.diameter(1.) - 42.).abs() < 0.1);
+        assert!(ship.length(1.) > ship.length(0.));
         assert!(ship.gas_mass() > 40000.);
         assert!(Aerostat::lift(343.) < Aerostat::lift(323.));
         Ok(())

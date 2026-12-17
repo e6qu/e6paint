@@ -945,13 +945,22 @@ impl BoardApi {
                 ),
             };
         }
-        let area = Size::new(
-            viewport.width,
-            (viewport.height - 112. * self.pixels_per_point).max(viewport.height * 0.55),
-        );
-        let mut to = Self::camera_fit(bounds, area);
-        to.origin.y =
-            bounds.center().y - (viewport.height * 0.5 - 8. * self.pixels_per_point) / to.zoom;
+        // The survey's instrument strip sits at the bottom of the slide.
+        // Leave the caption and transport their own space throughout a shot,
+        // including the gaps between captions, to avoid a moving camera.
+        let (height, shift) = if self.planetary_survey() && !self.hide_controls {
+            (
+                (viewport.height - 192. * self.pixels_per_point).max(viewport.height * 0.5),
+                (52. * self.pixels_per_point).min(viewport.height * 0.12),
+            )
+        } else {
+            (
+                (viewport.height - 112. * self.pixels_per_point).max(viewport.height * 0.55),
+                8. * self.pixels_per_point,
+            )
+        };
+        let mut to = Self::camera_fit(bounds, Size::new(viewport.width, height));
+        to.origin.y = bounds.center().y - (viewport.height * 0.5 - shift) / to.zoom;
         to
     }
 
@@ -4527,7 +4536,10 @@ impl BoardApi {
                 });
             }
             let mut elements = elements;
-            self.filter_slide(&mut elements);
+            if let Err(message) = self.filter_slide(&mut elements) {
+                self.fail(message);
+                return;
+            }
             if !self.hide_controls
                 && !self.overview
                 && let Some(animation) = &self.animation

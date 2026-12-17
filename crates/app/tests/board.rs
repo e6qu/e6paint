@@ -1767,3 +1767,47 @@ fn survey_map_opens_the_venus_timeline_and_renders_seekable_instruments() -> Tes
     assert_eq!(original, snapshot(&mut api)?.elements());
     Ok(())
 }
+
+#[test]
+fn survey_decodes_each_archived_observation_and_preserves_its_aspect() -> TestResult<()> {
+    use e6_editor::catalog::{Preset, Scheme, planets::Survey};
+    let mut survey = Survey::default();
+    let mut observations = 0;
+    for plate in Preset::Planets.build(Scheme::Iris).elements {
+        let Some(name) = plate
+            .provenance
+            .as_deref()
+            .and_then(|s| s.strip_prefix("template:survey:"))
+        else {
+            continue;
+        };
+        if name == "cover" {
+            continue;
+        }
+        let extra = match name {
+            "Venus" => Some(27000),
+            "Mars" => Some(49000),
+            _ => None,
+        };
+        for ms in std::iter::once(9000).chain(extra) {
+            let mut display = [plate.clone()];
+            survey.sample(&mut display, ms, |bytes| {
+                e6_doc::decode_image(bytes).map_err(|e| e.to_string())
+            })?;
+            let frame = &display[0];
+            let asset = frame.image.as_ref().ok_or("missing archive observation")?;
+            assert!(!asset.encoded.is_empty());
+            let size = frame.bounds.size();
+            assert!(
+                (size.width / size.height - asset.width as f32 / asset.height as f32).abs()
+                    < 0.0001
+            );
+            let mut repeat = [plate.clone()];
+            survey.sample(&mut repeat, ms, |_| Err("decoded twice".into()))?;
+            assert_eq!(repeat, display);
+            observations += 1;
+        }
+    }
+    assert_eq!(observations, 23);
+    Ok(())
+}

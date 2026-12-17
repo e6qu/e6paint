@@ -478,7 +478,10 @@ impl Course {
                 stage.camera_tween = None;
             }
             stage.sample_pose();
-            stage.filter_slide(&mut objects);
+            if let Err(message) = stage.filter_slide(&mut objects) {
+                self.feedback = Some(Err(message));
+                return None;
+            }
             if action.is_none()
                 && self.drafts[self.current] == self.last_run
                 && stage.animation.as_ref().is_some_and(|a| !a.running())
