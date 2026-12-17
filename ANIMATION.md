@@ -295,6 +295,15 @@ To share a moment, pause a saved slide and copy the URL. The link includes
 the playhead and any camera adjustments you made while inspecting it. A catalog link
 rebuilds the original example. Share a room link for customized content.
 
+## Planets: Extended Edition
+
+[Open the tour and its mission notes](docs/planets.md). The 24 linked frames
+use cues, captions, text changes and camera keys. Open a slide in Code to
+edit the script. The shaded disc on a chapter becomes a simulated view
+during playback. Its physics and terrain come from the built-in template.
+Seeking moves the simulation and the text together. The final slide lets
+you zoom through Earth for another lap.
+
 ## Falcon 9 flight film
 
 Choose **Templates → Scenes → Falcon 9 launch** and press the play icon.

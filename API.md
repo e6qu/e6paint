@@ -253,6 +253,13 @@ and `Storyboard`. Query `templates` with `"query":"scenes"` for this category.
 
 ## Templates and camera buttons
 
+For [Planets: Extended Edition](docs/planets.md), send
+`{"op":"insert_template","template":"Planets","present":true}`.
+Use toolbar `{"BeginPresentation":4}` within this deck for Venus, then
+`{"Animation":{"time_ms":88000,"playing":false}}` to pause on the airship.
+A viewport screenshot includes the simulated image. The editable document
+retains a shaded disc and the script, so playback adds no image data to it.
+
 Use `e6-app call '{"op":"templates"}'` to list layouts, schemes and frame
 counts. Add a `query` to match all terms against the layout title, category,
 description and task keywords. For example, `{"op":"templates","query":"daily scrum"}`

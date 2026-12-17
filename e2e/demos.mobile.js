@@ -257,3 +257,28 @@ test("rotate the phone with Help open and use both tool layouts", async ({page})
   await page.touchscreen.tap(36, 319);
   await expect.poll(async () => (await read(page)).tool).toBe("Rect");
 });
+
+test("fly from the delta-v map to the Venus balloon and return through the portal", async ({ page }) => {
+  await open(page, "/?demo=1#demo/planets/iris/slide/2/time/5000");
+  const board = await read(page);
+  expect(board.presentation.path).toHaveLength(24);
+  expect(board.presentation.ultrazoom).toBe(true);
+  await page.setViewportSize(landscape);
+  await checkStage(page, landscape);
+  const target = board.elements.find(e => e.text === "03 Venus");
+  await command(page, { op: "activate_button", id: target.id });
+  const state = async () => (await read(page)).presentation;
+  await expect.poll(state).toMatchObject({ index: 4, animation: { duration_ms: 100000 } });
+  const toolbar = action => command(page, { op: "toolbar", command: action });
+  await toolbar({ Animation: { time_ms: 88000, playing: false } });
+  await expect(page).toHaveURL(/#demo\/planets\/iris\/slide\/5\/time\/88000$/);
+  await page.reload();
+  await page.waitForFunction(() => window.e6paint?.command);
+  await expect.poll(state).toMatchObject({ animation: { playing: false, cue: "Lift budget" } });
+  await page.setViewportSize(portrait);
+  await checkStage(page, portrait);
+  await toolbar({ BeginPresentation: 23 });
+  await command(page, { op: "navigate", direction: "next" });
+  await expect.poll(state).toMatchObject({ index: 0, laps: 1 });
+  await expect.poll(async () => (await state()).animation?.cue).toBe("The mission");
+});

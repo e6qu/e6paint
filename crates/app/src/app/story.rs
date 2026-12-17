@@ -21,6 +21,11 @@ impl BoardApi {
         self.present_at(index, self.last_viewport);
     }
 
+    pub(super) fn planetary_survey(&self) -> bool {
+        self.deck
+            .as_deref()
+            .is_some_and(|k| k.starts_with("story:planets:"))
+    }
     pub(super) fn art(&self) -> bool {
         self.deck
             .as_deref()
@@ -262,6 +267,20 @@ impl BoardApi {
     }
     pub(super) fn play_button(&mut self, steps: Vec<e6_scene::CameraStep>) -> Result<(), String> {
         self.steps.clear();
+        // The survey map links to complete chapters, including their clocks.
+        if self.planetary_survey()
+            && let [step] = steps.as_slice()
+            && *step == e6_scene::CameraStep::fit(step.target)
+            && let Some(target) = self
+                .presentation_frames()
+                .iter()
+                .find(|f| f.id == step.target)
+            && !target.script.is_empty()
+        {
+            let clip = self.validate_script(Some(target.id), &target.script)?;
+            self.record_animation();
+            return self.start_animation(clip, None);
+        }
         // Follow a plain last-to-first link through the nested portal.
         if self.ultra()
             && let [step] = steps.as_slice()

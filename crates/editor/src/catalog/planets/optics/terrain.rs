@@ -1,0 +1,200 @@
+use super::*;
+
+// Periodic value noise keeps the longitude seam closed. Relief and albedo
+// share a seed, so seeking to a site never generates a different landscape.
+fn noise(x: f32, y: f32, n: i32, seed: i32) -> f32 {
+    let (u, v) = (x * n as f32, y * n as f32);
+    let (i, j) = (u.floor() as i32, v.floor() as i32);
+    let s = smooth(u - i as f32);
+    let t = smooth(v - j as f32);
+    let row =
+        |k| hash(i.rem_euclid(n), k + seed) * (1. - s) + hash((i + 1).rem_euclid(n), k + seed) * s;
+    row(j) * (1. - t) + row(j + 1) * t
+}
+fn terrain(u: f32, v: f32, seed: i32) -> f32 {
+    let mut total = 0.;
+    let mut amp = 0.46;
+    for n in [4, 8, 16, 32, 64, 128, 256] {
+        total += amp * (noise(u, v, n, seed + n) - 0.5);
+        amp *= 0.57;
+    }
+    total
+}
+
+pub(super) struct Atlas {
+    texture: Vec<Ink>,
+    relief: Vec<f32>,
+    pub landscape: Option<Plate>,
+}
+impl Atlas {
+    pub fn new(i: usize) -> Self {
+        let body = &BODIES[i];
+        let seed = 47 * i as i32 + 3;
+        let mut texture = Vec::with_capacity(N * N);
+        let mut relief = Vec::with_capacity(N * N);
+        for y in 0..N {
+            let v = y as f32 / N as f32;
+            let lat = v * 2. - 1.;
+            for x in 0..N {
+                let u = x as f32 / N as f32;
+                let h = terrain(u, v, seed);
+                let grain = hash(x as i32, y as i32 + seed) - 0.5;
+                let ridges = (u * (8. * TAU) + v * 29. + h * 13.).sin();
+                let mut color = light(body.tint, 0.84 + 0.8 * h + 0.08 * grain);
+                match body.name {
+                    "Earth" => {
+                        // Public domain Natural Earth polygons. See coast.py for the pinned source.
+                        const MASK: &[u8; N * N / 8] = include_bytes!("earth.mask");
+                        color = if MASK[(y * N + x) / 8] & (1 << (x % 8)) != 0 {
+                            let dry = smooth(1. - (lat.abs() - 0.40).abs() * 3.5 + h * 2.);
+                            blend([59, 112, 82], [220, 174, 109], dry)
+                        } else {
+                            blend([12, 42, 99], [39, 135, 174], smooth(h * 2. + 0.34))
+                        };
+                        if lat.abs() + h * 0.4 > 0.92 {
+                            color = WHITE;
+                        }
+                        let clouds = terrain(u + lat.sin() * 0.13, v * 3., seed + 5);
+                        color = blend(color, WHITE, smooth((clouds + 0.02) * 4.5));
+                    }
+                    "Venus" | "Titan" => {
+                        let w = terrain(u, v * 4. + h, seed + 7);
+                        color = blend(
+                            light(body.tint, 0.6 + w),
+                            [255, 225, 164],
+                            0.42 + 0.2 * ridges + h,
+                        );
+                    }
+                    "Mars" => {
+                        if lat.abs() + 0.12 * h > 0.94 {
+                            color = WHITE;
+                        }
+                        if (v - 0.51 - h * 0.075).abs() < 0.008 && (0.25..0.54).contains(&u) {
+                            color = light(color, 0.46);
+                        }
+                    }
+                    "Io" => {
+                        color = blend([255, 220, 116], [213, 47, 14], smooth(h * 4.));
+                    }
+                    "Europa" | "Ganymede" | "Titania" => {
+                        let r = (u * 27. - v * 19. + h * 3.).sin();
+                        if r.abs() < 0.045 || ridges.abs() < 0.07 {
+                            color = blend(color, [132, 65, 41], 0.56);
+                        }
+                    }
+                    "Iapetus" => {
+                        if (u * TAU).cos() + h < 0. {
+                            color = light(color, 0.27);
+                        }
+                        if lat.abs() < 0.018 {
+                            color = light(color, 1.3);
+                        }
+                    }
+                    "Pluto" => {
+                        if ((u - 0.42) * 6.).powi(2) + ((v - 0.5) * 5.).powi(2) < 0.6 + h {
+                            color = blend(color, WHITE, 0.74);
+                        }
+                    }
+                    "Charon" if lat + h * 0.38 < -0.75 => {
+                        color = blend(color, [151, 56, 36], 0.64);
+                    }
+                    _ => {}
+                }
+                texture.push(color);
+                let mountain =
+                    0.2 + 0.8 * smooth(((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 8.);
+                let flat =
+                    smooth((((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt() * 600. - 17.) / 34.);
+                let profile = match body.name {
+                    "Europa" | "Titania" | "Ganymede" => h * 43. + ridges * 4.,
+                    "Titan" | "Venus" | "Iapetus" => (h * 85. + ridges * 6.).abs(),
+                    "Io" => h * 25. + (h * 110.).max(0.),
+                    _ => h * 72. + grain * 0.25,
+                };
+                relief.push(profile * mountain * flat);
+            }
+        }
+        if !matches!(
+            body.name,
+            "Earth" | "Venus" | "Titan" | "Europa" | "Eris" | "Makemake"
+        ) {
+            for j in 0..850 {
+                let px = (hash(j, seed) * 512.) as i32;
+                let py = (hash(j, seed + 4) * 512.) as i32;
+                let r = 1 + (hash(j, seed + 7).powi(7) * 12.) as i32;
+                for y in (py - r).max(0)..=(py + r).min(511) {
+                    for x in px - r..=px + r {
+                        let d = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt() / r as f32;
+                        if d > 1. {
+                            continue;
+                        }
+                        let c = &mut texture[y as usize * N + x.rem_euclid(512) as usize];
+                        let k = if body.name == "Io" {
+                            if d < 0.7 { 0.24 } else { 0.87 }
+                        } else if d > 0.83 {
+                            1.33
+                        } else {
+                            0.85 + 0.31 * (x - px + y - py) as f32 / r as f32
+                        };
+                        *c = light(*c, k);
+                    }
+                }
+            }
+        }
+        Self {
+            texture,
+            relief,
+            landscape: None,
+        }
+    }
+    pub fn color(&self, u: f32, v: f32) -> Ink {
+        let x = (u.rem_euclid(1.) * N as f32) as usize % N;
+        let y = (((v + 1.) * C) as usize).min(N - 1);
+        self.texture[y * N + x]
+    }
+    pub fn height(&self, x: f32, y: f32) -> f32 {
+        let grid =
+            |f: f32| ((f * N as f32 / 600. + C).round() as i32).rem_euclid(N as i32) as usize;
+        self.relief[grid(y) * N + grid(x)]
+    }
+    pub fn radar(&self, t: f32, mountains: bool) -> Plate {
+        let mut p = Plate::new();
+        let sweep = t / 7. * TAU;
+        let (s, c) = sweep.sin_cos();
+        for y in 0..N {
+            for x in 0..N {
+                let (u, v) = (x as f32 - C, y as f32 - C);
+                let d = (u * u + v * v).sqrt();
+                let h = self.relief[y * N + x];
+                let grade = h - self.relief[y * N + x.saturating_sub(1)];
+                let speckle = 0.62 + 0.72 * hash(x as i32, y as i32);
+                let dot = (u * c + v * s).max(0.) / d.max(1.);
+                let mut value = (0.35 + 0.24 * grade + 0.014 * h) * speckle;
+                if mountains && h > 8. {
+                    value += 0.23;
+                }
+                let mut color = blend(
+                    DARK,
+                    if mountains { [255, 222, 164] } else { ICE },
+                    value + dot.powi(20) * 0.32,
+                );
+                if !mountains && d > 234. {
+                    color = light(color, 0.26);
+                }
+                p.pixel(x as i32, y as i32, color);
+            }
+        }
+        if !mountains {
+            for j in 1..=5 {
+                p.ring(C, C, 50. * N as f32 / 600. * j as f32, [142, 215, 215]);
+            }
+            p.line((C, C), (C + c * 234., C + s * 234.), 1., WHITE);
+            p.ring(C, C, 10., GOLD);
+            p.disc(C, C, 3., GOLD);
+        } else {
+            let y = (t / 9.) * 512.;
+            p.line((0., y), (512., y), 1., GOLD);
+        }
+        p
+    }
+}

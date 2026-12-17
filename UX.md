@@ -141,6 +141,7 @@ Press the play icon on a presentation tile to insert it and start presenting.
 
 | Template | How to explore |
 | --- | --- |
+| Planets: Extended Edition | Follow the [delta-v map](docs/planets.md) through 20 landings and a Venus airship flight. Pick a world or open the cue menu for radar, descent and takeoff. |
 | Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
 | Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |
 | Falcon 9 launch | Follow [Demo-2](ANIMATION.md#falcon-9-flight-film) from Kennedy to the space station. Jump to any of 40 shots, from the engine layout to Dragon’s final approach and docking. |

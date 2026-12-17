@@ -205,6 +205,7 @@ pub struct BoardApi {
     present: Option<usize>,
     /// Animated camera transition (present mode and future fit animations).
     animation: Option<animation::Animation>,
+    survey: std::cell::RefCell<e6_editor::catalog::planets::Survey>,
     camera_tween: Option<CameraTween>,
     camera: Camera,
     hud: HudState,
@@ -379,6 +380,7 @@ impl BoardApi {
             editing_focused: false,
             present: None,
             animation: None,
+            survey: Default::default(),
             camera_tween: None,
             camera: Camera::default(),
 

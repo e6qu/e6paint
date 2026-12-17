@@ -76,7 +76,7 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> u
     if let Some((_, Some(clip))) = current {
         let fraction = if scrub.is_some() {
             at - page as f32
-        } else if t == Preset::LaunchSequence || clip.mode.recursive() {
+        } else if matches!(t, Preset::LaunchSequence | Preset::Planets) || clip.mode.recursive() {
             0.
         } else {
             1.

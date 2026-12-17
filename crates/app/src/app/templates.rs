@@ -24,7 +24,7 @@ impl BoardApi {
         &mut self,
         mut elements: Vec<Element>,
         size: Size,
-        _template: Option<Preset>,
+        template: Option<Preset>,
         scheme: Scheme,
         present: bool,
     ) -> Result<Vec<ElementId>, String> {
@@ -112,9 +112,13 @@ impl BoardApi {
         }
         let root = *frames.first().ok_or("Template needs a frame")?;
         #[cfg(target_arch = "wasm32")]
-        if let Some(template) = _template {
+        if let Some(template) = template {
             self.links
                 .register(template, scheme, ids.values().copied().collect(), &frames);
+        }
+        if template == Some(Preset::Planets) {
+            let path = deck.as_deref().ok_or("Missing survey path")?;
+            self.doc.set_deck_infinite(path, true).map_err(api::error)?;
         }
         self.doc.commit();
         self.dirty = true;

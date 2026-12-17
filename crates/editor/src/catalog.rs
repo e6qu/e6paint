@@ -7,6 +7,7 @@ use e6_scene::{
 };
 
 mod agile;
+pub mod planets;
 mod stories;
 pub use stories::{ULTRA, art_inset, inset, looping_camera_step};
 
@@ -28,6 +29,7 @@ pub enum Preset {
     OceanExplorer,
     StageCues,
     LaunchSequence,
+    Planets,
     Storyboard,
     Standup,
     Flowchart,
@@ -109,11 +111,12 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 impl Preset {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::UltraZoom,
         Self::TopicMap,
         Self::Pitch,
         Self::InfiniteArt,
+        Self::Planets,
         Self::Cutscene,
         Self::LinkedAnimation,
         Self::InfiniteZoom,
@@ -134,6 +137,7 @@ impl Preset {
     /// Stable URL segments, independent of gallery copy or display order.
     pub fn slug(self) -> &'static str {
         match self {
+            Self::Planets => "planets",
             Self::OceanExplorer => "ocean-explorer",
             Self::StageCues => "stage-cues",
             Self::LaunchSequence => "launch-sequence",
@@ -159,6 +163,7 @@ impl Preset {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::Planets => "Planets: Extended Edition",
             Self::OceanExplorer => "Ocean explorer",
             Self::StageCues => "Stage cues",
             Self::LaunchSequence => "Falcon 9 launch",
@@ -188,12 +193,17 @@ impl Preset {
                 "Scenes"
             }
             Self::Cutscene | Self::LinkedAnimation | Self::InfiniteZoom => "Animation",
-            Self::InfiniteArt | Self::Pitch | Self::TopicMap | Self::UltraZoom => "Presentations",
+            Self::Planets | Self::InfiniteArt | Self::Pitch | Self::TopicMap | Self::UltraZoom => {
+                "Presentations"
+            }
             _ => "Diagrams",
         }
     }
     pub fn description(self) -> &'static str {
         match self {
+            Self::Planets => {
+                "Fly a delta-v map to 20 landing sites and float above Venus in 22 minutes."
+            }
             Self::OceanExplorer => "Choose a dive, explore a habitat and return to the surface.",
             Self::StageCues => "Trigger a spin, bounce or close-up from the stage.",
             Self::LaunchSequence => {
@@ -223,6 +233,9 @@ impl Preset {
             return true;
         }
         let keywords = match self {
+            Self::Planets => {
+                "prezi infinite zoom orbit solar system space astronomy rocket flight planet radar mission isru"
+            }
             Self::LaunchSequence => {
                 "keyframes cinematic motion scene animation automatic rocket sequence spacex flight nasa script cues"
             }
@@ -267,6 +280,7 @@ impl Preset {
             Self::OceanExplorer => l.ocean(),
             Self::StageCues => l.cues(),
             Self::LaunchSequence => l.launch(),
+            Self::Planets => l.planets(),
             Self::Storyboard => l.storyboard(),
             Self::Cutscene => l.cutscene(),
             Self::LinkedAnimation => l.relay(),
