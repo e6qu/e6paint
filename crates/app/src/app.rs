@@ -205,6 +205,7 @@ pub struct BoardApi {
     present: Option<usize>,
     /// Animated camera transition (present mode and future fit animations).
     animation: Option<animation::Animation>,
+    shaders: std::cell::RefCell<e6_editor::animation::ShaderCache>,
     survey: std::cell::RefCell<e6_editor::catalog::planets::Survey>,
     camera_tween: Option<CameraTween>,
     camera: Camera,
@@ -380,6 +381,7 @@ impl BoardApi {
             editing_focused: false,
             present: None,
             animation: None,
+            shaders: Default::default(),
             survey: Default::default(),
             camera_tween: None,
             camera: Camera::default(),
@@ -4537,6 +4539,7 @@ impl BoardApi {
             }
             let mut elements = elements;
             if let Err(message) = self.filter_slide(&mut elements) {
+                self.exit_present();
                 self.fail(message);
                 return;
             }

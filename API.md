@@ -377,6 +377,17 @@ practice artwork, drafts and progress in memory. A new host starts fresh.
 
 ## Animation programs
 
+To inspect an animated shader, send
+`{"op":"insert_template","template":"ShaderLab","present":true}`.
+Choose an ID in `frames` and use `get_script` to edit its `named_script`.
+The fifth frame (`frames[4]`) is the Ink fluid simulation. Change
+`dyeA(x, y)` to `dyeA(1.0 - x, y)` to mirror the first dye horizontally.
+Pass the edited source to `check_script`, then `preview_script`
+with `time_ms: 3800`. Capture the result with
+`{"op":"screenshot","scope":"viewport"}`. Checking validates syntax and
+targets. Rendering also checks the arithmetic at the sampled time. Use
+`set_script` to save. See [shader inputs and examples](ANIMATION.md#fragment-shaders).
+
 Use the [animation language](ANIMATION.md) for a single scene and write
 general board automation in your own client. The following example uses
 JavaScript to insert a Kanban board, find a card by its text and animate it

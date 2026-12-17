@@ -490,6 +490,9 @@ pub(super) fn framing(
         if width < 0.7 {
             continue;
         }
+        if super::gallery::preview_image(&p, e, &project) {
+            continue;
+        }
         if e.kind != ElementKind::Text && e.color >> 24 > 0 {
             let points = e
                 .diagram

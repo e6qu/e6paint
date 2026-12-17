@@ -642,7 +642,7 @@ fn navigate_and_search_match_the_presentation_path() -> TestResult<()> {
 fn catalog_inserts_editable_objects_as_one_undo_unit() -> TestResult<()> {
     let list = run(&mut BoardApi::empty(), json!({"op":"templates"}))?;
     let templates = list["templates"].as_array().ok_or("missing catalog")?;
-    assert_eq!(templates.len(), 21);
+    assert_eq!(templates.len(), 22);
     assert_eq!(
         list["schemes"].as_array().ok_or("missing schemes")?.len(),
         4
@@ -1721,6 +1721,50 @@ fn named_edits_validate_before_changing_the_selection_or_creating_a_layer() -> T
     assert_eq!(layers[0]["reference"], "@proposal");
     assert_eq!(layers[0]["bounds"]["min"]["x"], 10.);
     assert_eq!(layers[0]["font_size"], 32.);
+    Ok(())
+}
+
+#[test]
+fn shader_lab_seeks_reproducibly_and_keeps_source_editable() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    make(&mut api, "Rect", 40)?;
+    let result = run(
+        &mut api,
+        json!({"op":"insert_template","template":"ShaderLab","present":true}),
+    )?;
+    let frames = result["frames"].as_array().ok_or("missing shader slides")?;
+    assert_eq!(frames.len(), e6_editor::catalog::SHADERS.len());
+    for id in frames {
+        let script = run(&mut api, json!({"op":"get_script", "id":id}))?;
+        let source = script["named_script"].as_str().ok_or("missing source")?;
+        assert!(source.contains("shader id=@"));
+        let check = run(
+            &mut api,
+            json!({"op":"check_script","id":id,"source":source}),
+        )?;
+        assert_eq!(check["duration_ms"], 10000);
+    }
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"BeginPresentation":4}}),
+    )?;
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["presentation"]["animation"]["cue"], "Ink");
+    let original = snapshot(&mut api)?.elements();
+    let mut shot = |time: u32| -> TestResult<Value> {
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"Animation":{"time_ms":time,"playing":false}}}),
+        )?;
+        let image = run(&mut api, json!({"op":"screenshot","scope":"viewport"}))?;
+        Ok(image["base64"].clone())
+    };
+    // These times have matching panel poses but different fragment inputs.
+    let first = shot(1200)?;
+    let late = shot(8800)?;
+    assert!(first.is_string() && first != late && shot(1200)? == first);
+    assert_eq!(original, snapshot(&mut api)?.elements());
     Ok(())
 }
 

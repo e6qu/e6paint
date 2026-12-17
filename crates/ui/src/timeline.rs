@@ -37,6 +37,8 @@ pub(super) struct Studio {
     start_ms: u32,
     drag: Option<(usize, usize, u32)>,
     event_label: String,
+    shader_error: Option<String>,
+    shader_surface: Option<ElementId>,
     tint: [u8; 3],
 }
 impl Studio {
@@ -245,11 +247,114 @@ impl Studio {
             });
         });
     }
+    fn shader_picker(&mut self, ui: &mut Ui, view: &BoardView<'_>, clip: &Timeline) {
+        use e6_editor::catalog::SHADERS;
+        ui.set_width((ui.ctx().content_rect().width() - 42.).clamp(210., 264.));
+        let Some(frame) = view.elements.iter().find(|e| e.id == clip.frame) else {
+            ui.label("Choose a frame first.");
+            return;
+        };
+        let surfaces: Vec<_> = view
+            .elements
+            .iter()
+            .filter(|e| {
+                !e.hidden
+                    && frame.bounds.contains(e.bounds.center())
+                    && e6_editor::animation::Shader::accepts(e)
+            })
+            .collect();
+        let Some(first) = surfaces.first() else {
+            ui.label("Draw an empty rectangle or ellipse inside this frame.");
+            return;
+        };
+        let start = self.ms;
+        let end = (start + 10000).min(600000);
+        if start >= end {
+            ui.label("Move the playhead before 600000 ms.");
+            return;
+        }
+        let taken = |id| {
+            clip.events.iter().any(|(ms, action)| {
+                *ms == start && matches!(action, Action::Shader { target, .. } if *target == id)
+            })
+        };
+        let mut selected = surfaces
+            .iter()
+            .find(|e| Some(e.id) == self.shader_surface)
+            .or_else(|| surfaces.iter().find(|e| !taken(e.id)))
+            .unwrap_or(first);
+        ui.horizontal(|ui| {
+            if surfaces.len() == 1 {
+                ui.add(egui::Label::new(selected.reference()).truncate());
+            } else {
+                egui::ComboBox::from_id_salt("shader surface")
+                    .selected_text(selected.reference())
+                    .width(150.)
+                    .show_ui(ui, |ui| {
+                        for surface in &surfaces {
+                            if ui
+                                .selectable_label(selected.id == surface.id, surface.reference())
+                                .clicked()
+                            {
+                                self.shader_surface = Some(surface.id);
+                                self.shader_error = None;
+                                selected = surface;
+                            }
+                        }
+                    });
+            }
+            ui.weak(format!("{start} ms"));
+        });
+        if taken(selected.id) {
+            ui.weak("Edit this shader in Code or scrub to another start time.");
+            return;
+        }
+        if let Some(message) = &self.shader_error {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
+        let height = (ui.ctx().content_rect().height() * 0.46).clamp(96., 328.);
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("shader presets")
+            .max_height(height)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(5., 5.);
+                let width = ((ui.available_width() - 16.) / 3.).floor();
+                for row in SHADERS.chunks(3) {
+                    ui.horizontal(|ui| {
+                        for example in row {
+                            if !shader_tile(ui, example, width) {
+                                continue;
+                            }
+                            let draft = format!(
+                                "{}\nshader id={} start={start} end={end}\n{}\nend\n",
+                                self.source,
+                                selected.reference(),
+                                example.body
+                            );
+                            match resolve(&draft, view.elements)
+                                .and_then(|s| compile(&s))
+                                .and_then(|clip| clip.check(None, view.elements))
+                            {
+                                Ok(()) => {
+                                    self.source = draft;
+                                    self.shader_error = None;
+                                    ui.close();
+                                }
+                                Err(message) => self.shader_error = Some(message),
+                            }
+                        }
+                    });
+                }
+            });
+    }
+
     fn editor(&mut self, ui: &mut Ui, view: &BoardView<'_>, narrow: bool) {
+        let parsed = resolve(&self.source, view.elements).and_then(|s| compile(&s));
         ui.horizontal_wrapped(|ui| {
             ui.strong("Script");
-            let taken = resolve(&self.source, view.elements)
-                .and_then(|s| compile(&s))
+            let taken = parsed
+                .as_ref()
                 .is_ok_and(|clip| clip.cues().any(|(t, _)| t == self.ms));
             if ui
                 .add_enabled(!taken, egui::Button::new("+ Cue"))
@@ -272,8 +377,21 @@ impl Studio {
                         }
                     });
             });
+            if ui
+                .menu_button("+ Shader", |ui| {
+                    if let Ok(clip) = &parsed {
+                        self.shader_picker(ui, view, clip);
+                    } else {
+                        ui.label("Correct the script first.");
+                    }
+                })
+                .response
+                .clicked()
+            {
+                self.shader_error = None;
+            }
             ui.menu_button("Examples", |ui| {
-                if let Ok(clip) = resolve(&self.source, view.elements).and_then(|s| compile(&s)) {
+                if let Ok(clip) = &parsed {
                     for (title, script) in EXAMPLES {
                         if ui
                             .button(title)
@@ -290,11 +408,45 @@ impl Studio {
                 }
             });
         });
+        let mut preview = |ui: &mut Ui| {
+            if let Ok(clip) = &parsed
+                && clip.has_shaders()
+                && clip.check(None, view.elements).is_ok()
+                && let Some(stage) = view.elements.iter().find(|e| e.id == clip.frame)
+            {
+                ui.horizontal(|ui| {
+                    ui.strong("Preview");
+                    ui.add(egui::Slider::new(&mut self.ms, 0..=clip.duration()).suffix(" ms"));
+                });
+                let w = ui.available_width();
+                let (r, _) =
+                    ui.allocate_exact_size(vec2(w, (w * 0.5625).min(154.)), egui::Sense::hover());
+                super::gallery::paint_stage(
+                    ui,
+                    ui.scope_id(),
+                    r,
+                    stage.bounds,
+                    view.elements,
+                    Some((clip, self.ms)),
+                );
+                ui.separator();
+            }
+        };
         let help = |ui: &mut Ui| {
             ui.strong("Key format");
             ui.monospace("at ms=time scale=zoom turn=degrees\nx=widths y=heights curve=style");
             ui.label("Use after for relative time. Turn is in degrees. X and Y are fractions of the frame.");
             ui.label("Curves · smooth, linear, in, out, hold");
+            ui.separator();
+            ui.strong("Fragment shaders");
+            ui.monospace("shader id=@panel start=0 end=5000\nfloat a = sin(time + p.x);\nreturn vec3(uv.x, uv.y, 0.5 + 0.5*a);\nend");
+            ui.label("Use + Shader for presets. Each pixel has uv.x and uv.y from 0 to 1, centred p.x and p.y, time in seconds and progress from 0 to 1. Shader angles use radians.");
+            ui.separator();
+            ui.label("Use noise(x,y) for smooth variation and fbm(x,y) for four layers of detail.");
+            ui.monospace(
+                "float a = dyeA(uv.x, uv.y);\nfloat b = dyeB(uv.x, uv.y);\nreturn vec3(b, a, a);",
+            );
+            ui.label("Ink simulates two dyes. Sample current speed with length(flowX(x,y), flowY(x,y)). The simulation follows progress.");
             ui.separator();
             ui.strong("Tracks and playback");
             ui.monospace("frame id=@frame1\ncamera\nat ms=0\nat ms=1200 scale=2 turn=15 curve=out\nobject id=@sun\nafter ms=900 turn=360 x=0.2");
@@ -324,6 +476,7 @@ impl Studio {
                 });
         };
         if narrow {
+            preview(ui);
             input(ui);
             ui.collapsing("Script reference", help);
         } else {
@@ -331,9 +484,14 @@ impl Studio {
                 ui.vertical(&mut input);
                 ui.vertical(|ui| {
                     ui.set_width(268.);
+                    preview(ui);
                     egui::ScrollArea::vertical()
                         .id_salt("syntax")
-                        .max_height(410.)
+                        .max_height(if parsed.as_ref().is_ok_and(|clip| clip.has_shaders()) {
+                            235.
+                        } else {
+                            410.
+                        })
                         .show(ui, help);
                 });
             });
@@ -372,7 +530,18 @@ impl Studio {
                 .filter(|e| e.id == frame.id || frame.bounds.contains(e.bounds.center()))
                 .cloned()
                 .collect::<Vec<_>>();
-            clip.transform(state.ms, frame.bounds, &mut visible);
+            if let Err(message) = super::gallery::sample_preview(
+                ui,
+                ui.scope_id(),
+                clip,
+                state.ms,
+                frame.bounds,
+                &mut visible,
+            ) {
+                state.clock = None;
+                ui.colored_label(ui.visuals().error_fg_color, message);
+                return;
+            }
             let lane = &clip.tracks[state.track];
             let cam = lane.sample(state.ms);
             let object = lane
@@ -658,6 +827,9 @@ impl Studio {
                             format!("{} · {}", name(view, *id), if *v { "Show" } else { "Hide" })
                         }
                         Action::Color(id, c) => format!("{} · {c:08X}", name(view, *id)),
+                        Action::Shader { target, .. } => {
+                            format!("{} · Shader", name(view, *target))
+                        }
                         Action::Timer { target, .. } => format!("{} · Timer", name(view, *target)),
                     };
                     ui.horizontal(|ui| {
@@ -964,6 +1136,64 @@ impl Studio {
             });
     }
 }
+fn shader_tile(ui: &mut Ui, sample: &e6_editor::catalog::ShaderExample, width: f32) -> bool {
+    let (area, response) =
+        ui.allocate_exact_size(vec2(width, width * 0.72 + 21.), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, sample.title));
+    if !ui.is_rect_visible(area) {
+        return false;
+    }
+    let id = egui::Id::unique("shader thumbnail").with(sample.title);
+    let tex = if let Some(tex) = ui.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        tex
+    } else {
+        let asset = match sample.swatch() {
+            Ok(asset) => asset,
+            Err(error) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+                return false;
+            }
+        };
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [asset.width as usize, asset.height as usize],
+            &asset.rgba,
+        );
+        let tex = ui
+            .ctx()
+            .load_texture(sample.title, image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, tex.clone()));
+        tex
+    };
+    let mut tile = area;
+    tile.max.y -= 21.;
+    let visuals = ui.style().interact(&response);
+    ui.painter().rect_filled(area, 5., visuals.weak_bg_fill);
+    ui.painter()
+        .rect_filled(tile, 5., Color32::from_rgb(10, 12, 25));
+    let crop = (1. - tile.height() / width * 1.2) * 0.5;
+    egui::Image::new(&tex)
+        .uv(Rect::from_min_max(
+            egui::pos2(0., crop),
+            egui::pos2(1., 1. - crop),
+        ))
+        .corner_radius(5.)
+        .paint_at(ui, tile);
+    ui.painter().text(
+        area.center_bottom() - vec2(0., 11.),
+        Align2::CENTER_CENTER,
+        sample.title,
+        FontId::proportional(12.),
+        visuals.text_color(),
+    );
+    response
+        .on_hover_ui(|ui| {
+            ui.set_max_width(184.);
+            ui.strong(sample.technique);
+            ui.label(sample.description);
+        })
+        .clicked()
+}
+
 fn name(view: &BoardView<'_>, id: ElementId) -> String {
     view.elements
         .iter()
@@ -1178,9 +1408,8 @@ fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, width: f32) -> std::sync::Ar
                 Color32::from_rgb(170, 178, 205)
             } else {
                 match token.trim() {
-                    "frame" | "camera" | "object" | "group" | "next" => {
-                        Color32::from_rgb(174, 242, 231)
-                    }
+                    "frame" | "camera" | "object" | "group" | "next" | "shader" | "float"
+                    | "return" => Color32::from_rgb(174, 242, 231),
                     "at" | "after" | "position" | "cue" | "locator" | "caption" | "wait"
                     | "timer" | "show" | "hide" | "text" | "color" | "let" | "loop" | "repeat"
                     | "end" => Color32::from_rgb(198, 180, 255),

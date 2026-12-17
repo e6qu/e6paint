@@ -15,6 +15,14 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
 - **Present** — Try [the template gallery](https://e6qu.github.io/e6paint/?demo=1)
   and press Play on a presentation. The demo is temporary. To keep a layout,
   open **Templates** on your own board and insert it there.
+- **Paint with code** — Play [Shader Lab](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/1)
+  for 20 linked effects. Jump to [Fire](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/4),
+  [Ink](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/5),
+  [Fog](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/6)
+  [Terrain](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/7),
+  [Kaleido](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/13)
+  or [Tunnel](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/20).
+  Use **Animation → Code → + Shader** to [animate a shape](ANIMATION.md#fragment-shaders).
 - **Explore** — [Planets: Extended Edition](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/1)
   runs for 24 minutes 50 seconds. Press Space to start. Follow the clocks, fuel
   and mass through 20 landings and a Venus balloon flight. The [mission notes](docs/planets.md)

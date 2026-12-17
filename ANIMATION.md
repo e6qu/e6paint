@@ -207,6 +207,7 @@ loops require zero shear on the first and last camera poses.
 | `text id=@name ms=time words=label` | Replace a display label. Use a single line. Whitespace separates words and # starts a comment. |
 | `show id=@name ms=time` or `hide id=@name ms=time` | Switch display visibility. Start with a visible board object. |
 | `color id=@name ms=time hex=RRGGBB` | Set the object's primary color. AARRGGBB adds alpha. Omit the hash. |
+| `shader id=@name start=ms end=ms` … `end` | Paint a rectangle or ellipse with a [fragment shader](#fragment-shaders). |
 | `timer id=@name start=ms end=ms from=seconds to=seconds` | Interpolate a signed minutes and seconds label between two playhead times in ms. Values are whole seconds within ±86400. |
 | `at ms=time [scale=factor] [turn=degrees] [x=widths] [y=heights] [curve=style] [shear=ratio]` | Reach this pose at a whole millisecond from the scene start. Keys on a track must increase in time. |
 | `after ms=time [scale=factor] [turn=degrees] [x=widths] [y=heights] [curve=style] [shear=ratio]` | Add milliseconds to the last key on this track, or to zero on a new track. Only time is relative. |
@@ -271,6 +272,150 @@ network access. Limits are 32 KiB of source, 32 tracks, 1,024 moving objects,
 expanded instructions and 600,000 ms per scene. Loops and links need at least
 100 ms. For general board automation, run JavaScript in your own client
 through the [board API](API.md#animation-programs).
+
+## Fragment shaders
+
+[Play Shader Lab](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/1)
+or insert **Shader Lab** from **Templates** to keep an editable copy. **Silk**
+bends waves into folds. **Eclipse** measures distance from a ring to light
+its edge. **Isobaths** slices a moving field into depth contours. Each slide
+runs for ten seconds. The full sequence lasts 3 minutes 20 seconds.
+Open a scene below to try one technique. To edit an existing effect, change
+the formula in **Animation → Code**. To add a new effect, scrub to a new
+start time, open **+ Shader**, choose the surface and select a thumbnail.
+
+| Scene | What to change in Code |
+| --- | --- |
+| [Fire](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/4) | Change `time * 1.45` to `time * 0.6` to slow the turbulent flames and sparks. |
+| [Ink](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/5) | Two jets inject dye into a simulated fluid. Swap `dyeA` and `dyeB` to exchange their colors. |
+| [Fog](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/6) | Raise the mist by changing `y - 0.41` to `y - 0.58` in the bank formula. |
+| [Terrain](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/7) | Change the final `0.12` in the height formula to `0.23` to flood the lowlands. The slope comes from two nearby height samples. |
+| [Aurora](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/8) | Change `u * 18.0` to `u * 6.0` to broaden the light columns. |
+| [Dissolve](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/9) | Replace `uv.x` with `uv.y` to uncover the striped sun vertically. On your own slide, put the artwork you want to reveal behind the surface. |
+
+Fire, Fog, Terrain and Aurora use procedural patterns. Ink computes velocity
+and transports two dyes on a grid. Terrain is a shaded overhead height map.
+
+### Light, motion and patterns
+
+| Scene | What to change in Code |
+| --- | --- |
+| [Caustics](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/10) | Lower both `13.0` factors to `7.0` to widen the pools of light. |
+| [Chrome](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/11) | Change `8.0 * rx` to `16.0 * rx` to double the reflected strips of light. |
+| [Metaballs](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/12) | Increase the first field’s numerator from `0.14` to `0.22` so it reaches its neighbors sooner. |
+| [Kaleido](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/13) | Replace `pi / 5.0` with `pi / 3.0` to fold the motif into six wedges. |
+| [Warp](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/14) | Reduce `216.0` to `108.0` to halve the number of star lanes. |
+| [Radar](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/15) | Set `time * 1.8` to `time * 0.9` to halve the sweep speed. |
+| [Circuit](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/16) | Change both `7.0` factors to `4.0` to draw a larger Truchet tile pattern. |
+| [Halftone](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/17) | Lower `ink * 0.62` to `ink * 0.38` to leave more paper between dots. |
+| [Rain](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/18) | Change `x + 0.16 * y` to `x - 0.16 * y` to reverse the wind over the skyline. |
+| [Arcs](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/19) | Increase `0.34 * fine` to `0.7 * fine` for a more jagged discharge. |
+| [Tunnel](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/20) | Change `z * 1.5 + t * 2.0` to `z * 1.5 - t * 2.0` to reverse the rings. |
+
+### Paint your first wave
+
+1. Draw an empty rectangle or ellipse inside a slide. Keep labels in separate
+   objects. Open the slide’s **Animation → Code**.
+2. Choose **+ Shader** and select **Silk** under the shape’s name. This inserts a
+   ten-second effect at the playhead. Keep the `shader` line and its `end`.
+   Replace the lines between them with the three lines below.
+
+```text
+float phase = 2.0 * pi * progress;
+float wave = 0.5 + 0.5 * sin(12.0 * p.x - phase);
+return vec3(wave, uv.y, 1.0 - wave);
+```
+
+3. Drag the preview slider. Red and blue bands move right. Green increases
+   toward the top. Change `12.0` to `24.0` for twice as many bands, or change
+   `- phase` to `+ phase` to reverse them.
+4. Save the animation and present the slide. The shape stays editable with
+   its original fill on the board. During playback the effect follows object
+   motion and the camera. Use `loop mode=repeat` for continuous motion.
+
+Here is a complete example for a frame called `@frame1` and a shape called
+`@panel`. A pulse reveals the shape’s color while the panel turns.
+
+```text
+frame id=@frame1
+loop mode=pingpong
+shader id=@panel start=0 end=4000
+float d = length(p.x, p.y);
+float ring = 1.0 - smoothstep(0.0, 0.2, abs(d - progress));
+return vec4(base.r, base.g, base.b, 0.2 + 0.8 * ring);
+end
+object id=@panel
+at ms=0
+at ms=4000 turn=15 scale=0.85
+```
+
+### Shader language
+
+The shader body uses a small GLSL-style expression language. Declare each
+local once with `float name = expression;`. End with `return vec3(r,g,b);`
+for opaque RGB or `return vec4(r,g,b,a);` for straight alpha. Components
+clamp to 0–1. Use decimal numbers, parentheses and `+ - * /`. A hash starts
+a comment. Each shader has its own variables. Timeline variables can set
+`start` and `end` but do not enter the body.
+
+| Input | Meaning |
+| --- | --- |
+| `uv.x`, `uv.y` | Pixel centers from 0 to 1, measured from the bottom left. |
+| `p.x`, `p.y` | Centered coordinates in half-heights. Y runs from −1 to 1. X accounts for the surface aspect ratio so circles stay round. |
+| `time`, `progress` | Seconds since this block started and the fraction elapsed from 0 to 1. The header uses absolute milliseconds. |
+| `base.r`, `base.g`, `base.b`, `base.a` | Shape color after any `color` events at this time. |
+| `pi` | Half a turn in radians. Shader trigonometry uses radians. Timeline angles use degrees. |
+
+- One argument — `sin`, `cos`, `abs`, `sqrt`, `floor`, `fract`, `exp`, `log`.
+- Two arguments — `min`, `max`, `pow`, `atan(y,x)`, `length(x,y)`,
+  `step(edge,value)` and `mod(value,divisor)`.
+- Three arguments — `clamp(value,low,high)`, `mix(a,b,fraction)` and
+  `smoothstep(low,high,value)`.
+
+### Noise and fluid fields
+
+`noise(x,y)` returns smooth value noise from 0 to 1. `fbm(x,y)` combines four
+rotated noise layers of increasing frequency and decreasing amplitude.
+Multiply coordinates to shrink details or add time to move the pattern.
+For example, `fbm(uv.x * 4.0, uv.y * 6.0 - time)` drifts upward.
+
+`dyeA(u,v)` and `dyeB(u,v)` return the two dye concentrations from 0 to 1.
+`flowX(u,v)` and `flowY(u,v)` return signed velocity components in grid
+cells per simulation step. All four functions sample the same 80 × 80 tank
+with bilinear interpolation. Coordinates outside 0–1 clamp to its edges.
+
+To see the flow itself, replace the body of **Ink** with the following lines.
+Fast currents brighten, and the color shows which dye they carry.
+
+```text
+float x = uv.x;
+float y = uv.y;
+float speed = length(flowX(x,y), flowY(x,y));
+float shine = smoothstep(0.0, 1.8, speed);
+return vec3(dyeB(x,y), shine, dyeA(x,y));
+```
+
+The two jets follow fixed paths. You control the sampling, colors and
+duration. The solver advances 250 steps over the block. Increase the
+duration to slow it down. Scrubbing back restores the same flow at the same
+progress. A shader can use up to 16 distinct field samples per pixel.
+Each `fbm` costs four samples. The other field functions cost one each.
+
+### Timing and limits
+
+Before the first block the shape has its board appearance. Each new block
+replaces the preceding one on that shape and holds its final sample after
+`end`. A `hide` event hides the entire surface. Use a separate object for
+`text` or `timer` events. Invalid arithmetic such as division by zero reports
+the surface and time. Use a positive denominator such as `max(d,0.001)`
+when measuring from a center.
+
+The portable CPU interpreter supports two surfaces and eight blocks per
+clip. Each body allows 4,096 ASCII bytes, 96 compiled operations and 20
+levels of expression nesting. Samples are 40 ms apart, with the exact end
+sample retained. The longest edge is 384 pixels in playback and 192 in
+previews. Full GLSL programs, loops inside shaders, textures and vertex
+shaders are unsupported.
 
 ## Infinite zoom and linked scenes
 

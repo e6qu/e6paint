@@ -1384,7 +1384,7 @@ mod tests {
             assert_eq!(rims.len(), 2);
             for ms in (0..=clip.duration()).step_by(100) {
                 let mut pose = originals.clone();
-                clip.transform(ms, frame.bounds, &mut pose);
+                clip.transform(ms, frame.bounds, &mut pose)?;
                 if i == 0 {
                     let rim = &pose[rims[1]];
                     assert_eq!(rim.rotation, 0.);

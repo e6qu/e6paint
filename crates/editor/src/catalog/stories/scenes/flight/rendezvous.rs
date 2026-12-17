@@ -271,7 +271,7 @@ mod tests {
         let mut last = f32::INFINITY;
         for t in (0..=clip.duration()).step_by(100) {
             let mut pose = originals.clone();
-            clip.transform(t, stage.bounds, &mut pose);
+            clip.transform(t, stage.bounds, &mut pose)?;
             let face = pose[1].bounds;
             let gap = ring.bounds.min.x - face.center().x - face.size().height * 0.5;
             assert!((face.center().y - ring.bounds.center().y).abs() < 0.001);

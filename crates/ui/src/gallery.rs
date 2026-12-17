@@ -66,14 +66,7 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> u
         || Aabb::from_min_size(Point::ZERO, cover.layout.size),
         |p| p.0,
     );
-    let size = bounds.size();
-    let scale = (r.width() / size.width).min(r.height() / size.height);
-    let center = bounds.center();
-    let crop = Rect::from_center_size(r.center(), vec2(size.width, size.height) * scale);
-    let painter = painter.with_clip_rect(crop.intersect(painter.clip_rect()));
-    let mut sample = std::borrow::Cow::Borrowed(cover.layout.elements.as_slice());
-    let mut camera = e6_editor::animation::Key::ZERO;
-    if let Some((_, Some(clip))) = current {
+    let sample = current.and_then(|(_, clip)| clip.as_ref()).map(|clip| {
         let fraction = if scrub.is_some() {
             at - page as f32
         } else if matches!(t, Preset::LaunchSequence | Preset::Planets) || clip.mode.recursive() {
@@ -82,12 +75,59 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> u
             1.
         };
         let ms = (fraction * clip.duration() as f32) as u32;
+        (clip, ms)
+    });
+    paint_stage(ui, key, r, bounds, &cover.layout.elements, sample);
+    if let Some(frac) = scrub
+        && count > 0
+    {
+        let size = bounds.size();
+        let k = (r.width() / size.width).min(r.height() / size.height);
+        let crop = Rect::from_center_size(r.center(), vec2(size.width, size.height) * k);
+        painter.rect_filled(
+            Rect::from_min_size(
+                crop.left_bottom() - vec2(0., 3.),
+                vec2(frac * crop.width(), 3.),
+            ),
+            0.,
+            ACCENT,
+        );
+    }
+    count
+}
+
+pub(super) fn paint_stage(
+    ui: &Ui,
+    key: egui::Id,
+    r: Rect,
+    bounds: Aabb,
+    elements: &[Element],
+    current: Option<(&e6_editor::animation::Timeline, u32)>,
+) {
+    let painter = ui.painter();
+    let size = bounds.size();
+    let scale = (r.width() / size.width).min(r.height() / size.height);
+    let center = bounds.center();
+    let crop = Rect::from_center_size(r.center(), vec2(size.width, size.height) * scale);
+    let painter = painter.with_clip_rect(crop.intersect(painter.clip_rect()));
+    let mut sample = std::borrow::Cow::Borrowed(elements);
+    let mut camera = e6_editor::animation::Key::ZERO;
+    if let Some((clip, ms)) = current {
         let mut objects = sample
             .iter()
             .filter(|e| bounds.contains(e.bounds.center()))
             .cloned()
             .collect::<Vec<_>>();
-        clip.transform(ms, bounds, &mut objects);
+        if let Err(message) = sample_preview(ui, key, clip, ms, bounds, &mut objects) {
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                message,
+                FontId::proportional(12.),
+                ui.visuals().error_fg_color,
+            );
+            return;
+        }
         sample = std::borrow::Cow::Owned(objects);
         camera = clip.camera(ms);
     }
@@ -102,7 +142,7 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> u
     for e in sample.iter() {
         preview_element(&painter, e, zoom, &px);
     }
-    if let Some((_, Some(clip))) = current
+    if let Some((clip, _)) = current
         && let Some(portal) = clip.portal(bounds)
     {
         let zoom_ratio = portal.size().width / size.width;
@@ -119,19 +159,6 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> u
             }
         }
     }
-    if let Some(frac) = scrub
-        && count > 0
-    {
-        painter.rect_filled(
-            Rect::from_min_size(
-                crop.left_bottom() - vec2(0., 3.),
-                vec2(frac * crop.width(), 3.),
-            ),
-            0.,
-            ACCENT,
-        );
-    }
-    count
 }
 
 /// Draw the sampled, unrotated scene with the inverse camera footprint.
@@ -250,6 +277,61 @@ pub(super) fn shaded_preview(
     mesh
 }
 
+pub(super) fn sample_preview(
+    ui: &Ui,
+    key: egui::Id,
+    clip: &e6_editor::animation::Timeline,
+    ms: u32,
+    bounds: Aabb,
+    elements: &mut [Element],
+) -> Result<(), String> {
+    if !clip.has_shaders() {
+        return clip.transform(ms, bounds, elements);
+    }
+    let id = key.with("shader samples");
+    let mut cache = ui
+        .data_mut(|d| d.get_temp::<e6_editor::animation::ShaderCache>(id))
+        .unwrap_or_default();
+    clip.transform_cached(ms, bounds, elements, &mut cache, 192)?;
+    ui.data_mut(|d| d.insert_temp(id, cache));
+    Ok(())
+}
+
+pub(super) fn preview_image(
+    painter: &egui::Painter,
+    e: &Element,
+    project: &dyn Fn(Point) -> egui::Pos2,
+) -> bool {
+    let Some(asset) = &e.image else {
+        return false;
+    };
+    if e.kind != ElementKind::Image || !asset.encoded.is_empty() {
+        return false;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [asset.width as usize, asset.height as usize],
+        &asset.rgba,
+    );
+    let tex = painter
+        .ctx()
+        .load_texture("Fragment preview", image, egui::TextureOptions::LINEAR);
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    let b = e.bounds;
+    let corners = [
+        b.min,
+        Point::new(b.max.x, b.min.y),
+        Point::new(b.min.x, b.max.y),
+        b.max,
+    ];
+    let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
+    mesh.add_rect_with_uv(uv, uv, Color32::WHITE);
+    for (v, q) in mesh.vertices.iter_mut().zip(corners) {
+        v.pos = project(rotate_about(q, b.center(), e.rotation));
+    }
+    painter.add(mesh);
+    true
+}
+
 pub(super) fn preview_element(
     painter: &egui::Painter,
     e: &Element,
@@ -260,6 +342,9 @@ pub(super) fn preview_element(
         return;
     }
 
+    if preview_image(painter, e, px) {
+        return;
+    }
     let b = e.bounds;
     let area = Rect::from_min_max(px(b.min), px(b.max));
     if area.width().max(area.height()) < 0.6 {
