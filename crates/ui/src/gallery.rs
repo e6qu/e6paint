@@ -76,7 +76,7 @@ fn preview(ui: &Ui, r: Rect, t: Preset, scheme: Scheme, scrub: Option<f32>) -> u
     if let Some((_, Some(clip))) = current {
         let fraction = if scrub.is_some() {
             at - page as f32
-        } else if t == Preset::LaunchSequence || clip.mode.recursive() {
+        } else if matches!(t, Preset::LaunchSequence | Preset::Planets) || clip.mode.recursive() {
             0.
         } else {
             1.
@@ -423,7 +423,7 @@ fn tile(ui: &mut Ui, width: f32, t: Preset, scheme: Scheme, reduced: bool, cmd: 
 }
 
 impl Chrome {
-    pub(super) fn showcase(&mut self, ui: &mut Ui, cmd: &mut HudCommand) {
+    pub(super) fn showcase(&mut self, ui: &mut Ui, cmd: &mut HudCommand, compact: bool) {
         ui.horizontal(|ui| {
             if glyph(ui, Icon::Templates, "Browse all templates", false, 34.).clicked() {
                 self.panel = Some(DrawerTab::Library);
@@ -434,7 +434,10 @@ impl Chrome {
                 Preset::Bpmn,
                 Preset::UltraZoom,
                 Preset::InfiniteArt,
-            ] {
+            ]
+            .into_iter()
+            .take(if compact { 3 } else { 4 })
+            {
                 let (r, _) = ui.allocate_exact_size(vec2(49., 32.), Sense::hover());
                 let a = action(ui, r, &format!("Browse {}", t.title()))
                     .on_hover_text(format!("{} · Browse templates", t.title()));
@@ -510,7 +513,7 @@ impl Chrome {
         let cols = ((width + 12.) / 202.).floor().clamp(1., 4.) as usize;
         let card = (width + 12.) / cols as f32 - 12.;
         let compact = width < 830.;
-        let short = size.y < 460. && width >= 440.;
+        let short = compact_landscape(size);
         let header_footer = if short {
             132.
         } else if compact {

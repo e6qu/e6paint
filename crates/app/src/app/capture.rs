@@ -59,6 +59,23 @@ impl BoardApi {
     pub(super) fn viewport_svg(&self) -> Result<String, String> {
         let mut elements = self.doc.elements();
         self.filter_slide(&mut elements);
+        // Live survey textures need a PNG only at the SVG export boundary.
+        for e in &mut elements {
+            if let Some(asset) = &mut e.image
+                && asset.encoded.is_empty()
+            {
+                let mut png = Vec::new();
+                image::codecs::png::PngEncoder::new(&mut png)
+                    .write_image(
+                        &asset.rgba,
+                        asset.width,
+                        asset.height,
+                        image::ExtendedColorType::Rgba8,
+                    )
+                    .map_err(|e| format!("Viewport image encoding failed: {e}"))?;
+                asset.encoded = Arc::new(png);
+            }
+        }
         self.turn_scene(&mut elements);
         if self.chrome.dark {
             e6_render::dark_palette(&mut elements);

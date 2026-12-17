@@ -205,6 +205,7 @@ pub struct BoardApi {
     present: Option<usize>,
     /// Animated camera transition (present mode and future fit animations).
     animation: Option<animation::Animation>,
+    survey: std::cell::RefCell<e6_editor::catalog::planets::Survey>,
     camera_tween: Option<CameraTween>,
     camera: Camera,
     hud: HudState,
@@ -379,6 +380,7 @@ impl BoardApi {
             editing_focused: false,
             present: None,
             animation: None,
+            survey: Default::default(),
             camera_tween: None,
             camera: Camera::default(),
 
@@ -4279,6 +4281,7 @@ impl eframe::App for E6App {
         #[cfg(target_arch = "wasm32")]
         {
             self.api.chrome.projecting = projection::active();
+            self.api.chrome.system_reduced_motion = preferences::prefers_reduced_motion();
         }
         self.api.board_ui(ui, &self.renderer);
         if self.api.in_motion() || self.api.pending_capture.is_some() {
@@ -4858,7 +4861,10 @@ impl BoardApi {
         };
         self.reveal_editor(viewport, &elements);
         self.paint(renderer, ui, viewport, &elements, response.hover_pos());
-        if self.chrome.minimap {
+        if self.chrome.minimap
+            && !(self.chrome.panel == Some(DrawerTab::Help)
+                && e6_ui::compact_landscape(viewport.rect.size()))
+        {
             self.draw_minimap(ui, viewport, &elements);
         } else {
             self.map_drag = None;

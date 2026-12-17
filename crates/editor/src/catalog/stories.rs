@@ -50,14 +50,14 @@ fn scaled(b: Aabb, x: f32, y: f32, w: f32, h: f32) -> Aabb {
 }
 
 impl Layout {
-    fn slide(&mut self, tag: &str, b: Aabb, name: &str, color: u32) {
+    pub(super) fn slide(&mut self, tag: &str, b: Aabb, name: &str, color: u32) {
         let e = self.add(Kind::Frame, b, color);
         e.provenance = Some(tag.into());
         e.text = name.into();
         e.font_size = b.size().width * 0.02;
     }
 
-    fn caption(&mut self, b: Aabb, area: [f32; 4], text: &str, size: f32, ink: u32) {
+    pub(super) fn caption(&mut self, b: Aabb, area: [f32; 4], text: &str, size: f32, ink: u32) {
         let [x, y, w, h] = area;
         let e = self.add(Kind::Rect, scaled(b, x, y, w, h), 0);
         e.text = text.into();
@@ -71,7 +71,7 @@ impl Layout {
         }
     }
 
-    fn disc(&mut self, b: Aabb, center: (f32, f32), diameter: f32, fill: u32) {
+    pub(super) fn disc(&mut self, b: Aabb, center: (f32, f32), diameter: f32, fill: u32) {
         let r = diameter * 0.5;
         self.add(
             Kind::Ellipse,
@@ -80,7 +80,14 @@ impl Layout {
         );
     }
 
-    fn button(&mut self, b: Aabb, area: [f32; 4], text: &str, fill: u32, ink: u32) -> ElementId {
+    pub(super) fn button(
+        &mut self,
+        b: Aabb,
+        area: [f32; 4],
+        text: &str,
+        fill: u32,
+        ink: u32,
+    ) -> ElementId {
         let [x, y, w, h] = area;
         let e = self.add(Kind::Rect, scaled(b, x, y, w, h), fill);
         e.text = text.into();

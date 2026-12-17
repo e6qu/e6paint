@@ -58,3 +58,32 @@ fn pin_a_shape_switch_tools_then_unpin() -> Result<(), Box<dyn std::error::Error
     assert!(h.query_by_label("Pinned · Diamond").is_none());
     Ok(())
 }
+
+#[test]
+fn help_is_available_while_drawing_selecting_or_viewing() -> Result<(), Box<dyn std::error::Error>>
+{
+    for state in [
+        Board {
+            active: Tool::Pen,
+            ..Default::default()
+        },
+        Board {
+            selected: true,
+            ..Default::default()
+        },
+        Board {
+            read_only: true,
+            ..Default::default()
+        },
+    ] {
+        let mut h = board(state);
+        h.get_by_label("Help").click();
+        h.run();
+        assert_eq!(h.state().chrome.panel, Some(e6_ui::DrawerTab::Help));
+        h.get_by_label("Animation tutorial").click();
+        h.run();
+        assert_eq!(h.state().command, HudCommand::Tutorial);
+        assert_eq!(h.state().chrome.panel, None);
+    }
+    Ok(())
+}

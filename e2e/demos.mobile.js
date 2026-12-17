@@ -175,3 +175,110 @@ test("play an animated demo, rotate during playback and pause", async ({ page })
   await page.touchscreen.tap(110, 36);
   await expect.poll(async () => (await clip()).playing).toBe(false);
 });
+
+for (const [boardType, url, helpX] of [
+  ["local", "/", 117],
+  ["demo", "/?demo=1#demo/kanban/iris", 148],
+]) {
+  test("Help opens the tutorial on a narrow " + boardType + " board", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await open(page, url);
+    const board = await read(page);
+    await page.touchscreen.tap(helpX, 36);
+    await expect.poll(async () => (await read(page)).panel).toBe("Help");
+    await waitForFrame(page);
+    await page.touchscreen.tap(190, 145);
+    await expect(page).toHaveURL(/#demo\/lesson\/1$/);
+    await waitForFrame(page);
+    await page.touchscreen.tap(292, 28);
+    await expect(page).not.toHaveURL(/#demo\/lesson/);
+    const restored = await read(page);
+    expect(restored.panel).toBeNull();
+    expect(restored.elements).toEqual(board.elements);
+  });
+}
+
+test("the Help glow respects motion preferences and the page deadline", async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page, "/");
+  await read(page);
+  // Read just outside the question mark, clear of the icon and the bar's edge.
+  const glowing = () => page.evaluate(async () => {
+    const {base64} = await window.e6paint.command({op: "screenshot", scope: "editor"});
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+    ctx.drawImage(image, 171 * devicePixelRatio, 36 * devicePixelRatio, 1, 1, 0, 0, 1, 1);
+    image.close();
+    const [red, , blue] = ctx.getImageData(0,0,1,1).data;
+    return blue - red > 4;
+  });
+  await expect.poll(glowing).toBe(true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(glowing).toBe(false);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect.poll(glowing).toBe(true);
+  await command(page, {op: "settings", reduced_motion: true});
+  await expect.poll(glowing).toBe(false);
+  await command(page, {op: "settings", reduced_motion: false});
+  await expect.poll(glowing).toBe(true);
+  await page.clock.fastForward(31000);
+  await expect.poll(glowing).toBe(false);
+  await page.setViewportSize(landscape);
+  await waitForFrame(page);
+  await page.setViewportSize(portrait);
+  await waitForFrame(page);
+  await expect.poll(glowing).toBe(false);
+});
+
+test("rotate the phone with Help open and use both tool layouts", async ({page}) => {
+  await open(page, "/");
+  await read(page);
+  const rotate = async size => {
+    await page.setViewportSize(size);
+    await expect.poll(async () => (await read(page)).view.viewport.width).toBe(size.width * 2);
+    await waitForFrame(page);
+  };
+  await page.touchscreen.tap(157, 36);
+  await expect.poll(async () => (await read(page)).panel).toBe("Help");
+  await rotate(landscape);
+  await expect.poll(async () => (await read(page)).panel).toBe("Help");
+  await page.touchscreen.tap(280, 145);
+  await expect(page).toHaveURL(/#demo\/lesson\/1$/);
+  await waitForFrame(page);
+  await page.touchscreen.tap(752, 28);
+  await expect(page).not.toHaveURL(/#demo\/lesson/);
+  await waitForFrame(page);
+  await page.touchscreen.tap(108, 325);
+  await expect.poll(async () => (await read(page)).tool).toBe("Sticky");
+  await rotate(portrait);
+  expect((await read(page)).tool).toBe("Sticky");
+  await page.touchscreen.tap(36, 319);
+  await expect.poll(async () => (await read(page)).tool).toBe("Rect");
+});
+
+test("fly from the delta-v map to the Venus balloon and return through the portal", async ({ page }) => {
+  await open(page, "/?demo=1#demo/planets/iris/slide/2/time/5000");
+  const board = await read(page);
+  expect(board.presentation.path).toHaveLength(24);
+  expect(board.presentation.ultrazoom).toBe(true);
+  await page.setViewportSize(landscape);
+  await checkStage(page, landscape);
+  const target = board.elements.find(e => e.text === "03 Venus");
+  await command(page, { op: "activate_button", id: target.id });
+  const state = async () => (await read(page)).presentation;
+  await expect.poll(state).toMatchObject({ index: 4, animation: { duration_ms: 100000 } });
+  const toolbar = action => command(page, { op: "toolbar", command: action });
+  await toolbar({ Animation: { time_ms: 88000, playing: false } });
+  await expect(page).toHaveURL(/#demo\/planets\/iris\/slide\/5\/time\/88000$/);
+  await page.reload();
+  await page.waitForFunction(() => window.e6paint?.command);
+  await expect.poll(state).toMatchObject({ animation: { playing: false, cue: "Lift budget" } });
+  await page.setViewportSize(portrait);
+  await checkStage(page, portrait);
+  await toolbar({ BeginPresentation: 23 });
+  await command(page, { op: "navigate", direction: "next" });
+  await expect.poll(state).toMatchObject({ index: 0, laps: 1 });
+  await expect.poll(async () => (await state()).animation?.cue).toBe("The mission");
+});

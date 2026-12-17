@@ -1,0 +1,293 @@
+//! A bounded, seekable software instrument. Retain one world's relief and
+//! one sampled frame per board, never a sequence of animation frames.
+use super::{BODIES, Body, mission::PARK, transfer};
+use e6_scene::{Element, ElementKind, ImageAsset};
+use std::{f32::consts::TAU, sync::Arc};
+mod terrain;
+mod vehicle;
+use terrain::Atlas;
+
+const N: usize = 512;
+const C: f32 = N as f32 / 2.;
+type Ink = [u8; 3];
+const DARK: Ink = [7, 15, 32];
+const GOLD: Ink = [255, 186, 115];
+const ICE: Ink = [128, 227, 218];
+const WHITE: Ink = [250, 249, 238];
+
+fn blend(a: Ink, b: Ink, t: f32) -> Ink {
+    let t = t.clamp(0., 1.);
+    std::array::from_fn(|i| (a[i] as f32 * (1. - t) + b[i] as f32 * t) as u8)
+}
+fn light(a: Ink, k: f32) -> Ink {
+    a.map(|x| (x as f32 * k) as u8)
+}
+fn smooth(x: f32) -> f32 {
+    let t = x.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+fn hash(x: i32, y: i32) -> f32 {
+    let n = (x as u32).wrapping_mul(1759711) ^ (y as u32).wrapping_mul(73856093);
+    let n = (n ^ (n >> 15)).wrapping_mul(2246822519);
+    (n ^ (n >> 13)) as f32 / u32::MAX as f32
+}
+
+#[derive(Clone)]
+struct Plate(Vec<u8>);
+impl Plate {
+    fn new() -> Self {
+        Self([7, 15, 32, 255].repeat(N * N))
+    }
+    fn pixel(&mut self, x: i32, y: i32, c: Ink) {
+        if (x as usize) < N && (y as usize) < N {
+            let i = (y as usize * N + x as usize) * 4;
+            self.0[i..i + 3].copy_from_slice(&c)
+        }
+    }
+    fn disc(&mut self, x: f32, y: f32, r: f32, c: Ink) {
+        let size = r.floor() as i32;
+        for dy in -size..=size {
+            let span = (r * r - (dy * dy) as f32).sqrt() as i32;
+            for dx in -span..=span {
+                self.pixel(x.round() as i32 + dx, y.round() as i32 + dy, c);
+            }
+        }
+    }
+    fn ring(&mut self, x: f32, y: f32, r: f32, c: Ink) {
+        let n = (r * TAU * 1.6) as usize;
+        for i in 0..n {
+            let (s, k) = (TAU * i as f32 / n as f32).sin_cos();
+            self.pixel((x + k * r).round() as i32, (y + s * r).round() as i32, c);
+        }
+    }
+    fn line(&mut self, a: (f32, f32), b: (f32, f32), r: f32, c: Ink) {
+        let (x, y) = (b.0 - a.0, b.1 - a.1);
+        let n = x.abs().max(y.abs()).max(1.).ceil() as i32;
+        for i in 0..=n {
+            let f = i as f32 / n as f32;
+            self.disc(a.0 + f * x, a.1 + f * y, r, c);
+        }
+    }
+    fn stars(&mut self) {
+        for i in 0..430 {
+            let x = hash(i, 6) * 512.;
+            let y = hash(i, 2) * 512.;
+            self.disc(
+                x,
+                y,
+                if i % 17 == 0 { 1. } else { 0. },
+                light([189, 218, 250], 0.2 + hash(i, 4) * 0.7),
+            );
+        }
+    }
+    fn transfer(&mut self, i: usize, t: f32) {
+        let leg = transfer(i);
+        let scale = 222. / leg.end.max(leg.start);
+        let (s, c) = (0.43 + i as f32 * 0.68).sin_cos();
+        let project = |(x, y): (f64, f64)| {
+            let (x, y) = ((scale * x) as f32, (scale * y) as f32);
+            (C + c * x + s * y, C + s * x - c * y)
+        };
+
+        let axis = (leg.start + leg.end) / 2.;
+        let mut markers = vec![];
+        for (r, dt, color) in [(leg.start, t, ICE), (leg.end, t - 1., GOLD)] {
+            self.ring(C, C, (r * scale) as f32, [69, 97, 125]);
+            let angle = std::f64::consts::PI
+                * ((axis / r).powf(1.5) * f64::from(dt) + if color == GOLD { 1. } else { 0. });
+            let (x, y) = project((r * angle.cos(), r * angle.sin()));
+            markers.push((x, y, color));
+        }
+        let mut last = project(leg.position(0.));
+        for n in 1..=240 {
+            let f = n as f64 / 240.;
+            let next = project(leg.position(f));
+            self.line(
+                last,
+                next,
+                if f <= f64::from(t) { 1.5 } else { 0. },
+                if f <= f64::from(t) {
+                    ICE
+                } else {
+                    [85, 129, 145]
+                },
+            );
+            last = next;
+        }
+        self.disc(C, C, if leg.focus == "Sun" { 9. } else { 5. }, GOLD);
+        self.ring(C, C, 15., [173, 112, 70]);
+        for (x, y, col) in markers {
+            self.disc(x, y, 5., col);
+        }
+        let (x, y) = project(leg.position(f64::from(t)));
+        self.disc(x, y, 5., WHITE);
+        self.ring(x, y, 11., WHITE);
+    }
+
+    fn globe(&mut self, a: &Atlas, b: &Body, t: f32, zoom: f32, spin: f32) {
+        let orbit = ((b.r + PARK) / b.r) as f32;
+        let r = if b.name == "Haumea" {
+            144.
+        } else {
+            218. / orbit
+        } * zoom;
+        let phi = spin * b.spin_days.signum() as f32 * TAU;
+        // Orthographic silhouette of a spinning triaxial ellipsoid.
+        let (rx, ry) = if b.name == "Haumea" {
+            (
+                r * (1161. * phi.cos()).hypot(852. * phi.sin()) / 798.,
+                r * 513. / 798.,
+            )
+        } else {
+            (r, r)
+        };
+        let rad = r * orbit;
+        if rad < 370. && b.name == "Earth" {
+            self.ring(C, C, rad, [59, 91, 117]);
+            let period = TAU as f64 * ((b.r + PARK).powi(3) / b.mu).sqrt();
+            let (s, c) = (TAU * t * (900. / period as f32)).sin_cos();
+            self.disc(C + rad * c, C - rad * s, 5., GOLD);
+        }
+        // Each octave swaps a regional relief model for a closer one at the
+        // same projected scale. The final field is exactly the radar footprint.
+        let span = b.r as f32 * 1000. / r;
+        let level = (span * N as f32 / 600.).max(1.).log2();
+        let k = smooth((zoom.log2() - 2.) / 3.);
+        let factor = 2_f32.powf(level.fract());
+        let next = smooth(level.fract());
+        let detail = |x: f32, y: f32, offset: f32| {
+            let u = x * factor * 600. / N as f32;
+            let v = y * factor * 600. / N as f32;
+            let near = a.height(u + offset, v + offset);
+            let far = a.height(0.5 * u + offset, 0.5 * v + offset);
+            near + (far - near) * next
+        };
+        for y in 0..N {
+            let v = (y as f32 - C) / ry;
+            if v.abs() > 1. {
+                continue;
+            }
+            let edge = (1. - v * v).sqrt() * rx;
+            for x in (C - edge).max(0.) as usize..((C + edge) as usize).min(N) {
+                let u = (x as f32 - C) / rx;
+                let z = (1. - u * u - v * v).max(0.).sqrt();
+                let lon = u.atan2(z) / TAU - phi / TAU;
+                let mut color = a.color(lon, v);
+                let diffuse = (-0.74 * u - 0.31 * v + 0.59 * z).max(0.);
+                color = light(color, 0.085 + 1.14 * diffuse.sqrt());
+                let rim = if matches!(b.name, "Earth" | "Venus" | "Titan" | "Mars") {
+                    0.8
+                } else {
+                    0.21
+                };
+                color = blend(
+                    color,
+                    blend(b.tint, WHITE, 0.4),
+                    rim * (1. - z).powi(5) * diffuse.sqrt(),
+                );
+                if k > 0. {
+                    let h = detail(x as f32 - C, y as f32 - C, 0.);
+                    let slope = h - detail(x as f32 - C, y as f32 - C, 1.);
+                    color = blend(color, light(b.tint, 0.7 + slope * 0.38 + h * 0.008), k);
+                }
+                self.pixel(x as i32, y as i32, color);
+            }
+        }
+        if b.name == "Haumea" && zoom < 2. {
+            for i in 0..1600 {
+                let (s, c) = (i as f32 * TAU / 1600.).sin_cos();
+                let dx = c * r * 2287. / 798.;
+                if s > 0. || dx.abs() > rx {
+                    self.disc(C + dx, C + s * r * 0.13, 1., [162, 156, 142]);
+                }
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub struct Survey {
+    atlas: Option<(usize, Atlas)>,
+    last: Option<(usize, u32, Arc<Vec<u8>>)>,
+}
+impl Survey {
+    /// Sample only the active stage. The generated pixels live on the display
+    /// copy. The document retains an editable, shaded disc for overview mode.
+    pub fn sample(&mut self, objects: &mut [Element], ms: u32) {
+        for e in objects
+            .iter_mut()
+            .filter(|e| !e.hidden && e.kind == ElementKind::Ellipse)
+        {
+            let Some(name) = e
+                .provenance
+                .as_deref()
+                .and_then(|s| s.strip_prefix("template:survey:"))
+            else {
+                continue;
+            };
+            let cover = name == "cover";
+            let Some(i) = BODIES.iter().position(|b| b.name == name || cover) else {
+                continue;
+            };
+            let key = if cover { BODIES.len() } else { i };
+            // 25 fps keeps the software raster work independent of refresh rate.
+            let frame = ms / 40;
+            if !matches!(self.last, Some((j, f, _)) if j == key && f == frame) {
+                if !matches!(self.atlas, Some((j, _)) if j == i) {
+                    self.atlas = Some((i, Atlas::new(i)));
+                }
+                if let Some((_, atlas)) = &mut self.atlas {
+                    let p = render(i, atlas, frame as f32 / 25., cover);
+                    self.last = Some((key, frame, Arc::new(p.0)));
+                }
+            }
+            if let Some((_, _, pixels)) = &self.last {
+                e.kind = ElementKind::Image;
+                e.image = Some(ImageAsset {
+                    width: N as u32,
+                    height: N as u32,
+                    rgba: pixels.clone(),
+                    encoded: Arc::default(),
+                });
+            }
+        }
+    }
+}
+
+fn render(i: usize, a: &mut Atlas, t: f32, cover: bool) -> Plate {
+    let b = &BODIES[i];
+    let mut p = Plate::new();
+    if b.name == "Venus" && t >= 18. {
+        return vehicle::venus(a, t);
+    }
+    if !cover && (31.0..54.).contains(&t) {
+        return vehicle::surface(a, b, t);
+    }
+    if !cover && (24.0..31.).contains(&t) {
+        return a.radar(t - 24., false);
+    }
+    p.stars();
+    if !cover && i != 0 && t < 9. {
+        p.transfer(i, t / 9.);
+        return p;
+    }
+    let progress = if cover {
+        0.
+    } else if t >= 54. {
+        smooth((56. - t) / 2.)
+    } else {
+        smooth((t - 18.) / 6.)
+    };
+    let radius = if b.name == "Haumea" {
+        144.
+    } else {
+        218. / (1. + PARK as f32 / b.r as f32)
+    };
+    let zoom = (b.r as f32 * 1000. / 600. * N as f32 / radius).powf(progress);
+    let spin = if i == 0 {
+        t.min(18.) * 900. / (b.spin_days as f32 * 86400.) - 0.07
+    } else {
+        ((t - 9.) / 12.).clamp(0., 0.75)
+    };
+    p.globe(a, b, t, zoom, spin);
+    p
+}

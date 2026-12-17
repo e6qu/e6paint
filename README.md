@@ -15,8 +15,12 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
 - **Present** — Try [the template gallery](https://e6qu.github.io/e6paint/?demo=1)
   and press Play on a presentation. The demo is temporary. To keep a layout,
   open **Templates** on your own board and insert it there.
+- **Explore** — [Planets: Extended Edition](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/1)
+  takes 22 minutes. Press Space to start, or use the [mission notes](docs/planets.md)
+  to jump to the route map or the balloon above Venus.
 - **Animate** — [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
-  or open the book beside **Templates**. Build a scene from scratch, then
+  or choose **? Help** at the top right of the board and select **Animation tutorial**.
+  Build a scene from scratch, then
   make it move. Pause the example and drag a shape to set a position key in your script.
   [Follow the lessons](TUTORIAL.md) or [look up an instruction](ANIMATION.md#reference).
 

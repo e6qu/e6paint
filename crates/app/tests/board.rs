@@ -642,7 +642,7 @@ fn navigate_and_search_match_the_presentation_path() -> TestResult<()> {
 fn catalog_inserts_editable_objects_as_one_undo_unit() -> TestResult<()> {
     let list = run(&mut BoardApi::empty(), json!({"op":"templates"}))?;
     let templates = list["templates"].as_array().ok_or("missing catalog")?;
-    assert_eq!(templates.len(), 20);
+    assert_eq!(templates.len(), 21);
     assert_eq!(
         list["schemes"].as_array().ok_or("missing schemes")?.len(),
         4
@@ -1721,5 +1721,49 @@ fn named_edits_validate_before_changing_the_selection_or_creating_a_layer() -> T
     assert_eq!(layers[0]["reference"], "@proposal");
     assert_eq!(layers[0]["bounds"]["min"]["x"], 10.);
     assert_eq!(layers[0]["font_size"], 32.);
+    Ok(())
+}
+
+#[test]
+fn survey_map_opens_the_venus_timeline_and_renders_seekable_instruments() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    make(&mut api, "Rect", 60)?;
+    let result = run(
+        &mut api,
+        json!({"op":"insert_template","template":"Planets","present":true}),
+    )?;
+    let original = snapshot(&mut api)?.elements();
+    let venus = original
+        .iter()
+        .find(|e| e.text == "03 Venus")
+        .ok_or("missing Venus link")?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"BeginPresentation":1}}),
+    )?;
+    run(
+        &mut api,
+        json!({"op":"activate_button","id":venus.id.raw()}),
+    )?;
+    let state = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(state["presentation"]["ultrazoom"], true);
+    assert_eq!(
+        state["presentation"]["animation"]["frame"],
+        result["frames"][4]
+    );
+    let mut shot = |time: u32| -> TestResult<Value> {
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"Animation":{"time_ms":time,"playing":false}}}),
+        )?;
+        let image = run(&mut api, json!({"op":"screenshot","scope":"viewport"}))?;
+        Ok(image["base64"].clone())
+    };
+    let air = shot(48000)?;
+    let full = shot(90000)?;
+    let again = shot(48000)?;
+    assert!(air.is_string() && air != full && air == again);
+    assert_eq!(original, snapshot(&mut api)?.elements());
     Ok(())
 }

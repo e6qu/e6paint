@@ -250,6 +250,13 @@ copies. Cues, timers and event-only scripts share the same bounded clock,
 and the transport publishes cue timestamps and the sampled caption to remote
 clients. The player draws captions in screen space above the transport.
 They do not receive camera transforms or become clickable board objects.
+The [planetary survey](docs/planets.md) uses the same playhead for a
+procedural view. The catalog identifies a survey disc by provenance.
+The editor samples orbital and surface geometry on the display copy at
+25 fps. Each board retains one terrain atlas and its latest RGBA sample.
+Viewport export encodes those pixels as PNG in the application shell.
+The document stores only the editable shape and chapter script.
+
 Display copies receive transforms and updated connector ports
 before camera rotation. The document, undo log and collaboration stream stay
 unchanged during playback. Repeated zoom projects the stage at nested scales,

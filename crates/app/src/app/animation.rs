@@ -247,6 +247,9 @@ impl BoardApi {
     pub(super) fn animate_display(&self, elements: &mut Vec<Element>) {
         let Some(a) = &self.animation else { return };
         a.clip.transform(a.ms, a.bounds, elements);
+        if !self.overview && self.planetary_survey() {
+            self.survey.borrow_mut().sample(elements, a.ms);
+        }
         e6_doc::resolve_display_links(elements);
         if let Some(mut portal) = a.clip.portal(a.bounds) {
             // Project the same composition at bounded scales. At the wrap the

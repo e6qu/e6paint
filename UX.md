@@ -4,17 +4,29 @@
 
 ## Find your tools
 
+Click or tap the **?** at the top right of the board for **Help**. Open the
+[animation tutorial](TUTORIAL.md) there, or scroll down for gestures and keyboard
+shortcuts. The question mark stays in place when you select an object or draw.
+It glows for the first 30 seconds after opening the page or until you open Help.
+The glow stays off if you enable **Reduce motion** in the zoom menu or your browser.
+
 Hover over an icon to see its name. Narrow screens move some controls into menus.
 
 | Location | What you can do |
 | --- | --- |
 | Top left | Rename the board, open Diagrams or use the three-dot menu to search, export and change settings. |
 | Left | Select, draw, erase, add objects or frames, leave comments and undo. Open More tools for image upload and diagram code. |
-| Top center | Browse Templates and the tutorial when nothing is selected. Select an object to change its style, label, order, grouping or actions. |
-| Top right | Open Presentations or Scenes, present, project, start a timer, view comments and participants, share, change theme or reset local state. |
-| Bottom right | Pan, open the minimap or layers, fit the board and check shortcuts. Click the zoom percentage for grid and motion settings. |
+| Top center | On wide screens, browse Templates or use the graduation cap to launch the tutorial when nothing is selected. Select an object to change its style, label, order, grouping or actions. |
+| Top right | Open Help, Presentations or Scenes, present, project, start a timer, view comments and participants, share, change theme or reset local state. |
+| Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
 ## Use a touchscreen
+
+The board adapts as you rotate your phone. In portrait, tools run down the left
+edge. In landscape, they run across the bottom and Help shows the tutorial beside
+the shortcuts. Tap the zoom percentage for zoom and minimap controls if the
+screen is too narrow to show them all. The tutorial stacks the practice canvas
+above the lesson in portrait and puts them side by side in landscape.
 
 Tap a tool and then tap the canvas to place an object. Drag with one finger
 to draw or move a selection. Use two fingers to pan and pinch to zoom, even
@@ -129,6 +141,7 @@ Press the play icon on a presentation tile to insert it and start presenting.
 
 | Template | How to explore |
 | --- | --- |
+| Planets: Extended Edition | Follow the [delta-v map](docs/planets.md) through 20 landings and a Venus airship flight. Pick a world or open the cue menu for radar, descent and takeoff. |
 | Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
 | Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |
 | Falcon 9 launch | Follow [Demo-2](ANIMATION.md#falcon-9-flight-film) from Kennedy to the space station. Jump to any of 40 shots, from the engine layout to Dragon’s final approach and docking. |

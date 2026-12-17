@@ -38,7 +38,7 @@ test("infinite panning, zoom and presentation preserve the working view", async 
   await move(678, 418, "nwse-resize");
 
   // Zoom around the centre handle, then pan away from all content.
-  await page.mouse.click(1242, 806);
+  await page.mouse.click(1286, 806);
   await move(678, 418, "nwse-resize");
   await page.keyboard.down("Space");
   await move(700, 420, "grab");
@@ -58,7 +58,7 @@ test("infinite panning, zoom and presentation preserve the working view", async 
   await move(878, 518, "nwse-resize");
   await page.mouse.wheel(0, 4000);
   await expect(canvas).toHaveCSS("cursor", "default");
-  await page.mouse.click(1278, 804);
+  await page.mouse.click(1323, 804);
   await move(678, 418, "nwse-resize");
   const before = parseInt(await announcement.textContent(), 10);
   await page.mouse.move(37, 350);
@@ -261,7 +261,7 @@ test("the opt-in bridge targets the active browser board", async ({ page }) => {
     const png = await page.evaluate(async () =>
       (await window.e6paint.command({ op: "export", format: "png" })).base64.slice(0, 12));
     expect(png).toMatch(/^iVBORw0KGgo/);
-    await page.mouse.click(1068, 806);
+    await page.mouse.click(1112, 806);
     await expect.poll(async () => (await call({ op: "read" })).settings.minimap).toBe(true);
     const mcp = async (name, args) => {
       const response = await page.request.post(`http://127.0.0.1:${port}/mcp`, {
@@ -479,13 +479,13 @@ test("minimap toggles, coexists with panels and captures navigation while drawin
   const enabled = async () => (await read()).settings.minimap;
   const canvas = page.locator("#e6paint_canvas");
   const toggle = async expected => {
-    await page.mouse.click(1068, 806);
+    await page.mouse.click(1112, 806);
     await expect.poll(enabled).toBe(expected);
   };
   const initial = await read();
   await call({ op: "settings", reduced_motion: true });
   await toggle(true);
-  await page.mouse.click(1106, 806);
+  await page.mouse.click(1150, 806);
   await expect.poll(async () => (await read()).panel).toBe("Layers");
   await page.mouse.move(1219, 690);
   await expect(canvas).toHaveCSS("cursor", "grab");
@@ -493,7 +493,7 @@ test("minimap toggles, coexists with panels and captures navigation while drawin
   await page.mouse.click(37, 350);
   await expect.poll(async () => (await read()).tool).toBe("Rect");
   await toggle(true);
-  await page.mouse.click(1242, 806);
+  await page.mouse.click(1286, 806);
   await expect.poll(async () => (await read()).view.zoom).toBeGreaterThan(initial.view.zoom);
   const start = (await read()).view;
   await page.mouse.move(1219, 690);
@@ -622,4 +622,19 @@ test("template gallery launches independent decks and interactive zoom paths", a
   expect((await read()).presentation.path).toEqual(pitch);
   await page.goto("/");
   await expect(page.locator("#e6-live-region")).toHaveText(/^25 elements on the board/, { timeout: 45000 });
+});
+
+test("top Help toggles without interrupting the drawing tool", async ({ page }) => {
+  const lines = collector(page);
+  await page.goto("/");
+  await waitPainted(page, lines);
+  const state = () => page.evaluate(() => window.e6paint.command({ op: "read" }));
+  await state();
+  await page.keyboard.press("s");
+  await expect.poll(async () => (await state()).tool).toBe("Rect");
+  for (const panel of ["Help", null]) {
+    await page.mouse.click(947, 36);
+    await expect.poll(async () => (await state()).panel).toBe(panel);
+    expect((await state()).tool).toBe("Rect");
+  }
 });
