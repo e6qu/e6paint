@@ -243,7 +243,7 @@ pub fn topmost_at_zoom(elements: &[Element], world: Point, zoom: f32) -> Option<
     // Drawing a frame around existing objects must leave the contents selectable.
     let mut frame = None;
     let hit = elements.iter().rev().find(|e| {
-        if e.locked || e.hidden {
+        if e.locked || !e.visible_on_canvas() {
             return false;
         }
         let p = e.to_local(world);
@@ -565,7 +565,9 @@ fn select_step(
                 if !clicked_without_drag {
                     let hits: Vec<ElementId> = elements
                         .iter()
-                        .filter(|e| !e.hidden && !e.locked && e.bounds.intersects(region))
+                        .filter(|e| {
+                            e.visible_on_canvas() && !e.locked && e.bounds.intersects(region)
+                        })
                         .map(|e| e.id)
                         .collect();
                     commands.push(Command::Select(hits));

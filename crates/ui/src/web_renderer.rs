@@ -50,7 +50,7 @@ impl WebRenderer {
             .borrow_mut()
             .retain(|_, (pixels, _)| pixels.strong_count() > 0);
         for e in elements {
-            if e.hidden
+            if !e.visible_on_canvas()
                 || !rotated_region_aabb(e).intersects(region)
                 || lod_for(camera, e.bounds) == Lod::Skip
             {

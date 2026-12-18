@@ -304,15 +304,29 @@ pub(super) fn sample_preview(
     bounds: Aabb,
     elements: &mut [Element],
 ) -> Result<(), String> {
-    if !clip.has_shaders() {
-        return clip.transform(ms, bounds, elements);
+    let nodes = elements
+        .iter()
+        .any(|e| e.diagram.anchors != [None; 2])
+        .then(|| {
+            elements
+                .iter()
+                .filter(|e| e.is_node())
+                .map(|e| e.id)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+    if clip.has_shaders() {
+        let id = key.with("shader samples");
+        let mut cache = ui
+            .data_mut(|d| d.get_temp::<e6_editor::animation::ShaderCache>(id))
+            .unwrap_or_default();
+        clip.transform_cached(ms, bounds, elements, &mut cache, 192)?;
+        ui.data_mut(|d| d.insert_temp(id, cache));
+    } else {
+        clip.transform(ms, bounds, elements)?;
     }
-    let id = key.with("shader samples");
-    let mut cache = ui
-        .data_mut(|d| d.get_temp::<e6_editor::animation::ShaderCache>(id))
-        .unwrap_or_default();
-    clip.transform_cached(ms, bounds, elements, &mut cache, 192)?;
-    ui.data_mut(|d| d.insert_temp(id, cache));
+    if let Some(nodes) = nodes {
+        e6_scene::diagram::resolve_connector_ports(elements, None, |e| nodes.contains(&e.id));
+    }
     Ok(())
 }
 
@@ -357,7 +371,7 @@ pub(super) fn preview_element(
     scale: f32,
     px: &dyn Fn(Point) -> egui::Pos2,
 ) {
-    if e.hidden {
+    if !e.visible_on_canvas() {
         return;
     }
 

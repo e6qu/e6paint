@@ -5,14 +5,19 @@ use crate::{
 };
 use e6_scene::{Anchor, Element, ElementId, Point, Side};
 
-pub fn handle(e: &Element, side: Side, zoom: f32) -> Point {
+pub fn handle(e: &Element, side: Side, zoom: f32) -> Option<Point> {
     let d = side.direction();
     let c = e.bounds.center();
+    if e.is_compound() {
+        let port = e.attachment_port(side)?;
+        let (dx, dy) = e6_scene::geom::rotate_vec(d.x * 19. / zoom, d.y * 19. / zoom, e.rotation);
+        return Some(Point::new(port.x + dx, port.y + dy));
+    }
     let p = Point::new(
         c.x + d.x * (e.bounds.size().width * 0.5 + 19. / zoom),
         c.y + d.y * (e.bounds.size().height * 0.5 + 19. / zoom),
     );
-    e6_scene::geom::rotate_about(p, c, e.rotation)
+    Some(e6_scene::geom::rotate_about(p, c, e.rotation))
 }
 
 fn distance(a: Point, b: Point) -> f32 {
@@ -31,14 +36,22 @@ pub fn snap(
             .rev()
             .filter(|e| e.is_node() && !e.hidden && Some(e.id) != exclude)
         {
-            if let Some(side) = Side::ALL
-                .into_iter()
-                .min_by(|&a, &b| distance(node.port(a), at).total_cmp(&distance(node.port(b), at)))
+            let p = node.to_local(at);
+            let margin = 14. / view.zoom;
+            if p.x < node.bounds.min.x - margin
+                || p.x > node.bounds.max.x + margin
+                || p.y < node.bounds.min.y - margin
+                || p.y > node.bounds.max.y + margin
             {
-                let p = node.port(side);
-                if distance(p, at) * view.zoom <= 14. || node.bounds.contains(node.to_local(at)) {
-                    return (p, Some(Anchor { id: node.id, side }));
-                }
+                continue;
+            }
+            if let Some((side, p)) = Side::ALL
+                .into_iter()
+                .filter_map(|side| node.attachment_port(side).map(|p| (side, p)))
+                .min_by(|&(_, a), &(_, b)| distance(a, at).total_cmp(&distance(b, at)))
+                && (distance(p, at) * view.zoom <= 14. || node.accepts_attachment_at(at))
+            {
+                return (p, Some(Anchor { id: node.id, side }));
             }
         }
     }
@@ -61,21 +74,21 @@ pub fn start_handle(
     }
     let e = elements
         .iter()
-        .find(|e| selection.contains(e.id) && !e.locked && !e.hidden)?;
+        .find(|e| selection.contains(e.id) && !e.locked && e.visible_on_canvas())?;
     let (at, click) = match event {
         PointerEvent::Press { at } => (at, false),
         PointerEvent::Release { at } => (at, true),
         _ => return None,
     };
     if e.is_node() {
-        let side = Side::ALL
-            .into_iter()
-            .find(|side| distance(at, handle(e, *side, view.zoom)) * view.zoom <= 8.)?;
+        let side = Side::ALL.into_iter().find(|side| {
+            handle(e, *side, view.zoom).is_some_and(|p| distance(at, p) * view.zoom <= 8.)
+        })?;
         let source = Anchor { id: e.id, side };
         if click {
             return Some(vec![Command::Grow(source)]);
         }
-        let start = e.port(side);
+        let start = e.attachment_port(side)?;
         state.draft = Some(Draft::Connector {
             start,
             end: at,

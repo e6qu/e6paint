@@ -4309,16 +4309,16 @@ impl BoardApi {
                 };
                 if element.is_node() {
                     for side in Side::ALL {
-                        paint_handle(
-                            e6_editor::connection::handle(
-                                element,
-                                side,
-                                self.camera.zoom / self.pixels_per_point,
-                            ),
-                            true,
-                        );
+                        if let Some(handle) = e6_editor::connection::handle(
+                            element,
+                            side,
+                            self.camera.zoom / self.pixels_per_point,
+                        ) {
+                            paint_handle(handle, true);
+                        }
                     }
-                } else if element.is_line() && element.rotation == 0. {
+                } else if element.is_line() && element.rotation == 0. && element.visible_on_canvas()
+                {
                     for &p in &element.points {
                         paint_handle(p, false);
                     }

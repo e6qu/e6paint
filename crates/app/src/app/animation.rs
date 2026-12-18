@@ -412,6 +412,24 @@ impl BoardApi {
         elements: &mut [Element],
         ms: u32,
     ) -> Result<(), String> {
+        let nodes = elements
+            .iter()
+            .any(|e| e.diagram.anchors != [None; 2])
+            .then(|| {
+                elements
+                    .iter()
+                    .filter(|e| e.is_node())
+                    .map(|e| e.id)
+                    .collect()
+            });
+        self.sample_animation(elements, ms)?;
+        if let Some(nodes) = nodes {
+            e6_doc::resolve_display_links(elements, &nodes);
+        }
+        Ok(())
+    }
+
+    fn sample_animation(&self, elements: &mut [Element], ms: u32) -> Result<(), String> {
         let Some(a) = &self.animation else {
             return Ok(());
         };
@@ -438,7 +456,6 @@ impl BoardApi {
                 e6_doc::decode_image(bytes).map_err(api::error)
             })?;
         }
-        e6_doc::resolve_display_links(elements);
         Ok(())
     }
 

@@ -1,5 +1,5 @@
 //! Authoring data and coverage for non-destructive Boolean shapes.
-use crate::{Aabb, Element, ElementKind, FillStyle, Form, Pattern, Point, Size};
+use crate::{Aabb, Element, ElementKind, FillStyle, Form, Pattern, Point, Side, Size};
 use serde::{Deserialize, Serialize};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -432,6 +432,7 @@ fn unit_bounds() -> Aabb {
     }
 }
 
+#[derive(PartialEq)]
 pub enum Coverage {
     Ellipse,
     Polygon(Vec<Point>),
@@ -455,6 +456,133 @@ impl Coverage {
             }
         }
     }
+
+    pub(crate) fn attachment(&self, side: Side, size: Size) -> Option<Point> {
+        let extent = self.extent()?;
+        let line = |offset| match side {
+            Side::North => (Point::new(offset, 0.), Point::new(offset, 1.)),
+            Side::East => (Point::new(1., offset), Point::new(0., offset)),
+            Side::South => (Point::new(offset, 1.), Point::new(offset, 0.)),
+            Side::West => (Point::new(0., offset), Point::new(1., offset)),
+        };
+        let cut = |offset| {
+            let (start, end) = line(offset);
+            self.first_covered(start, end)
+        };
+        if let Some(port) = cut(0.5) {
+            return Some(port);
+        }
+        // A disconnected shape can miss the midline. Probe the same
+        // transverse sample rows as the maximum-resolution fill.
+        let (across, min, max) = match side {
+            Side::North | Side::South => (size.width, extent.min.x, extent.max.x),
+            Side::East | Side::West => (size.height, extent.min.y, extent.max.y),
+        };
+        let rows = ((384. * across / size.width.max(size.height)).round() as u32).clamp(1, 384);
+        let mut offsets = (0..rows)
+            .map(|i| (i as f32 + 0.5) / rows as f32)
+            .filter(|&p| p >= min && p <= max)
+            .collect::<Vec<_>>();
+        offsets.sort_by(|a, b| (a - 0.5).abs().total_cmp(&(b - 0.5).abs()));
+        offsets.into_iter().filter(|&p| p != 0.5).find_map(cut)
+    }
+
+    fn extent(&self) -> Option<Aabb> {
+        let intersect = |a: Aabb, b: Aabb| {
+            let bounds = Aabb {
+                min: Point::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y)),
+                max: Point::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y)),
+            };
+            bounds.size().is_positive().then_some(bounds)
+        };
+        match self {
+            Self::Ellipse => Some(unit_bounds()),
+            Self::Polygon(points) => Aabb::from_points(points),
+            Self::Boolean(op, operands) => {
+                if matches!(op, BooleanOp::Subtract | BooleanOp::Exclude)
+                    && operands[0] == operands[1]
+                {
+                    return None;
+                }
+                let [a, b] = operands.each_ref().map(|(transform, child)| {
+                    let bounds = child.extent()?;
+                    let corners = [
+                        bounds.min,
+                        Point::new(bounds.max.x, bounds.min.y),
+                        bounds.max,
+                        Point::new(bounds.min.x, bounds.max.y),
+                    ]
+                    .map(|p| transform.parent(p));
+                    intersect(Aabb::from_points(&corners)?, unit_bounds())
+                });
+                match op {
+                    BooleanOp::Subtract => a,
+                    BooleanOp::Intersect => intersect(a?, b?),
+                    BooleanOp::Union | BooleanOp::Exclude => match (a, b) {
+                        (Some(a), Some(b)) => Some(a.union(b)),
+                        (a, b) => a.or(b),
+                    },
+                }
+            }
+        }
+    }
+
+    fn first_covered(&self, start: Point, end: Point) -> Option<Point> {
+        let mut cuts = vec![0., 1.];
+        self.add_crossings(start, end, &mut cuts);
+        cuts.sort_unstable_by(f64::total_cmp);
+        cuts.dedup();
+        let point = |t: f64| {
+            let axis = |a: f32, b: f32| (f64::from(a) + f64::from(b - a) * t) as f32;
+            Point::new(axis(start.x, end.x), axis(start.y, end.y))
+        };
+        cuts.windows(2)
+            .find(|cut| self.contains(point((cut[0] + cut[1]) * 0.5)))
+            .map(|cut| point(cut[0]))
+    }
+
+    fn add_crossings(&self, start: Point, end: Point, cuts: &mut Vec<f64>) {
+        let dx = f64::from(end.x) - f64::from(start.x);
+        let dy = f64::from(end.y) - f64::from(start.y);
+        let mut push = |t| {
+            if (0. ..=1.).contains(&t) {
+                cuts.push(t);
+            }
+        };
+        match self {
+            Self::Ellipse => {
+                let x = f64::from(start.x) - 0.5;
+                let y = f64::from(start.y) - 0.5;
+                let a = dx * dx + dy * dy;
+                let b = x * dx + y * dy;
+                let discriminant = b * b - a * (x * x + y * y - 0.25);
+                if a > 0. && discriminant >= 0. {
+                    let delta = discriminant.sqrt();
+                    push((-b - delta) / a);
+                    push((-b + delta) / a);
+                }
+            }
+            Self::Polygon(points) => {
+                for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+                    let x = f64::from(b.x) - f64::from(a.x);
+                    let y = f64::from(b.y) - f64::from(a.y);
+                    let rate = x * dy - y * dx;
+                    if rate != 0. {
+                        push(
+                            (y * (f64::from(start.x) - f64::from(a.x))
+                                - x * (f64::from(start.y) - f64::from(a.y)))
+                                / rate,
+                        );
+                    }
+                }
+            }
+            Self::Boolean(_, operands) => {
+                for (transform, child) in operands.as_ref() {
+                    child.add_crossings(transform.local(start), transform.local(end), cuts);
+                }
+            }
+        }
+    }
 }
 
 pub fn unit_point(bounds: Aabb, p: Point) -> Point {
@@ -469,6 +597,49 @@ pub fn unit_point(bounds: Aabb, p: Point) -> Point {
 mod tests {
     use super::*;
     use crate::ElementId;
+
+    #[test]
+    fn attachments_reach_disconnected_regions_and_follow_rotation() -> Result<(), String> {
+        let frame = Aabb::from_min_size(Point::ZERO, Size::new(100., 100.));
+        let bounds = |x, y| Aabb::from_min_size(Point::new(x, y), Size::new(20., 20.));
+        let a = Element::new(
+            ElementId::from_raw(1),
+            ElementKind::Ellipse,
+            bounds(10., 10.),
+            0,
+        );
+        let b = Element::new(
+            ElementId::from_raw(2),
+            ElementKind::Ellipse,
+            bounds(70., 70.),
+            0,
+        );
+        let mut shape = Element::new(ElementId::from_raw(3), ElementKind::Rect, frame, 0);
+        shape.appearance = Some(std::sync::Arc::new(Appearance {
+            compound: Some(Box::new(Compound {
+                operation: BooleanOp::Union,
+                operands: [
+                    Operand::from_element(&a, frame, "First".into()),
+                    Operand::from_element(&b, frame, "Second".into()),
+                ],
+            })),
+            ..Default::default()
+        }));
+        let port = shape
+            .attachment_port(Side::East)
+            .ok_or("Missing attachment")?;
+        assert!(port.x >= 10. && (port.y < 30. || port.y > 70.));
+        assert!(!shape.accepts_attachment_at(Point::new(50., 50.)));
+        shape.rotation = std::f32::consts::FRAC_PI_2;
+        let rotated = shape
+            .attachment_port(Side::East)
+            .ok_or("Missing rotated attachment")?;
+        assert_eq!(
+            rotated,
+            crate::geom::rotate_about(port, shape.bounds.center(), shape.rotation)
+        );
+        Ok(())
+    }
 
     #[test]
     fn extending_a_nested_domain_keeps_the_existing_outline_width() -> Result<(), String> {

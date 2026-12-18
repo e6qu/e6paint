@@ -353,7 +353,57 @@ impl Diagram {
     }
 }
 
+/// Resolve endpoints from the current geometry without modifying saved anchor identities.
+pub fn resolve_connector_ports(
+    elements: &mut [Element],
+    changed: Option<ElementId>,
+    is_node: impl Fn(&Element) -> bool,
+) {
+    let update = |e: &Element| {
+        e.is_line()
+            && changed.is_none_or(|id| e.diagram.anchors.iter().flatten().any(|a| a.id == id))
+    };
+    let mut requested = std::collections::BTreeMap::<_, u8>::new();
+    for anchor in elements
+        .iter()
+        .filter(|e| update(e))
+        .flat_map(|e| e.diagram.anchors.into_iter().flatten())
+    {
+        *requested.entry(anchor.id).or_default() |= 1 << (anchor.side as u8);
+    }
+    let mut ports = std::collections::BTreeMap::new();
+    for e in elements.iter().filter(|e| is_node(e)) {
+        if let Some(&sides) = requested.get(&e.id) {
+            for side in Side::ALL {
+                if sides & (1 << side as u8) != 0 {
+                    ports.insert((e.id, side as u8), e.attachment_port(side));
+                }
+            }
+        }
+    }
+    for line in elements.iter_mut().filter(|e| update(e)) {
+        let mut pending = false;
+        for (i, anchor) in line.diagram.anchors.iter().enumerate() {
+            if let Some(anchor) = anchor {
+                match ports.get(&(anchor.id, anchor.side as u8)) {
+                    Some(Some(point)) => line.points[i] = *point,
+                    Some(None) => pending = true,
+                    None => pending |= line.link_pending,
+                }
+            }
+        }
+        line.link_pending = pending;
+        if line.diagram.anchors != [None; 2] {
+            line.bounds = Aabb::from_two_points(line.points[0], line.points[1]);
+        }
+    }
+}
+
 impl Element {
+    pub fn visible_on_canvas(&self) -> bool {
+        !self.hidden && !self.link_pending
+    }
+
     pub fn is_line(&self) -> bool {
         matches!(self.kind, ElementKind::Connector | ElementKind::Stroke) && self.points.len() == 2
     }
@@ -389,6 +439,36 @@ impl Element {
             c,
             self.rotation,
         )
+    }
+
+    pub fn attachment_port(&self, side: Side) -> Option<Point> {
+        if let Some(appearance) = self.appearance.as_deref().filter(|a| a.compound.is_some()) {
+            let size = self.bounds.size();
+            let p = appearance
+                .coverage(self.diagram.form, size)
+                .attachment(side, size)?;
+            let p = Point::new(
+                self.bounds.min.x + size.width * p.x,
+                self.bounds.min.y + size.height * p.y,
+            );
+            Some(rotate_about(p, self.bounds.center(), self.rotation))
+        } else {
+            Some(self.port(side))
+        }
+    }
+
+    pub fn accepts_attachment_at(&self, world: Point) -> bool {
+        let point = self.to_local(world);
+        if !self.bounds.contains(point) {
+            return false;
+        }
+        self.appearance
+            .as_deref()
+            .filter(|a| a.compound.is_some())
+            .is_none_or(|a| {
+                a.coverage(self.diagram.form, self.bounds.size())
+                    .contains(crate::appearance::unit_point(self.bounds, point))
+            })
     }
     pub fn label_center(&self) -> Point {
         let c = self.bounds.center();

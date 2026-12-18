@@ -227,6 +227,8 @@ pub struct Element {
     /// Hidden elements are invisible and unselectable on canvas; the layers panel
     /// toggles them.
     pub hidden: bool,
+    /// Derived from the current target geometry. Saved anchors remain intact.
+    pub link_pending: bool,
     /// Rotation in radians, counter-clockwise about the bounds center.
     pub rotation: f32,
     /// Decoded image payload (Arc'd so per-frame board clones stay cheap).
@@ -297,6 +299,7 @@ impl Element {
             frame: None,
             locked: false,
             hidden: false,
+            link_pending: false,
             image: None,
             provenance: None,
         }
