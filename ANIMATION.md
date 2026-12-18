@@ -394,8 +394,9 @@ On a compound, the initial input is the combined operand paint. Each result is
 clipped to the corresponding shape. An existing timeline shader can supply the
 initial paint for that shape during playback.
 
-Use **Start** and **End** to set the layer's active interval. The layer begins at
-Start and holds its final sample after End. The board samples the stack at zero.
+Use **Start** and **End** to set the layer's active interval. Each layer samples
+every 40 ms from its own Start and holds the exact End sample. The board
+samples the stack at zero.
 During a presentation, the stack follows the slide clock, which runs through
 the longest active fill layer or authored track. Shorter camera and object
 tracks hold their final pose. Slides with fill shaders and camera steps keep
@@ -403,6 +404,8 @@ those camera poses. Open **Fill shaders** to test source at the paused time.
 The preview includes earlier timeline shader paint. Compound operands
 evaluate their own source in local coordinates on the pixels that survive
 the Boolean operation.
+Running slide code checks it against the current fill drafts. If the sampled
+scene fails to render, the current source, playhead and camera stay in use.
 
 ### Shader language
 

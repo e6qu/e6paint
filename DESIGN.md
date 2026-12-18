@@ -284,7 +284,9 @@ reloads and animation sampling. Expanding the sampling bounds preserves the
 authored label size.
 
 The shader evaluator samples layers in order with the previous pixel as an
-optional input. Composing the full affine basis through nested operands keeps
+optional input. Each layer has a 40 ms grid measured from its own start. The
+latest sampled layer time identifies the cached composite at that playhead.
+Composing the full affine basis through nested operands keeps
 shader aspect ratios, rounded corners, and outline widths consistent with
 their physical dimensions. Pixels outside the final coverage stay transparent,
 and operand outlines are clipped with their paint.
@@ -304,7 +306,9 @@ submit code to graphics drivers. Native and web hosts pass the same RGBA
 display copies through their image renderers. Only the script and original
 shape persist. Timed shaders use the same coverage as saved fills, including
 when an author changes the surface's form. Display copies retain the shape's
-outline and use its coverage for picking. The board and preview widgets own
+outline and use its coverage for picking and button activation. Rehearsing
+slide code checks the composed scene before adopting the new source or pose.
+The board and preview widgets own
 separate two-surface caches keyed by program, local time, duration, geometry,
 target and color. The last block to start on each surface wins. Invalid
 arithmetic returns a render error with the surface name and sample time.

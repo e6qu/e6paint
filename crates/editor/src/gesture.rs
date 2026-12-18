@@ -246,16 +246,10 @@ pub fn topmost_at_zoom(elements: &[Element], world: Point, zoom: f32) -> Option<
         if e.locked || !e.visible_on_canvas() {
             return false;
         }
-        let p = e.to_local(world);
-        if let Some(appearance) = e.appearance.as_deref().filter(|a| {
-            a.compound.is_some()
-                || (e.kind == ElementKind::Image && e.diagram.form != e6_scene::Form::Rectangle)
-        }) {
-            return e.bounds.contains(p)
-                && appearance
-                    .coverage(e.diagram.form, e.bounds.size())
-                    .contains(e6_scene::appearance::unit_point(e.bounds, p));
+        if e.is_compound() || e.is_sampled_shape() {
+            return e.contains_shape_at(world);
         }
+        let p = e.to_local(world);
         match e.kind {
             ElementKind::Frame => {
                 if frame.is_none() && e.bounds.contains(p) {

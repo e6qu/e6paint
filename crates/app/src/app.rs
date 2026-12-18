@@ -4740,8 +4740,8 @@ impl BoardApi {
                         e.is_node()
                             && !e.hidden
                             && (!e.button.is_empty() || !e.script.is_empty())
-                            && e.bounds.contains(
-                                e.to_local(self.unskew(position, self.viewport_center_world())),
+                            && e.contains_shape_at(
+                                self.unskew(position, self.viewport_center_world()),
                             )
                     })
                 {
