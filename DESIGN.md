@@ -266,16 +266,19 @@ Editable Boolean geometry and saved shader fill stacks live in an optional
 shape appearance record. A binary tree stores each operand's affine transform,
 form and paint in its parent's coordinates. Union, intersection, subtraction
 and symmetric difference share a geometry predicate for picking and sampling.
-Each operand retains its paint on surviving regions. The compound may apply
-another stack to the combined paint. Moving an operand past the sampling domain
+Each operand retains its fill style and outline on surviving regions. The
+compound may apply another stack to the combined paint and place its outline
+along the resulting boundary. Moving an operand past the sampling domain
 rebases the tree into expanded bounds while preserving its world placement.
 
 The shader evaluator samples layers in order with the previous pixel as an
-optional input. Blend and mask operations run before applying shape coverage.
+optional input. It evaluates covered pixels and leaves the rest transparent.
 The renderer receives transient RGBA fill passes. PNG and SVG exports embed
 the same sampled paint, including transparent Boolean cuts. Snapshots retain
 the editable geometry and shader source. Board and rehearsal drafts use the
-same evaluator, cache bounds and validation.
+same evaluator, cache bounds and validation. The slide clock covers both
+authored tracks and visible fill layers. Shader errors are surfaced on the
+canvas and exports return the error.
 
 A [shader action](ANIMATION.md#fragment-shaders) compiles scalar expressions
 into a bounded sequence of register operations in the editor crate. The

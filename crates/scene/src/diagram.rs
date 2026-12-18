@@ -113,6 +113,18 @@ pub enum FillStyle {
     Fade,
 }
 
+impl FillStyle {
+    pub const ALL: [(Self, &'static str); 7] = [
+        (Self::Solid, "Solid"),
+        (Self::Hatch, "Hatch"),
+        (Self::Crosshatch, "Crosshatch"),
+        (Self::Cylinder, "Cylinder"),
+        (Self::Shade, "Shade"),
+        (Self::Glow, "Glow"),
+        (Self::Fade, "Fade"),
+    ];
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Pattern {
@@ -427,14 +439,20 @@ impl Element {
         if self.kind == ElementKind::Frame {
             return 0xFF53_576B;
         }
-        let [alpha, r, g, b] = self.color.to_be_bytes();
-        let over_white = |v| 255 - (255 - u32::from(v)) * u32::from(alpha) / 255;
-        if !self.is_line()
-            && 299 * over_white(r) + 587 * over_white(g) + 114 * over_white(b) < 135000
-        {
-            0xFFFF_FFFF
-        } else {
+        if self.is_line() {
             0xFF23_253A
+        } else {
+            shape_label_ink(self.color)
         }
+    }
+}
+
+pub fn shape_label_ink(color: u32) -> u32 {
+    let [alpha, r, g, b] = color.to_be_bytes();
+    let over_white = |v| 255 - (255 - u32::from(v)) * u32::from(alpha) / 255;
+    if 299 * over_white(r) + 587 * over_white(g) + 114 * over_white(b) < 135000 {
+        0xFFFF_FFFF
+    } else {
+        0xFF23_253A
     }
 }

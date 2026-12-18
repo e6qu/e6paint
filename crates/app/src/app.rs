@@ -181,6 +181,7 @@ pub struct BoardApi {
     context_at: Option<Point>,
     pending_capture: Option<capture::Pending>,
     command_error: Option<String>,
+    fill_error: Option<String>,
 
     doc: BoardDoc,
     selection: Selection,
@@ -356,6 +357,7 @@ impl BoardApi {
             inline_stage: false,
             pending_capture: None,
             command_error: None,
+            fill_error: None,
             overview: false,
             hide_controls: false,
             deck: None,
@@ -927,33 +929,9 @@ impl BoardApi {
             }
             return;
         }
-        let paint_duration = self.doc.with_elements(|elements| {
-            elements
-                .iter()
-                .filter(|e| !e.hidden && frame.bounds.contains(e.bounds.center()))
-                .filter_map(|e| {
-                    e.appearance
-                        .as_ref()
-                        .map(|appearance| appearance.last_shader_time())
-                })
-                .max()
-                .unwrap_or(0)
-        });
-        if paint_duration > 0 {
-            let source = format!(
-                "frame {}\ncamera\nat ms=0\nat ms={paint_duration}\n",
-                frame.id.raw()
-            );
-            if let Err(message) = self
-                .validate_script(Some(frame.id), &source)
-                .and_then(|clip| self.start_animation(clip, &source, None))
-            {
-                self.fail(message);
-            }
-            return;
-        }
         self.present = Some(index);
         let step = self.default_camera_step(index, frame);
+        self.start_fill_clock(frame, step);
         let to = self.camera_for_step(frame.bounds, viewport, step);
         self.fly_to_pose(to, step.rotation.to_radians(), PRESENT_TWEEN);
     }
@@ -1359,12 +1337,15 @@ impl BoardApi {
                 }
             }
             HudCommand::ShowSlideCode => {
-                if let Some(a) = &mut self.animation {
-                    a.pause();
-                    self.auto_play = None;
+                if let Some(a) = &mut self.animation
+                    && let Some(source) = &a.source
+                {
                     if a.code.is_none() {
-                        a.code = Some(e6_ui::PlaybackCode::new(&a.source));
+                        a.code = Some(e6_ui::PlaybackCode::new(source));
                     }
+                    a.pause();
+                    self.fill_editor = None;
+                    self.auto_play = None;
                 } else {
                     self.fail("The active slide has no script");
                 }
@@ -4022,21 +4003,30 @@ impl BoardApi {
         if self.chrome.dark {
             e6_render::dark_palette(elements.to_mut());
         }
-        let elements = match self.display_paint(&elements) {
-            Ok(display) => display,
-            Err(message) => return self.fail(message),
-        };
+        let ms = self.animation.as_ref().map_or(0, |a| a.ms);
+        let (elements, errors) = self.fills.get_mut().display(&elements, ms, 384);
+        let error = (!errors.is_empty()).then(|| errors.join("\n"));
+        if error != self.fill_error {
+            self.fill_error.clone_from(&error);
+            if let Some(message) = &error {
+                self.fail(message);
+            }
+        }
         #[cfg(target_arch = "wasm32")]
         if self.chrome.projecting && projection::ready(self.present.is_some()) {
-            let result = capture::encode_display_images(elements.clone()).and_then(|elements| {
-                e6_render::skewed_viewport_svg(
-                    &elements,
-                    &self.camera,
-                    size,
-                    self.chrome.dark,
-                    self.shear,
-                )
-            });
+            let result = if let Some(message) = error {
+                Err(message)
+            } else {
+                capture::encode_display_images(elements.clone()).and_then(|elements| {
+                    e6_render::skewed_viewport_svg(
+                        &elements,
+                        &self.camera,
+                        size,
+                        self.chrome.dark,
+                        self.shear,
+                    )
+                })
+            };
             self.project_frame(result);
         }
         #[cfg(target_arch = "wasm32")]
@@ -4619,9 +4609,14 @@ impl BoardApi {
         if self.present_step(ui.ctx(), viewport.size()) {
             let editing_fill = self.draw_fill_editor(ui.ctx(), &elements);
             let editing_code = if let Some(a) = &mut self.animation
+                && let Some(source) = &a.source
                 && let Some(code) = &mut a.code
             {
+                let duration = a.clip.duration().max(a.fill_end);
                 let mut preview = std::borrow::Cow::Borrowed(elements.as_slice());
+                if !self.preview_fills.is_empty() {
+                    Self::apply_preview_fills(&self.preview_fills, preview.to_mut());
+                }
                 if a.clip.has_instruments()
                     && let Err(message) = self.survey.get_mut().sample_clip(
                         &a.clip,
@@ -4635,9 +4630,10 @@ impl BoardApi {
                 let result = code.show(
                     ui.ctx(),
                     e6_ui::PlaybackCodeView {
-                        source: &a.source,
+                        source,
                         clip: &a.clip,
                         ms: a.ms,
+                        duration,
                         bounds: a.bounds,
                         elements: &preview,
                     },
@@ -4707,7 +4703,8 @@ impl BoardApi {
                 let (lo, hi) = (bounds.min, bounds.max);
                 let corners = [lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y)]
                     .map(|p| self.unturn(p));
-                e6_ui::scene_inset(ui.ctx(), stage.bounds, &display, corners);
+                let (painted, _) = self.fills.get_mut().display(&display, animation.ms, 384);
+                e6_ui::scene_inset(ui.ctx(), stage.bounds, &painted, corners);
             }
             self.turn_scene(&mut display);
             if !editing_code
@@ -4783,13 +4780,21 @@ impl BoardApi {
                     }
                 }
                 if let Some(a) = &self.animation {
-                    let action = e6_ui::animation_controls(ui.ctx(), a.ms, &a.clip, a.running());
+                    let action = e6_ui::animation_controls(
+                        ui.ctx(),
+                        a.ms,
+                        &a.clip,
+                        a.duration(),
+                        a.running(),
+                        a.source.is_some(),
+                    );
                     self.run_hud_command(action);
                 }
                 if !self.overview {
+                    let mut shown = std::collections::BTreeSet::new();
                     let shaded = display
                         .iter()
-                        .filter(|e| !e.hidden && e.appearance.is_some())
+                        .filter(|e| !e.hidden && e.appearance.is_some() && shown.insert(e.id))
                         .collect::<Vec<_>>();
                     if !shaded.is_empty() {
                         self.run_hud_command(e6_ui::presentation_fills(

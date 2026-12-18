@@ -143,11 +143,43 @@ pub fn dark_palette(elements: &mut [Element]) {
         if neutral(e.stroke_color) {
             e.stroke_color = LIGHT;
         }
+        if let Some(appearance) = &mut e.appearance
+            && has_operand_ink(appearance, &neutral)
+        {
+            recolor_operand_ink(std::sync::Arc::make_mut(appearance), &neutral, LIGHT);
+        }
         if !e.is_line()
             && (matches!(e.kind, ElementKind::Frame | ElementKind::Text) || e.color >> 24 < 128)
             && neutral(e.label_ink())
         {
             e.diagram.label_color = Some(LIGHT);
+        }
+    }
+}
+
+fn has_operand_ink(
+    appearance: &e6_scene::appearance::Appearance,
+    matches: &impl Fn(u32) -> bool,
+) -> bool {
+    appearance.compound.as_ref().is_some_and(|compound| {
+        compound.operands.iter().any(|operand| {
+            operand.outline.width > 0. && matches(operand.outline.color)
+                || has_operand_ink(&operand.appearance, matches)
+        })
+    })
+}
+
+fn recolor_operand_ink(
+    appearance: &mut e6_scene::appearance::Appearance,
+    matches: &impl Fn(u32) -> bool,
+    ink: u32,
+) {
+    if let Some(compound) = &mut appearance.compound {
+        for operand in &mut compound.operands {
+            if matches(operand.outline.color) {
+                operand.outline.color = ink;
+            }
+            recolor_operand_ink(&mut operand.appearance, matches, ink);
         }
     }
 }
@@ -398,7 +430,7 @@ fn paint_outline_or_fill(
             scene.fill(
                 Fill::NonZero,
                 transform,
-                &ramp.gradient(),
+                &lighting::gradient(&ramp),
                 Some(shader),
                 shape,
             );
@@ -413,7 +445,7 @@ fn paint_outline_or_fill(
                 path.line_to(screen_pos(camera, b));
             }
             scene.stroke(
-                &Stroke::new(screen_width(camera, 1.3)),
+                &Stroke::new(screen_width(camera, e6_scene::paint::HATCH_WIDTH)),
                 transform,
                 &brush_for(hatch::ink(element)),
                 None,
@@ -843,7 +875,7 @@ fn svg_document(
             }
         }
         let fill = if let Some(ramp) = lighting::ramp(element) {
-            ramp.svg(&mut out)
+            lighting::svg(&ramp, &mut out)
         } else {
             svg_color(element.color)
         };
@@ -972,8 +1004,9 @@ fn svg_document(
                 write!(path, "M {} {}L {} {}", a.x, a.y, b.x, b.y)
                     .map_err(|err| err.to_string())?;
             }
+            let width = e6_scene::paint::HATCH_WIDTH;
             out.push_str(&format!(
-                r#"<path d="{path}" fill="none" stroke="{color}" stroke-width="1.3"/>"#
+                r#"<path d="{path}" fill="none" stroke="{color}" stroke-width="{width}"/>"#
             ));
         }
         for line in svg_text_lines(element)? {

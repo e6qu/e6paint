@@ -396,9 +396,12 @@ initial paint for that shape during playback.
 
 Use **Start** and **End** to set the layer's active interval. The layer begins at
 Start and holds its final sample after End. The board samples the stack at zero.
-During a presentation, the stack follows the slide clock. For a slide with
-shaders and no authored motion, the player supplies a clock from the fill
-durations. Open **Fill shaders** to test source at the paused time.
+During a presentation, the stack follows the slide clock, which runs through
+the longest active fill layer or authored track. Shorter camera and object
+tracks hold their final pose. Slides with fill shaders and camera steps keep
+those camera poses. Open **Fill shaders** to test source at the paused time.
+The preview includes earlier timeline shader paint. Shader evaluation is
+limited to the shape's coverage.
 
 ### Shader language
 

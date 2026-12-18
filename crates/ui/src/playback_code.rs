@@ -14,6 +14,7 @@ pub struct PlaybackCodeView<'a> {
     pub source: &'a str,
     pub clip: &'a Timeline,
     pub ms: u32,
+    pub duration: u32,
     pub bounds: Aabb,
     pub elements: &'a [Element],
 }
@@ -96,7 +97,7 @@ impl PlaybackCode {
                     ui.spacing_mut().slider_width = preview_width - 4.;
                     if ui
                         .add(
-                            egui::Slider::new(&mut time, 0..=view.clip.duration())
+                            egui::Slider::new(&mut time, 0..=view.duration)
                                 .show_value(false)
                                 .trailing_fill(true),
                         )

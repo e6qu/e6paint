@@ -151,7 +151,7 @@ fn stroke_preview(ui: &Ui, r: Rect, pattern: Pattern, stroke: Stroke) {
     }
 }
 
-fn pattern_options(ui: &mut Ui, pattern: &mut Pattern) {
+pub(super) fn pattern_options(ui: &mut Ui, pattern: &mut Pattern) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.;
         for (value, label) in [
@@ -989,15 +989,7 @@ pub fn fill_button(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, single: bool)
         if shape && single {
             use e6_scene::FillStyle;
             ui.horizontal_wrapped(|ui| {
-                for (style, name) in [
-                    (FillStyle::Solid, "Solid"),
-                    (FillStyle::Hatch, "Hatch"),
-                    (FillStyle::Crosshatch, "Crosshatch"),
-                    (FillStyle::Cylinder, "Cylinder"),
-                    (FillStyle::Shade, "Shade"),
-                    (FillStyle::Glow, "Glow"),
-                    (FillStyle::Fade, "Fade"),
-                ] {
+                for (style, name) in FillStyle::ALL {
                     if ui
                         .selectable_label(e.diagram.fill_style == style, name)
                         .clicked()
@@ -1009,6 +1001,10 @@ pub fn fill_button(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, single: bool)
                     }
                 }
             });
+            if ui.button("Fill shaders…").clicked() {
+                *cmd = HudCommand::EditFill(e.id);
+                ui.close();
+            }
         }
         for (name, palette) in [("Sticky", &STICKY_COLORS), ("Ink", &PEN_COLORS)] {
             if let Some(c) = swatches(ui, name, e.color, palette) {

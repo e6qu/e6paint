@@ -1,10 +1,13 @@
 //! Sample saved fill programs on the normal edit and presentation paths.
 use super::{Shader, shader};
 use e6_scene::{
-    Element, ElementId, ElementKind, Form, ImageAsset, Point, Size,
-    appearance::{Appearance, Blend, BooleanOp, Coverage, Operand},
+    Element, ElementId, ElementKind, FillStyle, Form, ImageAsset, Point, Size,
+    appearance::{Appearance, Blend, Coverage, Operand, Outline},
+    paint::{self, Axis},
 };
 use std::{borrow::Cow, sync::Arc};
+
+mod outline;
 
 pub fn check_fill(appearance: &Appearance) -> Result<(), String> {
     appearance.check()?;
@@ -30,7 +33,7 @@ struct Key {
     appearance: Arc<Appearance>,
     form: Form,
     size: Size,
-    color: u32,
+    brush: SurfacePaint,
     seed: Option<ImageAsset>,
     ms: u32,
     edge: u32,
@@ -38,8 +41,74 @@ struct Key {
 
 #[derive(Clone, Default)]
 pub struct FillCache {
-    images: Vec<(Key, ImageAsset)>,
+    images: Vec<(Key, Result<ImageAsset, String>)>,
     programs: shader::FillPrograms,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct SurfacePaint {
+    color: u32,
+    label: u32,
+    style: FillStyle,
+    outline: Outline,
+}
+
+impl SurfacePaint {
+    fn operand(operand: &Operand, size: Size) -> Self {
+        let label = e6_scene::diagram::shape_label_ink(operand.color);
+        Self {
+            color: operand.color,
+            label,
+            style: operand.fill_style,
+            outline: Outline {
+                width: operand.outline.width * size.width.min(size.height),
+                ..operand.outline
+            },
+        }
+    }
+
+    fn colors(self, size: Size) -> impl Fn(Point) -> Pixel {
+        let ramp = paint::ramp(self.style, self.color);
+        let hatch = matches!(self.style, FillStyle::Hatch | FillStyle::Crosshatch);
+        let ink = rgba(paint::hatch_ink(self.color, self.label));
+        let spacing = (size.width + size.height) / paint::hatch_count(size) as f32;
+        move |p| {
+            let mut color = rgba(self.color);
+            if let Some(ramp) = &ramp {
+                let t = match ramp.axis {
+                    Axis::Across => p.x,
+                    Axis::Down => p.y,
+                    Axis::Radius => 2. * (p.x - 0.5).hypot(p.y - 0.5),
+                }
+                .clamp(0., 1.);
+                let i = ramp
+                    .stops
+                    .partition_point(|(at, _)| *at <= t)
+                    .clamp(1, ramp.stops.len() - 1);
+                let (lo, a) = ramp.stops[i - 1];
+                let (hi, b) = ramp.stops[i];
+                let blend = (t - lo) / (hi - lo);
+                let (a, b) = (rgba(a), rgba(b));
+                color = std::array::from_fn(|i| {
+                    (f32::from(a[i]) * (1. - blend) + f32::from(b[i]) * blend).round() as u8
+                });
+            }
+            if hatch && ink[3] > 0 {
+                let on_rule = |y: f32| {
+                    let span = p.x * size.width + y * size.height;
+                    let index = (span / spacing).round();
+                    index > 0.
+                        && index < paint::hatch_count(size) as f32
+                        && (span - spacing * index).abs()
+                            <= paint::HATCH_WIDTH * std::f32::consts::FRAC_1_SQRT_2
+                };
+                if on_rule(p.y) || self.style == FillStyle::Crosshatch && on_rule(1. - p.y) {
+                    color = compose(color, ink, 1., Blend::Over);
+                }
+            }
+            color
+        }
+    }
 }
 
 impl FillCache {
@@ -64,13 +133,26 @@ impl FillCache {
             appearance: appearance.clone(),
             form: element.diagram.form,
             size: element.bounds.size(),
-            color: element.color,
+            brush: SurfacePaint {
+                color: element.color,
+                label: element.label_ink(),
+                style: element.diagram.fill_style,
+                outline: Outline {
+                    color: element.stroke_color,
+                    width: if appearance.compound.is_some() {
+                        element.stroke_width
+                    } else {
+                        0.
+                    },
+                    pattern: element.diagram.pattern,
+                },
+            },
             seed: element.image.clone(),
             ms: appearance.sample_time(ms),
             edge: edge.clamp(1, 384),
         };
         if let Some((_, image)) = self.images.iter().find(|(k, _)| *k == key) {
-            return Ok(Some(image.clone()));
+            return image.clone().map(Some);
         }
         appearance.check()?;
         let density = key.edge as f32 / key.size.width.max(key.size.height);
@@ -79,21 +161,29 @@ impl FillCache {
             density,
             programs: &mut self.programs,
         };
-        let painted = sampler
-            .raster(key.form, key.size, key.color, appearance, key.seed.as_ref())
-            .map_err(|why| format!("Paint on {} · {why}", element.reference()))?;
-        let image = ImageAsset {
-            width: painted.width as u32,
-            height: painted.height as u32,
-            rgba: Arc::new(painted.pixels.into_iter().flatten().collect()),
-            encoded: Arc::default(),
-        };
-        self.images.retain(|(previous, _)| previous.id != key.id);
+        let coverage = appearance.coverage(key.form, key.size);
+        let image = sampler
+            .raster(
+                key.size,
+                key.brush,
+                appearance,
+                &coverage,
+                key.seed.as_ref(),
+            )
+            .map(|painted| ImageAsset {
+                width: painted.width as u32,
+                height: painted.height as u32,
+                rgba: Arc::new(painted.pixels.into_iter().flatten().collect()),
+                encoded: Arc::default(),
+            })
+            .map_err(|why| format!("Paint on {} · {why}", element.reference()));
+        self.images
+            .retain(|(previous, _)| previous.ms == key.ms || previous.id != key.id);
         if self.images.len() >= 16 {
-            self.images.remove(0);
+            drop(self.images.remove(0));
         }
         self.images.push((key, image.clone()));
-        Ok(Some(image))
+        image.map(Some)
     }
 
     /// Expand only display copies. The original element still owns its label,
@@ -104,6 +194,20 @@ impl FillCache {
         ms: u32,
         edge: u32,
     ) -> Result<Cow<'a, [Element]>, String> {
+        let (display, errors) = self.display(elements, ms, edge);
+        if errors.is_empty() {
+            Ok(display)
+        } else {
+            Err(errors.join("\n"))
+        }
+    }
+
+    pub fn display<'a>(
+        &mut self,
+        elements: &'a [Element],
+        ms: u32,
+        edge: u32,
+    ) -> (Cow<'a, [Element]>, Vec<String>) {
         let sampled = |element: &Element| {
             !element.hidden
                 && element
@@ -112,28 +216,32 @@ impl FillCache {
                     .is_some_and(|appearance| appearance.needs_sampling(ms))
         };
         if !elements.iter().any(sampled) {
-            return Ok(Cow::Borrowed(elements));
+            return (Cow::Borrowed(elements), Vec::new());
         }
         let mut output = Vec::with_capacity(elements.len());
+        let mut errors = Vec::new();
         for element in elements {
             if !sampled(element) {
                 output.push(element.clone());
                 continue;
             }
             let mut shape = element.clone();
-            let image = self
-                .image(element, ms, edge)?
-                .ok_or("Missing sampled fill")?;
-            let mut fill = Element::new(shape.id, ElementKind::Image, shape.bounds, shape.color);
-            fill.image = Some(image);
-            fill.rotation = shape.rotation;
-            output.push(fill);
+            match self.image(element, ms, edge) {
+                Ok(Some(image)) => {
+                    let mut fill =
+                        Element::new(shape.id, ElementKind::Image, shape.bounds, shape.color);
+                    fill.image = Some(image);
+                    fill.rotation = shape.rotation;
+                    output.push(fill);
+                }
+                Ok(None) => errors.push(format!("Missing sampled fill on {}", element.reference())),
+                Err(error) => errors.push(error),
+            }
             shape.diagram.label_color = Some(element.label_ink());
             shape.color = 0;
             if shape.kind == ElementKind::Image {
                 shape.kind = shape.diagram.form.kind();
                 shape.image = None;
-                shape.stroke_width = 0.;
             }
             if shape
                 .appearance
@@ -144,7 +252,7 @@ impl FillCache {
             }
             output.push(shape);
         }
-        Ok(Cow::Owned(output))
+        (Cow::Owned(output), errors)
     }
 }
 
@@ -154,17 +262,29 @@ struct Raster {
     width: usize,
     height: usize,
     pixels: Vec<Pixel>,
-    coverage: Coverage,
+    mask: Vec<bool>,
 }
 
 impl Raster {
-    fn sample(&self, p: Point) -> (bool, Pixel) {
-        if !self.coverage.contains(p) {
-            return (false, [0; 4]);
-        }
+    fn sample(&self, p: Point) -> Pixel {
         let x = ((p.x * self.width as f32) as usize).min(self.width - 1);
         let y = ((p.y * self.height as f32) as usize).min(self.height - 1);
-        (true, self.pixels[y * self.width + x])
+        let i = y * self.width + x;
+        if self.mask[i] {
+            return self.pixels[i];
+        }
+        // A parent can hit the true edge between two child texels. Sample
+        // nearby covered texels so resampling doesn't carve gaps at the edge.
+        let u = p.x * self.width as f32 - 0.5;
+        let v = p.y * self.height as f32 - 0.5;
+        (y.saturating_sub(1)..=(y + 1).min(self.height - 1))
+            .flat_map(|j| (x.saturating_sub(1)..=(x + 1).min(self.width - 1)).map(move |k| (k, j)))
+            .filter(|&(k, j)| self.mask[j * self.width + k])
+            .min_by(|&(a, b), &(c, d)| {
+                let dist = |x: usize, y: usize| (u - x as f32).powi(2) + (v - y as f32).powi(2);
+                dist(a, b).total_cmp(&dist(c, d))
+            })
+            .map_or([0; 4], |(k, j)| self.pixels[j * self.width + k])
     }
 }
 
@@ -214,10 +334,10 @@ struct Sampler<'a> {
 impl Sampler<'_> {
     fn raster(
         &mut self,
-        form: Form,
         size: Size,
-        color: u32,
+        brush: SurfacePaint,
         appearance: &Appearance,
+        coverage: &Coverage,
         seed: Option<&ImageAsset>,
     ) -> Result<Raster, String> {
         let dimension = |n: f32| ((n * self.density).round() as usize).clamp(1, 384);
@@ -228,9 +348,22 @@ impl Sampler<'_> {
                 (i / width) as f32 / height as f32 + 0.5 / height as f32,
             )
         };
-        let mut pixels = vec![rgba(color); width * height];
+        let mask: Vec<bool> = (0..width * height)
+            .map(|i| coverage.contains(point(i)))
+            .collect();
+        let mut pixels = vec![[0; 4]; mask.len()];
+        if !mask.contains(&true) {
+            return Ok(Raster {
+                width,
+                height,
+                pixels,
+                mask,
+            });
+        }
+        let base = brush.colors(size);
+        let mut covered = pixels.iter_mut().enumerate().filter(|(i, _)| mask[*i]);
         if let Some(seed) = seed {
-            for (i, pixel) in pixels.iter_mut().enumerate() {
+            for (i, pixel) in covered {
                 let p = point(i);
                 let x = (p.x * seed.width as f32) as usize;
                 let y = (p.y * seed.height as f32) as usize;
@@ -241,40 +374,50 @@ impl Sampler<'_> {
                     .get(y * seed.width as usize + x)
                     .ok_or("The animated image has invalid fill pixels")?;
             }
-        } else if let Some(compound) = &appearance.compound {
-            let mut paint = |operand: &Operand| {
-                self.raster(
-                    operand.form,
-                    operand.transform.size(size),
-                    operand.color,
-                    &operand.appearance,
-                    None,
-                )
+        } else if let (Some(compound), Coverage::Boolean(_, children)) =
+            (&appearance.compound, coverage)
+        {
+            let paint = |index: usize, sampler: &mut Self| {
+                let operand = &compound.operands[index];
+                let (transform, coverage) = &children[index];
+                if !compound.paints(index) {
+                    return Ok(None);
+                }
+                let size = transform.size(size);
+                sampler
+                    .raster(
+                        size,
+                        SurfacePaint::operand(operand, size),
+                        &operand.appearance,
+                        coverage,
+                        None,
+                    )
+                    .map(Some)
             };
-            let [a, b] = &compound.operands;
-            let (left, right) = (paint(a)?, paint(b)?);
-            for (i, pixel) in pixels.iter_mut().enumerate() {
+            let (left, right) = (paint(0, self)?, paint(1, self)?);
+            let ink = |p: Point, index: usize, raster: &Option<Raster>| {
+                let (transform, coverage) = &children[index];
+                let local = transform.local(p);
+                raster
+                    .as_ref()
+                    .filter(|_| coverage.contains(local))
+                    .map_or([0; 4], |raster| raster.sample(local))
+            };
+            for (i, pixel) in covered {
                 let p = point(i);
-                let (on_a, first) = left.sample(a.transform.local(p));
-                let (on_b, second) = right.sample(b.transform.local(p));
-                let first = if a.paint { first } else { [0; 4] };
-                let second = if b.paint { second } else { [0; 4] };
-                *pixel = if compound.operation.contains(on_a, on_b) {
-                    let under = if compound.operation == BooleanOp::Subtract {
-                        first
-                    } else {
-                        compose(first, second, 1., Blend::Over)
-                    };
-                    compose(under, rgba(color), 1., Blend::Over)
-                } else {
-                    [0; 4]
-                };
+                let under = compose(ink(p, 0, &left), ink(p, 1, &right), 1., Blend::Over);
+                *pixel = compose(under, base(p), 1., Blend::Over);
+            }
+        } else {
+            for (i, pixel) in &mut covered {
+                *pixel = base(point(i));
             }
         }
+
         for layer in appearance
             .layers
             .iter()
-            .filter(|layer| layer.enabled && layer.start_ms <= self.ms)
+            .filter(|layer| layer.enabled && layer.opacity > 0. && layer.start_ms <= self.ms)
         {
             let image = self
                 .programs
@@ -282,25 +425,37 @@ impl Sampler<'_> {
                     layer,
                     self.ms,
                     [width, height],
-                    color,
+                    brush.color,
                     pixels.as_flattened(),
+                    &mask,
                 )
                 .map_err(|why| format!("{} · {why}", layer.name))?;
-            for (pixel, shade) in pixels.iter_mut().zip(image.rgba.as_chunks::<4>().0) {
-                *pixel = compose(*pixel, *shade, layer.opacity, layer.blend);
+            for ((pixel, shade), &inside) in pixels
+                .iter_mut()
+                .zip(image.rgba.as_chunks::<4>().0)
+                .zip(&mask)
+            {
+                if inside {
+                    *pixel = compose(*pixel, *shade, layer.opacity, layer.blend);
+                }
             }
         }
-        let coverage = appearance.coverage(form, size);
-        for (i, pixel) in pixels.iter_mut().enumerate() {
-            if !coverage.contains(point(i)) {
-                *pixel = [0; 4];
+        if brush.outline.width > 0. && brush.outline.color >> 24 > 0 {
+            let border = outline::opacity(
+                &mask,
+                [width, height],
+                brush.outline.width * self.density,
+                brush.outline.pattern,
+            );
+            for (pixel, opacity) in pixels.iter_mut().zip(border) {
+                *pixel = compose(*pixel, rgba(brush.outline.color), opacity, Blend::Over);
             }
         }
         Ok(Raster {
             width,
             height,
             pixels,
-            coverage,
+            mask,
         })
     }
 }
@@ -311,7 +466,7 @@ mod tests {
     use crate::gesture::topmost_at_zoom;
     use e6_scene::{
         Aabb,
-        appearance::{Compound, ShaderLayer},
+        appearance::{BooleanOp, Compound, ShaderLayer},
     };
 
     fn shape(id: u64, x: f32, width: f32, color: u32) -> Element {
@@ -431,6 +586,85 @@ mod tests {
         assert_eq!(pixel(&first, 5, 5)?, [255, 0, 0, 128]);
         assert_eq!(pixel(&after, 5, 5)?, [0, 255, 0, 128]);
         assert_eq!(pixel(&after, 15, 5)?, [0; 4]);
+        Ok(())
+    }
+
+    #[test]
+    fn styled_operands_keep_their_paint_and_the_cut_has_an_outline() -> Result<(), String> {
+        let mut a = shape(7, 0., 30., 0xff808080);
+        a.diagram.fill_style = FillStyle::Shade;
+        a.stroke_width = 1.;
+        a.stroke_color = 0xff00ff00;
+        let mut b = shape(8, 10., 10., 0);
+        b.appearance = Some(Arc::new(Appearance {
+            layers: vec![shader(
+                "Stencil",
+                "return vec3(sqrt(-1.0), 0.0, 0.0);",
+                Blend::Replace,
+            )],
+            ..Default::default()
+        }));
+        let mut result = shape(9, 0., 30., 0);
+        result.stroke_width = 0.5;
+        result.stroke_color = 0xffff0000;
+        result.appearance = Some(Arc::new(Appearance {
+            compound: Some(Box::new(Compound {
+                operation: BooleanOp::Subtract,
+                operands: [
+                    Operand::from_element(&a, result.bounds, "Paint".into()),
+                    Operand::from_element(&b, result.bounds, "Cut".into()),
+                ],
+            })),
+            ..Default::default()
+        }));
+        let mut cache = FillCache::default();
+        let image = cache
+            .image(&result, 1000, 60)?
+            .ok_or("Missing styled shape")?;
+        assert_eq!(pixel(&image, 1, 10)?, [0, 255, 0, 255]);
+        assert!(pixel(&image, 10, 4)?[0] < pixel(&image, 10, 15)?[0]);
+        assert_eq!(pixel(&image, 19, 10)?, [255, 0, 0, 255]);
+        assert_eq!(pixel(&image, 20, 10)?, [0; 4]);
+        Ok(())
+    }
+
+    #[test]
+    fn programs_only_run_inside_coverage_and_errors_leave_other_shapes_visible()
+    -> Result<(), String> {
+        let mut ellipse = shape(10, 0., 10., 0);
+        ellipse.kind = ElementKind::Ellipse;
+        ellipse.diagram.form = Form::Ellipse;
+        ellipse.appearance = Some(Arc::new(Appearance {
+            layers: vec![shader(
+                "Hemisphere",
+                "return vec3(sqrt(1.0 - p.x * p.x - p.y * p.y), 0.0, 0.0);",
+                Blend::Replace,
+            )],
+            ..Default::default()
+        }));
+        let mut cache = FillCache::default();
+        let image = cache.image(&ellipse, 0, 60)?.ok_or("Missing ellipse")?;
+        assert_eq!(pixel(&image, 0, 0)?, [0; 4]);
+        assert!(pixel(&image, 30, 30)?[0] > 240);
+        let mut broken = shape(11, 12., 10., 0);
+        broken.appearance = Some(Arc::new(Appearance {
+            layers: vec![shader(
+                "Broken",
+                "return vec3(1.0 / time, 0.0, 0.0);",
+                Blend::Replace,
+            )],
+            ..Default::default()
+        }));
+        let shapes = [broken, ellipse];
+        let (display, errors) = cache.display(&shapes, 0, 60);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("Broken"));
+        assert!(
+            display
+                .iter()
+                .any(|e| e.id == shapes[1].id && e.image.is_some())
+        );
+        assert!(cache.layers(&shapes, 0, 60).is_err());
         Ok(())
     }
 }

@@ -6,6 +6,7 @@ use e6_editor::{
     animation::{Mode, Timeline, compile},
     catalog::story_key,
 };
+use e6_scene::CameraStep;
 use serde_json::{Value, json};
 
 #[derive(Clone)]
@@ -14,8 +15,10 @@ pub(super) struct Animation {
     pub(super) saved_slide: bool,
     pub(super) inspecting: bool,
     pub(super) clip: Timeline,
-    pub(super) source: String,
+    pub(super) source: Option<String>,
     pub(super) bounds: Aabb,
+    pub(super) fill_end: u32,
+    fixed_camera: Option<CameraStep>,
     elapsed: u64,
     running: Option<Instant>,
     pub(super) ms: u32,
@@ -38,7 +41,7 @@ impl Animation {
         self.running.is_some()
     }
     pub(super) fn duration(&self) -> u32 {
-        self.clip.duration()
+        self.clip.duration().max(self.fill_end)
     }
     pub(super) fn state(&self) -> Value {
         json!({"time_ms":self.ms,"duration_ms":self.duration(),"playing":self.running(),
@@ -48,6 +51,77 @@ impl Animation {
 }
 
 impl BoardApi {
+    fn fill_end(&self, frame: &Element) -> u32 {
+        let tag = format!("el_{}", frame.id.raw());
+        self.doc.with_elements(|elements| {
+            elements
+                .iter()
+                .filter(|e| {
+                    !e.hidden
+                        && (e.frame.as_deref() == Some(tag.as_str())
+                            || frame.bounds.contains(e.bounds.center()))
+                })
+                .filter_map(|e| {
+                    self.preview_fills
+                        .get(&e.id)
+                        .or(e.appearance.as_ref())
+                        .map(|value| value.as_ref())
+                })
+                .map(e6_scene::appearance::Appearance::last_shader_time)
+                .max()
+                .unwrap_or(0)
+        })
+    }
+
+    pub(super) fn start_fill_clock(&mut self, frame: &Element, step: CameraStep) {
+        let fill_end = self.fill_end(frame);
+        if fill_end > 0 {
+            self.animation = Some(Animation {
+                #[cfg(target_arch = "wasm32")]
+                saved_slide: frame.script.is_empty(),
+                inspecting: false,
+                clip: Timeline {
+                    events: Vec::new(),
+                    frame: frame.id,
+                    tracks: Vec::new(),
+                    mode: Mode::Once,
+                    next: None,
+                },
+                source: None,
+                bounds: frame.bounds,
+                fill_end,
+                fixed_camera: Some(step),
+                elapsed: 0,
+                ms: 0,
+                code: None,
+                running: (!self.chrome.reduced_motion).then(Instant::now),
+            });
+        }
+    }
+
+    pub(super) fn refresh_fill_clock(&mut self) -> Result<(), String> {
+        let index = self.present.ok_or("Open a slide to run its fill shaders")?;
+        let frames = self.presentation_frames();
+        let frame = frames.get(index).ok_or("The active slide is unavailable")?;
+        let fill_end = self.fill_end(frame);
+        if fill_end == 0 && self.animation.as_ref().is_some_and(|a| a.source.is_none()) {
+            self.animation = None;
+        } else if let Some(a) = &mut self.animation {
+            a.fill_end = fill_end;
+            let duration = a.duration();
+            if a.ms > duration {
+                self.control_animation(Some(duration), false)?;
+            }
+        } else if fill_end > 0 {
+            let step = self.default_camera_step(index, frame);
+            self.start_fill_clock(frame, step);
+            if let Some(a) = &mut self.animation {
+                a.pause();
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_script(
         &self,
         owner: Option<ElementId>,
@@ -73,7 +147,8 @@ impl BoardApi {
             .iter()
             .position(|f| f.id == frame.id)
             .ok_or("Animation frame unavailable")?;
-        let d = clip.duration();
+        let fill_end = self.fill_end(&frame);
+        let d = clip.duration().max(fill_end);
         if at.is_some_and(|t| t > d) {
             return Err("Time exceeds clip duration".into());
         }
@@ -103,8 +178,10 @@ impl BoardApi {
             inspecting: false,
             elapsed: u64::from(if clip.mode == Mode::Out { d - ms } else { ms }),
             clip,
-            source: source.to_owned(),
+            source: Some(source.to_owned()),
             bounds: frame.bounds,
+            fill_end,
+            fixed_camera: None,
             ms,
             code: None,
             running: play.then(Instant::now),
@@ -123,7 +200,7 @@ impl BoardApi {
         if clip.frame != a.clip.frame {
             return Err("Keep the current slide as the frame for this preview".into());
         }
-        let ms = a.ms.min(clip.duration());
+        let ms = a.ms.min(clip.duration().max(a.fill_end));
         if clip.has_shaders() {
             let mut display = elements
                 .iter()
@@ -140,7 +217,7 @@ impl BoardApi {
                     && compile(&e.script).is_ok_and(|saved| saved == clip)
             });
         }
-        a.source = source;
+        a.source = Some(source);
         a.clip = clip;
         self.control_animation(Some(ms), false)
     }
@@ -159,6 +236,14 @@ impl BoardApi {
 
     pub(super) fn sample_pose(&mut self) {
         if let Some(a) = &self.animation {
+            if let Some(step) = a.fixed_camera {
+                if self.camera_tween.is_none() {
+                    self.camera = self.camera_for_step(a.bounds, self.last_viewport, step);
+                    self.angle = step.rotation.to_radians();
+                    self.shear = step.shear;
+                }
+                return;
+            }
             let k = a.clip.camera(a.ms);
             let mut s = e6_scene::CameraStep::fit(a.clip.frame);
             s.zoom = k.scale;
@@ -282,7 +367,7 @@ impl BoardApi {
             .push(self.scripted_view(&self.presentation_frames()));
     }
 
-    pub(super) fn animate_display(&self, elements: &mut Vec<Element>) -> Result<(), String> {
+    pub(super) fn sample_display(&self, elements: &mut [Element]) -> Result<(), String> {
         let Some(a) = &self.animation else {
             return Ok(());
         };
@@ -315,7 +400,14 @@ impl BoardApi {
             })?;
         }
         e6_doc::resolve_display_links(elements);
-        if let Some(mut portal) = a.clip.portal(a.bounds) {
+        Ok(())
+    }
+
+    pub(super) fn animate_display(&self, elements: &mut Vec<Element>) -> Result<(), String> {
+        self.sample_display(elements)?;
+        if let Some(a) = &self.animation
+            && let Some(mut portal) = a.clip.portal(a.bounds)
+        {
             // Project the same composition at bounded scales. At the wrap the
             // first inset occupies exactly the old frame's screen footprint.
             let layer = elements.clone();

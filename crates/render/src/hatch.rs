@@ -16,7 +16,7 @@ pub fn segments(e: &Element) -> Vec<[Point; 2]> {
     let s = e.bounds.size();
     let span = s.width + s.height;
     // Bound the cost of very large world-space objects.
-    let count = (span / 12.).ceil().clamp(2., 256.) as u32;
+    let count = e6_scene::paint::hatch_count(s);
     for reverse in [false, true] {
         if reverse && e.diagram.fill_style != FillStyle::Crosshatch {
             break;
@@ -51,11 +51,5 @@ pub fn segments(e: &Element) -> Vec<[Point; 2]> {
 }
 
 pub fn ink(e: &Element) -> u32 {
-    let alpha = (e.color >> 24) * 44 / 255;
-    (alpha << 24)
-        | if e.label_ink() == 0xFFFF_FFFF {
-            0xFF_FFFF
-        } else {
-            0x23_253A
-        }
+    e6_scene::paint::hatch_ink(e.color, e.label_ink())
 }

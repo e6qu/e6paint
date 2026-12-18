@@ -1297,9 +1297,10 @@ pub fn animation_controls(
     ctx: &egui::Context,
     ms: u32,
     clip: &Timeline,
+    duration: u32,
     running: bool,
+    show_code: bool,
 ) -> HudCommand {
-    let duration = clip.duration();
     if let Some(text) = clip.caption(ms) {
         // Keep the text in screen space, out of the hit-test tree. Camera
         // close-ups can go through several orders of magnitude in one shot.
@@ -1387,13 +1388,14 @@ pub fn animation_controls(
                 } else {
                     "Slide code"
                 };
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new(code).strong())
-                            .min_size(vec2(78., 30.)),
-                    )
-                    .on_hover_text("Pause to view and edit the code running on this slide")
-                    .clicked()
+                if show_code
+                    && ui
+                        .add(
+                            egui::Button::new(egui::RichText::new(code).strong())
+                                .min_size(vec2(78., 30.)),
+                        )
+                        .on_hover_text("Pause to view and edit the code running on this slide")
+                        .clicked()
                 {
                     cmd = HudCommand::ShowSlideCode;
                 }
