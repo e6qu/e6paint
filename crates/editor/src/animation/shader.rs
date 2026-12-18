@@ -3,7 +3,9 @@
 //! across a strip of pixels per instruction to amortize interpreter dispatch.
 mod fluid;
 
-use e6_scene::{Element, ElementId, ElementKind, Form, ImageAsset};
+use e6_scene::{
+    Element, ElementId, ElementKind, Form, ImageAsset, Point, Size, appearance::Appearance,
+};
 use std::sync::Arc;
 
 const LIMIT: usize = 96;
@@ -334,6 +336,8 @@ impl Shader {
             duration: 10000,
             width: 96,
             height: 80,
+            size: Size::new(96., 80.),
+            clip: None,
             ellipse: false,
             color,
         }
@@ -343,7 +347,8 @@ impl Shader {
     pub fn accepts(e: &Element) -> bool {
         e.text.is_empty()
             && e.bounds.size().is_positive()
-            && (e.kind == ElementKind::Ellipse
+            && (e.is_compound()
+                || e.kind == ElementKind::Ellipse
                 || (e.kind == ElementKind::Rect
                     && matches!(e.diagram.form, Form::Rectangle | Form::Ellipse)))
     }
@@ -356,6 +361,8 @@ struct Sample {
     duration: u32,
     width: usize,
     height: usize,
+    size: Size,
+    clip: Option<Arc<Appearance>>,
     ellipse: bool,
     color: u32,
 }
@@ -389,7 +396,14 @@ impl ShaderCache {
             duration,
             width: ((size.width * k).round() as usize).clamp(1, 384),
             height: ((size.height * k).round() as usize).clamp(1, 384),
-            ellipse: e.kind == ElementKind::Ellipse || e.diagram.form == Form::Ellipse,
+            size,
+            clip: e
+                .appearance
+                .as_ref()
+                .filter(|a| a.compound.is_some())
+                .cloned(),
+            ellipse: !e.is_compound()
+                && (e.kind == ElementKind::Ellipse || e.diagram.form == Form::Ellipse),
             color: e.color,
         };
         let asset = if let Some((_, _, image)) = self
@@ -453,15 +467,26 @@ fn fbm(mut x: f32, mut y: f32) -> f32 {
     value / 15.
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct FillInput<'a> {
+    pub points: &'a [e6_scene::Point],
+    pub pixels: &'a [u8],
+    pub mask: &'a [bool],
+}
+
 impl Sample {
     fn image(
         &self,
         tank: &mut fluid::Tank,
-        input: Option<(&[u8], &[bool])>,
+        input: Option<FillInput<'_>>,
     ) -> Result<ImageAsset, String> {
         let mut grid = None;
         let (w, h) = (self.width, self.height);
-        let aspect = w as f32 / h as f32;
+        let aspect = self.size.width / self.size.height;
+        let coverage = self
+            .clip
+            .as_ref()
+            .map(|appearance| appearance.coverage(Form::Rectangle, self.size));
         let [a, r, g, b] = self.color.to_be_bytes();
         let base = [r, g, b, a].map(|n| n as f32 / 255.);
         let mut pixels = vec![0; 4 * w * h];
@@ -471,12 +496,24 @@ impl Sample {
             for x in (0..w).step_by(LANES) {
                 let n = (w - x).min(LANES);
                 let at = y * w + x;
-                let u = |i: usize| ((x + i.min(n - 1)) as f32 + 0.5) / w as f32;
+                let point = |i: usize| {
+                    let lane = i.min(n - 1);
+                    input.map_or_else(
+                        || (((x + lane) as f32 + 0.5) / w as f32, v),
+                        |input| {
+                            let p = input.points[at + lane];
+                            (p.x, 1. - p.y)
+                        },
+                    )
+                };
                 let active = |i: usize| {
-                    if let Some((_, mask)) = input {
-                        mask[at + i]
+                    if let Some(input) = input {
+                        input.mask[at + i]
+                    } else if let Some(coverage) = &coverage {
+                        coverage.contains(Point::new(point(i).0, (y as f32 + 0.5) / h as f32))
                     } else {
-                        !self.ellipse || (2. * u(i) - 1.).powi(2) + (2. * v - 1.).powi(2) <= 1.
+                        !self.ellipse
+                            || (2. * point(i).0 - 1.).powi(2) + (2. * v - 1.).powi(2) <= 1.
                     }
                 };
                 if !(0..n).any(active) {
@@ -486,16 +523,16 @@ impl Sample {
                     let row: Row = match op {
                         Op::Constant(c) => [c; LANES],
                         Op::Input(variable) => match variable {
-                            Input::U => std::array::from_fn(u),
-                            Input::V => [v; LANES],
-                            Input::X => std::array::from_fn(|i| (2. * u(i) - 1.) * aspect),
-                            Input::Y => [2. * v - 1.; LANES],
+                            Input::U => std::array::from_fn(|i| point(i).0),
+                            Input::V => std::array::from_fn(|i| point(i).1),
+                            Input::X => std::array::from_fn(|i| (2. * point(i).0 - 1.) * aspect),
+                            Input::Y => std::array::from_fn(|i| 2. * point(i).1 - 1.),
                             Input::Time => [self.elapsed as f32 / 1000.; LANES],
                             Input::Progress => [self.elapsed as f32 / self.duration as f32; LANES],
                             Input::Color(channel) => [base[channel]; LANES],
                             Input::Previous(channel) => match input {
-                                Some((pixels, _)) => std::array::from_fn(|i| {
-                                    pixels[(y * w + x + i.min(n - 1)) * 4 + channel] as f32 / 255.
+                                Some(input) => std::array::from_fn(|i| {
+                                    input.pixels[(at + i.min(n - 1)) * 4 + channel] as f32 / 255.
                                 }),
                                 None => [base[channel]; LANES],
                             },
@@ -601,9 +638,9 @@ impl FillPrograms {
         layer: &e6_scene::appearance::ShaderLayer,
         ms: u32,
         size: [usize; 2],
+        surface: Size,
         color: u32,
-        input: &[u8],
-        mask: &[bool],
+        input: FillInput<'_>,
     ) -> Result<ImageAsset, String> {
         let duration = layer.end_ms - layer.start_ms;
         let program = if let Some((_, program)) = self
@@ -626,10 +663,12 @@ impl FillPrograms {
             duration,
             width: size[0],
             height: size[1],
+            size: surface,
+            clip: None,
             ellipse: false,
             color,
         }
-        .image(&mut self.tank, Some((input, mask)))
+        .image(&mut self.tank, Some(input))
     }
 }
 

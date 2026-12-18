@@ -287,7 +287,7 @@ impl Timeline {
                 });
                 if !Shader::accepts(surface) || has_text {
                     return Err(format!(
-                        "Use an unlabelled rectangle or ellipse for shader {}",
+                        "Use an unlabelled rectangle, ellipse, or compound shape for shader {}",
                         surface.reference()
                     ));
                 }

@@ -95,6 +95,8 @@ pub struct Operand {
     pub color: u32,
     #[serde(default)]
     pub fill_style: FillStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hatch_light: Option<bool>,
     #[serde(default)]
     pub outline: Outline,
     pub paint: bool,
@@ -215,6 +217,7 @@ impl Operand {
             form: element.diagram.form,
             color: element.color,
             fill_style: element.diagram.fill_style,
+            hatch_light: element.diagram.label_color.map(|ink| ink == u32::MAX),
             outline: Outline {
                 color: element.stroke_color,
                 width: element.stroke_width
@@ -233,6 +236,14 @@ impl Operand {
             },
             appearance: element.appearance.as_deref().cloned().unwrap_or_default(),
         }
+    }
+}
+
+impl Element {
+    pub fn is_compound(&self) -> bool {
+        self.appearance
+            .as_deref()
+            .is_some_and(|appearance| appearance.compound.is_some())
     }
 }
 

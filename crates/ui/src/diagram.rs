@@ -844,7 +844,7 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
     let mut diagram = e.diagram;
     let before = diagram;
     let shape = matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse);
-    if shape {
+    if shape && !e.is_compound() {
         let b = tile(ui, "Change shape", false, 32.);
         symbol(
             ui.painter(),

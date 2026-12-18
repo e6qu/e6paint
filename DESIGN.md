@@ -272,7 +272,9 @@ along the resulting boundary. Moving an operand past the sampling domain
 rebases the tree into expanded bounds while preserving its world placement.
 
 The shader evaluator samples layers in order with the previous pixel as an
-optional input. It evaluates covered pixels and leaves the rest transparent.
+optional input. Operand programs use local coordinates and physical aspect
+ratios at the surviving composite pixels. Pixels outside the final coverage
+stay transparent, and operand outlines are clipped with their paint.
 The renderer receives transient RGBA fill passes. PNG and SVG exports embed
 the same sampled paint, including transparent Boolean cuts. Snapshots retain
 the editable geometry and shader source. Board and rehearsal drafts use the

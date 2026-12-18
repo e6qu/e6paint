@@ -962,6 +962,11 @@ impl BoardDoc {
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
+        if slot.is_compound() && diagram.form != slot.diagram.form {
+            return Err(DocError::Corrupt(
+                "Edit the operand forms in Shape fill".into(),
+            ));
+        }
         if matches!(slot.kind, ElementKind::Rect | ElementKind::Ellipse)
             && diagram.form.kind() != slot.kind
         {

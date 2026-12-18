@@ -400,8 +400,9 @@ During a presentation, the stack follows the slide clock, which runs through
 the longest active fill layer or authored track. Shorter camera and object
 tracks hold their final pose. Slides with fill shaders and camera steps keep
 those camera poses. Open **Fill shaders** to test source at the paused time.
-The preview includes earlier timeline shader paint. Shader evaluation is
-limited to the shape's coverage.
+The preview includes earlier timeline shader paint. Compound operands
+evaluate their own source in local coordinates on the pixels that survive
+the Boolean operation.
 
 ### Shader language
 
