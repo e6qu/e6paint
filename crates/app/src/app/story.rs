@@ -153,7 +153,7 @@ impl BoardApi {
         let Some(selected) = frames.get(index) else {
             return Ok(());
         };
-        self.apply_preview_fills(elements);
+        Self::apply_preview_fills(&self.preview_fills, elements);
         if self.deck.is_some() {
             let tags: std::collections::BTreeSet<_> = frames
                 .iter()
@@ -203,6 +203,7 @@ impl BoardApi {
             return self.animate_display(elements);
         }
         let active = selected.bounds;
+        let active_tag = format!("el_{}", selected.id.raw());
         let allowed: std::collections::HashSet<_> = frames
             .iter()
             .filter(|f| f.id == selected.id || inside(active, f.bounds))
@@ -211,6 +212,9 @@ impl BoardApi {
         elements.retain(|e| {
             if e.kind == ElementKind::Frame {
                 return e.id == selected.id || inside(active, e.bounds);
+            }
+            if e.appearance.is_some() && e.frame.as_deref() == Some(active_tag.as_str()) {
+                return true;
             }
             active.contains(e.bounds.center())
                 && e.frame.as_ref().is_none_or(|tag| allowed.contains(tag))
@@ -352,6 +356,7 @@ impl BoardApi {
             self.present = Some(index);
             self.overview = false;
             self.context_at = None;
+            self.start_fill_clock(&frame, step);
             let to = self.camera_for_step(frame.bounds, self.last_viewport, step);
             self.fly_affine(
                 to,

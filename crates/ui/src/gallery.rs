@@ -376,7 +376,9 @@ pub(super) fn preview_element(
         ));
         return;
     }
-    if e.kind != ElementKind::Text && e.color >> 24 > 0 {
+    if e.kind != ElementKind::Text
+        && (e.color >> 24 > 0 || e.stroke_width > 0. && e.stroke_color >> 24 > 0)
+    {
         let polygon = e.diagram.form.polygon(b);
         let project = |p| px(rotate_about(p, b.center(), e.rotation));
         let fill = if let Some(ramp) = e6_render::lighting::ramp(e) {

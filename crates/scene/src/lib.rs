@@ -14,6 +14,7 @@ pub use diagram::{
 pub mod element;
 pub mod geom;
 pub mod index;
+pub mod paint;
 
 pub use camera::{Camera, MAX_ZOOM, MIN_ZOOM};
 pub use demo::{demo_board, torture_board, welcome_board};

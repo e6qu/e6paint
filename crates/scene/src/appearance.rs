@@ -1,5 +1,5 @@
 //! Authoring data and coverage for non-destructive Boolean shapes.
-use crate::{Aabb, Element, ElementKind, Form, Point, Size};
+use crate::{Aabb, Element, ElementKind, FillStyle, Form, Pattern, Point, Size};
 use serde::{Deserialize, Serialize};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -70,6 +70,22 @@ pub struct Compound {
     pub operands: [Operand; 2],
 }
 
+impl Compound {
+    pub fn paints(&self, index: usize) -> bool {
+        self.operands
+            .get(index)
+            .is_some_and(|operand| operand.paint)
+            && (index == 0 || self.operation != BooleanOp::Subtract)
+    }
+
+    fn painted_operands(&self) -> impl Iterator<Item = &Operand> {
+        self.operands
+            .iter()
+            .enumerate()
+            .filter_map(|(i, operand)| self.paints(i).then_some(operand))
+    }
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,9 +93,23 @@ pub struct Operand {
     pub name: String,
     pub form: Form,
     pub color: u32,
+    #[serde(default)]
+    pub fill_style: FillStyle,
+    #[serde(default)]
+    pub outline: Outline,
     pub paint: bool,
     pub transform: Transform,
     pub appearance: Appearance,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Outline {
+    pub color: u32,
+    /// Width relative to the shorter side of the operand.
+    pub width: f32,
+    pub pattern: Pattern,
 }
 
 /// Maps the operand's unit square into its parent's unit square.
@@ -137,12 +167,31 @@ impl Transform {
         Size::new(length(self.x_axis), length(self.y_axis))
     }
 
+    pub fn angle(self, parent: Size) -> f32 {
+        (self.x_axis.y * parent.height).atan2(self.x_axis.x * parent.width)
+    }
+
+    pub fn turn(&mut self, parent: Size, delta: f32) {
+        let center = self.parent(Point::new(0.5, 0.5));
+        let rotate = |axis: Point| {
+            let p = Point::new(axis.x * parent.width, axis.y * parent.height);
+            let p = crate::geom::rotate_about(p, Point::ZERO, delta);
+            Point::new(p.x / parent.width, p.y / parent.height)
+        };
+        self.x_axis = rotate(self.x_axis);
+        self.y_axis = rotate(self.y_axis);
+        self.origin = Point::new(
+            center.x - (self.x_axis.x + self.y_axis.x) * 0.5,
+            center.y - (self.x_axis.y + self.y_axis.y) * 0.5,
+        );
+    }
+
     fn validate(self) -> Result<(), String> {
         let points = [self.origin, self.x_axis, self.y_axis];
         if points
             .iter()
             .any(|p| !(-4.0..=4.0).contains(&p.x) || !(-4.0..=4.0).contains(&p.y))
-            || self.determinant() <= 0.000001
+            || self.determinant() <= 0.
         {
             return Err("Use a finite operand position and positive dimensions".into());
         }
@@ -159,6 +208,17 @@ impl Operand {
             name,
             form: element.diagram.form,
             color: element.color,
+            fill_style: element.diagram.fill_style,
+            outline: Outline {
+                color: element.stroke_color,
+                width: element.stroke_width
+                    / element
+                        .bounds
+                        .size()
+                        .width
+                        .min(element.bounds.size().height),
+                pattern: element.diagram.pattern,
+            },
             paint: true,
             transform: Transform {
                 origin: unit_point(parent, a),
@@ -231,14 +291,13 @@ impl Appearance {
         let last = self
             .layers
             .iter()
-            .filter(|layer| layer.enabled)
+            .filter(|layer| layer.enabled && layer.opacity > 0.)
             .map(|layer| layer.end_ms)
             .max()
             .unwrap_or(0);
         self.compound.as_deref().map_or(last, |compound| {
             compound
-                .operands
-                .iter()
+                .painted_operands()
                 .map(|operand| operand.appearance.last_shader_time())
                 .fold(last, u32::max)
         })
@@ -253,15 +312,14 @@ impl Appearance {
         let boundary = self
             .layers
             .iter()
-            .filter(|layer| layer.enabled)
+            .filter(|layer| layer.enabled && layer.opacity > 0.)
             .flat_map(|layer| [layer.start_ms, layer.end_ms])
             .filter(|&boundary| boundary <= ms)
             .max()
             .unwrap_or(0);
         self.compound.as_deref().map_or(boundary, |compound| {
             compound
-                .operands
-                .iter()
+                .painted_operands()
                 .map(|operand| operand.appearance.sample_boundary(ms))
                 .fold(boundary, u32::max)
         })
@@ -272,7 +330,7 @@ impl Appearance {
             || self
                 .layers
                 .iter()
-                .any(|layer| layer.enabled && layer.start_ms <= ms)
+                .any(|layer| layer.enabled && layer.opacity > 0. && layer.start_ms <= ms)
     }
 
     pub fn accepts(element: &Element) -> bool {
@@ -307,6 +365,9 @@ impl Appearance {
         if let Some(compound) = &self.compound {
             for operand in &compound.operands {
                 operand.transform.validate()?;
+                if !operand.outline.width.is_finite() || operand.outline.width < 0. {
+                    return Err("Use a finite, non-negative operand outline width".into());
+                }
                 if operand.name.trim().is_empty() || operand.name.len() > 128 {
                     return Err("Use a short name for each operand".into());
                 }
@@ -327,6 +388,8 @@ impl Appearance {
                 )
             });
             Coverage::Boolean(compound.operation, Box::new(children))
+        } else if form == Form::Ellipse {
+            Coverage::Ellipse
         } else {
             let polygon = form.polygon(Aabb::from_min_size(Point::ZERO, size));
             Coverage::Polygon(
@@ -347,6 +410,7 @@ fn unit_bounds() -> Aabb {
 }
 
 pub enum Coverage {
+    Ellipse,
     Polygon(Vec<Point>),
     Boolean(BooleanOp, Box<[(Transform, Coverage); 2]>),
 }
@@ -357,6 +421,7 @@ impl Coverage {
             return false;
         }
         match self {
+            Self::Ellipse => (2. * p.x - 1.).powi(2) + (2. * p.y - 1.).powi(2) <= 1.,
             Self::Polygon(points) => points
                 .iter()
                 .zip(points.iter().cycle().skip(1))

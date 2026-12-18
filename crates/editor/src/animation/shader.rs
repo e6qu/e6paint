@@ -457,7 +457,7 @@ impl Sample {
     fn image(
         &self,
         tank: &mut fluid::Tank,
-        input_pixels: Option<&[u8]>,
+        input: Option<(&[u8], &[bool])>,
     ) -> Result<ImageAsset, String> {
         let mut grid = None;
         let (w, h) = (self.width, self.height);
@@ -470,11 +470,22 @@ impl Sample {
             let v = 1. - (y as f32 + 0.5) / h as f32;
             for x in (0..w).step_by(LANES) {
                 let n = (w - x).min(LANES);
+                let at = y * w + x;
                 let u = |i: usize| ((x + i.min(n - 1)) as f32 + 0.5) / w as f32;
+                let active = |i: usize| {
+                    if let Some((_, mask)) = input {
+                        mask[at + i]
+                    } else {
+                        !self.ellipse || (2. * u(i) - 1.).powi(2) + (2. * v - 1.).powi(2) <= 1.
+                    }
+                };
+                if !(0..n).any(active) {
+                    continue;
+                }
                 for (j, &op) in self.program.code.iter().enumerate() {
                     let row: Row = match op {
                         Op::Constant(c) => [c; LANES],
-                        Op::Input(input) => match input {
+                        Op::Input(variable) => match variable {
                             Input::U => std::array::from_fn(u),
                             Input::V => [v; LANES],
                             Input::X => std::array::from_fn(|i| (2. * u(i) - 1.) * aspect),
@@ -482,8 +493,8 @@ impl Sample {
                             Input::Time => [self.elapsed as f32 / 1000.; LANES],
                             Input::Progress => [self.elapsed as f32 / self.duration as f32; LANES],
                             Input::Color(channel) => [base[channel]; LANES],
-                            Input::Previous(channel) => match input_pixels {
-                                Some(pixels) => std::array::from_fn(|i| {
+                            Input::Previous(channel) => match input {
+                                Some((pixels, _)) => std::array::from_fn(|i| {
                                     pixels[(y * w + x + i.min(n - 1)) * 4 + channel] as f32 / 255.
                                 }),
                                 None => [base[channel]; LANES],
@@ -546,19 +557,19 @@ impl Sample {
                             }
                         }),
                     };
-                    if !row.iter().all(|v| v.is_finite()) {
+                    if (0..n).any(|i| !row[i].is_finite() && active(i)) {
                         return Err(format!("Non-finite result at operation {} ({op:?})", j + 1));
                     }
                     rows[j] = row;
                 }
-                let at = (y * w + x) * 4;
+                let at = at * 4;
                 for (i, pixel) in pixels[at..at + n * 4]
                     .as_chunks_mut::<4>()
                     .0
                     .iter_mut()
                     .enumerate()
                 {
-                    if self.ellipse && (2. * u(i) - 1.).powi(2) + (2. * v - 1.).powi(2) > 1. {
+                    if !active(i) {
                         continue;
                     }
                     let rgba = self
@@ -581,6 +592,7 @@ impl Sample {
 #[derive(Clone, Default)]
 pub(super) struct FillPrograms {
     tank: fluid::Tank,
+    compiled: Vec<(String, Arc<Shader>)>,
 }
 
 impl FillPrograms {
@@ -591,10 +603,25 @@ impl FillPrograms {
         size: [usize; 2],
         color: u32,
         input: &[u8],
+        mask: &[bool],
     ) -> Result<ImageAsset, String> {
         let duration = layer.end_ms - layer.start_ms;
+        let program = if let Some((_, program)) = self
+            .compiled
+            .iter()
+            .find(|(source, _)| *source == layer.source)
+        {
+            program.clone()
+        } else {
+            let program = Arc::new(Shader::compile(&without_comments(&layer.source))?);
+            if self.compiled.len() >= 32 {
+                self.compiled.remove(0);
+            }
+            self.compiled.push((layer.source.clone(), program.clone()));
+            program
+        };
         Sample {
-            program: Arc::new(Shader::compile(&without_comments(&layer.source))?),
+            program,
             elapsed: (ms - layer.start_ms).min(duration),
             duration,
             width: size[0],
@@ -602,7 +629,7 @@ impl FillPrograms {
             ellipse: false,
             color,
         }
-        .image(&mut self.tank, Some(input))
+        .image(&mut self.tank, Some((input, mask)))
     }
 }
 

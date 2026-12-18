@@ -338,7 +338,7 @@ impl BoardApi {
 
     fn link_time(&self) -> Option<u32> {
         let a = self.animation.as_ref()?;
-        if a.running() || !a.saved_slide {
+        if a.running() || !a.saved_slide || !self.preview_fills.is_empty() {
             return None;
         }
         Some(a.ms)

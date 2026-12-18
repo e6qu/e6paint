@@ -143,7 +143,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   await open(page);
   await page.keyboard.press("Escape"); // Start from the blank demo board.
   await send(page, { op: "settings", reduced_motion: true });
-  await send(page, { op: "deck", action: { kind: "create", origin: { x: 0, y: 0 } } });
+  const { slide } = await send(page, { op: "deck", action: { kind: "create", origin: { x: 0, y: 0 } } });
   const { id: a } = await send(page, {
     op: "create", kind: "Rect", fill: 0xff79debc,
     bounds: { min: { x: 150, y: 100 }, max: { x: 550, y: 410 } },
@@ -151,6 +151,10 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   const { id: b } = await send(page, {
     op: "create", kind: "Ellipse", fill: 0xffea972f,
     bounds: { min: { x: 350, y: 148 }, max: { x: 610, y: 408 } },
+  });
+  await send(page, {
+    op: "style", id: a, fill_style: "Shade",
+    stroke: { color: 0xff29384c, width: 4 }, pattern: "Dashed",
   });
   await send(page, { op: "select", ids: [a, b] });
   await click(page, 985, 91); // Arrange
@@ -165,6 +169,9 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   const saved = await appearance();
   expect(saved.compound.operation).toBe("exclude");
   expect(saved.compound.operands.map(operand => operand.form)).toEqual(["Rectangle", "Ellipse"]);
+  expect(saved.compound.operands[0]).toMatchObject({
+    fill_style: "Shade", outline: { color: 0xff29384c, pattern: "Dashed" },
+  });
   const hit = async (x, y) => (await send(page, { op: "hit_test", at: { x, y } })).id;
   expect(await hit(200, 200)).toBe(id);
   expect(await hit(475, 270)).not.toBe(id);
@@ -192,6 +199,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect(pixels).toEqual([[255, 0, 0, 255], [0, 0, 0, 0], [0, 255, 0, 255]]);
 
   await toolbar(page, "Present");
+  expect((await read(page)).presentation.animation.time_ms).toBe(0);
   await seek(page, 1000);
   await waitForFrame(page);
   const surface = () => page.screenshot({ clip: { x: 300, y: 280, width: 60, height: 60 } });
@@ -214,6 +222,41 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   await toolbar(page, "Present");
   await seek(page, 1000);
   await expect.poll(async () => (await surface()).equals(first)).toBe(true);
+
+  await toolbar(page, "ExitPresentation");
+  const script = [
+    `frame ${slide}`, "camera", "at ms=0", "at ms=1000 turn=20",
+    `shader id=${id} start=0 end=1000`, "return vec3(0.0, 0.0, 1.0);", "end",
+  ].join("\n");
+  await send(page, { op: "set_script", id: slide, source: script });
+  await toolbar(page, "Present");
+  await seek(page, 4000);
+  const { presentation } = await read(page);
+  expect(presentation.animation).toMatchObject({ duration_ms: 5000, time_ms: 4000 });
+  expect(presentation.rotation).toBeCloseTo(20);
+  await click(page, 60, 35); // The tint reads blue from the slide shader at the paused playhead.
+  await expect.poll(async () => {
+    const sample = await page.screenshot({ clip: { x: 900, y: 300, width: 1, height: 1 } });
+    return page.evaluate(async base64 => {
+      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
+      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    }, sample.toString("base64"));
+  }).toEqual([0, 255, 0, 255]);
+
+  await toolbar(page, "ExitPresentation");
+  await send(page, { op: "set_script", id: slide, source: "" });
+  await send(page, {
+    op: "set_button", id: slide, steps: [{
+      target: slide, zoom: 1, rotation: 27, translation: { x: 0, y: 0 },
+      duration_ms: 0, shear: 0.1,
+    }],
+  });
+  await toolbar(page, "Present");
+  await seek(page, 4000);
+  expect((await read(page)).presentation.rotation).toBeCloseTo(27);
+  expect((await read(page)).presentation.shear).toBeCloseTo(0.1);
 });
 
 test("paired scenes hand off on time and a shared paused moment restores on a fresh page", async ({ page, browser }) => {

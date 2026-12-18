@@ -2,14 +2,14 @@
 use super::{
     HudCommand,
     chrome::{bar, surface},
-    gallery::preview_image,
+    gallery::preview_element,
     layer_name,
     timeline::script_editor,
 };
 use e6_editor::{animation::FillCache, catalog::SHADERS};
 use e6_scene::{
-    Element, ElementId, Form, Point,
-    appearance::{Appearance, Blend, BooleanOp, ShaderLayer, Transform},
+    Element, ElementId, FillStyle, Form, Point, Size,
+    appearance::{Appearance, Blend, BooleanOp, Outline, ShaderLayer, Transform},
 };
 use egui::{Align2, Color32, Context, Ui, vec2};
 
@@ -80,7 +80,7 @@ impl FillEditor {
                 if wide {
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
-                            self.editor_panel(ui, controls, height);
+                            self.editor_panel(ui, controls, height, shape.bounds.size());
                         });
                         ui.vertical(|ui| {
                             self.preview(ui, shape, 242., ms, rehearsal);
@@ -92,7 +92,7 @@ impl FillEditor {
                         .max_height(height)
                         .show(ui, |ui| {
                             self.preview(ui, shape, width, ms, rehearsal);
-                            self.controls(ui, width);
+                            self.controls(ui, width, shape.bounds.size());
                         });
                 }
                 ui.separator();
@@ -109,16 +109,16 @@ impl FillEditor {
         action
     }
 
-    fn editor_panel(&mut self, ui: &mut Ui, width: f32, height: f32) {
+    fn editor_panel(&mut self, ui: &mut Ui, width: f32, height: f32, size: Size) {
         egui::ScrollArea::vertical()
             .id_salt("fill controls")
             .max_height(height)
             .show(ui, |ui| {
-                self.controls(ui, width);
+                self.controls(ui, width, size);
             });
     }
 
-    fn controls(&mut self, ui: &mut Ui, width: f32) {
+    fn controls(&mut self, ui: &mut Ui, width: f32, size: Size) {
         ui.set_width(width);
         if self.draft.compound.is_some() {
             ui.strong("Shapes");
@@ -134,7 +134,7 @@ impl FillEditor {
             }
             ui.separator();
         }
-        let Some((appearance, operand)) = selected(&mut self.draft, &self.operand) else {
+        let Some((appearance, operand)) = selected(&mut self.draft, &self.operand, size) else {
             ui.label("Select an operand to edit it.");
             return;
         };
@@ -246,7 +246,7 @@ impl FillEditor {
             ui.add(
                 egui::TextEdit::singleline(&mut layer.name)
                     .desired_width(140.)
-                    .char_limit(48),
+                    .char_limit(96),
             );
             egui::ComboBox::from_id_salt("fill blend")
                 .selected_text(blend_name(layer.blend))
@@ -326,24 +326,27 @@ impl FillEditor {
         let mut draft = self.draft.clone();
         element.bounds = draft.fit_bounds(element.bounds, element.rotation);
         element.appearance = Some(std::sync::Arc::new(draft));
-        match self
-            .cache
-            .image(&element, if rehearsal { ms } else { self.preview_ms }, 192)
-        {
-            Ok(Some(image)) => {
-                element.kind = e6_scene::ElementKind::Image;
-                element.image = Some(image);
-                let preview_bounds = e6_scene::Aabb::from_points(&element.rotated_corners())
-                    .unwrap_or(element.bounds);
+        let time = if rehearsal { ms } else { self.preview_ms };
+        match self.cache.layers(std::slice::from_ref(&element), time, 192) {
+            Ok(layers) => {
+                let Some(preview_bounds) = e6_scene::Aabb::from_points(&element.rotated_corners())
+                else {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        "The preview has invalid bounds",
+                    );
+                    return;
+                };
                 let size = preview_bounds.size();
                 let k =
                     ((rect.width() - 20.) / size.width).min((rect.height() - 20.) / size.height);
                 let center = preview_bounds.center();
-                preview_image(&painter, &element, &|p| {
-                    rect.center() + vec2(p.x - center.x, p.y - center.y) * k
-                });
+                for layer in layers.iter() {
+                    preview_element(&painter, layer, k, &|p| {
+                        rect.center() + vec2(p.x - center.x, p.y - center.y) * k
+                    });
+                }
             }
-            Ok(None) => {}
             Err(message) => {
                 ui.colored_label(ui.visuals().error_fg_color, message);
             }
@@ -360,15 +363,25 @@ fn blend_name(blend: Blend) -> &'static str {
 }
 
 struct OperandFields<'a> {
+    name: &'a mut String,
     form: &'a mut Form,
     color: &'a mut u32,
+    fill_style: &'a mut FillStyle,
+    outline: &'a mut Outline,
     paint: &'a mut bool,
     transform: &'a mut Transform,
+    parent: Size,
 }
 
 impl OperandFields<'_> {
     fn controls(self, ui: &mut Ui, primitive: bool) {
         ui.horizontal_wrapped(|ui| {
+            ui.label("Operand");
+            ui.add(
+                egui::TextEdit::singleline(self.name)
+                    .desired_width(130.)
+                    .char_limit(128),
+            );
             if primitive {
                 egui::ComboBox::from_id_salt("operand form")
                     .selected_text(format!("{:?}", self.form))
@@ -378,14 +391,38 @@ impl OperandFields<'_> {
                         }
                     });
             }
-            let [a, r, g, b] = self.color.to_be_bytes();
-            let mut color = Color32::from_rgba_unmultiplied(r, g, b, a);
-            if ui.color_edit_button_srgba(&mut color).changed() {
-                let [r, g, b, a] = color.to_srgba_unmultiplied();
-                *self.color = u32::from_be_bytes([a, r, g, b]);
-            }
-            ui.checkbox(self.paint, "Show operand fill");
+            ui.checkbox(self.paint, "Show operand paint");
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Fill");
+            color_edit(ui, self.color);
+            egui::ComboBox::from_id_salt("operand fill style")
+                .selected_text(format!("{:?}", self.fill_style))
+                .show_ui(ui, |ui| {
+                    for (style, name) in FillStyle::ALL {
+                        ui.selectable_value(self.fill_style, style, name);
+                    }
+                });
+            ui.label("Outline");
+            color_edit(ui, &mut self.outline.color);
+            let size = self.transform.size(self.parent);
+            let side = size.width.min(size.height);
+            let mut width = self.outline.width * side;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut width)
+                        .range(0. ..=1024.)
+                        .clamp_existing_to_range(false)
+                        .suffix(" px"),
+                )
+                .changed()
+            {
+                self.outline.width = width / side;
+            }
+        });
+        if self.outline.width > 0. {
+            super::diagram::pattern_options(ui, &mut self.outline.pattern);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Position");
             for (value, label) in [
@@ -395,7 +432,8 @@ impl OperandFields<'_> {
                 ui.add(
                     egui::DragValue::new(value)
                         .speed(0.005)
-                        .range(-1.0..=1.0)
+                        .range(-4.0..=4.0)
+                        .clamp_existing_to_range(false)
                         .prefix(label),
                 );
             }
@@ -409,7 +447,8 @@ impl OperandFields<'_> {
                     .add(
                         egui::DragValue::new(&mut length)
                             .speed(0.005)
-                            .range(0.01..=2.0)
+                            .range(0.000001..=4.0)
+                            .clamp_existing_to_range(false)
                             .prefix(label),
                     )
                     .changed()
@@ -418,13 +457,36 @@ impl OperandFields<'_> {
                     *axis = Point::new(axis.x * length / old, axis.y * length / old);
                 }
             }
+            let old = self.transform.angle(self.parent).to_degrees();
+            let mut angle = old;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut angle)
+                        .speed(0.5)
+                        .range(-360. ..=360.)
+                        .suffix("°"),
+                )
+                .changed()
+            {
+                self.transform.turn(self.parent, (angle - old).to_radians());
+            }
         });
+    }
+}
+
+fn color_edit(ui: &mut Ui, argb: &mut u32) {
+    let [a, r, g, b] = argb.to_be_bytes();
+    let mut color = Color32::from_rgba_unmultiplied(r, g, b, a);
+    if ui.color_edit_button_srgba(&mut color).changed() {
+        let [r, g, b, a] = color.to_srgba_unmultiplied();
+        *argb = u32::from_be_bytes([a, r, g, b]);
     }
 }
 
 fn selected<'a>(
     appearance: &'a mut Appearance,
     path: &[usize],
+    parent: Size,
 ) -> Option<(&'a mut Appearance, Option<OperandFields<'a>>)> {
     let Some((&index, rest)) = path.split_first() else {
         return Some((appearance, None));
@@ -434,14 +496,22 @@ fn selected<'a>(
         Some((
             &mut operand.appearance,
             Some(OperandFields {
+                name: &mut operand.name,
                 form: &mut operand.form,
                 color: &mut operand.color,
+                fill_style: &mut operand.fill_style,
+                outline: &mut operand.outline,
                 paint: &mut operand.paint,
                 transform: &mut operand.transform,
+                parent,
             }),
         ))
     } else {
-        selected(&mut operand.appearance, rest)
+        selected(
+            &mut operand.appearance,
+            rest,
+            operand.transform.size(parent),
+        )
     }
 }
 

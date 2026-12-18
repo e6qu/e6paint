@@ -34,7 +34,6 @@ impl BoardApi {
                 .map_err(api::error)?;
             if bounds != element.bounds {
                 self.doc.set_geometry(id, bounds).map_err(api::error)?;
-                self.doc.reattach_to_frame(id).map_err(api::error)?;
             }
             self.doc.commit();
             self.dirty = true;
@@ -62,21 +61,22 @@ impl BoardApi {
                 && e.button.is_empty()
                 && e.script.is_empty()
                 && e.group.is_none()
-                && e.diagram.fill_style == e6_scene::FillStyle::Solid
         };
         if !eligible(a) || !eligible(b) || a.frame != b.frame {
             return Err(
-                "Choose two unlabelled, unlocked shapes with solid or shader fills in one frame"
+                "Choose two visible, unlabelled, unlocked shapes outside groups in one frame"
                     .into(),
             );
         }
         let on_operand = |id| id == a.id || id == b.id;
+        let names = [a.reference(), b.reference()];
         for element in &elements {
             let mut in_script = false;
             e6_editor::animation::rewrite_refs(&element.script, |reference, _| {
-                in_script |= reference
-                    .parse::<u64>()
-                    .is_ok_and(|n| on_operand(ElementId::from_raw(n)));
+                in_script |= names.iter().any(|name| reference == name)
+                    || reference
+                        .parse::<u64>()
+                        .is_ok_and(|n| on_operand(ElementId::from_raw(n)));
                 None
             });
             if in_script
@@ -154,6 +154,7 @@ impl BoardApi {
         self.auto_play = None;
         if let Some(animation) = &mut self.animation {
             animation.pause();
+            animation.code = None;
         }
         let appearance = self
             .preview_fills
@@ -175,11 +176,24 @@ impl BoardApi {
         };
         let ms = self.animation.as_ref().map_or(0, |a| a.ms);
         let preview = self.present.is_some();
-        let action = editor.show(ctx, shape, ms, preview);
+        let sampled = if preview {
+            self.fill_at_playhead(elements, shape.clone()).map(Some)
+        } else {
+            Ok(None)
+        };
+        let preview_shape = match &sampled {
+            Ok(Some(sampled)) => sampled,
+            Ok(None) => shape,
+            Err(message) => {
+                editor.error = Some(message.clone());
+                shape
+            }
+        };
+        let action = editor.show(ctx, preview_shape, ms, preview);
         if action.apply {
             let draft = editor.draft.clone();
             let result = if preview {
-                self.rehearse_fill(shape, draft, ms)
+                self.rehearse_fill(elements, shape, draft, ms)
             } else {
                 self.execute(BoardCommand::SetAppearance {
                     id: editor.id.into(),
@@ -212,22 +226,49 @@ impl BoardApi {
         self.fills.borrow_mut().layers(elements, ms, 384)
     }
 
-    fn rehearse_fill(&mut self, shape: &Element, draft: Appearance, ms: u32) -> Result<(), String> {
+    fn fill_at_playhead(&self, elements: &[Element], shape: Element) -> Result<Element, String> {
+        let Some(a) = &self.animation else {
+            return Ok(shape);
+        };
+        let id = shape.id;
+        let mut stage = elements
+            .iter()
+            .filter(|e| e.id != id && a.bounds.contains(e.bounds.center()))
+            .cloned()
+            .collect::<Vec<_>>();
+        stage.push(shape);
+        self.sample_display(&mut stage)?;
+        stage
+            .pop()
+            .ok_or_else(|| "The fill shape is missing from this slide".into())
+    }
+
+    fn rehearse_fill(
+        &mut self,
+        elements: &[Element],
+        shape: &Element,
+        draft: Appearance,
+        ms: u32,
+    ) -> Result<(), String> {
         e6_editor::animation::check_fill(&draft)?;
         let mut candidate = shape.clone();
         let mut fitted = draft.clone();
         candidate.bounds = fitted.fit_bounds(shape.bounds, shape.rotation);
         api::check_bounds(candidate.bounds)?;
         candidate.appearance = Some(std::sync::Arc::new(fitted));
+        let candidate = self.fill_at_playhead(elements, candidate)?;
         self.fills.get_mut().image(&candidate, ms, 384)?;
         self.preview_fills
             .insert(shape.id, std::sync::Arc::new(draft));
-        Ok(())
+        self.refresh_fill_clock()
     }
 
-    pub(super) fn apply_preview_fills(&self, elements: &mut [Element]) {
+    pub(super) fn apply_preview_fills(
+        drafts: &std::collections::BTreeMap<ElementId, std::sync::Arc<Appearance>>,
+        elements: &mut [Element],
+    ) {
         for element in elements {
-            if let Some(draft) = self.preview_fills.get(&element.id) {
+            if let Some(draft) = drafts.get(&element.id) {
                 let mut fitted = draft.as_ref().clone();
                 element.bounds = fitted.fit_bounds(element.bounds, element.rotation);
                 element.appearance = Some(std::sync::Arc::new(fitted));
