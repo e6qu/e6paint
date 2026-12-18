@@ -307,7 +307,7 @@ impl BoardApi {
                         "script":e.script,"reference":e.reference(),"named_script":e6_editor::animation::named(&e.script,es),"button":e.button, "deck":e6_editor::catalog::story_key(e), "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
                         "stroke": {"color": e.stroke_color, "width": e.stroke_width},
                         "diagram": e.diagram, "appearance": e.appearance.as_deref(), "text": e.text, "font_size": e.font_size,
-                        "points": e.points, "locked": e.locked, "hidden": e.hidden,
+                        "points": e.points, "locked": e.locked, "hidden": e.hidden, "link_pending": e.link_pending,
                         "rotation": e.rotation, "frame": e.frame, "group": e.group
                     })
                 })
@@ -545,7 +545,8 @@ impl BoardApi {
         if e.hidden || !e.is_node() {
             return Err("Expected a visible node".into());
         }
-        Ok(e.port(anchor.side))
+        e.attachment_port(anchor.side)
+            .ok_or_else(|| "This shape has no geometry for the connection".into())
     }
     fn dispatch(&mut self, command: BoardCommand) -> Result<Value, String> {
         use BoardCommand::*;
@@ -1482,6 +1483,9 @@ impl BoardApi {
             size,
         );
         source.text.clear();
+        let end = source
+            .attachment_port(anchor.side.opposite())
+            .ok_or("The new shape has no geometry for the connection")?;
         let id = self
             .doc
             .insert_element(&ElementSpec::of(&source))
@@ -1490,12 +1494,7 @@ impl BoardApi {
             id,
             side: anchor.side.opposite(),
         };
-        let spec = self.line_spec(
-            start,
-            source.port(target.side),
-            [Some(anchor), Some(target)],
-            true,
-        );
+        let spec = self.line_spec(start, end, [Some(anchor), Some(target)], true);
         self.doc.insert_element(&spec).map_err(error)?;
         self.selection.set([id]);
         self.commit_edit();

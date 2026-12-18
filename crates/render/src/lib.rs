@@ -240,7 +240,8 @@ pub fn build_display_list_themed(
         visible: 0,
     };
     for element in elements {
-        if element.hidden || !rotated_region_aabb(element).intersects(visible_region) {
+        if !element.visible_on_canvas() || !rotated_region_aabb(element).intersects(visible_region)
+        {
             continue;
         }
         let lod = lod_for(camera, element.bounds);
@@ -747,7 +748,7 @@ fn svg_text_lines(e: &Element) -> Result<Vec<String>, String> {
 pub fn export_svg(elements: &[Element], title: &str) -> Result<String, String> {
     let Some(bounds) = elements
         .iter()
-        .filter(|e| !e.hidden)
+        .filter(|e| e.visible_on_canvas())
         .map(|e| {
             let bounds = rotated_region_aabb(e);
             Aabb::from_points(&e.points).map_or(bounds, |p| bounds.union(p))
@@ -857,7 +858,7 @@ fn svg_document(
     // images and gradients. Lines and labels can extend beyond their bounds.
     let skew_margin = shear.abs() * view.size().height * 0.5;
     for element in elements {
-        if element.hidden {
+        if !element.visible_on_canvas() {
             continue;
         }
         if viewport.is_some()

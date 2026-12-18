@@ -139,6 +139,14 @@ fn check_appearance(kind: ElementKind, appearance: &Appearance) -> Result<(), Do
     appearance.check().map_err(DocError::Corrupt)
 }
 
+fn write_bounds(map: &LoroMap, bounds: Aabb) -> Result<(), DocError> {
+    map.insert("x", f64::from(bounds.min.x))?;
+    map.insert("y", f64::from(bounds.min.y))?;
+    map.insert("w", f64::from(bounds.size().width))?;
+    map.insert("h", f64::from(bounds.size().height))?;
+    Ok(())
+}
+
 fn encode_appearance(
     kind: ElementKind,
     appearance: Option<&Appearance>,
@@ -161,31 +169,17 @@ fn encode_appearance(
 // The target shape is authoritative. Recompute attached endpoints after local
 // geometry edits and CRDT merges without writing redundant remote operations.
 /// Recompute ports on transient animation copies without editing the document.
-pub fn resolve_display_links(elements: &mut [Element]) {
-    resolve_links(elements, None)
+pub fn resolve_display_links(
+    elements: &mut [Element],
+    original_nodes: &std::collections::BTreeSet<ElementId>,
+) {
+    e6_scene::diagram::resolve_connector_ports(elements, None, |element| {
+        original_nodes.contains(&element.id)
+    });
 }
 
 fn resolve_links(elements: &mut [Element], changed: Option<ElementId>) {
-    if !elements.iter().any(|e| e.diagram.anchors != [None; 2]) {
-        return;
-    }
-    let ports: HashMap<_, _> = elements
-        .iter()
-        .filter(|e| e.is_node() && changed.is_none_or(|id| e.id == id))
-        .map(|e| (e.id, e6_scene::Side::ALL.map(|side| e.port(side))))
-        .collect();
-    for line in elements.iter_mut().filter(|e| e.is_line()) {
-        for (i, anchor) in line.diagram.anchors.iter().enumerate() {
-            if let Some(anchor) = anchor
-                && let Some(sides) = ports.get(&anchor.id)
-            {
-                line.points[i] = sides[anchor.side as usize];
-            }
-        }
-        if line.diagram.anchors != [None; 2] {
-            line.bounds = Aabb::from_two_points(line.points[0], line.points[1]);
-        }
-    }
+    e6_scene::diagram::resolve_connector_ports(elements, changed, Element::is_node);
 }
 
 /// A fresh element to place; the document mints its id.
@@ -686,10 +680,7 @@ impl BoardDoc {
         if spec.diagram != Diagram::for_kind(spec.kind) {
             write_diagram(&element, spec.diagram)?;
         }
-        element.insert("x", f64::from(spec.bounds.min.x))?;
-        element.insert("y", f64::from(spec.bounds.min.y))?;
-        element.insert("w", f64::from(spec.bounds.size().width))?;
-        element.insert("h", f64::from(spec.bounds.size().height))?;
+        write_bounds(&element, spec.bounds)?;
         element.insert("color", i64::from(spec.color))?;
         element.insert("stroke_color", i64::from(spec.stroke_color))?;
         element.insert("stroke_width", f64::from(spec.stroke_width))?;
@@ -736,6 +727,7 @@ impl BoardDoc {
                     frame: attached_frame,
                     locked: false,
                     hidden: false,
+                    link_pending: false,
                     image: spec.image.clone(),
                     provenance: spec.provenance.clone(),
                 });
@@ -843,10 +835,7 @@ impl BoardDoc {
                 slot.font_size = font;
             }
         }
-        element.insert("x", f64::from(bounds.min.x))?;
-        element.insert("y", f64::from(bounds.min.y))?;
-        element.insert("w", f64::from(bounds.size().width))?;
-        element.insert("h", f64::from(bounds.size().height))?;
+        write_bounds(&element, bounds)?;
         if !points.is_empty() {
             element.insert("points", flat_points(&points))?;
         }
@@ -989,6 +978,7 @@ impl BoardDoc {
         &self,
         id: ElementId,
         appearance: Option<Arc<Appearance>>,
+        bounds: Aabb,
     ) -> Result<(), DocError> {
         let map = self.element_container(&id_key(id))?;
         let mut state = self
@@ -1000,12 +990,25 @@ impl BoardDoc {
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
+        if !matches!(element.kind, ElementKind::Rect | ElementKind::Ellipse)
+            || !bounds.size().is_positive()
+        {
+            return Err(DocError::Corrupt(
+                "Shape appearance requires positive dimensions".into(),
+            ));
+        }
         if let Some(value) = encode_appearance(element.kind, appearance.as_deref())? {
             map.insert("appearance", value.as_str())?;
         } else {
             map.delete("appearance")?;
         }
         element.appearance = appearance;
+        if element.bounds != bounds {
+            write_bounds(&map, bounds)?;
+            element.bounds = bounds;
+            state.lanes_dirty = true;
+        }
+        resolve_links(&mut state.elements, Some(id));
         Ok(())
     }
 
@@ -1687,6 +1690,7 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         rotation: Element::normalize_rotation(rotation),
         locked,
         hidden,
+        link_pending: false,
         provenance,
         image,
     })
@@ -1821,6 +1825,78 @@ impl DumpBoard {
 mod tests {
     use super::*;
     use e6_scene::ElementKind;
+
+    #[test]
+    fn snapshot_keeps_a_connection_pending_until_its_geometry_returns()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use e6_scene::{
+            Anchor, Side,
+            appearance::{BooleanOp, Compound, Operand},
+        };
+        let board = BoardDoc::new();
+        let mut shape = spec(0., 0., ElementKind::Rect);
+        shape.bounds.max.x = 110.;
+        let operand = |id, x, name| {
+            let source = spec(x, 0., ElementKind::Rect);
+            let element = Element::new(
+                ElementId::from_raw(id),
+                source.kind,
+                source.bounds,
+                source.color,
+            );
+            Operand::from_element(&element, shape.bounds, String::from(name))
+        };
+        let mut appearance = Appearance {
+            compound: Some(Box::new(Compound {
+                operation: BooleanOp::Subtract,
+                operands: [operand(1, 0., "Left"), operand(2, 60., "Right")],
+            })),
+            ..Default::default()
+        };
+        shape.appearance = Some(Arc::new(appearance.clone()));
+        shape.text = "Keep the label size".into();
+        let id = board.insert_element(&shape)?;
+        let anchor = Anchor {
+            id,
+            side: Side::East,
+        };
+        let mut line = spec(50., 20., ElementKind::Connector)
+            .with_points(vec![Point::new(50., 20.), Point::new(220., 20.)]);
+        line.diagram.anchors[0] = Some(anchor);
+        let wire = board.insert_element(&line)?;
+        board.commit();
+
+        appearance
+            .compound
+            .as_mut()
+            .ok_or("Missing compound")?
+            .operation = BooleanOp::Intersect;
+        board.set_appearance(id, Some(Arc::new(appearance.clone())), shape.bounds)?;
+        board.commit();
+        let restored = BoardDoc::from_snapshot(&board.snapshot()?)?;
+        let read = |id| {
+            restored
+                .elements()
+                .into_iter()
+                .find(|e| e.id == id)
+                .ok_or("Missing element")
+        };
+        assert!(read(wire)?.link_pending);
+        assert_eq!(read(wire)?.diagram.anchors[0], Some(anchor));
+
+        appearance
+            .compound
+            .as_mut()
+            .ok_or("Missing compound")?
+            .operation = BooleanOp::Union;
+        let bounds = Aabb::from_min_size(Point::ZERO, Size::new(220., 80.));
+        restored.set_appearance(id, Some(Arc::new(appearance)), bounds)?;
+        assert_eq!(read(id)?.font_size, shape.font_size);
+        let line = read(wire)?;
+        assert!(!line.link_pending);
+        assert_eq!(line.points[0], Point::new(220., 40.));
+        Ok(())
+    }
 
     fn spec(x: f32, y: f32, kind: ElementKind) -> ElementSpec {
         ElementSpec::simple(

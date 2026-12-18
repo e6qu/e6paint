@@ -30,11 +30,8 @@ impl BoardApi {
             candidate.appearance.clone_from(&appearance);
             self.fills.get_mut().image(&candidate, 0, 384)?;
             self.doc
-                .set_appearance(id, appearance)
+                .set_appearance(id, appearance, bounds)
                 .map_err(api::error)?;
-            if bounds != element.bounds {
-                self.doc.set_geometry(id, bounds).map_err(api::error)?;
-            }
             self.doc.commit();
             self.dirty = true;
         }

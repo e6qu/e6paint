@@ -295,6 +295,72 @@ test("compound masks clip operand shader evaluation and preserve authored styles
   expect(hit).not.toBe(id);
 });
 
+test("compound connections follow the cut, survive duplication, and track shaded movement", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await send(page, { op: "settings", reduced_motion: true });
+  const { slide } = await send(page, { op: "deck", action: { kind: "create", origin: { x: 0, y: 0 } } });
+  const create = async x => {
+    const { id } = await send(page, {
+      op: "create", kind: "Rect", fill: 0xff29384c,
+      bounds: { min: { x, y: 100 }, max: { x: x + 100, y: 220 } },
+    });
+    return id;
+  };
+  const a = await create(100);
+  const b = await create(260);
+  const target = await create(520);
+  await send(page, { op: "select", ids: [a, b] });
+  const { selection: [id] } = await toolbar(page, { CombineShapes: "subtract" });
+  const start = { id, side: "East" };
+  const end = { id: target, side: "West" };
+  const { id: wire } = await send(page, { op: "connect", start, end });
+  const element = async id => (await read(page)).elements.find(e => e.id === id);
+  const origin = async () => (await element(wire)).points[0];
+  const appearance = (await element(id)).appearance;
+  const save = () => send(page, { op: "set_appearance", id, appearance });
+  expect.soft((await origin()).x).toBeCloseTo(200);
+
+  appearance.compound.operation = "intersect";
+  await save();
+  await expect(send(page, { op: "connect", start, end })).rejects.toThrow("no geometry");
+  expect((await element(wire)).link_pending).toBe(true);
+  expect((await element(wire)).diagram.anchors[0]).toEqual(start);
+  await toolbar(page, "Undo");
+  expect((await element(wire)).link_pending).toBe(false);
+  expect((await origin()).x).toBeCloseTo(200);
+
+  appearance.compound.operation = "subtract";
+  await send(page, { op: "label", id, text: "Cut shape" });
+  await send(page, { op: "style", id, font_size: 20 });
+  appearance.compound.operands[0].transform.origin.x = -0.25;
+  await save();
+  expect((await element(id)).font_size).toBe(20);
+  expect((await origin()).x).toBeCloseTo(135);
+
+  await send(page, { op: "select", ids: [id, wire, target] });
+  const { selection: copies } = await toolbar(page, "Duplicate");
+  const clones = (await read(page)).elements.filter(e => copies.includes(e.id));
+  const clonedShape = clones.find(e => e.appearance?.compound);
+  const clonedWire = clones.find(e => e.kind === "Connector");
+  expect(clonedWire.diagram.anchors[0].id).toBe(clonedShape.id);
+  expect(clonedWire.points[0].x).toBeCloseTo(159);
+  await toolbar(page, "Undo");
+
+  await send(page, { op: "label", id, text: "" });
+  await send(page, {
+    op: "set_script", id: slide,
+    source: [
+      `frame ${slide}`, `object ${id}`, "at ms=0", "at ms=1000 x=0.1 y=0.2",
+      `shader id=${id} start=0 end=1000`, "return vec3(uv.x, uv.y, 0.5);", "end",
+    ].join("\n"),
+  });
+  await toolbar(page, "Present");
+  await seek(page, 1000);
+  const hit = await send(page, { op: "hit_test", at: { x: 377.5, y: 216.25 } });
+  expect(hit.id).toBe(wire);
+});
+
 test("zoom-loop copies follow the source geometry and overlapping decks keep separate clocks", async ({ page }) => {
   await open(page);
   await page.keyboard.press("Escape");

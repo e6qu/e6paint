@@ -52,7 +52,9 @@ Select a shape and open **Fill shaders…** from its fill color picker or
 **Arrange**. In a compound, choose an operand to edit its geometry, fill
 and outline, or choose **Compound fill** to paint over the whole result.
 Turn off **Show operand paint** to keep an operand's geometry as a stencil.
-Paint, outlines and hit-testing follow the same Boolean shape.
+Paint, outlines, hit-testing and connector ports follow the Boolean shape.
+An attached wire disappears when an operation leaves the shape empty, then
+returns when the shape has geometry again.
 
 Use **+ Shader** to add an effect, then reorder or toggle entries in the fill
 stack. During a presentation, **Fill shaders** opens the same stack for the

@@ -270,6 +270,11 @@ Each operand retains its fill style and outline on surviving regions. The
 compound may apply another stack to the combined paint and place its outline
 along the resulting boundary. Moving an operand past the sampling domain
 rebases the tree into expanded bounds while preserving its world placement.
+Connection ports use the surviving boundary. If a Boolean edit leaves no
+attachable geometry, the connector stays linked and reappears when the
+geometry returns. The read model derives endpoints after appearance edits,
+reloads and animation sampling. Expanding the sampling bounds preserves the
+authored label size.
 
 The shader evaluator samples layers in order with the previous pixel as an
 optional input. Operand programs use local coordinates and physical aspect
