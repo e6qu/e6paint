@@ -182,9 +182,14 @@ pub(super) fn paint_stage(
 
 /// Draw the sampled, unrotated scene with the inverse camera footprint.
 /// No extra clock or hit target competes with the presentation.
-pub fn scene_inset(ctx: &Context, stage: Aabb, elements: &[Element], corners: [Point; 4]) {
-    let view = ctx.content_rect();
-    inset_in(ctx, view, stage, elements, corners)
+pub fn scene_inset(
+    ctx: &Context,
+    stage: Aabb,
+    elements: Result<&[Element], &str>,
+    corners: [Point; 4],
+    dark: bool,
+) {
+    draw_inset(ctx, ctx.content_rect(), stage, elements, corners, dark)
 }
 
 pub fn inset_in(
@@ -193,6 +198,17 @@ pub fn inset_in(
     stage: Aabb,
     elements: &[e6_scene::Element],
     corners: [Point; 4],
+) {
+    draw_inset(ctx, view, stage, Ok(elements), corners, false)
+}
+
+fn draw_inset(
+    ctx: &Context,
+    view: Rect,
+    stage: Aabb,
+    elements: Result<&[Element], &str>,
+    corners: [Point; 4],
+    dark: bool,
 ) {
     let size = stage.size();
     let w = if view.width() < 680. {
@@ -211,9 +227,24 @@ pub fn inset_in(
         egui::Id::unique("scene inset"),
     ));
     painter.rect_filled(rect.expand(4.), 5., Color32::from_black_alpha(202));
-    painter.rect_filled(rect, 1., Color32::WHITE);
+    let [r, g, b] = e6_render::paper(dark);
+    painter.rect_filled(rect, 1., Color32::from_rgb(r, g, b));
     let px = |p: Point| rect.min + vec2(p.x - stage.min.x, p.y - stage.min.y) * k;
     let cropped = painter.with_clip_rect(rect);
+    let elements = match elements {
+        Ok(elements) => elements,
+        Err(message) => {
+            let ink = ctx.global_style().visuals.error_fg_color;
+            let text = cropped.layout(
+                message.to_owned(),
+                FontId::proportional(12.),
+                ink,
+                rect.width() - 12.,
+            );
+            cropped.galley(rect.min + vec2(6., 6.), text, ink);
+            return;
+        }
+    };
     for e in elements {
         preview_element(&cropped, e, k, &px);
     }
@@ -379,13 +410,14 @@ pub(super) fn preview_element(
         return;
     }
     let b = e.bounds;
-    let area = Rect::from_min_max(px(b.min), px(b.max));
+    let project = |p| px(rotate_about(p, b.center(), e.rotation));
+    let area = Rect::from_points(&e.rotated_corners().map(px));
     if area.width().max(area.height()) < 0.6 {
         return;
     }
-    if e.is_line() {
+    if matches!(e.kind, ElementKind::Stroke | ElementKind::Connector) {
         painter.add(egui::Shape::line(
-            e.path().iter().copied().map(px).collect(),
+            e.path().iter().copied().map(project).collect(),
             Stroke::new(1., rgb(e.stroke_color)),
         ));
         return;
@@ -394,7 +426,6 @@ pub(super) fn preview_element(
         && (e.color >> 24 > 0 || e.stroke_width > 0. && e.stroke_color >> 24 > 0)
     {
         let polygon = e.diagram.form.polygon(b);
-        let project = |p| px(rotate_about(p, b.center(), e.rotation));
         let fill = if let Some(ramp) = e6_render::lighting::ramp(e) {
             painter.add(shaded_preview(&polygon, b, ramp, &project));
             if e.stroke_width == 0. && e.text.is_empty() {

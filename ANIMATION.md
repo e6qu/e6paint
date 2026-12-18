@@ -404,8 +404,10 @@ those camera poses. Open **Fill shaders** to test source at the paused time.
 The preview includes earlier timeline shader paint. Compound operands
 evaluate their own source in local coordinates on the pixels that survive
 the Boolean operation.
-Running slide code checks it against the current fill drafts. If the sampled
-scene fails to render, the current source, playhead and camera stay in use.
+Running slide code checks it against the current fill drafts. The code preview
+shows the live view at the playhead, including camera rotation and shear.
+If the sampled scene fails to render, the current source, playhead and camera
+stay in use. The locator shows its own rendering errors inside the inset.
 
 ### Shader language
 

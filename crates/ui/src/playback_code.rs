@@ -1,8 +1,8 @@
 //! Rehearse the source of the active slide alongside its sampled preview.
-use super::{chrome::surface, gallery::paint_stage, timeline::script_editor};
+use super::{chrome::surface, gallery::preview_element, timeline::script_editor};
 use e6_editor::animation::Timeline;
-use e6_scene::{Aabb, Element};
-use egui::{Color32, Context, Ui, vec2};
+use e6_scene::{Aabb, Element, Point};
+use egui::{Color32, Context, FontId, Rect, Ui, vec2};
 
 #[derive(Clone)]
 pub struct PlaybackCode {
@@ -15,7 +15,10 @@ pub struct PlaybackCodeView<'a> {
     pub clip: &'a Timeline,
     pub ms: u32,
     pub duration: u32,
+    pub preview: Result<&'a [Element], &'a str>,
     pub bounds: Aabb,
+    pub shear: f32,
+    pub dark: bool,
     pub elements: &'a [Element],
 }
 
@@ -86,14 +89,7 @@ impl PlaybackCode {
                     );
                     ui.painter()
                         .rect_filled(rect, 5., ui.visuals().extreme_bg_color);
-                    paint_stage(
-                        ui,
-                        ui.scope_id(),
-                        rect,
-                        view.bounds,
-                        view.elements,
-                        Some((view.clip, time)),
-                    );
+                    paint_viewport(ui, rect, &view);
                     ui.spacing_mut().slider_width = preview_width - 4.;
                     if ui
                         .add(
@@ -161,5 +157,42 @@ impl PlaybackCode {
             });
         action.close |= modal.should_close();
         action
+    }
+}
+
+fn paint_viewport(ui: &Ui, rect: Rect, view: &PlaybackCodeView<'_>) {
+    let size = view.bounds.size();
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let elements = view.preview.and_then(|elements| {
+        size.is_positive()
+            .then_some(elements)
+            .ok_or("The viewport is too small to represent at this position")
+    });
+    let elements = match elements {
+        Ok(elements) => elements,
+        Err(message) => {
+            let ink = ui.visuals().error_fg_color;
+            let text = painter.layout(
+                message.to_owned(),
+                FontId::proportional(12.),
+                ink,
+                rect.width() - 12.,
+            );
+            painter.galley(rect.min + vec2(6., 6.), text, ink);
+            return;
+        }
+    };
+    let scale = (rect.width() / size.width).min(rect.height() / size.height);
+    let crop = Rect::from_center_size(rect.center(), vec2(size.width, size.height) * scale);
+    let [r, g, b] = e6_render::paper(view.dark);
+    painter.rect_filled(crop, 0., Color32::from_rgb(r, g, b));
+    let painter = painter.with_clip_rect(crop.intersect(painter.clip_rect()));
+    let center = view.bounds.center();
+    let project = |p: Point| {
+        let y = p.y - center.y;
+        crop.center() + vec2(p.x - center.x + view.shear * y, y) * scale
+    };
+    for element in elements {
+        preview_element(&painter, element, scale, &project);
     }
 }

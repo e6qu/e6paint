@@ -216,12 +216,12 @@ impl BoardApi {
         elements: &'a [Element],
     ) -> Result<std::borrow::Cow<'a, [Element]>, String> {
         let ms = self.animation.as_ref().map_or(0, |a| a.ms);
-        let region = self.fill_viewport(self.last_viewport);
+        let view = self.camera.viewport_aabb(self.last_viewport);
         let (display, errors) =
             self.fills
                 .borrow_mut()
                 .display_where(elements, ms, 384, |element| {
-                    e6_render::rotated_region_aabb(element).intersects(region)
+                    e6_render::bounds_intersect_view(element, view, self.shear)
                 });
         if errors.is_empty() {
             Ok(display)
@@ -230,12 +230,10 @@ impl BoardApi {
         }
     }
 
-    pub(super) fn fill_viewport(&self, size: Size) -> Aabb {
-        let mut region = self.camera.viewport_aabb(size);
-        let margin = region.size().height * self.shear.abs() * 0.5;
-        region.min.x -= margin;
-        region.max.x += margin;
-        region
+    pub(super) fn stage_has_fill(&self, element: &Element) -> bool {
+        self.preview_fills
+            .get(&element.id)
+            .map_or_else(|| element.has_shape_fill(), |fill| !fill.is_empty())
     }
 
     fn preview_fill(
@@ -251,7 +249,25 @@ impl BoardApi {
             return Ok((candidate, time));
         }
         let time = self.fill_rehearsal_time(shape.id, draft)?;
+        let frames = self.presentation_frames();
+        let selected = self
+            .present
+            .and_then(|index| frames.get(index))
+            .ok_or("The active slide is unavailable")?;
         let mut stage = elements.to_vec();
+        let scope = self.slide_scope(&mut stage, &frames, selected);
+        if self.portal(&frames).is_none()
+            && let Some(scope) = scope
+        {
+            stage.retain(|e| {
+                let shaped = if e.id == shape.id {
+                    !draft.is_empty()
+                } else {
+                    self.stage_has_fill(e)
+                };
+                scope.contains(e, shaped)
+            });
+        }
         Self::apply_preview_fills(
             &self.preview_fills,
             stage.iter_mut().filter(|element| element.id != shape.id),
@@ -307,6 +323,72 @@ impl BoardApi {
 mod tests {
     use super::*;
     use std::{collections::BTreeMap, sync::Arc};
+
+    #[test]
+    fn fill_rehearsal_uses_the_active_slide_scope() -> Result<(), String> {
+        let mut app = BoardApi::empty();
+        app.last_viewport = Size::new(800., 600.);
+        app.chrome.reduced_motion = true;
+        let place = |kind, x, width| {
+            let bounds = Aabb::from_min_size(Point::new(x, 0.), Size::new(width, 100.));
+            app.doc
+                .insert_element(&ElementSpec::simple(kind, bounds, 0))
+                .map_err(api::error)
+        };
+        let stage = place(ElementKind::Frame, 0., 200.)?;
+        let target = place(ElementKind::Rect, 0., 50.)?;
+        let overlap = place(ElementKind::Frame, 125., 200.)?;
+        let offstage = place(ElementKind::Rect, 150., 25.)?;
+        app.doc.attach_copy(offstage, overlap).map_err(api::error)?;
+        let source = format!(
+            "frame {}\nshader {} 0 1000\nreturn vec3(sqrt(-1.0), 0.0, 0.0);\nend",
+            stage.raw(),
+            offstage.raw()
+        );
+        app.start_animation(app.validate_script(None, &source)?, &source, Some(250))?;
+        let elements = app.doc.elements();
+        let mut live = elements.clone();
+        app.filter_slide(&mut live)?;
+        assert!(live.iter().all(|e| e.id != offstage));
+
+        let (preview, ms) =
+            app.preview_fill(&elements, &app.element(target)?, &Appearance::default(), 0)?;
+        assert_eq!((preview.id, ms), (target, 250));
+        Ok(())
+    }
+
+    #[test]
+    fn paint_samples_the_visible_side_of_a_sheared_viewport() -> Result<(), String> {
+        use e6_scene::appearance::{Blend, ShaderLayer};
+
+        let mut app = BoardApi::empty();
+        app.last_viewport = Size::new(100., 100.);
+        app.camera = Camera {
+            origin: Point::ZERO,
+            zoom: 1.,
+        };
+        app.shear = 1.;
+        let bounds = |y| Aabb::from_min_size(Point::new(-20., y), Size::new(10., 10.));
+        let mut shape = Element::new(ElementId::from_raw(1), ElementKind::Rect, bounds(10.), 0);
+        shape.appearance = Some(Arc::new(Appearance {
+            layers: vec![ShaderLayer {
+                name: "Invalid paint".into(),
+                source: "return vec3(sqrt(-1.0), 0.0, 0.0);".into(),
+                blend: Blend::Replace,
+                opacity: 1.,
+                enabled: true,
+                start_ms: 0,
+                end_ms: 1000,
+            }],
+            ..Default::default()
+        }));
+
+        app.display_paint(std::slice::from_ref(&shape))?;
+        shape.bounds = bounds(80.);
+        let result = app.display_paint(std::slice::from_ref(&shape));
+        assert!(matches!(result, Err(error) if error.contains("Invalid paint")));
+        Ok(())
+    }
 
     #[test]
     fn rehearsal_revalidates_bounds_after_the_saved_shape_moves() -> Result<(), String> {
