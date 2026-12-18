@@ -4625,10 +4625,12 @@ impl BoardApi {
             {
                 let duration = a.clip.duration().max(a.fill_end);
                 let mut preview = std::borrow::Cow::Borrowed(elements.as_slice());
-                if !self.preview_fills.is_empty() {
-                    Self::apply_preview_fills(&self.preview_fills, preview.to_mut());
-                }
-                if a.clip.has_instruments()
+                if !self.preview_fills.is_empty()
+                    && let Err(message) =
+                        Self::apply_preview_fills(&self.preview_fills, preview.to_mut())
+                {
+                    code.error = Some(message);
+                } else if a.clip.has_instruments()
                     && let Err(message) = self.survey.get_mut().sample_clip(
                         &a.clip,
                         a.ms,

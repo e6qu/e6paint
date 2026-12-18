@@ -76,6 +76,8 @@ maps three root containers to a materialized `BoardState`.
   with an empty replica so local defaults cannot overwrite the shared title.
 - Elements use absolute coordinates. Changes to bounds move or scale path
   points. Frame and group membership are fields on the element.
+- The read model takes the first paint-order entry for each live element and
+  appends unlisted elements in ID order.
 - The caller commits a gesture once so undo reverses its changes together.
   Local mutations update the read model incrementally. Undo, redo and
   snapshot import refresh the model.
@@ -270,6 +272,10 @@ Each operand retains its fill style and outline on surviving regions. The
 compound may apply another stack to the combined paint and place its outline
 along the resulting boundary. Moving an operand past the sampling domain
 rebases the tree into expanded bounds while preserving its world placement.
+The document stores a compound's appearance, bounds and rotation in one Loro
+register. Concurrent edits resolve to one authored coordinate frame. Existing
+snapshots with separate appearance and pose fields are read in their original
+format and adopt the register when the compound is edited.
 Connection ports use the surviving boundary. If a Boolean edit leaves no
 attachable geometry, the connector stays linked and reappears when the
 geometry returns. The read model derives endpoints after appearance edits,
@@ -406,7 +412,8 @@ temporary cursor and participant information outside the document.
   until reset or a successful reload.
 - Clients send Loro updates on commit and writable reconnect. A pending
   ping keeps its deadline until a pong arrives or the connection times out.
-  Concurrent moves resolve per field.
+  Concurrent moves resolve per field for ordinary elements and per shape
+  state for elements that use the compound register.
 - The relay distributes changes and stores periodic snapshots in SQLite.
   A joining participant receives a snapshot before its access level.
 

@@ -246,14 +246,16 @@ impl BoardApi {
         time: u32,
     ) -> Result<(Element, u32), String> {
         draft.check()?;
-        let candidate = Self::shape_with_fill(shape, draft);
-        api::check_bounds(candidate.bounds)?;
+        let candidate = Self::shape_with_fill(shape, draft)?;
         if self.present.is_none() {
             return Ok((candidate, time));
         }
         let time = self.fill_rehearsal_time(shape.id, draft)?;
         let mut stage = elements.to_vec();
-        Self::apply_preview_fills(&self.preview_fills, &mut stage);
+        Self::apply_preview_fills(
+            &self.preview_fills,
+            stage.iter_mut().filter(|element| element.id != shape.id),
+        )?;
         let i = stage
             .iter()
             .position(|e| e.id == shape.id)
@@ -263,12 +265,14 @@ impl BoardApi {
         Ok((stage.swap_remove(i), time))
     }
 
-    fn shape_with_fill(shape: &Element, draft: &Appearance) -> Element {
+    fn shape_with_fill(shape: &Element, draft: &Appearance) -> Result<Element, String> {
         let mut element = shape.clone();
         let mut fitted = draft.clone();
         element.bounds = fitted.fit_bounds(shape.bounds, shape.rotation);
+        api::check_bounds(element.bounds)?;
+        fitted.check()?;
         element.appearance = Some(std::sync::Arc::new(fitted));
-        element
+        Ok(element)
     }
 
     fn rehearse_fill(
@@ -285,14 +289,49 @@ impl BoardApi {
         self.refresh_fill_clock()
     }
 
-    pub(super) fn apply_preview_fills(
+    pub(super) fn apply_preview_fills<'a>(
         drafts: &std::collections::BTreeMap<ElementId, std::sync::Arc<Appearance>>,
-        elements: &mut [Element],
-    ) {
+        elements: impl IntoIterator<Item = &'a mut Element>,
+    ) -> Result<(), String> {
         for element in elements {
             if let Some(draft) = drafts.get(&element.id) {
-                *element = Self::shape_with_fill(element, draft);
+                *element = Self::shape_with_fill(element, draft)
+                    .map_err(|error| format!("{} fill rehearsal: {error}", element.reference()))?;
             }
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{collections::BTreeMap, sync::Arc};
+
+    #[test]
+    fn rehearsal_revalidates_bounds_after_the_saved_shape_moves() -> Result<(), String> {
+        let id = ElementId::from_raw(1);
+        let bounds = Aabb::from_min_size(Point::ZERO, Size::new(50., 40.));
+        let mut shape = Element::new(id, ElementKind::Rect, bounds, 0);
+        let left = Operand::from_element(&shape, bounds, "Left".into());
+        let mut right = Operand::from_element(&shape, bounds, "Right".into());
+        right.transform.origin.x = 1.5;
+        let draft = Appearance {
+            compound: Some(Box::new(Compound {
+                operation: BooleanOp::Union,
+                operands: [left, right],
+            })),
+            ..Default::default()
+        };
+        let drafts = BTreeMap::from([(id, Arc::new(draft))]);
+        BoardApi::apply_preview_fills(&drafts, &mut [shape.clone()])?;
+
+        shape.bounds = Aabb::from_min_size(Point::new(8.5e11, 0.), Size::new(1.0e11, 40.));
+        api::check_bounds(shape.bounds)?;
+        let mut stage = [shape.clone()];
+        let result = BoardApi::apply_preview_fills(&drafts, &mut stage);
+        assert!(matches!(result, Err(error) if error.contains("Invalid coordinates")));
+        assert_eq!(stage, [shape]);
+        Ok(())
     }
 }
