@@ -259,6 +259,82 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect((await read(page)).presentation.shear).toBeCloseTo(0.1);
 });
 
+test("zoom-loop copies follow the source geometry and overlapping decks keep separate clocks", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await send(page, { op: "settings", reduced_motion: true });
+  const deck = action => send(page, { op: "deck", action });
+  const { slide } = await deck({ kind: "create", origin: { x: 0, y: 0 } });
+  await deck({ kind: "add", slide, placement: "inside", origin: { x: 540, y: 240 } });
+  await deck({ kind: "infinite", slide, enabled: true });
+  const rect = async (x, y, width, height) => {
+    const { id } = await send(page, {
+      op: "create", kind: "Rect", fill: 0xff29384c,
+      bounds: { min: { x, y }, max: { x: x + width, y: y + height } },
+    });
+    return id;
+  };
+  const a = await rect(100, 100, 70, 100);
+  const b = await rect(150, 120, 50, 60);
+  await send(page, { op: "select", ids: [a, b] });
+  const { selection: [compound] } = await toolbar(page, { CombineShapes: "union" });
+  const appearance = (await read(page)).elements.find(e => e.id === compound).appearance;
+  const fill = end_ms => ({
+    name: "Highlight", source: "return vec3(uv.x, progress, 1.0);",
+    blend: "replace", opacity: 1, enabled: true, start_ms: 0, end_ms,
+  });
+  appearance.layers.push(fill(2000));
+  await send(page, { op: "set_appearance", id: compound, appearance });
+  await send(page, {
+    op: "set_script", id: slide,
+    source: `frame ${slide}\nobject ${compound}\nat ms=0\nat ms=1000 x=0.2`,
+  });
+  const { slide: foreignSlide } = await deck({ kind: "create", origin: { x: 800, y: 0 } });
+  const foreignShape = await rect(870, 100, 50, 50);
+  await send(page, { op: "set_appearance", id: foreignShape, appearance: { layers: [fill(6000)] } });
+  expect((await read(page)).elements.find(e => e.id === foreignShape).frame).toBe(`el_${foreignSlide}`);
+
+  await toolbar(page, { BeginPresentation: 0 });
+  await seek(page, 1000);
+  expect.soft((await read(page)).presentation.animation.duration_ms).toBe(2000);
+  const hit = async (x, y) => (await send(page, { op: "hit_test", at: { x, y } })).id;
+  expect.soft(await hit(340, 150)).toBe(compound);
+  expect.soft(await hit(772 + 340 * 0.144, 312 + 150 * 0.144)).toBe(compound);
+  expect(await hit(140, 150)).not.toBe(compound);
+  await toolbar(page, { EditFill: compound });
+  await send(page, { op: "navigate", direction: "next" });
+  expect((await read(page)).presentation.index).toBe(1);
+  await waitForFrame(page);
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(async () => (await read(page)).presentation.index).toBe(0);
+});
+
+test("viewport capture samples visible fills when an offscreen shader fails", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await send(page, { op: "settings", reduced_motion: true });
+  const { slide } = await send(page, { op: "deck", action: { kind: "create", origin: { x: 0, y: 0 } } });
+  const { id } = await send(page, {
+    op: "create", kind: "Rect", fill: 0xff29384c,
+    bounds: { min: { x: 870, y: 100 }, max: { x: 960, y: 190 } },
+  });
+  await send(page, { op: "set_appearance", id, appearance: { layers: [{
+    name: "Bad sample", source: "return vec3(sqrt(progress - 0.1), 0.0, 0.0);",
+    blend: "replace", opacity: 1, enabled: true, start_ms: 1000, end_ms: 2000,
+  }] } });
+  await send(page, {
+    op: "set_script", id: slide,
+    source: `frame ${slide}\ncamera\nat ms=0 scale=3 x=-0.3\nat ms=1000 scale=3 x=-0.3\nat ms=1040`,
+  });
+  await toolbar(page, "Present");
+  await seek(page, 1000);
+  const capture = () => send(page, { op: "screenshot", scope: "viewport" });
+  expect((await capture()).base64).toMatch(/^iVBORw0KGgo/);
+  await seek(page, 1040);
+  // The error is also surfaced by capture when that part of the slide enters view.
+  await expect(capture()).rejects.toThrow("Bad sample");
+});
+
 test("paired scenes hand off on time and a shared paused moment restores on a fresh page", async ({ page, browser }) => {
   await open(page);
   await send(page, { op: "insert_template", template: "LinkedAnimation", present: true });

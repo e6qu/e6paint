@@ -862,6 +862,7 @@ impl BoardApi {
     }
 
     fn show_overview(&mut self) {
+        self.fill_editor = None;
         self.animation = None;
         self.steps.clear();
         self.scripted_history.clear();
@@ -903,6 +904,7 @@ impl BoardApi {
     }
 
     fn show_slide(&mut self, index: usize, frames: &[Element], viewport: Size) {
+        self.fill_editor = None;
         self.previous_view.get_or_insert(self.camera);
         self.context_at = None;
         self.overview = false;
@@ -1038,8 +1040,10 @@ impl BoardApi {
         if index >= count || viewport != self.last_viewport {
             let previous_size = self.last_viewport;
             self.last_viewport = viewport;
-            if self.animation.is_some() && index < count {
-                if self.animation.as_ref().is_some_and(|a| a.inspecting) {
+            if (self.animation.is_some() || self.fill_editor.is_some()) && index < count {
+                if self.fill_editor.is_some()
+                    || self.animation.as_ref().is_some_and(|a| a.inspecting)
+                {
                     self.camera.pan_by(Point::new(
                         (viewport.width - previous_size.width) * 0.5,
                         (viewport.height - previous_size.height) * 0.5,
@@ -4004,7 +4008,14 @@ impl BoardApi {
             e6_render::dark_palette(elements.to_mut());
         }
         let ms = self.animation.as_ref().map_or(0, |a| a.ms);
-        let (elements, errors) = self.fills.get_mut().display(&elements, ms, 384);
+        let region = self.fill_viewport(size);
+        let locator = self.animation.as_ref().is_some_and(|a| a.clip.locator(ms));
+        let (elements, errors) =
+            self.fills
+                .get_mut()
+                .display_where(&elements, ms, 384, |element| {
+                    locator || e6_render::rotated_region_aabb(element).intersects(region)
+                });
         let error = (!errors.is_empty()).then(|| errors.join("\n"));
         if error != self.fill_error {
             self.fill_error.clone_from(&error);

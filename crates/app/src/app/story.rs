@@ -5,6 +5,39 @@ use e6_editor::{
     decks::legacy_playback,
 };
 use e6_scene::{CameraStep, PortalScene, PresentationPlayback};
+use std::collections::BTreeSet;
+
+pub(super) struct SlideScope {
+    id: ElementId,
+    bounds: Aabb,
+    tags: BTreeSet<String>,
+}
+
+impl SlideScope {
+    pub(super) fn new(frame: &Element, frames: &[Element]) -> Self {
+        Self {
+            id: frame.id,
+            bounds: frame.bounds,
+            tags: frames
+                .iter()
+                .filter(|f| f.id == frame.id || inside(frame.bounds, f.bounds))
+                .map(|f| format!("el_{}", f.id.raw()))
+                .collect(),
+        }
+    }
+
+    pub(super) fn contains(&self, e: &Element, shaped: bool) -> bool {
+        if e.kind == ElementKind::Frame {
+            return e.id == self.id || inside(self.bounds, e.bounds);
+        }
+        match &e.frame {
+            Some(tag) => {
+                self.tags.contains(tag) && (shaped || self.bounds.contains(e.bounds.center()))
+            }
+            None => self.bounds.contains(e.bounds.center()),
+        }
+    }
+}
 
 impl BoardApi {
     pub(super) fn begin_path(&mut self, index: usize) {
@@ -103,6 +136,7 @@ impl BoardApi {
     }
 
     pub(super) fn dive(&mut self, frames: &[Element], portal: Aabb) {
+        self.fill_editor = None;
         // The script clock starts after the dive, so a first key or a linked
         // animation cannot replace the portal transition mid-flight.
         let enter = !frames[0].script.is_empty() && !self.chrome.reduced_motion;
@@ -155,7 +189,7 @@ impl BoardApi {
         };
         Self::apply_preview_fills(&self.preview_fills, elements);
         if self.deck.is_some() {
-            let tags: std::collections::BTreeSet<_> = frames
+            let tags: BTreeSet<_> = frames
                 .iter()
                 .map(|f| format!("el_{}", f.id.raw()))
                 .collect();
@@ -169,13 +203,34 @@ impl BoardApi {
                 frames.iter().any(|f| f.bounds.contains(e.bounds.center()))
             });
         }
+        let scope = (!self.immersive() && !self.overview && self.camera_tween.is_none())
+            .then(|| SlideScope::new(selected, &frames));
         if let Some(portal) = self.portal(&frames)
             && let Some(root) = frames.first()
         {
-            let mut copy = elements.clone();
-            if self.presentation_settings().portal_scene == PortalScene::Framed {
-                copy.retain(|e| e.id == root.id || inside(root.bounds, e.bounds));
-            }
+            // Membership comes from authored positions. Sample each element
+            // once before projection gives multiple copies the same identity.
+            let active = scope.as_ref().map(|scope| {
+                elements
+                    .iter()
+                    .filter(|e| scope.contains(e, e.appearance.is_some()))
+                    .map(|e| e.id)
+                    .collect::<BTreeSet<_>>()
+            });
+            let framed = self.presentation_settings().portal_scene == PortalScene::Framed;
+            let aperture = framed.then(|| {
+                elements
+                    .iter()
+                    .filter(|e| e.id == root.id || inside(root.bounds, e.bounds))
+                    .map(|e| e.id)
+                    .collect::<BTreeSet<_>>()
+            });
+            self.sample_display(elements)?;
+            let mut copy = elements
+                .iter()
+                .filter(|e| aperture.as_ref().is_none_or(|ids| ids.contains(&e.id)))
+                .cloned()
+                .collect::<Vec<_>>();
             project_layer(&mut copy, root.bounds, portal);
             if self.immersive()
                 && let Some(last) = frames.last()
@@ -197,29 +252,19 @@ impl BoardApi {
                 }
                 copy.retain(|e| e.id != root.id);
             }
+            if let (Some(active), Some(scope)) = (active, &scope) {
+                elements.retain(|e| active.contains(&e.id));
+                copy.retain(|e| scope.contains(e, e.appearance.is_some()));
+            }
             elements.extend(copy);
-        }
-        if self.immersive() || self.overview || self.camera_tween.is_some() {
-            return self.animate_display(elements);
-        }
-        let active = selected.bounds;
-        let active_tag = format!("el_{}", selected.id.raw());
-        let allowed: std::collections::HashSet<_> = frames
-            .iter()
-            .filter(|f| f.id == selected.id || inside(active, f.bounds))
-            .map(|f| format!("el_{}", f.id.raw()))
-            .collect();
-        elements.retain(|e| {
-            if e.kind == ElementKind::Frame {
-                return e.id == selected.id || inside(active, e.bounds);
+        } else {
+            if let Some(scope) = scope {
+                elements.retain(|e| scope.contains(e, e.appearance.is_some()));
             }
-            if e.appearance.is_some() && e.frame.as_deref() == Some(active_tag.as_str()) {
-                return true;
-            }
-            active.contains(e.bounds.center())
-                && e.frame.as_ref().is_none_or(|tag| allowed.contains(tag))
-        });
-        self.animate_display(elements)
+            self.sample_display(elements)?;
+        }
+        self.expand_animation_portal(elements);
+        Ok(())
     }
 }
 
@@ -255,6 +300,7 @@ impl BoardApi {
         let Some(view) = self.scripted_history.pop() else {
             return false;
         };
+        self.fill_editor = None;
         self.animation = view.animation;
         self.steps.clear();
         self.auto_play = None;
@@ -268,6 +314,10 @@ impl BoardApi {
         if self.present.is_none() {
             self.previous_view = None;
             self.deck = None;
+        } else if !self.overview
+            && let Err(error) = self.refresh_fill_clock()
+        {
+            self.fail(error);
         }
         if self.animation.is_some() {
             self.camera_tween = None;
@@ -338,6 +388,7 @@ impl BoardApi {
     }
     pub(super) fn run_steps(&mut self) -> Result<(), String> {
         while let Some(step) = self.steps.pop_front() {
+            self.fill_editor = None;
             let frames = self.presentation_frames();
             let start = self.scripted_view(&frames);
             self.animation = None;

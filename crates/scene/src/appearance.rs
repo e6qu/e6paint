@@ -148,17 +148,18 @@ impl Transform {
         }
     }
 
-    fn determinant(self) -> f32 {
-        self.x_axis.x * self.y_axis.y - self.x_axis.y * self.y_axis.x
+    fn determinant(self) -> f64 {
+        f64::from(self.x_axis.x) * f64::from(self.y_axis.y)
+            - f64::from(self.x_axis.y) * f64::from(self.y_axis.x)
     }
 
     pub fn local(self, p: Point) -> Point {
-        let x = p.x - self.origin.x;
-        let y = p.y - self.origin.y;
+        let x = f64::from(p.x) - f64::from(self.origin.x);
+        let y = f64::from(p.y) - f64::from(self.origin.y);
         let det = self.determinant();
         Point::new(
-            (x * self.y_axis.y - y * self.y_axis.x) / det,
-            (y * self.x_axis.x - x * self.x_axis.y) / det,
+            ((x * f64::from(self.y_axis.y) - y * f64::from(self.y_axis.x)) / det) as f32,
+            ((y * f64::from(self.x_axis.x) - x * f64::from(self.x_axis.y)) / det) as f32,
         )
     }
 
@@ -201,9 +202,14 @@ impl Transform {
 
 impl Operand {
     pub fn from_element(element: &Element, parent: Aabb, name: String) -> Self {
-        let [a, b, _, d] = element.rotated_corners();
+        let [a, ..] = element.rotated_corners();
         let size = parent.size();
-        let axis = |p: Point| Point::new((p.x - a.x) / size.width, (p.y - a.y) / size.height);
+        let shape = element.bounds.size();
+        let axis = |x, y| {
+            let (x, y) = crate::geom::rotate_vec(x, y, element.rotation);
+            // JSON clients canonicalize negative zero on a round trip.
+            Point::new(x / size.width + 0., y / size.height + 0.)
+        };
         Self {
             name,
             form: element.diagram.form,
@@ -222,8 +228,8 @@ impl Operand {
             paint: true,
             transform: Transform {
                 origin: unit_point(parent, a),
-                x_axis: axis(b),
-                y_axis: axis(d),
+                x_axis: axis(shape.width, 0.),
+                y_axis: axis(0., shape.height),
             },
             appearance: element.appearance.as_deref().cloned().unwrap_or_default(),
         }
@@ -235,7 +241,7 @@ impl Appearance {
     /// Rebase every child without moving it in world space.
     pub fn fit_bounds(&mut self, bounds: Aabb, rotation: f32) -> Aabb {
         let unit = unit_bounds();
-        let extent = self.fit_operands();
+        let extent = self.fit_operands(bounds.size());
         if extent == unit {
             return bounds;
         }
@@ -258,15 +264,21 @@ impl Appearance {
         )
     }
 
-    fn fit_operands(&mut self) -> Aabb {
+    fn fit_operands(&mut self, parent: Size) -> Aabb {
         let unit = unit_bounds();
         let Some(compound) = &mut self.compound else {
             return unit;
         };
         let mut extent = unit;
         for operand in &mut compound.operands {
-            let child = operand.appearance.fit_operands();
-            operand.transform = operand.transform.subregion(child);
+            let size = operand.transform.size(parent);
+            let child = operand.appearance.fit_operands(size);
+            if child != unit {
+                operand.transform = operand.transform.subregion(child);
+                let grown = operand.transform.size(parent);
+                operand.outline.width *=
+                    size.width.min(size.height) / grown.width.min(grown.height);
+            }
             for corner in [
                 Point::ZERO,
                 Point::new(1., 0.),
@@ -440,4 +452,53 @@ pub fn unit_point(bounds: Aabb, p: Point) -> Point {
         (p.x - bounds.min.x) / size.width,
         (p.y - bounds.min.y) / size.height,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ElementId;
+
+    #[test]
+    fn extending_a_nested_domain_keeps_the_existing_outline_width() -> Result<(), String> {
+        let frame = Aabb::from_min_size(Point::ZERO, Size::new(100., 100.));
+        let mut shape = Element::new(ElementId::from_raw(1), ElementKind::Rect, frame, 0);
+        shape.stroke_width = 5.;
+        let inner = Operand::from_element(&shape, frame, "Inner".into());
+        let mut moved = inner.clone();
+        moved.transform.origin = Point::new(1.5, 1.5);
+        let mut nested = inner.clone();
+        nested.appearance.compound = Some(Box::new(Compound {
+            operation: BooleanOp::Union,
+            operands: [inner.clone(), moved],
+        }));
+        let mut appearance = Appearance {
+            compound: Some(Box::new(Compound {
+                operation: BooleanOp::Union,
+                operands: [nested, inner],
+            })),
+            ..Default::default()
+        };
+        let bounds = appearance.fit_bounds(frame, 0.);
+        appearance.check()?;
+        assert_eq!(bounds.size(), Size::new(250., 250.));
+        let nested = &appearance
+            .compound
+            .as_ref()
+            .ok_or("Missing compound")?
+            .operands[0];
+        let size = nested.transform.size(bounds.size());
+        assert!((nested.outline.width * size.width.min(size.height) - 5.).abs() < 0.001);
+        assert!(
+            appearance
+                .coverage(Form::Rectangle, bounds.size())
+                .contains(Point::new(0.7, 0.7))
+        );
+        assert!(
+            !appearance
+                .coverage(Form::Rectangle, bounds.size())
+                .contains(Point::new(0.5, 0.5))
+        );
+        Ok(())
+    }
 }

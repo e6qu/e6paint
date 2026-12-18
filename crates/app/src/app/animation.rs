@@ -51,17 +51,23 @@ impl Animation {
 }
 
 impl BoardApi {
-    fn fill_end(&self, frame: &Element) -> u32 {
-        let tag = format!("el_{}", frame.id.raw());
+    fn fill_end(
+        &self,
+        frame: &Element,
+        draft: Option<(ElementId, &e6_scene::appearance::Appearance)>,
+    ) -> u32 {
+        let frames = self.frames_in_deck(story_key(frame).as_deref());
+        let scope = story::SlideScope::new(frame, &frames);
         self.doc.with_elements(|elements| {
             elements
                 .iter()
-                .filter(|e| {
-                    !e.hidden
-                        && (e.frame.as_deref() == Some(tag.as_str())
-                            || frame.bounds.contains(e.bounds.center()))
-                })
+                .filter(|e| !e.hidden && scope.contains(e, true))
                 .filter_map(|e| {
+                    if let Some((id, appearance)) = draft
+                        && e.id == id
+                    {
+                        return Some(appearance);
+                    }
                     self.preview_fills
                         .get(&e.id)
                         .or(e.appearance.as_ref())
@@ -74,7 +80,7 @@ impl BoardApi {
     }
 
     pub(super) fn start_fill_clock(&mut self, frame: &Element, step: CameraStep) {
-        let fill_end = self.fill_end(frame);
+        let fill_end = self.fill_end(frame, None);
         if fill_end > 0 {
             self.animation = Some(Animation {
                 #[cfg(target_arch = "wasm32")]
@@ -99,18 +105,46 @@ impl BoardApi {
         }
     }
 
+    pub(super) fn fill_rehearsal_time(
+        &self,
+        id: ElementId,
+        draft: &e6_scene::appearance::Appearance,
+    ) -> Result<u32, String> {
+        let index = self.present.ok_or("Open a slide to run its fill shaders")?;
+        let frames = self.presentation_frames();
+        let frame = frames.get(index).ok_or("The active slide is unavailable")?;
+        let end = self.fill_end(frame, Some((id, draft)));
+        Ok(self
+            .animation
+            .as_ref()
+            .map_or(0, |a| a.ms.min(a.clip.duration().max(end))))
+    }
+
     pub(super) fn refresh_fill_clock(&mut self) -> Result<(), String> {
         let index = self.present.ok_or("Open a slide to run its fill shaders")?;
         let frames = self.presentation_frames();
         let frame = frames.get(index).ok_or("The active slide is unavailable")?;
-        let fill_end = self.fill_end(frame);
+        let fill_end = self.fill_end(frame, None);
         if fill_end == 0 && self.animation.as_ref().is_some_and(|a| a.source.is_none()) {
             self.animation = None;
         } else if let Some(a) = &mut self.animation {
+            let before = a.duration();
             a.fill_end = fill_end;
             let duration = a.duration();
-            if a.ms > duration {
-                self.control_animation(Some(duration), false)?;
+            if before != duration {
+                let reverse = a.clip.mode == Mode::PingPong
+                    && before > 0
+                    && a.elapsed / u64::from(before) % 2 == 1;
+                let previous = a.ms;
+                a.ms = a.ms.min(duration);
+                a.elapsed = match a.clip.mode {
+                    Mode::Out => u64::from(duration - a.ms),
+                    Mode::PingPong if reverse => 2 * u64::from(duration) - u64::from(a.ms),
+                    _ => u64::from(a.ms),
+                };
+                if a.ms != previous && !a.inspecting {
+                    self.sample_pose();
+                }
             }
         } else if fill_end > 0 {
             let step = self.default_camera_step(index, frame);
@@ -147,7 +181,7 @@ impl BoardApi {
             .iter()
             .position(|f| f.id == frame.id)
             .ok_or("Animation frame unavailable")?;
-        let fill_end = self.fill_end(&frame);
+        let fill_end = self.fill_end(&frame, None);
         let d = clip.duration().max(fill_end);
         if at.is_some_and(|t| t > d) {
             return Err("Time exceeds clip duration".into());
@@ -164,6 +198,7 @@ impl BoardApi {
         let ms = at.unwrap_or(start);
         let play = at.is_none() && !self.chrome.reduced_motion && d > 0;
         self.end_editing();
+        self.fill_editor = None;
         self.previous_view.get_or_insert(self.camera);
         self.steps.clear();
         self.camera_tween = None;
@@ -368,20 +403,24 @@ impl BoardApi {
     }
 
     pub(super) fn sample_display(&self, elements: &mut [Element]) -> Result<(), String> {
+        let ms = self.animation.as_ref().map_or(0, |a| a.ms);
+        self.sample_display_at(elements, ms)
+    }
+
+    pub(super) fn sample_display_at(
+        &self,
+        elements: &mut [Element],
+        ms: u32,
+    ) -> Result<(), String> {
         let Some(a) = &self.animation else {
             return Ok(());
         };
-        a.clip.transform_cached(
-            a.ms,
-            a.bounds,
-            elements,
-            &mut self.shaders.borrow_mut(),
-            384,
-        )?;
+        a.clip
+            .transform_cached(ms, a.bounds, elements, &mut self.shaders.borrow_mut(), 384)?;
         if a.clip.has_instruments() {
             self.survey
                 .borrow_mut()
-                .sample_clip(&a.clip, a.ms, elements, |bytes| {
+                .sample_clip(&a.clip, ms, elements, |bytes| {
                     e6_doc::decode_image(bytes).map_err(api::error)
                 })?;
         } else if !self.overview
@@ -395,7 +434,7 @@ impl BoardApi {
             let active = elements
                 .iter_mut()
                 .filter(|e| a.bounds.contains(e.bounds.center()));
-            self.survey.borrow_mut().sample(active, a.ms, |bytes| {
+            self.survey.borrow_mut().sample(active, ms, |bytes| {
                 e6_doc::decode_image(bytes).map_err(api::error)
             })?;
         }
@@ -403,8 +442,7 @@ impl BoardApi {
         Ok(())
     }
 
-    pub(super) fn animate_display(&self, elements: &mut Vec<Element>) -> Result<(), String> {
-        self.sample_display(elements)?;
+    pub(super) fn expand_animation_portal(&self, elements: &mut Vec<Element>) {
         if let Some(a) = &self.animation
             && let Some(mut portal) = a.clip.portal(a.bounds)
         {
@@ -431,6 +469,5 @@ impl BoardApi {
                 portal = smaller;
             }
         }
-        Ok(())
     }
 }

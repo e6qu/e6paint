@@ -143,6 +143,11 @@ impl BoardApi {
 
     pub(super) fn open_fill(&mut self, id: ElementId) -> Result<(), String> {
         let shape = if self.present.is_some() {
+            let mut display = self.doc.elements();
+            self.filter_slide(&mut display)?;
+            if !display.iter().any(|e| e.id == id && !e.hidden) {
+                return Err("Choose a visible shape on the active slide".into());
+            }
             self.element(id)?
         } else {
             self.editable(id)?
@@ -151,9 +156,10 @@ impl BoardApi {
             return Err("Choose a visible shape to edit its fill".into());
         }
         self.end_editing();
-        self.auto_play = None;
+        if self.present.is_some() {
+            self.inspect_view();
+        }
         if let Some(animation) = &mut self.animation {
-            animation.pause();
             animation.code = None;
         }
         let appearance = self
@@ -174,26 +180,16 @@ impl BoardApi {
             self.fail("The shape is no longer available");
             return true;
         };
-        let ms = self.animation.as_ref().map_or(0, |a| a.ms);
         let preview = self.present.is_some();
-        let sampled = if preview {
-            self.fill_at_playhead(elements, shape.clone()).map(Some)
-        } else {
-            Ok(None)
-        };
-        let preview_shape = match &sampled {
-            Ok(Some(sampled)) => sampled,
-            Ok(None) => shape,
-            Err(message) => {
-                editor.error = Some(message.clone());
-                shape
-            }
-        };
-        let action = editor.show(ctx, preview_shape, ms, preview);
+        let action = editor.show(ctx, shape.bounds.size(), preview, |draft, time| {
+            self.preview_fill(elements, shape, draft, time)
+        });
         if action.apply {
             let draft = editor.draft.clone();
             let result = if preview {
-                self.rehearse_fill(elements, shape, draft, ms)
+                self.rehearse_fill(elements, shape, draft)
+            } else if !editor.matches_saved(shape.appearance.as_deref()) {
+                Err("This fill changed while you were editing. Reopen the shape to edit the current fill.".into())
             } else {
                 self.execute(BoardCommand::SetAppearance {
                     id: editor.id.into(),
@@ -223,24 +219,59 @@ impl BoardApi {
         elements: &'a [Element],
     ) -> Result<std::borrow::Cow<'a, [Element]>, String> {
         let ms = self.animation.as_ref().map_or(0, |a| a.ms);
-        self.fills.borrow_mut().layers(elements, ms, 384)
+        let region = self.fill_viewport(self.last_viewport);
+        let (display, errors) =
+            self.fills
+                .borrow_mut()
+                .display_where(elements, ms, 384, |element| {
+                    e6_render::rotated_region_aabb(element).intersects(region)
+                });
+        if errors.is_empty() {
+            Ok(display)
+        } else {
+            Err(errors.join("\n"))
+        }
     }
 
-    fn fill_at_playhead(&self, elements: &[Element], shape: Element) -> Result<Element, String> {
-        let Some(a) = &self.animation else {
-            return Ok(shape);
-        };
-        let id = shape.id;
-        let mut stage = elements
+    pub(super) fn fill_viewport(&self, size: Size) -> Aabb {
+        let mut region = self.camera.viewport_aabb(size);
+        let margin = region.size().height * self.shear.abs() * 0.5;
+        region.min.x -= margin;
+        region.max.x += margin;
+        region
+    }
+
+    fn preview_fill(
+        &self,
+        elements: &[Element],
+        shape: &Element,
+        draft: &Appearance,
+        time: u32,
+    ) -> Result<(Element, u32), String> {
+        draft.check()?;
+        let candidate = Self::shape_with_fill(shape, draft);
+        api::check_bounds(candidate.bounds)?;
+        if self.present.is_none() {
+            return Ok((candidate, time));
+        }
+        let time = self.fill_rehearsal_time(shape.id, draft)?;
+        let mut stage = elements.to_vec();
+        Self::apply_preview_fills(&self.preview_fills, &mut stage);
+        let i = stage
             .iter()
-            .filter(|e| e.id != id && a.bounds.contains(e.bounds.center()))
-            .cloned()
-            .collect::<Vec<_>>();
-        stage.push(shape);
-        self.sample_display(&mut stage)?;
-        stage
-            .pop()
-            .ok_or_else(|| "The fill shape is missing from this slide".into())
+            .position(|e| e.id == shape.id)
+            .ok_or("The fill shape is missing from this slide")?;
+        stage[i] = candidate;
+        self.sample_display_at(&mut stage, time)?;
+        Ok((stage.swap_remove(i), time))
+    }
+
+    fn shape_with_fill(shape: &Element, draft: &Appearance) -> Element {
+        let mut element = shape.clone();
+        let mut fitted = draft.clone();
+        element.bounds = fitted.fit_bounds(shape.bounds, shape.rotation);
+        element.appearance = Some(std::sync::Arc::new(fitted));
+        element
     }
 
     fn rehearse_fill(
@@ -248,16 +279,10 @@ impl BoardApi {
         elements: &[Element],
         shape: &Element,
         draft: Appearance,
-        ms: u32,
     ) -> Result<(), String> {
         e6_editor::animation::check_fill(&draft)?;
-        let mut candidate = shape.clone();
-        let mut fitted = draft.clone();
-        candidate.bounds = fitted.fit_bounds(shape.bounds, shape.rotation);
-        api::check_bounds(candidate.bounds)?;
-        candidate.appearance = Some(std::sync::Arc::new(fitted));
-        let candidate = self.fill_at_playhead(elements, candidate)?;
-        self.fills.get_mut().image(&candidate, ms, 384)?;
+        let (candidate, time) = self.preview_fill(elements, shape, &draft, 0)?;
+        self.fills.get_mut().image(&candidate, time, 384)?;
         self.preview_fills
             .insert(shape.id, std::sync::Arc::new(draft));
         self.refresh_fill_clock()
@@ -269,9 +294,7 @@ impl BoardApi {
     ) {
         for element in elements {
             if let Some(draft) = drafts.get(&element.id) {
-                let mut fitted = draft.as_ref().clone();
-                element.bounds = fitted.fit_bounds(element.bounds, element.rotation);
-                element.appearance = Some(std::sync::Arc::new(fitted));
+                *element = Self::shape_with_fill(element, draft);
             }
         }
     }

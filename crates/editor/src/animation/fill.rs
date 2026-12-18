@@ -208,12 +208,23 @@ impl FillCache {
         ms: u32,
         edge: u32,
     ) -> (Cow<'a, [Element]>, Vec<String>) {
+        self.display_where(elements, ms, edge, |_| true)
+    }
+
+    pub fn display_where<'a>(
+        &mut self,
+        elements: &'a [Element],
+        ms: u32,
+        edge: u32,
+        visible: impl Fn(&Element) -> bool,
+    ) -> (Cow<'a, [Element]>, Vec<String>) {
         let sampled = |element: &Element| {
             !element.hidden
                 && element
                     .appearance
                     .as_deref()
                     .is_some_and(|appearance| appearance.needs_sampling(ms))
+                && visible(element)
         };
         if !elements.iter().any(sampled) {
             return (Cow::Borrowed(elements), Vec::new());
