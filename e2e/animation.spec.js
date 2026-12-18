@@ -259,6 +259,42 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect((await read(page)).presentation.shear).toBeCloseTo(0.1);
 });
 
+test("compound masks clip operand shader evaluation and preserve authored styles", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await send(page, { op: "settings", reduced_motion: true });
+  const create = async (x, width) => {
+    const { id } = await send(page, {
+      op: "create", kind: "Rect", fill: 0xff29384c,
+      bounds: { min: { x, y: 120 }, max: { x: x + width, y: 240 } },
+    });
+    return id;
+  };
+  const paint = await create(120, 240);
+  const cut = await create(240, 120);
+  await send(page, { op: "style", id: paint, fill_style: "Crosshatch", label_color: 0xffffffff });
+  await send(page, { op: "select", ids: [paint, cut] });
+  const { selection: [id] } = await toolbar(page, { CombineShapes: "subtract" });
+  const shape = async () => (await read(page)).elements.find(e => e.id === id);
+  const original = await shape();
+  const appearance = original.appearance;
+  const operand = appearance.compound.operands[0];
+  expect.soft(operand).toMatchObject({ fill_style: "Crosshatch", hatch_light: true });
+  operand.appearance.layers.push({
+    name: "Left hemisphere", source: "return vec3(1.0, sqrt(0.5 - uv.x), 0.0);",
+    blend: "replace", opacity: 1, enabled: true, start_ms: 0, end_ms: 2000,
+  });
+  await send(page, { op: "set_appearance", id, appearance });
+  expect((await shape()).appearance).toEqual(appearance);
+  const { svg } = await send(page, { op: "export", format: "svg" });
+  expect(svg).toContain("data:image/png;base64,");
+  await expect(send(page, { op: "style", id, form: "Ellipse", fill: 0xff0000ff }))
+    .rejects.toThrow("Edit the operand forms");
+  expect((await shape()).fill).toBe(original.fill);
+  const { id: hit } = await send(page, { op: "hit_test", at: { x: 290, y: 180 } });
+  expect(hit).not.toBe(id);
+});
+
 test("zoom-loop copies follow the source geometry and overlapping decks keep separate clocks", async ({ page }) => {
   await open(page);
   await page.keyboard.press("Escape");

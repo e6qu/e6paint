@@ -385,6 +385,7 @@ struct OperandFields<'a> {
     form: &'a mut Form,
     color: &'a mut u32,
     fill_style: &'a mut FillStyle,
+    hatch_light: &'a mut Option<bool>,
     outline: &'a mut Outline,
     paint: &'a mut bool,
     transform: &'a mut Transform,
@@ -421,6 +422,20 @@ impl OperandFields<'_> {
                         ui.selectable_value(self.fill_style, style, name);
                     }
                 });
+            if matches!(self.fill_style, FillStyle::Hatch | FillStyle::Crosshatch) {
+                let name = match *self.hatch_light {
+                    None => "Auto ink",
+                    Some(true) => "Light ink",
+                    Some(false) => "Dark ink",
+                };
+                egui::ComboBox::from_id_salt("operand hatch ink")
+                    .selected_text(name)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(self.hatch_light, None, "Auto ink");
+                        ui.selectable_value(self.hatch_light, Some(true), "Light ink");
+                        ui.selectable_value(self.hatch_light, Some(false), "Dark ink");
+                    });
+            }
             ui.label("Outline");
             color_edit(ui, &mut self.outline.color);
             let size = self.transform.size(self.parent);
@@ -518,6 +533,7 @@ fn selected<'a>(
                 form: &mut operand.form,
                 color: &mut operand.color,
                 fill_style: &mut operand.fill_style,
+                hatch_light: &mut operand.hatch_light,
                 outline: &mut operand.outline,
                 paint: &mut operand.paint,
                 transform: &mut operand.transform,

@@ -907,6 +907,12 @@ impl BoardApi {
                     }
                     H::Outline(p) => check_pen(p)?,
                     H::Diagram(style) => {
+                        for id in self.selection.iter() {
+                            let e = self.editable(id)?;
+                            if e.is_compound() && style.form != e.diagram.form {
+                                return Err("Edit the operand forms in Shape fill".into());
+                            }
+                        }
                         for anchor in style.anchors.into_iter().flatten() {
                             self.port(anchor)?;
                         }
@@ -1072,6 +1078,9 @@ impl BoardApi {
                 if let Some(value) = form {
                     if !matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse) {
                         return Err("Only shapes have a form".into());
+                    }
+                    if e.is_compound() && value != style.form {
+                        return Err("Edit the operand forms in Shape fill".into());
                     }
                     style.form = value;
                 }
