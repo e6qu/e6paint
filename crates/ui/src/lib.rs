@@ -19,6 +19,7 @@ mod decks;
 mod diagram;
 mod gallery;
 pub use gallery::{inset_in, scene_inset};
+mod fill;
 mod icons;
 mod motion;
 mod playback_code;
@@ -27,6 +28,7 @@ mod timeline;
 pub mod tutorial;
 pub use chrome::*;
 pub use diagram::{Pins, Shortcut};
+pub use fill::{FillEditor, presentation_fills};
 pub use playback_code::{PlaybackCode, PlaybackCodeView};
 pub use timeline::animation_controls;
 pub use tutorial::{Drawing, LessonAction, LessonView, Workshop};
@@ -177,6 +179,8 @@ pub enum HudCommand {
     Tutorial,
     ShowSlideCode,
     EditSlide,
+    EditFill(ElementId),
+    CombineShapes(e6_scene::appearance::BooleanOp),
     AddStickyCounter(ElementId),
     Tool(Tool),
     Panel(PanelAction),

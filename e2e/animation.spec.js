@@ -136,6 +136,86 @@ test("open the running shader source, rehearse a change and return to the editab
   expect(await source()).toBe(original);
 });
 
+test("combine shapes on a blank slide and run the compound fill's actual source", async ({ page }) => {
+  await page.addInitScript(() => {
+    Clipboard.prototype.writeText = async text => { window.copiedSource = text; };
+  });
+  await open(page);
+  await page.keyboard.press("Escape"); // Start from the blank demo board.
+  await send(page, { op: "settings", reduced_motion: true });
+  await send(page, { op: "deck", action: { kind: "create", origin: { x: 0, y: 0 } } });
+  const { id: a } = await send(page, {
+    op: "create", kind: "Rect", fill: 0xff79debc,
+    bounds: { min: { x: 150, y: 100 }, max: { x: 550, y: 410 } },
+  });
+  const { id: b } = await send(page, {
+    op: "create", kind: "Ellipse", fill: 0xffea972f,
+    bounds: { min: { x: 350, y: 148 }, max: { x: 610, y: 408 } },
+  });
+  await send(page, { op: "select", ids: [a, b] });
+  await click(page, 985, 91); // Arrange
+  await page.mouse.move(1040, 132, { steps: 5 }); // Combine shapes
+  await page.waitForTimeout(400); // egui opens the nested menu after a hover delay.
+  await page.mouse.move(1223, 132, { steps: 5 });
+  await click(page, 1223, 240); // Exclude (XOR)
+  await expect.poll(async () => (await read(page)).elements.some(e => e.appearance?.compound))
+    .toBe(true);
+  const { selection: [id] } = await read(page);
+  const appearance = async () => (await read(page)).elements.find(e => e.id === id).appearance;
+  const saved = await appearance();
+  expect(saved.compound.operation).toBe("exclude");
+  expect(saved.compound.operands.map(operand => operand.form)).toEqual(["Rectangle", "Ellipse"]);
+  const hit = async (x, y) => (await send(page, { op: "hit_test", at: { x, y } })).id;
+  expect(await hit(200, 200)).toBe(id);
+  expect(await hit(475, 270)).not.toBe(id);
+  expect(await hit(580, 270)).toBe(id);
+
+  const layer = (name, source) => ({
+    name, source, blend: "replace", opacity: 1, enabled: true, start_ms: 0, end_ms: 5000,
+  });
+  const source = "return vec4(input.r, input.b, 0.0, input.a);";
+  saved.compound.operands[0].appearance.layers.push(layer("Red", "return vec3(1.0, 0.0, 0.0);"));
+  saved.compound.operands[1].appearance.layers.push(layer("Blue", "return vec3(0.0, 0.0, 1.0);"));
+  saved.layers.push(layer("Tint", source));
+  await send(page, { op: "set_appearance", id, appearance: saved });
+  const { svg } = await send(page, { op: "export", format: "svg" });
+  const fill = svg.match(/data:image\/png;base64,[A-Za-z0-9+/=]+/)[0];
+  const pixels = await page.evaluate(async url => {
+    const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    return [0.1, 0.7, 0.95].map(x =>
+      [...ctx.getImageData(x * bitmap.width, 0.55 * bitmap.height, 1, 1).data]
+    );
+  }, fill);
+  expect(pixels).toEqual([[255, 0, 0, 255], [0, 0, 0, 0], [0, 255, 0, 255]]);
+
+  await toolbar(page, "Present");
+  await seek(page, 1000);
+  await waitForFrame(page);
+  const surface = () => page.screenshot({ clip: { x: 300, y: 280, width: 60, height: 60 } });
+  const first = await surface();
+  await click(page, 60, 35); // Fill shaders
+  await click(page, 330, 562);
+  await page.keyboard.press(modKey + "+a");
+  await page.keyboard.press(modKey + "+c");
+  await expect.poll(() => page.evaluate(() => window.copiedSource)).toBe(source);
+  await page.keyboard.type("return vec4(0.0, 0.0, 1.0, input.a);");
+  await click(page, 298, 737); // Run code
+  await click(page, 1075, 103); // Done
+  await expect.poll(async () => (await surface()).equals(first)).toBe(false);
+  expect(await appearance()).toEqual(saved);
+  await toolbar(page, "ExitPresentation");
+  await toolbar(page, "Undo");
+  expect((await appearance()).layers).toEqual([]);
+  await toolbar(page, "Redo");
+  expect(await appearance()).toEqual(saved);
+  await toolbar(page, "Present");
+  await seek(page, 1000);
+  await expect.poll(async () => (await surface()).equals(first)).toBe(true);
+});
+
 test("paired scenes hand off on time and a shared paused moment restores on a fresh page", async ({ page, browser }) => {
   await open(page);
   await send(page, { op: "insert_template", template: "LinkedAnimation", present: true });

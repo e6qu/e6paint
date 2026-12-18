@@ -103,6 +103,11 @@ pub enum BoardCommand {
     },
     /// Attach code to a slide or button. Empty source removes its action.
     SetScript { id: Target, source: String },
+    /// Set a shape's saved Boolean geometry and ordered fill shaders.
+    SetAppearance {
+        id: Target,
+        appearance: e6_scene::appearance::Appearance,
+    },
     /// Set a unique script reference such as @sun. Saved actions keep their targets.
     NameElement { id: Target, name: String },
     /// Rehearse camera moves without editing the board. ExitPresentation restores the view.
@@ -301,7 +306,7 @@ impl BoardApi {
                     json!({
                         "script":e.script,"reference":e.reference(),"named_script":e6_editor::animation::named(&e.script,es),"button":e.button, "deck":e6_editor::catalog::story_key(e), "id": e.id, "kind": e.kind, "bounds": e.bounds, "fill": e.color,
                         "stroke": {"color": e.stroke_color, "width": e.stroke_width},
-                        "diagram": e.diagram, "text": e.text, "font_size": e.font_size,
+                        "diagram": e.diagram, "appearance": e.appearance.as_deref(), "text": e.text, "font_size": e.font_size,
                         "points": e.points, "locked": e.locked, "hidden": e.hidden,
                         "rotation": e.rotation, "frame": e.frame, "group": e.group
                     })
@@ -424,6 +429,7 @@ impl BoardApi {
                     | Zoom { .. }
                     | Toolbar {
                         command: H::Tutorial
+                            | H::EditFill(_)
                             | H::ShowSlideCode
                             | H::Fit
                             | H::Present
@@ -527,7 +533,7 @@ impl BoardApi {
             .with_elements(|es| es.iter().find(|e| e.id == id).cloned())
             .ok_or_else(|| format!("Unknown element {}", id.raw()))
     }
-    fn editable(&self, id: ElementId) -> Result<Element, String> {
+    pub(super) fn editable(&self, id: ElementId) -> Result<Element, String> {
         let e = self.element(id)?;
         if e.locked || e.hidden {
             return Err("Element is locked or hidden".into());
@@ -609,6 +615,9 @@ impl BoardApi {
                 self.doc.set_script(id, &source).map_err(error)?;
                 self.doc.commit();
                 self.dirty = true;
+            }
+            SetAppearance { id, appearance } => {
+                self.save_appearance(id.resolve(self)?, appearance)?;
             }
             SetButton { id, steps } => {
                 let id = id.resolve(self)?;
@@ -836,15 +845,15 @@ impl BoardApi {
                             .map_err(|e| e.to_string())?
                     }
                     ExportFormat::Svg => {
-                        json!({"svg":e6_render::export_svg(&self.doc.elements(),&self.doc.title())?})
+                        json!({"svg":e6_render::export_svg(&self.export_painted()?,&self.doc.title())?})
                     }
                     #[cfg(target_arch = "wasm32")]
                     ExportFormat::Png => {
-                        json!({"rasterizeSvg":e6_render::export_svg(&self.doc.elements(),&self.doc.title())?})
+                        json!({"rasterizeSvg":e6_render::export_svg(&self.export_painted()?,&self.doc.title())?})
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     ExportFormat::Png => {
-                        json!({"base64":STANDARD.encode(e6_render::export_png(&self.doc.elements(),&self.doc.title(),2)?)})
+                        json!({"base64":STANDARD.encode(e6_render::export_png(&self.export_painted()?,&self.doc.title(),2)?)})
                     }
                     ExportFormat::Snapshot => {
                         json!({"base64":STANDARD.encode(self.doc.snapshot().map_err(error)?)})

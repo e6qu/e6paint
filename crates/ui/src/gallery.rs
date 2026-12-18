@@ -131,6 +131,25 @@ pub(super) fn paint_stage(
         sample = std::borrow::Cow::Owned(objects);
         camera = clip.camera(ms);
     }
+    let fill_id = key.with("fill previews");
+    let mut fills = ui
+        .data_mut(|d| d.remove_temp::<e6_editor::animation::FillCache>(fill_id))
+        .unwrap_or_default();
+    let ms = current.map_or(0, |(_, ms)| ms);
+    let sample = match fills.layers(&sample, ms, 192) {
+        Ok(display) => display,
+        Err(message) => {
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                message,
+                FontId::proportional(12.),
+                ui.visuals().error_fg_color,
+            );
+            return;
+        }
+    };
+    ui.data_mut(|d| d.insert_temp(fill_id, fills));
     let zoom = scale * camera.scale;
     let px = |p: Point| {
         let v = vec2(

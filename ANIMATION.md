@@ -380,6 +380,26 @@ at ms=0
 at ms=4000 turn=15 scale=0.85
 ```
 
+### Shape fill stacks
+
+Open **Arrange → Fill shaders…** on a shape to save shaders with the object.
+Each part of a Boolean compound can have its own stack. In the **Shapes** tree,
+choose an operand to paint it, or select **Compound fill** to paint the result.
+
+Layers run from top to bottom in the list. **Over** composites the layer over
+the previous color. **Replace** substitutes the layer's output at its selected
+opacity. **Mask** multiplies the previous alpha by the layer's alpha. A shader
+can read `input.r`, `input.g`, `input.b`, and `input.a` to use the previous result.
+On a compound, the initial input is the combined operand paint. Each result is
+clipped to the corresponding shape. An existing timeline shader can supply the
+initial paint for that shape during playback.
+
+Use **Start** and **End** to set the layer's active interval. The layer begins at
+Start and holds its final sample after End. The board samples the stack at zero.
+During a presentation, the stack follows the slide clock. For a slide with
+shaders and no authored motion, the player supplies a clock from the fill
+durations. Open **Fill shaders** to test source at the paused time.
+
 ### Shader language
 
 The shader body uses a small GLSL-style expression language. Declare each

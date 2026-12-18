@@ -200,6 +200,8 @@ pub struct Element {
     pub id: ElementId,
     pub kind: ElementKind,
     pub diagram: crate::Diagram,
+    /// Ordered fill programs and the editable operand tree, when present.
+    pub appearance: Option<std::sync::Arc<crate::appearance::Appearance>>,
     pub button: Vec<CameraStep>,
     pub script: String,
     pub alias: String,
@@ -279,6 +281,7 @@ impl Element {
             id,
             kind,
             diagram: crate::Diagram::for_kind(kind),
+            appearance: None,
             button: Vec::new(),
             script: String::new(),
             alias: String::new(),

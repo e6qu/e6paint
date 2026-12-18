@@ -59,27 +59,11 @@ impl BoardApi {
     pub(super) fn viewport_svg(&self) -> Result<String, String> {
         let mut elements = self.doc.elements();
         self.filter_slide(&mut elements)?;
-        // Live survey textures need a PNG only at the SVG export boundary.
-        for e in &mut elements {
-            if let Some(asset) = &mut e.image
-                && asset.encoded.is_empty()
-            {
-                let mut png = Vec::new();
-                image::codecs::png::PngEncoder::new(&mut png)
-                    .write_image(
-                        &asset.rgba,
-                        asset.width,
-                        asset.height,
-                        image::ExtendedColorType::Rgba8,
-                    )
-                    .map_err(|e| format!("Viewport image encoding failed: {e}"))?;
-                asset.encoded = Arc::new(png);
-            }
-        }
         self.turn_scene(&mut elements);
         if self.chrome.dark {
             e6_render::dark_palette(&mut elements);
         }
+        let elements = encode_display_images(self.display_paint(&elements)?)?;
         e6_render::skewed_viewport_svg(
             &elements,
             &self.camera,
@@ -87,6 +71,12 @@ impl BoardApi {
             self.chrome.dark,
             self.shear,
         )
+    }
+
+    pub(super) fn export_painted(&self) -> Result<Vec<Element>, String> {
+        let elements = self.doc.elements();
+        let display = self.fills.borrow_mut().layers(&elements, 0, 384)?;
+        Ok(encode_display_images(display)?.into_owned())
     }
 
     pub(crate) fn capture_editor(
@@ -147,4 +137,32 @@ impl BoardApi {
             }),
         ));
     }
+}
+
+pub(super) fn encode_display_images(
+    mut elements: Cow<'_, [Element]>,
+) -> Result<Cow<'_, [Element]>, String> {
+    if elements.iter().any(|e| {
+        e.image
+            .as_ref()
+            .is_some_and(|asset| asset.encoded.is_empty())
+    }) {
+        for e in elements.to_mut() {
+            if let Some(asset) = &mut e.image
+                && asset.encoded.is_empty()
+            {
+                let mut png = Vec::new();
+                image::codecs::png::PngEncoder::new(&mut png)
+                    .write_image(
+                        &asset.rgba,
+                        asset.width,
+                        asset.height,
+                        image::ExtendedColorType::Rgba8,
+                    )
+                    .map_err(|error| format!("Could not encode the painted image: {error}"))?;
+                asset.encoded = Arc::new(png);
+            }
+        }
+    }
+    Ok(elements)
 }

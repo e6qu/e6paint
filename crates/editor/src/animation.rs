@@ -2,9 +2,11 @@
 //! keys and bounded fragment expressions before playback.
 use crate::catalog::planets::Instrument;
 use e6_scene::{Aabb, Easing, Element, ElementId, ElementKind, Point};
+mod fill;
 mod parameters;
 mod script;
 mod shader;
+pub use fill::{FillCache, check_fill};
 pub use script::{compile, named, parse, remap, resolve, rewrite_refs};
 pub use shader::{Shader, ShaderCache};
 
