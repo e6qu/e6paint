@@ -345,8 +345,8 @@ and transports two dyes on a grid. Terrain is a shaded overhead height map.
 
 ### Paint your first wave
 
-1. Draw an empty rectangle or ellipse inside a slide. Keep labels in separate
-   objects. Select the shape and choose **Arrange → Add shader to slide…**.
+1. Draw an unlabelled shape inside a slide. Select it and choose **Arrange →
+   Add shader to slide…**. The shader is clipped to the shape's current form.
 2. Choose **+ Shader** and select **Silk** under the shape’s name. This inserts a
    ten-second effect at the playhead. Keep the `shader` line and its `end`.
    Replace the lines between them with the three lines below.

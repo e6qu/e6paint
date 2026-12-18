@@ -2,7 +2,7 @@
 use super::{Shader, shader};
 use e6_scene::{
     Element, ElementId, ElementKind, FillStyle, Form, ImageAsset, Point, Size,
-    appearance::{Appearance, Blend, Coverage, Operand, Outline},
+    appearance::{Appearance, Basis, Blend, Coverage, Operand, Outline},
     paint::{self, Axis},
 };
 use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
@@ -180,7 +180,7 @@ impl FillCache {
         };
         let coverage = appearance.coverage(key.form, key.size);
         let region = Region {
-            size: key.size,
+            basis: key.size.into(),
             appearance,
             coverage: &coverage,
             points: &points,
@@ -246,6 +246,14 @@ impl FillCache {
                     .is_some_and(|appearance| appearance.needs_sampling(ms))
                 && visible(element)
         };
+        let outline_on_shader = |element: &Element| {
+            element.kind == ElementKind::Image
+                && element.appearance.is_some()
+                && element.stroke_width > 0.
+                && element.stroke_color >> 24 > 0
+                && !element.hidden
+                && visible(element)
+        };
         let surface = |id, size: Size| (id, size.width.to_bits(), size.height.to_bits());
         let active = elements
             .iter()
@@ -254,28 +262,37 @@ impl FillCache {
             .collect::<BTreeSet<_>>();
         self.images
             .retain(|(key, _)| active.contains(&surface(key.id, key.size)));
-        if active.is_empty() {
+        if active.is_empty() && !elements.iter().any(outline_on_shader) {
             return (Cow::Borrowed(elements), Vec::new());
         }
         let mut output = Vec::with_capacity(elements.len());
         let mut errors = Vec::new();
         for element in elements {
-            if !sampled(element) {
+            if sampled(element) {
+                match self.image(element, ms, edge) {
+                    Ok(Some(image)) => {
+                        let mut fill = Element::new(
+                            element.id,
+                            ElementKind::Image,
+                            element.bounds,
+                            element.color,
+                        );
+                        fill.image = Some(image);
+                        fill.rotation = element.rotation;
+                        output.push(fill);
+                    }
+                    Ok(None) => {
+                        errors.push(format!("Missing sampled fill on {}", element.reference()))
+                    }
+                    Err(error) => errors.push(error),
+                }
+            } else {
                 output.push(element.clone());
-                continue;
+                if !outline_on_shader(element) {
+                    continue;
+                }
             }
             let mut shape = element.clone();
-            match self.image(element, ms, edge) {
-                Ok(Some(image)) => {
-                    let mut fill =
-                        Element::new(shape.id, ElementKind::Image, shape.bounds, shape.color);
-                    fill.image = Some(image);
-                    fill.rotation = shape.rotation;
-                    output.push(fill);
-                }
-                Ok(None) => errors.push(format!("Missing sampled fill on {}", element.reference())),
-                Err(error) => errors.push(error),
-            }
             shape.diagram.label_color = Some(element.label_ink());
             shape.color = 0;
             if shape.kind == ElementKind::Image {
@@ -331,7 +348,7 @@ fn compose(base: Pixel, shade: Pixel, opacity: f32, blend: Blend) -> Pixel {
 }
 
 struct Region<'a> {
-    size: Size,
+    basis: Basis,
     appearance: &'a Appearance,
     coverage: &'a Coverage,
     points: &'a [Point],
@@ -353,7 +370,7 @@ impl Sampler<'_> {
         seed: Option<&ImageAsset>,
     ) -> Result<Vec<Pixel>, String> {
         let Region {
-            size,
+            basis,
             appearance,
             coverage,
             points,
@@ -372,6 +389,7 @@ impl Sampler<'_> {
         if !mask.contains(&true) {
             return Ok(pixels);
         }
+        let size = basis.size();
         let base = brush.colors(size);
         let visible = || (0..mask.len()).filter(|&i| mask[i]);
         if let Some(seed) = seed {
@@ -399,16 +417,16 @@ impl Sampler<'_> {
                         .iter()
                         .map(|&p| transform.local(p))
                         .collect::<Vec<_>>();
-                    let size = transform.size(size);
+                    let basis = basis.compose(*transform);
                     let child = Region {
-                        size,
+                        basis,
                         appearance: &operand.appearance,
                         coverage,
                         points: &local,
                         clip: Some(&mask),
                     };
                     let paint = self
-                        .paint(child, SurfacePaint::operand(operand, size), None)
+                        .paint(child, SurfacePaint::operand(operand, basis.size()), None)
                         .map_err(|why| format!("{} · {why}", operand.name))?;
                     for i in visible() {
                         pixels[i] = compose(pixels[i], paint[i], 1., Blend::Over);
@@ -482,6 +500,70 @@ mod tests {
             start_ms: 0,
             end_ms: 10000,
         }
+    }
+
+    #[test]
+    fn nested_and_flattened_operands_sample_the_same_shader_coordinates() -> Result<(), String> {
+        use e6_scene::appearance::Transform;
+
+        let bounds = Aabb::from_min_size(Point::ZERO, Size::new(100., 40.));
+        let mut shape = Element::new(ElementId::from_raw(1), ElementKind::Rect, bounds, 0);
+        let pair = |operand: Operand| {
+            let mut hidden = operand.clone();
+            hidden.paint = false;
+            Some(Box::new(Compound {
+                operation: BooleanOp::Union,
+                operands: [operand, hidden],
+            }))
+        };
+        let mut leaf = Operand::from_element(&shape, bounds, "Leaf".into());
+        leaf.transform = Transform {
+            origin: Point::new(0.25, 0.20),
+            x_axis: Point::new(0.50, 0.25),
+            y_axis: Point::new(-0.25, 0.50),
+        };
+        leaf.appearance.layers.push(shader(
+            "Aspect",
+            "return vec3(0.5 + 0.1 * p.x, uv.y, 0.0);",
+            Blend::Replace,
+        ));
+        let mut parent = Operand::from_element(&shape, bounds, "Parent".into());
+        parent.transform = Transform {
+            origin: Point::new(0.05, 0.05),
+            x_axis: Point::new(0.60, 0.20),
+            y_axis: Point::new(0.30, 0.60),
+        };
+        parent.appearance.compound = pair(leaf.clone());
+        let mut cache = FillCache::default();
+        let mut sample = |shape: &mut Element, operand| -> Result<ImageAsset, String> {
+            shape.appearance = Some(Arc::new(Appearance {
+                compound: pair(operand),
+                ..Default::default()
+            }));
+            cache.image(shape, 0, 100)?.ok_or("Missing fill".into())
+        };
+        let nested = sample(&mut shape, parent)?;
+
+        leaf.transform = Transform {
+            origin: Point::new(0.26, 0.22),
+            x_axis: Point::new(0.375, 0.25),
+            y_axis: Point::new(0., 0.25),
+        };
+        let flat = sample(&mut shape, leaf)?;
+        let pixel = 19 * 100 + 50;
+        let read = |asset: &ImageAsset| asset.rgba.as_chunks::<4>().0[pixel];
+        let expected = read(&flat);
+        let actual = read(&nested);
+        assert_eq!(actual[3], 255);
+        assert_eq!(expected[3], 255);
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(&a, b)| a.abs_diff(b) <= 1),
+            "{actual:?} differs from {expected:?}"
+        );
+        Ok(())
     }
 
     fn pixel(image: &ImageAsset, x: u32, y: u32) -> Result<Pixel, String> {

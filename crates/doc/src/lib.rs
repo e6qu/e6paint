@@ -18,7 +18,7 @@
 //! Compound bounds, rotation, and normalized operands share a CRDT register.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -33,6 +33,7 @@ use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 pub struct BoardState {
     pub elements: Vec<Element>,
     lanes_dirty: bool,
+    order_needs_repair: bool,
 }
 
 impl BoardState {
@@ -750,6 +751,7 @@ impl BoardDoc {
         } else {
             encode_appearance(spec.kind, appearance)?
         };
+        self.prepare_paint_order()?;
         let id = self.mint_id()?;
         let key = id_key(id);
         // Attachment is resolved before the read model locks: std Mutex is not reentrant.
@@ -1316,6 +1318,10 @@ impl BoardDoc {
 
     /// Remove an element and its paint-order entry. No commit.
     pub fn remove_element(&self, id: ElementId) -> Result<(), DocError> {
+        let key = id_key(id);
+        self.element_container(&key)?;
+        self.prepare_paint_order()?;
+        let index = self.zorder_index(&key)?;
         // Freeze detached ends at their current location, including after reload.
         let attached = self
             .state
@@ -1350,9 +1356,7 @@ impl BoardDoc {
                 self.set_frame_tag(member, None)?;
             }
         }
-        let key = id_key(id);
         let zorder = self.doc.get_movable_list("zorder");
-        let index = self.zorder_index(&key)?;
         zorder.delete(index, 1)?;
         self.doc.get_map("elements").delete(&key)?;
         self.state
@@ -1495,16 +1499,19 @@ impl BoardDoc {
 
     /// Move the element to the top of the paint order. No commit.
     pub fn bring_to_front(&self, id: ElementId) -> Result<(), DocError> {
+        self.prepare_paint_order()?;
         self.mov_zorder(id, usize::MAX)
     }
 
     /// Move the element to the bottom of the paint order. No commit.
     pub fn send_to_back(&self, id: ElementId) -> Result<(), DocError> {
+        self.prepare_paint_order()?;
         self.mov_zorder(id, 0)
     }
 
     /// Move to another element's paint-order position in the same commit.
     pub fn move_to_layer(&self, id: ElementId, target: ElementId) -> Result<(), DocError> {
+        self.prepare_paint_order()?;
         self.mov_zorder(id, self.zorder_index(&id_key(target))?)
     }
     fn mov_zorder(&self, id: ElementId, target: usize) -> Result<(), DocError> {
@@ -1586,9 +1593,41 @@ impl BoardDoc {
 
     // ---- read model ---------------------------------------------------------------
 
+    /// Keep surviving list entries so concurrent layer edits can still address them.
+    fn prepare_paint_order(&self) -> Result<(), DocError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        if !state.order_needs_repair {
+            return Ok(());
+        }
+        let canonical: Vec<_> = state.elements.iter().map(|e| id_key(e.id)).collect();
+        let mut missing: HashSet<_> = canonical.iter().map(String::as_str).collect();
+        let order = self.read_zorder()?;
+        let discarded: Vec<_> = order
+            .iter()
+            .enumerate()
+            .filter_map(|(i, key)| (!missing.remove(key.as_str())).then_some(i))
+            .collect();
+        let list = self.doc.get_movable_list("zorder");
+        for i in discarded.into_iter().rev() {
+            list.delete(i, 1)?;
+        }
+        for key in canonical
+            .iter()
+            .filter(|key| missing.contains(key.as_str()))
+        {
+            list.push(key.as_str())?;
+        }
+        state.order_needs_repair = false;
+        Ok(())
+    }
+
     fn refresh(&self) -> Result<(), DocError> {
         let elements = self.read_elements()?;
         let order = self.read_zorder()?;
+        let listed = order.len();
         let mut by_key: HashMap<String, Element> = elements
             .into_iter()
             .map(|element| (id_key(element.id), element))
@@ -1601,6 +1640,7 @@ impl BoardDoc {
         }
         // Replicas must agree on paint order even if a snapshot omits list entries.
         let first_unlisted = ordered.len();
+        let order_needs_repair = listed != first_unlisted || !by_key.is_empty();
         ordered.extend(by_key.into_values());
         ordered[first_unlisted..].sort_unstable_by_key(|e| e.id);
         resolve_links(&mut ordered, None);
@@ -1608,6 +1648,7 @@ impl BoardDoc {
             .lock()
             .map(|mut state| {
                 state.lanes_dirty = true;
+                state.order_needs_repair = order_needs_repair;
                 state.elements = ordered;
             })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
@@ -2246,9 +2287,24 @@ mod tests {
         order.delete(0, 2)?;
         order.push(id_key(third).as_str())?;
         let restored = BoardDoc::from_snapshot(&board.snapshot()?)?;
-        let ids =
-            restored.with_elements(|elements| elements.iter().map(|e| e.id).collect::<Vec<_>>());
-        assert_eq!(ids, [third, first, second]);
+        let ids = |board: &BoardDoc| {
+            board.with_elements(|elements| elements.iter().map(|e| e.id).collect::<Vec<_>>())
+        };
+        assert_eq!(ids(&restored), [third, first, second]);
+
+        restored.send_to_back(second)?;
+        restored.remove_element(first)?;
+        let fourth = restored.insert_element(&compound_spec())?;
+        restored.commit();
+        assert_eq!(ids(&restored), [second, third, fourth]);
+        assert_eq!(
+            ids(&BoardDoc::from_snapshot(&restored.snapshot()?)?),
+            ids(&restored)
+        );
+        assert!(restored.undo()?);
+        assert_eq!(ids(&restored), [third, first, second]);
+        assert!(restored.redo()?);
+        assert_eq!(ids(&restored), [second, third, fourth]);
         Ok(())
     }
 

@@ -1,5 +1,6 @@
 //! Inputs for the reusable, deterministic planetary instruments.
 use super::{BODIES, Body};
+use e6_scene::{Element, ElementKind, Form};
 use std::str::FromStr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +176,15 @@ pub enum Instrument {
 }
 
 impl Instrument {
+    pub fn accepts_survey(element: &Element) -> bool {
+        element.text.is_empty()
+            && element.bounds.size().is_positive()
+            && (element.is_compound()
+                || element.kind == ElementKind::Ellipse
+                || (element.kind == ElementKind::Rect
+                    && matches!(element.diagram.form, Form::Rectangle | Form::Ellipse)))
+    }
+
     pub(crate) fn read(self, ms: u32) -> Option<String> {
         let Self::Flight {
             world,

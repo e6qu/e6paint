@@ -338,19 +338,14 @@ impl Shader {
             height: 80,
             size: Size::new(96., 80.),
             clip: None,
-            ellipse: false,
+            form: Form::Rectangle,
             color,
         }
         .image(&mut fluid::Tank::default(), None)
     }
 
     pub fn accepts(e: &Element) -> bool {
-        e.text.is_empty()
-            && e.bounds.size().is_positive()
-            && (e.is_compound()
-                || e.kind == ElementKind::Ellipse
-                || (e.kind == ElementKind::Rect
-                    && matches!(e.diagram.form, Form::Rectangle | Form::Ellipse)))
+        e.text.is_empty() && Appearance::accepts(e)
     }
 }
 
@@ -363,7 +358,7 @@ struct Sample {
     height: usize,
     size: Size,
     clip: Option<Arc<Appearance>>,
-    ellipse: bool,
+    form: Form,
     color: u32,
 }
 
@@ -385,6 +380,11 @@ impl ShaderCache {
         edge: usize,
     ) -> Result<(), String> {
         let size = e.bounds.size();
+        let form = if e.kind == ElementKind::Ellipse {
+            Form::Ellipse
+        } else {
+            e.diagram.form
+        };
         let k = edge.clamp(1, 384) as f32 / size.width.max(size.height);
         let sample = Sample {
             program: shader.clone(),
@@ -402,8 +402,7 @@ impl ShaderCache {
                 .as_ref()
                 .filter(|a| a.compound.is_some())
                 .cloned(),
-            ellipse: !e.is_compound()
-                && (e.kind == ElementKind::Ellipse || e.diagram.form == Form::Ellipse),
+            form,
             color: e.color,
         };
         let asset = if let Some((_, _, image)) = self
@@ -429,6 +428,9 @@ impl ShaderCache {
         };
         e.kind = ElementKind::Image;
         e.image = Some(asset);
+        e.diagram.form = form;
+        // The image is transient paint on a shape and retains the shape's geometry.
+        e.appearance.get_or_insert_with(Arc::default);
         Ok(())
     }
 }
@@ -483,10 +485,15 @@ impl Sample {
         let mut grid = None;
         let (w, h) = (self.width, self.height);
         let aspect = self.size.width / self.size.height;
-        let coverage = self
-            .clip
-            .as_ref()
-            .map(|appearance| appearance.coverage(Form::Rectangle, self.size));
+        let coverage = if input.is_some() {
+            None
+        } else if let Some(appearance) = &self.clip {
+            Some(appearance.coverage(self.form, self.size))
+        } else if self.form != Form::Rectangle {
+            Some(Appearance::default().coverage(self.form, self.size))
+        } else {
+            None
+        };
         let [a, r, g, b] = self.color.to_be_bytes();
         let base = [r, g, b, a].map(|n| n as f32 / 255.);
         let mut pixels = vec![0; 4 * w * h];
@@ -509,11 +516,10 @@ impl Sample {
                 let active = |i: usize| {
                     if let Some(input) = input {
                         input.mask[at + i]
-                    } else if let Some(coverage) = &coverage {
-                        coverage.contains(Point::new(point(i).0, (y as f32 + 0.5) / h as f32))
                     } else {
-                        !self.ellipse
-                            || (2. * point(i).0 - 1.).powi(2) + (2. * v - 1.).powi(2) <= 1.
+                        coverage.as_ref().is_none_or(|coverage| {
+                            coverage.contains(Point::new(point(i).0, (y as f32 + 0.5) / h as f32))
+                        })
                     }
                 };
                 if !(0..n).any(active) {
@@ -665,7 +671,7 @@ impl FillPrograms {
             height: size[1],
             size: surface,
             clip: None,
-            ellipse: false,
+            form: Form::Rectangle,
             color,
         }
         .image(&mut self.tank, Some(input))
@@ -761,6 +767,44 @@ mod tests {
         let blue = sample(280)?.image.ok_or("no second sample")?;
         assert_eq!(&blue.rgba[16..20], &[0, 102, 255, 255]);
         assert!(sample(300)?.image.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn changing_the_form_keeps_a_timed_shader_clipped_to_its_shape() -> Test {
+        let mut board = scene();
+        board[1].stroke_width = 3.;
+        let clip = compile("frame 1\nshader 2 0 100\nreturn vec3(1,0,0);\nend")?;
+        let mut cache = ShaderCache::default();
+        let mut sample = |board: &[Element; 2]| -> Result<Element, String> {
+            clip.check(None, board)?;
+            let mut display = board.clone();
+            clip.transform_cached(50, board[0].bounds, &mut display, &mut cache, 16)?;
+            let [_, shape] = display;
+            Ok(shape)
+        };
+        let rect = sample(&board)?;
+        assert_eq!(
+            &rect.image.ok_or("Missing rectangle shader")?.rgba[..4],
+            &[255, 0, 0, 255]
+        );
+
+        board[1].diagram.form = Form::Triangle;
+        let triangle = sample(&board)?;
+        assert!(!triangle.has_shape_fill());
+        let image = triangle.image.as_ref().ok_or("Missing triangle shader")?;
+        assert_eq!(&image.rgba[..4], &[0; 4]);
+        assert_eq!(image.rgba.as_chunks::<4>().0[4 * 16 + 8], [255, 0, 0, 255]);
+        let elements = [triangle];
+        let hit = |p| crate::gesture::topmost_at_zoom(&elements, p, 1.).map(|e| e.id);
+        assert_eq!(hit(Point::new(1., 1.)), None);
+        assert_eq!(hit(Point::new(100., 50.)), Some(board[1].id));
+        let mut fills = crate::animation::FillCache::default();
+        let display = fills.layers(&elements, 50, 16)?;
+        assert_eq!(display.len(), 2);
+        assert_eq!(display[1].diagram.form, Form::Triangle);
+        assert_eq!(display[1].stroke_width, 3.);
+        assert_eq!(display[1].color, 0);
         Ok(())
     }
 

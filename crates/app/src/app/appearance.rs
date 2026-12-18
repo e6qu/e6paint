@@ -19,7 +19,7 @@ impl BoardApi {
         let bounds = appearance.fit_bounds(element.bounds, element.rotation);
         api::check_bounds(bounds)?;
         appearance.check()?;
-        let appearance = if appearance.compound.is_none() && appearance.layers.is_empty() {
+        let appearance = if appearance.is_empty() {
             None
         } else {
             Some(std::sync::Arc::new(appearance))
