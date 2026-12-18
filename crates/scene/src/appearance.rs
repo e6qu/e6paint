@@ -54,6 +54,26 @@ pub struct ShaderLayer {
     pub end_ms: u32,
 }
 
+impl ShaderLayer {
+    pub fn sample_elapsed(&self, ms: u32) -> Option<u32> {
+        if !self.enabled || self.opacity <= 0. {
+            return None;
+        }
+        let duration = self.end_ms.checked_sub(self.start_ms)?;
+        let elapsed = ms.checked_sub(self.start_ms)?;
+        Some(shader_sample_elapsed(elapsed, duration))
+    }
+}
+
+/// A shader advances in local ticks and retains its exact final sample.
+pub fn shader_sample_elapsed(elapsed: u32, duration: u32) -> u32 {
+    if elapsed >= duration {
+        duration
+    } else {
+        elapsed / 40 * 40
+    }
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -293,6 +313,11 @@ impl Operand {
 }
 
 impl Element {
+    /// A transient raster fill still belongs to the underlying shape.
+    pub fn is_sampled_shape(&self) -> bool {
+        self.kind == ElementKind::Image && self.appearance.is_some()
+    }
+
     pub fn has_shape_fill(&self) -> bool {
         self.appearance
             .as_deref()
@@ -303,6 +328,26 @@ impl Element {
         self.appearance
             .as_deref()
             .is_some_and(|appearance| appearance.compound.is_some())
+    }
+
+    pub fn contains_shape_at(&self, world: Point) -> bool {
+        let local = self.to_local(world);
+        if !self.bounds.contains(local) {
+            return false;
+        }
+        let size = self.bounds.size();
+        let form = self.diagram.form;
+        let shaped = self.is_compound()
+            || (form != Form::Rectangle && (Appearance::accepts(self) || self.is_sampled_shape()));
+        if !size.is_positive() || !shaped {
+            return true;
+        }
+        let point = unit_point(self.bounds, local);
+        if let Some(appearance) = &self.appearance {
+            appearance.coverage(form, size).contains(point)
+        } else {
+            Appearance::default().coverage(form, size).contains(point)
+        }
     }
 }
 
@@ -391,24 +436,22 @@ impl Appearance {
     }
 
     pub fn sample_time(&self, ms: u32) -> u32 {
-        let ms = ms.min(self.last_shader_time());
-        self.sample_boundary(ms).max(ms / 40 * 40)
-    }
-
-    fn sample_boundary(&self, ms: u32) -> u32 {
-        let boundary = self
+        // Every layer can reproduce its current sample at the latest layer tick.
+        let last = self
             .layers
             .iter()
-            .filter(|layer| layer.enabled && layer.opacity > 0.)
-            .flat_map(|layer| [layer.start_ms, layer.end_ms])
-            .filter(|&boundary| boundary <= ms)
+            .filter_map(|layer| {
+                layer
+                    .sample_elapsed(ms)
+                    .map(|elapsed| layer.start_ms + elapsed)
+            })
             .max()
             .unwrap_or(0);
-        self.compound.as_deref().map_or(boundary, |compound| {
+        self.compound.as_deref().map_or(last, |compound| {
             compound
                 .painted_operands()
-                .map(|operand| operand.appearance.sample_boundary(ms))
-                .fold(boundary, u32::max)
+                .map(|operand| operand.appearance.sample_time(ms))
+                .fold(last, u32::max)
         })
     }
 

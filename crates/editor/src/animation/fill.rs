@@ -247,8 +247,7 @@ impl FillCache {
                 && visible(element)
         };
         let outline_on_shader = |element: &Element| {
-            element.kind == ElementKind::Image
-                && element.appearance.is_some()
+            element.is_sampled_shape()
                 && element.stroke_width > 0.
                 && element.stroke_color >> 24 > 0
                 && !element.hidden
@@ -438,11 +437,11 @@ impl Sampler<'_> {
             }
         }
 
-        for layer in appearance
-            .layers
-            .iter()
-            .filter(|layer| layer.enabled && layer.opacity > 0. && layer.start_ms <= self.ms)
-        {
+        for (layer, elapsed) in appearance.layers.iter().filter_map(|layer| {
+            layer
+                .sample_elapsed(self.ms)
+                .map(|elapsed| (layer, elapsed))
+        }) {
             let input = shader::FillInput {
                 points,
                 pixels: pixels.as_flattened(),
@@ -450,7 +449,7 @@ impl Sampler<'_> {
             };
             let image = self
                 .programs
-                .sample(layer, self.ms, self.dims, size, brush.color, input)
+                .sample(layer, elapsed, self.dims, size, brush.color, input)
                 .map_err(|why| format!("{} · {why}", layer.name))?;
             let shade = image.rgba.as_chunks::<4>().0;
             for i in visible() {
@@ -500,6 +499,34 @@ mod tests {
             start_ms: 0,
             end_ms: 10000,
         }
+    }
+
+    #[test]
+    fn fill_layers_keep_their_own_sample_cadence() -> Result<(), String> {
+        let mut shape = shape(26, 0., 20., 0);
+        let mut clock = shader("Clock", "return vec3(progress, 0.0, 0.0);", Blend::Replace);
+        clock.start_ms = 13;
+        clock.end_ms = 213;
+        let mut transparent = shader("Overlay", "return vec4(0.0, 0.0, 0.0, 0.0);", Blend::Over);
+        transparent.start_ms = 44;
+        transparent.end_ms = 171;
+        shape.appearance = Some(Arc::new(Appearance {
+            layers: vec![clock, transparent],
+            ..Default::default()
+        }));
+        let mut cache = FillCache::default();
+        let mut at = |ms| -> Result<Pixel, String> {
+            let image = cache.image(&shape, ms, 20)?.ok_or("Missing fill")?;
+            pixel(&image, 10, 5)
+        };
+        for ms in [13, 40, 44, 52] {
+            assert_eq!(at(ms)?, [0, 0, 0, 255], "at {ms} ms");
+        }
+        assert_eq!(at(53)?, [51, 0, 0, 255]);
+        assert_eq!(at(212)?, [204, 0, 0, 255]);
+        assert_eq!(at(213)?, [255, 0, 0, 255]);
+        assert_eq!(at(240)?, at(213)?);
+        Ok(())
     }
 
     #[test]

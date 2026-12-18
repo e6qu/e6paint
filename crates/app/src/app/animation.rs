@@ -231,30 +231,39 @@ impl BoardApi {
         elements: &[Element],
     ) -> Result<(), String> {
         let clip = self.validate_script(None, &source)?;
-        let a = self.animation.as_mut().ok_or("No active animation")?;
-        if clip.frame != a.clip.frame {
+        let mut candidate = self.animation.clone().ok_or("No active animation")?;
+        if clip.frame != candidate.clip.frame {
             return Err("Keep the current slide as the frame for this preview".into());
         }
-        let ms = a.ms.min(clip.duration().max(a.fill_end));
-        if clip.has_shaders() {
-            let mut display = elements
-                .iter()
-                .filter(|e| a.bounds.contains(e.bounds.center()))
-                .cloned()
-                .collect::<Vec<_>>();
-            clip.transform_cached(ms, a.bounds, &mut display, self.shaders.get_mut(), 384)?;
-        }
+        let ms = candidate.ms.min(clip.duration().max(candidate.fill_end));
         #[cfg(target_arch = "wasm32")]
         {
-            a.saved_slide = elements.iter().any(|e| {
+            candidate.saved_slide = elements.iter().any(|e| {
                 e.id == clip.frame
                     && !e.script.is_empty()
                     && compile(&e.script).is_ok_and(|saved| saved == clip)
             });
         }
-        a.source = Some(source);
-        a.clip = clip;
-        self.control_animation(Some(ms), false)
+        candidate.source = Some(source);
+        candidate.clip = clip;
+
+        // Validate the same composition the canvas will use, including live fill drafts.
+        let previous = self.animation.replace(candidate);
+        let view = (self.camera, self.angle, self.shear, self.auto_play);
+        let result = self.control_animation(Some(ms), false).and_then(|()| {
+            let mut display = elements.to_vec();
+            self.filter_slide(&mut display)?;
+            self.turn_scene(&mut display);
+            if self.chrome.dark {
+                e6_render::dark_palette(&mut display);
+            }
+            self.display_paint(&display).map(|_| ())
+        });
+        if result.is_err() {
+            self.animation = previous;
+            (self.camera, self.angle, self.shear, self.auto_play) = view;
+        }
+        result
     }
 
     /// Inspecting a detail suspends both clocks while retaining the sampled
@@ -486,5 +495,85 @@ impl BoardApi {
                 portal = smaller;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use e6_scene::appearance::{Appearance, Blend, BooleanOp, Compound, Operand, ShaderLayer};
+    use std::sync::Arc;
+
+    #[test]
+    fn rehearsing_code_uses_draft_coverage_and_keeps_the_last_working_playback()
+    -> Result<(), String> {
+        let mut app = BoardApi::empty();
+        app.last_viewport = Size::new(800., 600.);
+        app.chrome.reduced_motion = true;
+        let bounds = |width| Aabb::from_min_size(Point::ZERO, Size::new(width, 100.));
+        let frame = app
+            .doc
+            .insert_element(&ElementSpec::simple(ElementKind::Frame, bounds(200.), 0))
+            .map_err(api::error)?;
+        let mut shape = ElementSpec::simple(ElementKind::Rect, bounds(100.), 0);
+        let a = Element::new(ElementId::from_raw(1), ElementKind::Rect, shape.bounds, 0);
+        let b = Element::new(
+            ElementId::from_raw(2),
+            ElementKind::Rect,
+            Aabb::from_min_size(Point::new(50., 0.), Size::new(50., 100.)),
+            0,
+        );
+        let mut appearance = Appearance {
+            layers: vec![ShaderLayer {
+                name: "Needs blue".into(),
+                source: "return vec3(sqrt(input.b - 0.5), 0.0, 1.0);".into(),
+                blend: Blend::Replace,
+                opacity: 1.,
+                enabled: true,
+                start_ms: 0,
+                end_ms: 1000,
+            }],
+            compound: Some(Box::new(Compound {
+                operation: BooleanOp::Union,
+                operands: [
+                    Operand::from_element(&a, shape.bounds, "Shape".into()),
+                    Operand::from_element(&b, shape.bounds, "Right half".into()),
+                ],
+            })),
+        };
+        shape.appearance = Some(Arc::new(appearance.clone()));
+        let id = app.doc.insert_element(&shape).map_err(api::error)?;
+        app.doc.commit();
+        let script = |color| {
+            format!(
+                "frame {}\nshader {} 0 1000\nreturn vec3({color});\nend",
+                frame.raw(),
+                id.raw()
+            )
+        };
+        let initial = script("0.0, 0.0, 1.0");
+        app.start_animation(app.validate_script(None, &initial)?, &initial, Some(250))?;
+        appearance
+            .compound
+            .as_mut()
+            .ok_or("Missing compound")?
+            .operation = BooleanOp::Subtract;
+        app.preview_fills.insert(id, Arc::new(appearance));
+        let elements = app.doc.elements();
+
+        let good = script("sqrt(0.5 - uv.x), 0.0, 1.0");
+        app.rehearse_code(good.clone(), &elements)?;
+        let view = (app.camera.origin, app.camera.zoom, app.angle, app.shear);
+        let rejected = script("1.0, 0.0, 0.0") + "\ncamera\nat ms=0 scale=1.5 turn=25";
+        let error = app.rehearse_code(rejected, &elements);
+        assert!(matches!(error, Err(message) if message.contains("Needs blue")));
+        let animation = app.animation.as_ref().ok_or("Missing animation")?;
+        assert_eq!(animation.source.as_deref(), Some(good.as_str()));
+        assert_eq!(animation.ms, 250);
+        assert_eq!(
+            (app.camera.origin, app.camera.zoom, app.angle, app.shear),
+            view
+        );
+        Ok(())
     }
 }

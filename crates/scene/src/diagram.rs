@@ -408,14 +408,15 @@ impl Element {
         matches!(self.kind, ElementKind::Connector | ElementKind::Stroke) && self.points.len() == 2
     }
     pub fn is_node(&self) -> bool {
-        matches!(
-            self.kind,
-            ElementKind::Rect
-                | ElementKind::Ellipse
-                | ElementKind::Sticky
-                | ElementKind::Text
-                | ElementKind::Comment
-        )
+        self.is_sampled_shape()
+            || matches!(
+                self.kind,
+                ElementKind::Rect
+                    | ElementKind::Ellipse
+                    | ElementKind::Sticky
+                    | ElementKind::Text
+                    | ElementKind::Comment
+            )
     }
     pub fn can_label(&self) -> bool {
         self.is_node() || self.is_line() || self.kind == ElementKind::Frame

@@ -4,7 +4,8 @@
 mod fluid;
 
 use e6_scene::{
-    Element, ElementId, ElementKind, Form, ImageAsset, Point, Size, appearance::Appearance,
+    Element, ElementId, ElementKind, Form, ImageAsset, Point, Size,
+    appearance::{Appearance, shader_sample_elapsed},
 };
 use std::sync::Arc;
 
@@ -388,11 +389,7 @@ impl ShaderCache {
         let k = edge.clamp(1, 384) as f32 / size.width.max(size.height);
         let sample = Sample {
             program: shader.clone(),
-            elapsed: if elapsed >= duration {
-                duration
-            } else {
-                elapsed / 40 * 40
-            },
+            elapsed: shader_sample_elapsed(elapsed, duration),
             duration,
             width: ((size.width * k).round() as usize).clamp(1, 384),
             height: ((size.height * k).round() as usize).clamp(1, 384),
@@ -642,7 +639,7 @@ impl FillPrograms {
     pub(super) fn sample(
         &mut self,
         layer: &e6_scene::appearance::ShaderLayer,
-        ms: u32,
+        elapsed: u32,
         size: [usize; 2],
         surface: Size,
         color: u32,
@@ -665,7 +662,7 @@ impl FillPrograms {
         };
         Sample {
             program,
-            elapsed: (ms - layer.start_ms).min(duration),
+            elapsed,
             duration,
             width: size[0],
             height: size[1],

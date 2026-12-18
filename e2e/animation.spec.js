@@ -149,15 +149,22 @@ test("a timed shader follows a shape after its form changes", async ({ page }) =
     op: "set_script", id: slide,
     source: `frame ${slide}\nshader ${id} 0 1000\nreturn vec3(1,0,0);\nend`,
   });
-  const hit = async (x, y) => (await send(page, { op: "hit_test", at: { x, y } })).id;
-  expect(await hit(110, 110)).toBe(id);
+  await send(page, { op: "set_script", id, source: `frame ${slide}\ncaption 0 Activated` });
+  const hit = (x, y) => send(page, { op: "hit_test", at: { x, y } });
+  expect((await hit(110, 110)).id).toBe(id);
 
   await send(page, { op: "style", id, form: "Triangle" });
   await toolbar(page, "Present");
   await seek(page, 500);
   expect((await read(page)).presentation.animation).toMatchObject({ frame: slide, time_ms: 500 });
-  expect(await hit(110, 110)).not.toBe(id);
-  expect(await hit(250, 220)).toBe(id);
+  const corner = await hit(110, 110);
+  const inside = await hit(250, 220);
+  expect(corner.id).not.toBe(id);
+  expect(inside.id).toBe(id);
+  await click(page, corner.screen.x, corner.screen.y);
+  expect((await read(page)).presentation.animation.caption).toBeNull();
+  await click(page, inside.screen.x, inside.screen.y);
+  await expect.poll(async () => (await read(page)).presentation.animation.caption).toBe("Activated");
 });
 
 test("combine shapes on a blank slide and run the compound fill's actual source", async ({ page }) => {
