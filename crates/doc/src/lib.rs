@@ -15,7 +15,9 @@
 //! A materialized [`BoardState`] is the read model: mutations update it incrementally; undo,
 //! redo, and snapshot import trigger a full refresh (their deltas are opaque here).
 //! Geometry changes move or scale absolute path points together with their bounds.
+//! Compound bounds, rotation, and normalized operands share a CRDT register.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -131,12 +133,42 @@ fn write_diagram(map: &LoroMap, diagram: Diagram) -> Result<(), DocError> {
 }
 
 fn check_appearance(kind: ElementKind, appearance: &Appearance) -> Result<(), DocError> {
-    if !matches!(kind, ElementKind::Rect | ElementKind::Ellipse) {
-        return Err(DocError::Corrupt(
+    check_shape_kind(kind)?;
+    appearance.check().map_err(DocError::Corrupt)
+}
+
+fn check_shape_kind(kind: ElementKind) -> Result<(), DocError> {
+    if matches!(kind, ElementKind::Rect | ElementKind::Ellipse) {
+        Ok(())
+    } else {
+        Err(DocError::Corrupt(
             "Shader fills and Boolean geometry belong on shapes".into(),
+        ))
+    }
+}
+
+fn check_geometry(bounds: Aabb, rotation: f32, require_area: bool) -> Result<(), DocError> {
+    let size = bounds.size();
+    if ![
+        bounds.min.x,
+        bounds.min.y,
+        bounds.max.x,
+        bounds.max.y,
+        size.width,
+        size.height,
+        rotation,
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+        || size.width < 0.
+        || size.height < 0.
+        || (require_area && !size.is_positive())
+    {
+        return Err(DocError::Corrupt(
+            "Invalid element bounds or rotation".into(),
         ));
     }
-    appearance.check().map_err(DocError::Corrupt)
+    Ok(())
 }
 
 fn write_bounds(map: &LoroMap, bounds: Aabb) -> Result<(), DocError> {
@@ -145,6 +177,28 @@ fn write_bounds(map: &LoroMap, bounds: Aabb) -> Result<(), DocError> {
     map.insert("w", f64::from(bounds.size().width))?;
     map.insert("h", f64::from(bounds.size().height))?;
     Ok(())
+}
+
+const APPEARANCE_BYTES: usize = 80_000;
+const COMPOUND_STATE_BYTES: usize = APPEARANCE_BYTES + 256;
+const COMPOUND_STATE: &str = "compound_state";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShapeState<'a> {
+    bounds: Aabb,
+    rotation: f32,
+    appearance: Option<Cow<'a, Appearance>>,
+}
+
+impl ShapeState<'_> {
+    fn check(&self, kind: ElementKind) -> Result<(), DocError> {
+        check_geometry(self.bounds, self.rotation, self.appearance.is_some())?;
+        if let Some(appearance) = &self.appearance {
+            check_appearance(kind, appearance)?;
+        }
+        Ok(())
+    }
 }
 
 fn encode_appearance(
@@ -156,7 +210,7 @@ fn encode_appearance(
             check_appearance(kind, value)?;
             let data = serde_json::to_string(value)
                 .map_err(|error| DocError::Corrupt(error.to_string()))?;
-            if data.len() > 80_000 {
+            if data.len() > APPEARANCE_BYTES {
                 return Err(DocError::Corrupt(
                     "Keep shape appearance under 80 KB".into(),
                 ));
@@ -164,6 +218,33 @@ fn encode_appearance(
             Ok(data)
         })
         .transpose()
+}
+
+fn encode_compound_state(
+    kind: ElementKind,
+    bounds: Aabb,
+    rotation: f32,
+    appearance: Option<&Appearance>,
+) -> Result<String, DocError> {
+    check_shape_kind(kind)?;
+    let state = ShapeState {
+        bounds,
+        rotation,
+        appearance: appearance.map(Cow::Borrowed),
+    };
+    state.check(kind)?;
+    let data =
+        serde_json::to_string(&state).map_err(|error| DocError::Corrupt(error.to_string()))?;
+    if data.len() > COMPOUND_STATE_BYTES {
+        return Err(DocError::Corrupt(
+            "Keep compound shape state under 80 KB".into(),
+        ));
+    }
+    Ok(data)
+}
+
+fn has_compound_state(map: &LoroMap, element: &Element) -> bool {
+    element.is_compound() || map.get(COMPOUND_STATE).is_some()
 }
 
 // The target shape is authoritative. Recompute attached endpoints after local
@@ -655,7 +736,20 @@ impl BoardDoc {
     /// Insert a new element at the top of the paint order and return its minted id.
     /// No commit — group with the rest of the gesture.
     pub fn insert_element(&self, spec: &ElementSpec) -> Result<ElementId, DocError> {
-        let appearance = encode_appearance(spec.kind, spec.appearance.as_deref())?;
+        let rotation = Element::normalize_rotation(spec.rotation);
+        let appearance = spec.appearance.as_deref();
+        check_geometry(spec.bounds, rotation, appearance.is_some())?;
+        let compound = appearance.is_some_and(|fill| fill.compound.is_some());
+        let encoded = if compound {
+            Some(encode_compound_state(
+                spec.kind,
+                spec.bounds,
+                rotation,
+                appearance,
+            )?)
+        } else {
+            encode_appearance(spec.kind, appearance)?
+        };
         let id = self.mint_id()?;
         let key = id_key(id);
         // Attachment is resolved before the read model locks: std Mutex is not reentrant.
@@ -668,8 +762,13 @@ impl BoardDoc {
             .get_map("elements")
             .insert_container(&key, LoroMap::new())?;
         element.insert("kind", kind_to_str(spec.kind))?;
-        if let Some(appearance) = appearance {
-            element.insert("appearance", appearance.as_str())?;
+        if let Some(encoded) = encoded {
+            let field = if compound {
+                COMPOUND_STATE
+            } else {
+                "appearance"
+            };
+            element.insert(field, encoded.as_str())?;
         }
         if !spec.script.is_empty() {
             element.insert("script", spec.script.as_str())?;
@@ -680,12 +779,14 @@ impl BoardDoc {
         if spec.diagram != Diagram::for_kind(spec.kind) {
             write_diagram(&element, spec.diagram)?;
         }
-        write_bounds(&element, spec.bounds)?;
+        if !compound {
+            write_bounds(&element, spec.bounds)?;
+            element.insert("rot", f64::from(rotation))?;
+        }
         element.insert("color", i64::from(spec.color))?;
         element.insert("stroke_color", i64::from(spec.stroke_color))?;
         element.insert("stroke_width", f64::from(spec.stroke_width))?;
         element.insert("font_size", f64::from(spec.font_size))?;
-        element.insert("rot", f64::from(spec.rotation))?;
         if let Some(asset) = &spec.image {
             element.insert("png", asset.encoded.as_ref().clone())?;
         }
@@ -717,7 +818,7 @@ impl BoardDoc {
                     appearance: spec.appearance.clone(),
                     bounds: spec.bounds,
                     color: spec.color,
-                    rotation: spec.rotation,
+                    rotation,
                     stroke_color: spec.stroke_color,
                     stroke_width: spec.stroke_width,
                     points: spec.points.clone(),
@@ -758,17 +859,30 @@ impl BoardDoc {
     /// Set an element's rotation (radians, counter-clockwise about its center).
     pub fn set_rotation(&self, id: ElementId, rotation: f32) -> Result<(), DocError> {
         let rotation = Element::normalize_rotation(rotation);
-        let element = self.element_container(&id_key(id))?;
-        element.insert("rot", f64::from(rotation))?;
-        self.state
+        let map = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
             .lock()
-            .map(|mut state| {
-                if let Some(slot) = state.elements.iter_mut().find(|e| e.id == id) {
-                    slot.rotation = rotation;
-                    resolve_links(&mut state.elements, Some(id));
-                }
-            })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let slot = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        if has_compound_state(&map, slot) {
+            let encoded = encode_compound_state(
+                slot.kind,
+                slot.bounds,
+                rotation,
+                slot.appearance.as_deref(),
+            )?;
+            map.insert(COMPOUND_STATE, encoded.as_str())?;
+        } else {
+            check_geometry(slot.bounds, rotation, slot.appearance.is_some())?;
+            map.insert("rot", f64::from(rotation))?;
+        }
+        slot.rotation = rotation;
+        resolve_links(&mut state.elements, Some(id));
         Ok(())
     }
 
@@ -826,6 +940,18 @@ impl BoardDoc {
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
         let (bounds, points, origin) = update(slot);
+        if has_compound_state(&element, slot) {
+            let encoded = encode_compound_state(
+                slot.kind,
+                bounds,
+                slot.rotation,
+                slot.appearance.as_deref(),
+            )?;
+            element.insert(COMPOUND_STATE, encoded.as_str())?;
+        } else {
+            check_geometry(bounds, slot.rotation, slot.appearance.is_some())?;
+            write_bounds(&element, bounds)?;
+        }
         if let Some(origin) = origin
             && !slot.text.is_empty()
         {
@@ -835,7 +961,6 @@ impl BoardDoc {
                 slot.font_size = font;
             }
         }
-        write_bounds(&element, bounds)?;
         if !points.is_empty() {
             element.insert("points", flat_points(&points))?;
         }
@@ -990,21 +1115,32 @@ impl BoardDoc {
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
-        if !matches!(element.kind, ElementKind::Rect | ElementKind::Ellipse)
-            || !bounds.size().is_positive()
+        check_shape_kind(element.kind)?;
+        check_geometry(bounds, element.rotation, true)?;
+        if has_compound_state(&map, element)
+            || appearance
+                .as_ref()
+                .is_some_and(|fill| fill.compound.is_some())
         {
-            return Err(DocError::Corrupt(
-                "Shape appearance requires positive dimensions".into(),
-            ));
-        }
-        if let Some(value) = encode_appearance(element.kind, appearance.as_deref())? {
-            map.insert("appearance", value.as_str())?;
+            let encoded = encode_compound_state(
+                element.kind,
+                bounds,
+                element.rotation,
+                appearance.as_deref(),
+            )?;
+            map.insert(COMPOUND_STATE, encoded.as_str())?;
         } else {
-            map.delete("appearance")?;
+            if let Some(value) = encode_appearance(element.kind, appearance.as_deref())? {
+                map.insert("appearance", value.as_str())?;
+            } else {
+                map.delete("appearance")?;
+            }
+            if element.bounds != bounds {
+                write_bounds(&map, bounds)?;
+            }
         }
         element.appearance = appearance;
         if element.bounds != bounds {
-            write_bounds(&map, bounds)?;
             element.bounds = bounds;
             state.lanes_dirty = true;
         }
@@ -1018,13 +1154,11 @@ impl BoardDoc {
         points: [Point; 2],
         diagram: Diagram,
     ) -> Result<(), DocError> {
+        let bounds = Aabb::from_two_points(points[0], points[1]);
+        check_geometry(bounds, 0., false)?;
         self.set_diagram(id, diagram)?;
         self.update_geometry(id, |slot| {
-            (
-                Aabb::from_two_points(points[0], points[1]),
-                points.to_vec(),
-                Some(ResizeOrigin::from(slot)),
-            )
+            (bounds, points.to_vec(), Some(ResizeOrigin::from(slot)))
         })
     }
 
@@ -1455,23 +1589,20 @@ impl BoardDoc {
     fn refresh(&self) -> Result<(), DocError> {
         let elements = self.read_elements()?;
         let order = self.read_zorder()?;
-        let by_key: HashMap<String, Element> = elements
+        let mut by_key: HashMap<String, Element> = elements
             .into_iter()
             .map(|element| (id_key(element.id), element))
             .collect();
-        let mut ordered: Vec<Element> = Vec::with_capacity(order.len());
+        let mut ordered: Vec<Element> = Vec::with_capacity(by_key.len());
         for key in order {
-            if let Some(element) = by_key.get(&key) {
-                ordered.push(element.clone());
-            }
-        }
-        // Any element missing from the zorder list still belongs on the board; append it
-        // (a mapping violation by construction, but dropping the element would be worse).
-        for element in by_key.into_values() {
-            if !ordered.iter().any(|e| e.id == element.id) {
+            if let Some(element) = by_key.remove(&key) {
                 ordered.push(element);
             }
         }
+        // Replicas must agree on paint order even if a snapshot omits list entries.
+        let first_unlisted = ordered.len();
+        ordered.extend(by_key.into_values());
+        ordered[first_unlisted..].sort_unstable_by_key(|e| e.id);
         resolve_links(&mut ordered, None);
         self.state
             .lock()
@@ -1561,14 +1692,29 @@ pub fn decode_image(encoded: &[u8]) -> Result<ImageAsset, DocError> {
     })
 }
 
-fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, DocError> {
-    let id = id_from_key(key)?;
-    let LoroValue::Map(fields) = slot.get_deep_value() else {
-        return Err(DocError::Corrupt(format!("{key:?} is not a map")));
-    };
-    let kind = kind_from_str(field_str(&fields, "kind")?.as_str())?;
-    let min = Point::new(field_f64(&fields, "x")?, field_f64(&fields, "y")?);
-    let size = Size::new(field_f64(&fields, "w")?, field_f64(&fields, "h")?);
+fn read_shape_state(
+    key: &str,
+    kind: ElementKind,
+    fields: &loro::LoroMapValue,
+) -> Result<ShapeState<'static>, DocError> {
+    if let Some(value) = fields.get(COMPOUND_STATE) {
+        let LoroValue::String(data) = value else {
+            return Err(DocError::Corrupt(format!("{key:?} invalid compound state")));
+        };
+        if data.len() > COMPOUND_STATE_BYTES {
+            return Err(DocError::Corrupt(format!(
+                "{key:?} compound state exceeds 80 KB"
+            )));
+        }
+        check_shape_kind(kind)?;
+        let state: ShapeState<'static> = serde_json::from_str(data.as_str())
+            .map_err(|error| DocError::Corrupt(format!("{key:?} compound state: {error}")))?;
+        state.check(kind)?;
+        return Ok(state);
+    }
+
+    let min = Point::new(field_f64(fields, "x")?, field_f64(fields, "y")?);
+    let size = Size::new(field_f64(fields, "w")?, field_f64(fields, "h")?);
     if ![min.x, min.y, size.width, size.height]
         .into_iter()
         .all(f32::is_finite)
@@ -1577,7 +1723,40 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
     {
         return Err(DocError::Corrupt(format!("{key:?} has invalid geometry")));
     }
-    let bounds = Aabb::from_min_size(min, size);
+    let rotation = match fields.get("rot") {
+        Some(LoroValue::Double(raw)) => *raw as f32,
+        Some(_) => return Err(DocError::Corrupt(format!("{key:?} invalid rotation"))),
+        None => 0.,
+    };
+    let appearance = match fields.get("appearance") {
+        None => None,
+        Some(LoroValue::String(data)) if data.len() <= APPEARANCE_BYTES => {
+            let appearance = serde_json::from_str(data.as_str())
+                .map_err(|error| DocError::Corrupt(format!("{key:?} appearance: {error}")))?;
+            Some(Cow::Owned(appearance))
+        }
+        Some(_) => return Err(DocError::Corrupt(format!("{key:?} invalid appearance"))),
+    };
+    let state = ShapeState {
+        bounds: Aabb::from_min_size(min, size),
+        rotation,
+        appearance,
+    };
+    state.check(kind)?;
+    Ok(state)
+}
+
+fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, DocError> {
+    let id = id_from_key(key)?;
+    let LoroValue::Map(fields) = slot.get_deep_value() else {
+        return Err(DocError::Corrupt(format!("{key:?} is not a map")));
+    };
+    let kind = kind_from_str(field_str(&fields, "kind")?.as_str())?;
+    let ShapeState {
+        bounds,
+        rotation,
+        appearance,
+    } = read_shape_state(key, kind, &fields)?;
     let color = field_i64(&fields, "color")?;
     let color = u32::try_from(color)
         .map_err(|_| DocError::Corrupt(format!("{key:?} color out of range")))?;
@@ -1614,10 +1793,6 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         Some(LoroValue::String(tag)) => Some(tag.as_str().to_owned()),
         Some(_) => return Err(DocError::Corrupt(format!("{key:?} frame is not a string"))),
         None => None,
-    };
-    let rotation = match fields.get("rot") {
-        Some(LoroValue::Double(raw)) => *raw as f32,
-        _ => 0.0,
     };
     let locked = matches!(fields.get("locked"), Some(LoroValue::Bool(true)));
     let hidden = matches!(fields.get("hidden"), Some(LoroValue::Bool(true)));
@@ -1660,22 +1835,12 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         }
         Some(_) => return Err(DocError::Corrupt("Invalid script name".into())),
     };
-    let appearance = match fields.get("appearance") {
-        None => None,
-        Some(LoroValue::String(data)) if data.len() <= 80_000 => {
-            let appearance: Appearance = serde_json::from_str(data.as_str())
-                .map_err(|error| DocError::Corrupt(format!("{key:?} appearance: {error}")))?;
-            check_appearance(kind, &appearance)?;
-            Some(Arc::new(appearance))
-        }
-        Some(_) => return Err(DocError::Corrupt(format!("{key:?} invalid appearance"))),
-    };
     Ok(Element {
         alias,
         button,
         script,
         diagram,
-        appearance,
+        appearance: appearance.map(|value| Arc::new(value.into_owned())),
         id,
         kind,
         bounds,
@@ -1904,6 +2069,187 @@ mod tests {
             Aabb::from_min_size(Point::new(x, y), Size::new(50.0, 40.0)),
             0xFF00_FF00,
         )
+    }
+
+    fn compound_spec() -> ElementSpec {
+        use e6_scene::appearance::{BooleanOp, Compound, Operand};
+        let mut shape = spec(0., 0., ElementKind::Rect);
+        shape.bounds.max.x = 80.;
+        let operand = |raw, x, name: &str| {
+            let source = spec(x, 0., ElementKind::Rect);
+            let element = Element::new(
+                ElementId::from_raw(raw),
+                source.kind,
+                source.bounds,
+                source.color,
+            );
+            Operand::from_element(&element, shape.bounds, name.to_owned())
+        };
+        shape.appearance = Some(Arc::new(Appearance {
+            compound: Some(Box::new(Compound {
+                operation: BooleanOp::Union,
+                operands: [operand(1, 0., "Left"), operand(2, 30., "Right")],
+            })),
+            ..Default::default()
+        }));
+        shape
+    }
+
+    #[test]
+    fn concurrent_operand_rebase_and_pose_change_keep_one_coordinate_frame()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let alice = BoardDoc::new();
+        let shape = compound_spec();
+        let id = alice.insert_element(&shape)?;
+        alice.commit();
+        let bob = BoardDoc::from_snapshot(&alice.snapshot()?)?;
+
+        let mut rebased = shape.appearance.as_deref().ok_or("Missing fill")?.clone();
+        rebased
+            .compound
+            .as_mut()
+            .ok_or("Missing compound")?
+            .operands[0]
+            .transform
+            .origin
+            .x -= 0.5;
+        let expanded = rebased.fit_bounds(shape.bounds, shape.rotation);
+        assert_ne!(expanded, shape.bounds);
+        alice.set_appearance(id, Some(Arc::new(rebased)), expanded)?;
+        alice.commit();
+        bob.translate(id, 20., -10.)?;
+        bob.set_rotation(id, 0.7)?;
+        bob.commit();
+
+        let shape_state = |board: &BoardDoc| {
+            board.with_elements(|elements| {
+                elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .map(|e| (e.bounds, e.rotation, e.appearance.clone()))
+            })
+        };
+        let edited = shape_state(&alice);
+        let rotated = shape_state(&bob);
+        alice.apply_remote(&bob.full_updates()?)?;
+        bob.apply_remote(&alice.full_updates()?)?;
+        let merged = shape_state(&alice);
+        assert_eq!(merged, shape_state(&bob));
+        assert!(
+            merged == edited || merged == rotated,
+            "merged frame was never authored"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_compound_edits_survive_snapshot_undo_and_redo()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let board = BoardDoc::new();
+        let mut shape = compound_spec();
+        let appearance = shape.appearance.take().ok_or("Missing fill")?;
+        let id = board.insert_element(&shape)?;
+        let map = board.element_container(&id_key(id))?;
+        map.insert("appearance", serde_json::to_string(appearance.as_ref())?)?;
+        board.commit();
+
+        let restored = BoardDoc::from_snapshot(&board.snapshot()?)?;
+        let original = restored
+            .elements()
+            .into_iter()
+            .next()
+            .ok_or("Missing shape")?;
+        assert_eq!(original.appearance.as_deref(), Some(appearance.as_ref()));
+        restored.translate(id, 30., 10.)?;
+        restored.set_rotation(id, 0.5)?;
+        restored.commit();
+        let moved = restored.elements();
+        assert_eq!(
+            BoardDoc::from_snapshot(&restored.snapshot()?)?.elements(),
+            moved
+        );
+        assert!(restored.undo()?);
+        assert_eq!(restored.elements(), [original]);
+        assert!(restored.redo()?);
+        assert_eq!(restored.elements(), moved);
+
+        restored.set_appearance(id, None, moved[0].bounds)?;
+        restored.commit();
+        let cleared = BoardDoc::from_snapshot(&restored.snapshot()?)?;
+        assert!(cleared.elements()[0].appearance.is_none());
+        assert!(restored.undo()?);
+        assert_eq!(restored.elements(), moved);
+
+        let map = restored.element_container(&id_key(id))?;
+        map.insert(COMPOUND_STATE, "[")?;
+        assert!(matches!(
+            BoardDoc::from_snapshot(&restored.snapshot()?),
+            Err(DocError::Corrupt(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_compound_bounds_leave_the_document_unchanged()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let board = BoardDoc::new();
+        let shape = compound_spec();
+        let id = board.insert_element(&shape)?;
+        board.commit();
+        let before = board.elements();
+        let invalid = [
+            Aabb {
+                min: Point::ZERO,
+                max: Point::new(f32::INFINITY, 40.),
+            },
+            Aabb {
+                min: Point::new(-f32::MAX, 0.),
+                max: Point::new(f32::MAX, 40.),
+            },
+            Aabb {
+                min: Point::ZERO,
+                max: Point::new(0., 40.),
+            },
+        ];
+        for bounds in invalid {
+            let mut invalid_shape = shape.clone();
+            invalid_shape.bounds = bounds;
+            assert!(matches!(
+                board.insert_element(&invalid_shape),
+                Err(DocError::Corrupt(_))
+            ));
+            assert!(matches!(
+                board.set_appearance(id, shape.appearance.clone(), bounds),
+                Err(DocError::Corrupt(_))
+            ));
+            assert!(matches!(
+                board.set_geometry(id, bounds),
+                Err(DocError::Corrupt(_))
+            ));
+        }
+        assert_eq!(board.elements(), before);
+        assert_eq!(
+            BoardDoc::from_snapshot(&board.snapshot()?)?.elements(),
+            before
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_order_keeps_each_element_once_in_deterministic_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let board = BoardDoc::new();
+        let first = board.insert_element(&compound_spec())?;
+        let second = board.insert_element(&spec(20., 0., ElementKind::Rect))?;
+        let third = board.insert_element(&spec(40., 0., ElementKind::Ellipse))?;
+        let order = board.doc.get_movable_list("zorder");
+        order.delete(0, 2)?;
+        order.push(id_key(third).as_str())?;
+        let restored = BoardDoc::from_snapshot(&board.snapshot()?)?;
+        let ids =
+            restored.with_elements(|elements| elements.iter().map(|e| e.id).collect::<Vec<_>>());
+        assert_eq!(ids, [third, first, second]);
+        Ok(())
     }
 
     /// A 4×3 red PNG, encoded in-process (encode support ships with the decode feature).

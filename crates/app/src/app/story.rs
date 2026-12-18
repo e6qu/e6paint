@@ -187,7 +187,7 @@ impl BoardApi {
         let Some(selected) = frames.get(index) else {
             return Ok(());
         };
-        Self::apply_preview_fills(&self.preview_fills, elements);
+        Self::apply_preview_fills(&self.preview_fills, elements.iter_mut())?;
         if self.deck.is_some() {
             let tags: BTreeSet<_> = frames
                 .iter()
