@@ -153,6 +153,7 @@ impl BoardApi {
         let Some(selected) = frames.get(index) else {
             return Ok(());
         };
+        self.apply_preview_fills(elements);
         if self.deck.is_some() {
             let tags: std::collections::BTreeSet<_> = frames
                 .iter()

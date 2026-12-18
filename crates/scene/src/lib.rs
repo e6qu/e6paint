@@ -3,6 +3,7 @@
 //! Pure core: no IO, no logging, no threads, no `panic!`. Errors are `Option`/`Result`
 //! values returned to the caller.
 
+pub mod appearance;
 pub mod camera;
 pub mod demo;
 pub mod diagram;

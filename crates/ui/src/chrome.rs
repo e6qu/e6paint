@@ -1753,6 +1753,29 @@ impl Chrome {
                             {
                                 *cmd = HudCommand::Duplicate;
                             }
+                            if view.selection.len() == 2
+                                && selected.clone().all(|e| {
+                                    !e.locked && e6_scene::appearance::Appearance::accepts(e)
+                                })
+                            {
+                                ui.menu_button("Combine shapes", |ui| {
+                                    for (operation, title) in e6_scene::appearance::BooleanOp::ALL {
+                                        if ui.button(title).clicked() {
+                                            *cmd = HudCommand::CombineShapes(operation);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            if view.selection.len() == 1
+                                && let Some(shape) = selected.clone().next().filter(|e| {
+                                    !e.locked && e6_scene::appearance::Appearance::accepts(e)
+                                })
+                                && ui.button("Fill shaders…").clicked()
+                            {
+                                *cmd = HudCommand::EditFill(shape.id);
+                                ui.close();
+                            }
                             if !view.available.any_selected_locked
                                 && selected
                                     .clone()

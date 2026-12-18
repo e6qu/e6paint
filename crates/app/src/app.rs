@@ -28,6 +28,7 @@ use e6_ui::{
 use vello::Scene;
 mod animation;
 mod api;
+mod appearance;
 mod capture;
 mod decks;
 #[cfg(target_arch = "wasm32")]
@@ -206,6 +207,10 @@ pub struct BoardApi {
     /// Animated camera transition (present mode and future fit animations).
     animation: Option<animation::Animation>,
     shaders: std::cell::RefCell<e6_editor::animation::ShaderCache>,
+    fills: std::cell::RefCell<e6_editor::animation::FillCache>,
+    fill_editor: Option<e6_ui::FillEditor>,
+    preview_fills:
+        std::collections::BTreeMap<ElementId, std::sync::Arc<e6_scene::appearance::Appearance>>,
     survey: std::cell::RefCell<e6_editor::catalog::planets::Survey>,
     camera_tween: Option<CameraTween>,
     camera: Camera,
@@ -382,6 +387,9 @@ impl BoardApi {
             present: None,
             animation: None,
             shaders: Default::default(),
+            fills: Default::default(),
+            fill_editor: None,
+            preview_fills: Default::default(),
             survey: Default::default(),
             camera_tween: None,
             camera: Camera::default(),
@@ -919,6 +927,31 @@ impl BoardApi {
             }
             return;
         }
+        let paint_duration = self.doc.with_elements(|elements| {
+            elements
+                .iter()
+                .filter(|e| !e.hidden && frame.bounds.contains(e.bounds.center()))
+                .filter_map(|e| {
+                    e.appearance
+                        .as_ref()
+                        .map(|appearance| appearance.last_shader_time())
+                })
+                .max()
+                .unwrap_or(0)
+        });
+        if paint_duration > 0 {
+            let source = format!(
+                "frame {}\ncamera\nat ms=0\nat ms={paint_duration}\n",
+                frame.id.raw()
+            );
+            if let Err(message) = self
+                .validate_script(Some(frame.id), &source)
+                .and_then(|clip| self.start_animation(clip, &source, None))
+            {
+                self.fail(message);
+            }
+            return;
+        }
         self.present = Some(index);
         let step = self.default_camera_step(index, frame);
         let to = self.camera_for_step(frame.bounds, viewport, step);
@@ -993,6 +1026,8 @@ impl BoardApi {
     }
 
     fn exit_present(&mut self) {
+        self.fill_editor = None;
+        self.preview_fills.clear();
         self.auto_play = None;
         self.overview = false;
         self.hide_controls = false;
@@ -1041,7 +1076,8 @@ impl BoardApi {
                 self.present_at(index, viewport);
             }
         }
-        if self.animation.as_ref().is_some_and(|a| a.code.is_some())
+        if self.fill_editor.is_some()
+            || self.animation.as_ref().is_some_and(|a| a.code.is_some())
             || egui::Popup::is_any_open(ctx)
         {
             return true;
@@ -1344,6 +1380,16 @@ impl BoardApi {
                     self.deck_fit(frame.bounds);
                 } else {
                     self.fail("Open a slide to edit it");
+                }
+            }
+            HudCommand::EditFill(id) => {
+                if let Err(message) = self.open_fill(id) {
+                    self.fail(message);
+                }
+            }
+            HudCommand::CombineShapes(operation) => {
+                if let Err(message) = self.combine_shapes(operation) {
+                    self.fail(message);
                 }
             }
             HudCommand::AddStickyCounter(id) => {
@@ -2365,7 +2411,10 @@ impl BoardApi {
     /// Center of the canvas in world space.
     /// Render the board to SVG and hand it to the platform (download / file).
     fn export_svg(&mut self) {
-        let elements = self.doc.elements();
+        let elements = match self.export_painted() {
+            Ok(elements) => elements,
+            Err(message) => return self.fail(message),
+        };
         let svg = match e6_render::export_svg(&elements, &self.doc.title()) {
             Ok(svg) => svg,
             Err(err) => return self.fail(err),
@@ -2395,9 +2444,12 @@ impl BoardApi {
     /// Native rasterizes synchronously; web sends the SVG to the dedicated
     /// raster worker so dense boards never freeze the page.
     fn export_png(&mut self) {
+        let elements = match self.export_painted() {
+            Ok(elements) => elements,
+            Err(message) => return self.fail(message),
+        };
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let elements = self.doc.elements();
             let started = Instant::now();
             match e6_render::export_png(&elements, &self.doc.title(), 2) {
                 Ok(bytes) => {
@@ -2420,7 +2472,6 @@ impl BoardApi {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let elements = self.doc.elements();
             let svg = match e6_render::export_svg(&elements, &self.doc.title()) {
                 Ok(svg) => svg,
                 Err(err) => return self.fail(err),
@@ -3971,15 +4022,22 @@ impl BoardApi {
         if self.chrome.dark {
             e6_render::dark_palette(elements.to_mut());
         }
+        let elements = match self.display_paint(&elements) {
+            Ok(display) => display,
+            Err(message) => return self.fail(message),
+        };
         #[cfg(target_arch = "wasm32")]
         if self.chrome.projecting && projection::ready(self.present.is_some()) {
-            self.project_frame(e6_render::skewed_viewport_svg(
-                &elements,
-                &self.camera,
-                size,
-                self.chrome.dark,
-                self.shear,
-            ));
+            let result = capture::encode_display_images(elements.clone()).and_then(|elements| {
+                e6_render::skewed_viewport_svg(
+                    &elements,
+                    &self.camera,
+                    size,
+                    self.chrome.dark,
+                    self.shear,
+                )
+            });
+            self.project_frame(result);
         }
         #[cfg(target_arch = "wasm32")]
         let visible = renderer.paint(
@@ -4559,6 +4617,7 @@ impl BoardApi {
         }
         let elements = self.doc.elements();
         if self.present_step(ui.ctx(), viewport.size()) {
+            let editing_fill = self.draw_fill_editor(ui.ctx(), &elements);
             let editing_code = if let Some(a) = &mut self.animation
                 && let Some(code) = &mut a.code
             {
@@ -4605,6 +4664,7 @@ impl BoardApi {
             } else {
                 false
             };
+            let editing_code = editing_code || editing_fill;
             let response = ui.interact(
                 viewport.rect,
                 egui::Id::unique("presentation_canvas"),
@@ -4725,6 +4785,19 @@ impl BoardApi {
                 if let Some(a) = &self.animation {
                     let action = e6_ui::animation_controls(ui.ctx(), a.ms, &a.clip, a.running());
                     self.run_hud_command(action);
+                }
+                if !self.overview {
+                    let shaded = display
+                        .iter()
+                        .filter(|e| !e.hidden && e.appearance.is_some())
+                        .collect::<Vec<_>>();
+                    if !shaded.is_empty() {
+                        self.run_hud_command(e6_ui::presentation_fills(
+                            ui.ctx(),
+                            &shaded,
+                            self.animation.is_some(),
+                        ));
+                    }
                 }
                 let c = e6_ui::presentation(
                     ui.ctx(),
@@ -4915,6 +4988,10 @@ impl BoardApi {
             });
         }
         self.run_hud_command(command);
+        if self.draw_fill_editor(ui.ctx(), &elements) {
+            self.paint(renderer, ui, viewport, &elements, None);
+            return;
+        }
         if !read_only {
             if !was_busy && !self.chrome.keyboard_busy() {
                 self.handle_shortcuts(ui.ctx());

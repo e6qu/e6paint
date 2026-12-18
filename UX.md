@@ -40,6 +40,24 @@ to pause for a closer look. Resume to follow the scripted camera again.
 
 ## Draw and connect
 
+### Combine shapes and paint the result
+
+Select two unlabelled shapes on the same board or slide and open
+**Arrange → Combine shapes**. Choose **Union**, **Intersect**, **Subtract**,
+or **Exclude (XOR)**. Subtract starts with the back shape and cuts it with
+the front shape. Use **Swap operands** to reverse it. Combine the result with
+another shape to nest operations.
+
+Select a shape and open **Arrange → Fill shaders…**. In a compound, choose
+an operand to edit its geometry and fill, or choose **Compound fill** to paint
+over the whole result. Toggle **Show operand fill** to use an operand's
+geometry as a stencil. Paint and hit-testing follow the same Boolean shape.
+
+Use **+ Shader** to add an effect, then reorder or toggle entries in the fill
+stack. During a presentation, **Fill shaders** opens the same stack for the
+shapes on that slide. **Run code** applies the draft at the current playhead.
+Choose **Save fill** on the board to persist a variation.
+
 - **Place once.** Click a tool, then the board. You can also drag a tool
   directly onto the canvas. Drag on the canvas to set the size. Hold Shift
   to constrain proportions or direction, or Alt/Option to draw from the center.

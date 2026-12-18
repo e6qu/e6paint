@@ -1,0 +1,378 @@
+//! Authoring data and coverage for non-destructive Boolean shapes.
+use crate::{Aabb, Element, ElementKind, Form, Point, Size};
+use serde::{Deserialize, Serialize};
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BooleanOp {
+    #[default]
+    Union,
+    Intersect,
+    Subtract,
+    Exclude,
+}
+
+impl BooleanOp {
+    pub const ALL: [(Self, &'static str); 4] = [
+        (Self::Union, "Union"),
+        (Self::Intersect, "Intersect"),
+        (Self::Subtract, "Subtract"),
+        (Self::Exclude, "Exclude (XOR)"),
+    ];
+
+    pub fn contains(self, a: bool, b: bool) -> bool {
+        match self {
+            Self::Union => a || b,
+            Self::Intersect => a && b,
+            Self::Subtract => a && !b,
+            Self::Exclude => a ^ b,
+        }
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blend {
+    #[default]
+    Over,
+    Replace,
+    Mask,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderLayer {
+    pub name: String,
+    pub source: String,
+    pub blend: Blend,
+    pub opacity: f32,
+    pub enabled: bool,
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Appearance {
+    pub layers: Vec<ShaderLayer>,
+    pub compound: Option<Box<Compound>>,
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Compound {
+    pub operation: BooleanOp,
+    pub operands: [Operand; 2],
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Operand {
+    pub name: String,
+    pub form: Form,
+    pub color: u32,
+    pub paint: bool,
+    pub transform: Transform,
+    pub appearance: Appearance,
+}
+
+/// Maps the operand's unit square into its parent's unit square.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transform {
+    pub origin: Point,
+    pub x_axis: Point,
+    pub y_axis: Point,
+}
+
+impl Transform {
+    fn parent(self, p: Point) -> Point {
+        Point::new(
+            self.origin.x + p.x * self.x_axis.x + p.y * self.y_axis.x,
+            self.origin.y + p.x * self.x_axis.y + p.y * self.y_axis.y,
+        )
+    }
+
+    fn subregion(self, bounds: Aabb) -> Self {
+        let size = bounds.size();
+        Self {
+            origin: self.parent(bounds.min),
+            x_axis: Point::new(self.x_axis.x * size.width, self.x_axis.y * size.width),
+            y_axis: Point::new(self.y_axis.x * size.height, self.y_axis.y * size.height),
+        }
+    }
+
+    fn in_region(self, bounds: Aabb) -> Self {
+        let size = bounds.size();
+        Self {
+            origin: unit_point(bounds, self.origin),
+            x_axis: Point::new(self.x_axis.x / size.width, self.x_axis.y / size.height),
+            y_axis: Point::new(self.y_axis.x / size.width, self.y_axis.y / size.height),
+        }
+    }
+
+    fn determinant(self) -> f32 {
+        self.x_axis.x * self.y_axis.y - self.x_axis.y * self.y_axis.x
+    }
+
+    pub fn local(self, p: Point) -> Point {
+        let x = p.x - self.origin.x;
+        let y = p.y - self.origin.y;
+        let det = self.determinant();
+        Point::new(
+            (x * self.y_axis.y - y * self.y_axis.x) / det,
+            (y * self.x_axis.x - x * self.x_axis.y) / det,
+        )
+    }
+
+    pub fn size(self, parent: Size) -> Size {
+        let length = |p: Point| (p.x * parent.width).hypot(p.y * parent.height);
+        Size::new(length(self.x_axis), length(self.y_axis))
+    }
+
+    fn validate(self) -> Result<(), String> {
+        let points = [self.origin, self.x_axis, self.y_axis];
+        if points
+            .iter()
+            .any(|p| !(-4.0..=4.0).contains(&p.x) || !(-4.0..=4.0).contains(&p.y))
+            || self.determinant() <= 0.000001
+        {
+            return Err("Use a finite operand position and positive dimensions".into());
+        }
+        Ok(())
+    }
+}
+
+impl Operand {
+    pub fn from_element(element: &Element, parent: Aabb, name: String) -> Self {
+        let [a, b, _, d] = element.rotated_corners();
+        let size = parent.size();
+        let axis = |p: Point| Point::new((p.x - a.x) / size.width, (p.y - a.y) / size.height);
+        Self {
+            name,
+            form: element.diagram.form,
+            color: element.color,
+            paint: true,
+            transform: Transform {
+                origin: unit_point(parent, a),
+                x_axis: axis(b),
+                y_axis: axis(d),
+            },
+            appearance: element.appearance.as_deref().cloned().unwrap_or_default(),
+        }
+    }
+}
+
+impl Appearance {
+    /// Grow the sampling domain when edited operands extend past its edges.
+    /// Rebase every child without moving it in world space.
+    pub fn fit_bounds(&mut self, bounds: Aabb, rotation: f32) -> Aabb {
+        let unit = unit_bounds();
+        let extent = self.fit_operands();
+        if extent == unit {
+            return bounds;
+        }
+        let size = bounds.size();
+        let extent_size = extent.size();
+        let center = extent.center();
+        let center = crate::geom::rotate_about(
+            Point::new(
+                bounds.min.x + center.x * size.width,
+                bounds.min.y + center.y * size.height,
+            ),
+            bounds.center(),
+            rotation,
+        );
+        let width = size.width * extent_size.width;
+        let height = size.height * extent_size.height;
+        Aabb::from_min_size(
+            Point::new(center.x - width * 0.5, center.y - height * 0.5),
+            Size::new(width, height),
+        )
+    }
+
+    fn fit_operands(&mut self) -> Aabb {
+        let unit = unit_bounds();
+        let Some(compound) = &mut self.compound else {
+            return unit;
+        };
+        let mut extent = unit;
+        for operand in &mut compound.operands {
+            let child = operand.appearance.fit_operands();
+            operand.transform = operand.transform.subregion(child);
+            for corner in [
+                Point::ZERO,
+                Point::new(1., 0.),
+                unit.max,
+                Point::new(0., 1.),
+            ] {
+                let p = operand.transform.parent(corner);
+                extent.min.x = extent.min.x.min(p.x);
+                extent.min.y = extent.min.y.min(p.y);
+                extent.max.x = extent.max.x.max(p.x);
+                extent.max.y = extent.max.y.max(p.y);
+            }
+        }
+        if extent != unit {
+            for operand in &mut compound.operands {
+                operand.transform = operand.transform.in_region(extent);
+            }
+        }
+        extent
+    }
+    pub fn last_shader_time(&self) -> u32 {
+        let last = self
+            .layers
+            .iter()
+            .filter(|layer| layer.enabled)
+            .map(|layer| layer.end_ms)
+            .max()
+            .unwrap_or(0);
+        self.compound.as_deref().map_or(last, |compound| {
+            compound
+                .operands
+                .iter()
+                .map(|operand| operand.appearance.last_shader_time())
+                .fold(last, u32::max)
+        })
+    }
+
+    pub fn sample_time(&self, ms: u32) -> u32 {
+        let ms = ms.min(self.last_shader_time());
+        self.sample_boundary(ms).max(ms / 40 * 40)
+    }
+
+    fn sample_boundary(&self, ms: u32) -> u32 {
+        let boundary = self
+            .layers
+            .iter()
+            .filter(|layer| layer.enabled)
+            .flat_map(|layer| [layer.start_ms, layer.end_ms])
+            .filter(|&boundary| boundary <= ms)
+            .max()
+            .unwrap_or(0);
+        self.compound.as_deref().map_or(boundary, |compound| {
+            compound
+                .operands
+                .iter()
+                .map(|operand| operand.appearance.sample_boundary(ms))
+                .fold(boundary, u32::max)
+        })
+    }
+
+    pub fn needs_sampling(&self, ms: u32) -> bool {
+        self.compound.is_some()
+            || self
+                .layers
+                .iter()
+                .any(|layer| layer.enabled && layer.start_ms <= ms)
+    }
+
+    pub fn accepts(element: &Element) -> bool {
+        matches!(element.kind, ElementKind::Rect | ElementKind::Ellipse)
+            && element.bounds.size().is_positive()
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        self.check_tree(0, &mut 0)
+    }
+
+    fn check_tree(&self, depth: u8, passes: &mut usize) -> Result<(), String> {
+        *passes += self.layers.len();
+        if depth > 4 || self.layers.len() > 8 || *passes > 16 {
+            return Err("Use up to four levels of composition, eight shaders per fill and sixteen per shape".into());
+        }
+        for layer in &self.layers {
+            if layer.source.is_empty()
+                || layer.source.len() > 4096
+                || layer.name.trim().is_empty()
+                || layer.name.len() > 96
+                || !(0.0..=1.0).contains(&layer.opacity)
+                || layer.start_ms >= layer.end_ms
+                || layer.end_ms > 600000
+            {
+                return Err(format!(
+                    "Check shader name, source, opacity and time range for {}",
+                    layer.name
+                ));
+            }
+        }
+        if let Some(compound) = &self.compound {
+            for operand in &compound.operands {
+                operand.transform.validate()?;
+                if operand.name.trim().is_empty() || operand.name.len() > 128 {
+                    return Err("Use a short name for each operand".into());
+                }
+                operand.appearance.check_tree(depth + 1, passes)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn coverage(&self, form: Form, size: Size) -> Coverage {
+        if let Some(compound) = &self.compound {
+            let children = compound.operands.each_ref().map(|operand| {
+                (
+                    operand.transform,
+                    operand
+                        .appearance
+                        .coverage(operand.form, operand.transform.size(size)),
+                )
+            });
+            Coverage::Boolean(compound.operation, Box::new(children))
+        } else {
+            let polygon = form.polygon(Aabb::from_min_size(Point::ZERO, size));
+            Coverage::Polygon(
+                polygon
+                    .into_iter()
+                    .map(|p| Point::new(p.x / size.width, p.y / size.height))
+                    .collect(),
+            )
+        }
+    }
+}
+
+fn unit_bounds() -> Aabb {
+    Aabb {
+        min: Point::ZERO,
+        max: Point::new(1., 1.),
+    }
+}
+
+pub enum Coverage {
+    Polygon(Vec<Point>),
+    Boolean(BooleanOp, Box<[(Transform, Coverage); 2]>),
+}
+
+impl Coverage {
+    pub fn contains(&self, p: Point) -> bool {
+        if !(0.0..=1.).contains(&p.x) || !(0.0..=1.).contains(&p.y) {
+            return false;
+        }
+        match self {
+            Self::Polygon(points) => points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .all(|(a, b)| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= -0.000001),
+            Self::Boolean(op, operands) => {
+                let [(a, left), (b, right)] = operands.as_ref();
+                op.contains(left.contains(a.local(p)), right.contains(b.local(p)))
+            }
+        }
+    }
+}
+
+pub fn unit_point(bounds: Aabb, p: Point) -> Point {
+    let size = bounds.size();
+    Point::new(
+        (p.x - bounds.min.x) / size.width,
+        (p.y - bounds.min.y) / size.height,
+    )
+}

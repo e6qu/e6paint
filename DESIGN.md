@@ -262,6 +262,21 @@ copies. Cues, timers and event-only scripts share the same bounded clock,
 and the transport publishes cue timestamps and the sampled caption to remote
 clients. The player draws captions in screen space above the transport.
 They do not receive camera transforms or become clickable board objects.
+Editable Boolean geometry and saved shader fill stacks live in an optional
+shape appearance record. A binary tree stores each operand's affine transform,
+form and paint in its parent's coordinates. Union, intersection, subtraction
+and symmetric difference share a geometry predicate for picking and sampling.
+Each operand retains its paint on surviving regions. The compound may apply
+another stack to the combined paint. Moving an operand past the sampling domain
+rebases the tree into expanded bounds while preserving its world placement.
+
+The shader evaluator samples layers in order with the previous pixel as an
+optional input. Blend and mask operations run before applying shape coverage.
+The renderer receives transient RGBA fill passes. PNG and SVG exports embed
+the same sampled paint, including transparent Boolean cuts. Snapshots retain
+the editable geometry and shader source. Board and rehearsal drafts use the
+same evaluator, cache bounds and validation.
+
 A [shader action](ANIMATION.md#fragment-shaders) compiles scalar expressions
 into a bounded sequence of register operations in the editor crate. The
 interpreter processes strips of pixels on the CPU. Board authors cannot

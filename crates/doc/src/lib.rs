@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use e6_scene::{
     Aabb, CameraStep, Diagram, Element, ElementId, ElementKind, ImageAsset, Point, ResizeOrigin,
-    Size,
+    Size, appearance::Appearance,
 };
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 
@@ -130,6 +130,34 @@ fn write_diagram(map: &LoroMap, diagram: Diagram) -> Result<(), DocError> {
     Ok(())
 }
 
+fn check_appearance(kind: ElementKind, appearance: &Appearance) -> Result<(), DocError> {
+    if !matches!(kind, ElementKind::Rect | ElementKind::Ellipse) {
+        return Err(DocError::Corrupt(
+            "Shader fills and Boolean geometry belong on shapes".into(),
+        ));
+    }
+    appearance.check().map_err(DocError::Corrupt)
+}
+
+fn encode_appearance(
+    kind: ElementKind,
+    appearance: Option<&Appearance>,
+) -> Result<Option<String>, DocError> {
+    appearance
+        .map(|value| {
+            check_appearance(kind, value)?;
+            let data = serde_json::to_string(value)
+                .map_err(|error| DocError::Corrupt(error.to_string()))?;
+            if data.len() > 80_000 {
+                return Err(DocError::Corrupt(
+                    "Keep shape appearance under 80 KB".into(),
+                ));
+            }
+            Ok(data)
+        })
+        .transpose()
+}
+
 // The target shape is authoritative. Recompute attached endpoints after local
 // geometry edits and CRDT merges without writing redundant remote operations.
 /// Recompute ports on transient animation copies without editing the document.
@@ -164,6 +192,7 @@ fn resolve_links(elements: &mut [Element], changed: Option<ElementId>) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementSpec {
     pub image: Option<ImageAsset>,
+    pub appearance: Option<Arc<Appearance>>,
     pub kind: ElementKind,
     pub diagram: Diagram,
     pub button: Vec<CameraStep>,
@@ -186,6 +215,7 @@ impl ElementSpec {
     pub fn simple(kind: ElementKind, bounds: Aabb, color: u32) -> Self {
         Self {
             image: None,
+            appearance: None,
             button: Vec::new(),
             script: String::new(),
             diagram: {
@@ -216,6 +246,7 @@ impl ElementSpec {
     pub fn of(element: &Element) -> Self {
         Self {
             image: element.image.clone(),
+            appearance: element.appearance.clone(),
             kind: element.kind,
             button: element.button.clone(),
             script: element.script.clone(),
@@ -630,6 +661,7 @@ impl BoardDoc {
     /// Insert a new element at the top of the paint order and return its minted id.
     /// No commit — group with the rest of the gesture.
     pub fn insert_element(&self, spec: &ElementSpec) -> Result<ElementId, DocError> {
+        let appearance = encode_appearance(spec.kind, spec.appearance.as_deref())?;
         let id = self.mint_id()?;
         let key = id_key(id);
         // Attachment is resolved before the read model locks: std Mutex is not reentrant.
@@ -642,6 +674,9 @@ impl BoardDoc {
             .get_map("elements")
             .insert_container(&key, LoroMap::new())?;
         element.insert("kind", kind_to_str(spec.kind))?;
+        if let Some(appearance) = appearance {
+            element.insert("appearance", appearance.as_str())?;
+        }
         if !spec.script.is_empty() {
             element.insert("script", spec.script.as_str())?;
         }
@@ -688,6 +723,7 @@ impl BoardDoc {
                     script: spec.script.clone(),
                     alias: String::new(),
                     diagram: spec.diagram,
+                    appearance: spec.appearance.clone(),
                     bounds: spec.bounds,
                     color: spec.color,
                     rotation: spec.rotation,
@@ -941,6 +977,30 @@ impl BoardDoc {
         if reconnect {
             resolve_links(&mut state.elements, None);
         }
+        Ok(())
+    }
+
+    pub fn set_appearance(
+        &self,
+        id: ElementId,
+        appearance: Option<Arc<Appearance>>,
+    ) -> Result<(), DocError> {
+        let map = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let element = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(DocError::NoSuchElement(id))?;
+        if let Some(value) = encode_appearance(element.kind, appearance.as_deref())? {
+            map.insert("appearance", value.as_str())?;
+        } else {
+            map.delete("appearance")?;
+        }
+        element.appearance = appearance;
         Ok(())
     }
 
@@ -1592,11 +1652,22 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         }
         Some(_) => return Err(DocError::Corrupt("Invalid script name".into())),
     };
+    let appearance = match fields.get("appearance") {
+        None => None,
+        Some(LoroValue::String(data)) if data.len() <= 80_000 => {
+            let appearance: Appearance = serde_json::from_str(data.as_str())
+                .map_err(|error| DocError::Corrupt(format!("{key:?} appearance: {error}")))?;
+            check_appearance(kind, &appearance)?;
+            Some(Arc::new(appearance))
+        }
+        Some(_) => return Err(DocError::Corrupt(format!("{key:?} invalid appearance"))),
+    };
     Ok(Element {
         alias,
         button,
         script,
         diagram,
+        appearance,
         id,
         kind,
         bounds,
@@ -1675,6 +1746,8 @@ struct DumpBoard {
 
 #[derive(serde::Serialize)]
 struct DumpElement {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appearance: Option<Appearance>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     button: Vec<CameraStep>,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -1711,6 +1784,7 @@ impl DumpBoard {
                 .elements
                 .iter()
                 .map(|element| DumpElement {
+                    appearance: element.appearance.as_deref().cloned(),
                     button: element.button.clone(),
                     script: element.script.clone(),
                     alias: element.alias.clone(),

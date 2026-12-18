@@ -29,6 +29,7 @@ enum Input {
     Time,
     Progress,
     Color(usize),
+    Previous(usize),
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Unary {
@@ -113,6 +114,10 @@ fn builtin(name: &str) -> Option<Op> {
         "base.g" => Input::Color(1),
         "base.b" => Input::Color(2),
         "base.a" => Input::Color(3),
+        "input.r" => Input::Previous(0),
+        "input.g" => Input::Previous(1),
+        "input.b" => Input::Previous(2),
+        "input.a" => Input::Previous(3),
         "pi" => return Some(Op::Constant(std::f32::consts::PI)),
         _ => return None,
     }))
@@ -332,7 +337,7 @@ impl Shader {
             ellipse: false,
             color,
         }
-        .image(&mut fluid::Tank::default())
+        .image(&mut fluid::Tank::default(), None)
     }
 
     pub fn accepts(e: &Element) -> bool {
@@ -394,7 +399,7 @@ impl ShaderCache {
         {
             image.clone()
         } else {
-            let image = sample.image(&mut self.tank).map_err(|why| {
+            let image = sample.image(&mut self.tank, None).map_err(|why| {
                 format!(
                     "Shader on {} at {} ms · {why}",
                     e.reference(),
@@ -449,7 +454,11 @@ fn fbm(mut x: f32, mut y: f32) -> f32 {
 }
 
 impl Sample {
-    fn image(&self, tank: &mut fluid::Tank) -> Result<ImageAsset, String> {
+    fn image(
+        &self,
+        tank: &mut fluid::Tank,
+        input_pixels: Option<&[u8]>,
+    ) -> Result<ImageAsset, String> {
         let mut grid = None;
         let (w, h) = (self.width, self.height);
         let aspect = w as f32 / h as f32;
@@ -473,6 +482,12 @@ impl Sample {
                             Input::Time => [self.elapsed as f32 / 1000.; LANES],
                             Input::Progress => [self.elapsed as f32 / self.duration as f32; LANES],
                             Input::Color(channel) => [base[channel]; LANES],
+                            Input::Previous(channel) => match input_pixels {
+                                Some(pixels) => std::array::from_fn(|i| {
+                                    pixels[(y * w + x + i.min(n - 1)) * 4 + channel] as f32 / 255.
+                                }),
+                                None => [base[channel]; LANES],
+                            },
                         },
                         Op::Unary(op, a) => std::array::from_fn(|i| {
                             let a = rows[a][i];
@@ -561,6 +576,42 @@ impl Sample {
             encoded: Arc::default(),
         })
     }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct FillPrograms {
+    tank: fluid::Tank,
+}
+
+impl FillPrograms {
+    pub(super) fn sample(
+        &mut self,
+        layer: &e6_scene::appearance::ShaderLayer,
+        ms: u32,
+        size: [usize; 2],
+        color: u32,
+        input: &[u8],
+    ) -> Result<ImageAsset, String> {
+        let duration = layer.end_ms - layer.start_ms;
+        Sample {
+            program: Arc::new(Shader::compile(&without_comments(&layer.source))?),
+            elapsed: (ms - layer.start_ms).min(duration),
+            duration,
+            width: size[0],
+            height: size[1],
+            ellipse: false,
+            color,
+        }
+        .image(&mut self.tank, Some(input))
+    }
+}
+
+pub(super) fn without_comments(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| line.split_once('#').map_or(line, |(code, _)| code))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
