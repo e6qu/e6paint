@@ -247,7 +247,10 @@ pub fn topmost_at_zoom(elements: &[Element], world: Point, zoom: f32) -> Option<
             return false;
         }
         let p = e.to_local(world);
-        if let Some(appearance) = e.appearance.as_deref().filter(|a| a.compound.is_some()) {
+        if let Some(appearance) = e.appearance.as_deref().filter(|a| {
+            a.compound.is_some()
+                || (e.kind == ElementKind::Image && e.diagram.form != e6_scene::Form::Rectangle)
+        }) {
             return e.bounds.contains(p)
                 && appearance
                     .coverage(e.diagram.form, e.bounds.size())

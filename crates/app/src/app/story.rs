@@ -213,7 +213,7 @@ impl BoardApi {
             let active = scope.as_ref().map(|scope| {
                 elements
                     .iter()
-                    .filter(|e| scope.contains(e, e.appearance.is_some()))
+                    .filter(|e| scope.contains(e, e.has_shape_fill()))
                     .map(|e| e.id)
                     .collect::<BTreeSet<_>>()
             });
@@ -254,12 +254,12 @@ impl BoardApi {
             }
             if let (Some(active), Some(scope)) = (active, &scope) {
                 elements.retain(|e| active.contains(&e.id));
-                copy.retain(|e| scope.contains(e, e.appearance.is_some()));
+                copy.retain(|e| scope.contains(e, e.has_shape_fill()));
             }
             elements.extend(copy);
         } else {
             if let Some(scope) = scope {
-                elements.retain(|e| scope.contains(e, e.appearance.is_some()));
+                elements.retain(|e| scope.contains(e, e.has_shape_fill()));
             }
             self.sample_display(elements)?;
         }

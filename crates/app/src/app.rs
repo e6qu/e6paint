@@ -4807,7 +4807,7 @@ impl BoardApi {
                     let mut shown = std::collections::BTreeSet::new();
                     let shaded = display
                         .iter()
-                        .filter(|e| !e.hidden && e.appearance.is_some() && shown.insert(e.id))
+                        .filter(|e| !e.hidden && e.has_shape_fill() && shown.insert(e.id))
                         .collect::<Vec<_>>();
                     if !shaded.is_empty() {
                         self.run_hud_command(e6_ui::presentation_fills(

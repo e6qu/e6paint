@@ -9,7 +9,7 @@ use super::{
 use e6_editor::{animation::FillCache, catalog::SHADERS};
 use e6_scene::{
     Element, ElementId, FillStyle, Form, Point, Size,
-    appearance::{Appearance, Blend, BooleanOp, Outline, ShaderLayer, Transform},
+    appearance::{Appearance, Basis, Blend, BooleanOp, Outline, ShaderLayer, Transform},
 };
 use egui::{Align2, Color32, Context, Ui, vec2};
 
@@ -142,7 +142,8 @@ impl FillEditor {
             }
             ui.separator();
         }
-        let Some((appearance, operand)) = selected(&mut self.draft, &self.operand, size) else {
+        let Some((appearance, operand)) = selected(&mut self.draft, &self.operand, size.into())
+        else {
             ui.label("Select an operand to edit it.");
             return;
         };
@@ -389,7 +390,7 @@ struct OperandFields<'a> {
     outline: &'a mut Outline,
     paint: &'a mut bool,
     transform: &'a mut Transform,
-    parent: Size,
+    parent: Basis,
 }
 
 impl OperandFields<'_> {
@@ -438,7 +439,7 @@ impl OperandFields<'_> {
             }
             ui.label("Outline");
             color_edit(ui, &mut self.outline.color);
-            let size = self.transform.size(self.parent);
+            let size = self.parent.compose(*self.transform).size();
             let side = size.width.min(size.height);
             let mut width = self.outline.width * side;
             if ui
@@ -519,7 +520,7 @@ fn color_edit(ui: &mut Ui, argb: &mut u32) {
 fn selected<'a>(
     appearance: &'a mut Appearance,
     path: &[usize],
-    parent: Size,
+    parent: Basis,
 ) -> Option<(&'a mut Appearance, Option<OperandFields<'a>>)> {
     let Some((&index, rest)) = path.split_first() else {
         return Some((appearance, None));
@@ -544,7 +545,7 @@ fn selected<'a>(
         selected(
             &mut operand.appearance,
             rest,
-            operand.transform.size(parent),
+            parent.compose(operand.transform),
         )
     }
 }

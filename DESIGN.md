@@ -77,7 +77,8 @@ maps three root containers to a materialized `BoardState`.
 - Elements use absolute coordinates. Changes to bounds move or scale path
   points. Frame and group membership are fields on the element.
 - The read model takes the first paint-order entry for each live element and
-  appends unlisted elements in ID order.
+  appends unlisted elements in ID order. A layer edit persists this order
+  while retaining the surviving list entries for concurrent moves.
 - The caller commits a gesture once so undo reverses its changes together.
   Local mutations update the read model incrementally. Undo, redo and
   snapshot import refresh the model.
@@ -283,9 +284,10 @@ reloads and animation sampling. Expanding the sampling bounds preserves the
 authored label size.
 
 The shader evaluator samples layers in order with the previous pixel as an
-optional input. Operand programs use local coordinates and physical aspect
-ratios at the surviving composite pixels. Pixels outside the final coverage
-stay transparent, and operand outlines are clipped with their paint.
+optional input. Composing the full affine basis through nested operands keeps
+shader aspect ratios, rounded corners, and outline widths consistent with
+their physical dimensions. Pixels outside the final coverage stay transparent,
+and operand outlines are clipped with their paint.
 The renderer receives transient RGBA fill passes. PNG and SVG exports embed
 the same sampled paint, including transparent Boolean cuts. Snapshots retain
 the editable geometry and shader source. Board and rehearsal drafts use the
@@ -300,10 +302,12 @@ into a bounded sequence of register operations in the editor crate. The
 interpreter processes strips of pixels on the CPU. Board authors cannot
 submit code to graphics drivers. Native and web hosts pass the same RGBA
 display copies through their image renderers. Only the script and original
-shape persist. The board and preview widgets own separate two-surface caches
-keyed by program, local time, duration, geometry, target and color. The last
-block to start on each surface wins. Invalid arithmetic returns a render
-error with the surface name and sample time.
+shape persist. Timed shaders use the same coverage as saved fills, including
+when an author changes the surface's form. Display copies retain the shape's
+outline and use its coverage for picking. The board and preview widgets own
+separate two-surface caches keyed by program, local time, duration, geometry,
+target and color. The last block to start on each surface wins. Invalid
+arithmetic returns a render error with the surface name and sample time.
 
 Noise uses a deterministic integer hash with smooth interpolation. The
 shader compiler budgets up to 16 field samples per pixel, counting four

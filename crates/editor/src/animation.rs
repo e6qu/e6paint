@@ -265,7 +265,7 @@ impl Timeline {
             {
                 let element = find(*target)?;
                 match instrument {
-                    Instrument::Survey { .. } if !Shader::accepts(element) => {
+                    Instrument::Survey { .. } if !Instrument::accepts_survey(element) => {
                         return Err(format!(
                             "Use an unlabelled rectangle or ellipse for survey {}",
                             element.reference()
@@ -287,7 +287,7 @@ impl Timeline {
                 });
                 if !Shader::accepts(surface) || has_text {
                     return Err(format!(
-                        "Use an unlabelled rectangle, ellipse, or compound shape for shader {}",
+                        "Use an unlabelled shape for shader {}",
                         surface.reference()
                     ));
                 }

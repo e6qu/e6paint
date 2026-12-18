@@ -136,6 +136,30 @@ test("open the running shader source, rehearse a change and return to the editab
   expect(await source()).toBe(original);
 });
 
+test("a timed shader follows a shape after its form changes", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await send(page, { op: "settings", reduced_motion: true });
+  const { slide } = await send(page, { op: "deck", action: { kind: "create", origin: { x: 0, y: 0 } } });
+  const { id } = await send(page, {
+    op: "create", kind: "Rect", fill: 0xff29384c,
+    bounds: { min: { x: 100, y: 100 }, max: { x: 400, y: 320 } },
+  });
+  await send(page, {
+    op: "set_script", id: slide,
+    source: `frame ${slide}\nshader ${id} 0 1000\nreturn vec3(1,0,0);\nend`,
+  });
+  const hit = async (x, y) => (await send(page, { op: "hit_test", at: { x, y } })).id;
+  expect(await hit(110, 110)).toBe(id);
+
+  await send(page, { op: "style", id, form: "Triangle" });
+  await toolbar(page, "Present");
+  await seek(page, 500);
+  expect((await read(page)).presentation.animation).toMatchObject({ frame: slide, time_ms: 500 });
+  expect(await hit(110, 110)).not.toBe(id);
+  expect(await hit(250, 220)).toBe(id);
+});
+
 test("combine shapes on a blank slide and run the compound fill's actual source", async ({ page }) => {
   await page.addInitScript(() => {
     Clipboard.prototype.writeText = async text => { window.copiedSource = text; };

@@ -270,7 +270,7 @@ impl Studio {
             })
             .collect();
         let Some(first) = surfaces.first() else {
-            ui.label("Draw an empty rectangle or ellipse inside this frame.");
+            ui.label("Draw an unlabelled shape inside this frame.");
             return;
         };
         let start = self.ms;
@@ -408,7 +408,7 @@ impl Studio {
                     ui.menu_button(title, |ui| {
                         let eligible = view.elements.iter().filter(|e| {
                             !e.hidden && e.id != stage.id && stage.bounds.contains(e.bounds.center())
-                                && if survey { e6_editor::animation::Shader::accepts(e) } else { e.can_label() && e.kind != ElementKind::Frame }
+                                && if survey { e6_editor::catalog::planets::Instrument::accepts_survey(e) } else { e.can_label() && e.kind != ElementKind::Frame }
                         }).collect::<Vec<_>>();
                         if eligible.is_empty() {
                             ui.label(if survey { "Draw an empty rectangle or ellipse." } else { "Add a text label." });

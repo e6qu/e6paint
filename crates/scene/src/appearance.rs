@@ -124,7 +124,66 @@ pub struct Transform {
     pub y_axis: Point,
 }
 
+/// World-space vectors for the two axes of a shape's unit square.
+#[derive(Clone, Copy)]
+pub struct Basis {
+    x_axis: Point,
+    y_axis: Point,
+}
+
+impl From<Size> for Basis {
+    fn from(size: Size) -> Self {
+        Self {
+            x_axis: Point::new(size.width, 0.),
+            y_axis: Point::new(0., size.height),
+        }
+    }
+}
+
+impl Basis {
+    fn vector(self, p: Point) -> Point {
+        Point::new(
+            p.x * self.x_axis.x + p.y * self.y_axis.x,
+            p.x * self.x_axis.y + p.y * self.y_axis.y,
+        )
+    }
+
+    pub fn compose(self, child: Transform) -> Self {
+        Self {
+            x_axis: self.vector(child.x_axis),
+            y_axis: self.vector(child.y_axis),
+        }
+    }
+
+    pub fn size(self) -> Size {
+        Size::new(
+            self.x_axis.x.hypot(self.x_axis.y),
+            self.y_axis.x.hypot(self.y_axis.y),
+        )
+    }
+
+    fn determinant(self) -> f64 {
+        f64::from(self.x_axis.x) * f64::from(self.y_axis.y)
+            - f64::from(self.x_axis.y) * f64::from(self.y_axis.x)
+    }
+
+    fn local(self, x: f64, y: f64) -> Point {
+        let det = self.determinant();
+        Point::new(
+            ((x * f64::from(self.y_axis.y) - y * f64::from(self.y_axis.x)) / det) as f32,
+            ((y * f64::from(self.x_axis.x) - x * f64::from(self.x_axis.y)) / det) as f32,
+        )
+    }
+}
+
 impl Transform {
+    fn basis(self) -> Basis {
+        Basis {
+            x_axis: self.x_axis,
+            y_axis: self.y_axis,
+        }
+    }
+
     fn parent(self, p: Point) -> Point {
         Point::new(
             self.origin.x + p.x * self.x_axis.x + p.y * self.y_axis.x,
@@ -150,36 +209,30 @@ impl Transform {
         }
     }
 
-    fn determinant(self) -> f64 {
-        f64::from(self.x_axis.x) * f64::from(self.y_axis.y)
-            - f64::from(self.x_axis.y) * f64::from(self.y_axis.x)
-    }
-
     pub fn local(self, p: Point) -> Point {
         let x = f64::from(p.x) - f64::from(self.origin.x);
         let y = f64::from(p.y) - f64::from(self.origin.y);
-        let det = self.determinant();
-        Point::new(
-            ((x * f64::from(self.y_axis.y) - y * f64::from(self.y_axis.x)) / det) as f32,
-            ((y * f64::from(self.x_axis.x) - x * f64::from(self.x_axis.y)) / det) as f32,
-        )
+        self.basis().local(x, y)
     }
 
     pub fn size(self, parent: Size) -> Size {
-        let length = |p: Point| (p.x * parent.width).hypot(p.y * parent.height);
-        Size::new(length(self.x_axis), length(self.y_axis))
+        Basis::from(parent).compose(self).size()
     }
 
-    pub fn angle(self, parent: Size) -> f32 {
-        (self.x_axis.y * parent.height).atan2(self.x_axis.x * parent.width)
+    pub fn angle(self, parent: impl Into<Basis>) -> f32 {
+        let parent = parent.into();
+        let axis = parent.vector(self.x_axis);
+        let delta = axis.y.atan2(axis.x) - parent.x_axis.y.atan2(parent.x_axis.x);
+        delta.sin().atan2(delta.cos())
     }
 
-    pub fn turn(&mut self, parent: Size, delta: f32) {
+    pub fn turn(&mut self, parent: impl Into<Basis>, delta: f32) {
+        let parent = parent.into();
         let center = self.parent(Point::new(0.5, 0.5));
         let rotate = |axis: Point| {
-            let p = Point::new(axis.x * parent.width, axis.y * parent.height);
-            let p = crate::geom::rotate_about(p, Point::ZERO, delta);
-            Point::new(p.x / parent.width, p.y / parent.height)
+            let p = parent.vector(axis);
+            let (x, y) = crate::geom::rotate_vec(p.x, p.y, delta);
+            parent.local(f64::from(x), f64::from(y))
         };
         self.x_axis = rotate(self.x_axis);
         self.y_axis = rotate(self.y_axis);
@@ -194,7 +247,7 @@ impl Transform {
         if points
             .iter()
             .any(|p| !(-4.0..=4.0).contains(&p.x) || !(-4.0..=4.0).contains(&p.y))
-            || self.determinant() <= 0.
+            || self.basis().determinant() <= 0.
         {
             return Err("Use a finite operand position and positive dimensions".into());
         }
@@ -240,6 +293,12 @@ impl Operand {
 }
 
 impl Element {
+    pub fn has_shape_fill(&self) -> bool {
+        self.appearance
+            .as_deref()
+            .is_some_and(|fill| !fill.is_empty())
+    }
+
     pub fn is_compound(&self) -> bool {
         self.appearance
             .as_deref()
@@ -248,11 +307,15 @@ impl Element {
 }
 
 impl Appearance {
+    pub fn is_empty(&self) -> bool {
+        self.compound.is_none() && self.layers.is_empty()
+    }
+
     /// Grow the sampling domain when edited operands extend past its edges.
     /// Rebase every child without moving it in world space.
     pub fn fit_bounds(&mut self, bounds: Aabb, rotation: f32) -> Aabb {
         let unit = unit_bounds();
-        let extent = self.fit_operands(bounds.size());
+        let extent = self.fit_operands(bounds.size().into());
         if extent == unit {
             return bounds;
         }
@@ -275,18 +338,19 @@ impl Appearance {
         )
     }
 
-    fn fit_operands(&mut self, parent: Size) -> Aabb {
+    fn fit_operands(&mut self, parent: Basis) -> Aabb {
         let unit = unit_bounds();
         let Some(compound) = &mut self.compound else {
             return unit;
         };
         let mut extent = unit;
         for operand in &mut compound.operands {
-            let size = operand.transform.size(parent);
-            let child = operand.appearance.fit_operands(size);
+            let basis = parent.compose(operand.transform);
+            let child = operand.appearance.fit_operands(basis);
             if child != unit {
+                let size = basis.size();
                 operand.transform = operand.transform.subregion(child);
-                let grown = operand.transform.size(parent);
+                let grown = parent.compose(operand.transform).size();
                 operand.outline.width *=
                     size.width.min(size.height) / grown.width.min(grown.height);
             }
@@ -401,19 +465,24 @@ impl Appearance {
     }
 
     pub fn coverage(&self, form: Form, size: Size) -> Coverage {
+        self.coverage_in(form, size.into())
+    }
+
+    fn coverage_in(&self, form: Form, basis: Basis) -> Coverage {
         if let Some(compound) = &self.compound {
             let children = compound.operands.each_ref().map(|operand| {
                 (
                     operand.transform,
                     operand
                         .appearance
-                        .coverage(operand.form, operand.transform.size(size)),
+                        .coverage_in(operand.form, basis.compose(operand.transform)),
                 )
             });
             Coverage::Boolean(compound.operation, Box::new(children))
         } else if form == Form::Ellipse {
             Coverage::Ellipse
         } else {
+            let size = basis.size();
             let polygon = form.polygon(Aabb::from_min_size(Point::ZERO, size));
             Coverage::Polygon(
                 polygon
@@ -682,5 +751,29 @@ mod tests {
                 .contains(Point::new(0.5, 0.5))
         );
         Ok(())
+    }
+
+    #[test]
+    fn turning_under_a_sheared_parent_keeps_both_physical_dimensions() {
+        let parent = Basis::from(Size::new(150., 50.)).compose(Transform {
+            origin: Point::ZERO,
+            x_axis: Point::new(0.7, 0.1),
+            y_axis: Point::new(0.3, 0.6),
+        });
+        let mut operand = Transform {
+            origin: Point::new(0.2, 0.3),
+            x_axis: Point::new(0.5, 0.1),
+            y_axis: Point::new(-0.2, 0.4),
+        };
+        let center = operand.parent(Point::new(0.5, 0.5));
+        let size = parent.compose(operand).size();
+        let angle = operand.angle(parent);
+        operand.turn(parent, 0.35);
+        let turned = parent.compose(operand).size();
+        let new_center = operand.parent(Point::new(0.5, 0.5));
+        assert!((turned.width - size.width).abs() < 0.001);
+        assert!((turned.height - size.height).abs() < 0.001);
+        assert!((new_center.x - center.x).abs() < 0.001 && (new_center.y - center.y).abs() < 0.001);
+        assert!((operand.angle(parent) - angle - 0.35).abs() < 0.001);
     }
 }
