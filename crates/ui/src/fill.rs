@@ -17,6 +17,7 @@ pub struct FillEditor {
     pub id: ElementId,
     pub draft: Appearance,
     pub error: Option<String>,
+    original: Appearance,
     operand: Vec<usize>,
     layer: usize,
     preview_ms: u32,
@@ -33,6 +34,7 @@ impl FillEditor {
     pub fn new(id: ElementId, draft: Appearance) -> Self {
         Self {
             id,
+            original: draft.clone(),
             draft,
             error: None,
             operand: Vec::new(),
@@ -42,12 +44,18 @@ impl FillEditor {
         }
     }
 
+    pub fn matches_saved(&self, saved: Option<&Appearance>) -> bool {
+        saved.map_or(self.original == Appearance::default(), |saved| {
+            *saved == self.original
+        })
+    }
+
     pub fn show(
         &mut self,
         ctx: &Context,
-        shape: &Element,
-        ms: u32,
+        size: Size,
         rehearsal: bool,
+        sample: impl Fn(&Appearance, u32) -> Result<(Element, u32), String>,
     ) -> FillEditorAction {
         let viewport = ctx.content_rect().size();
         let width = (viewport.x - 42.).clamp(230., 840.);
@@ -80,10 +88,10 @@ impl FillEditor {
                 if wide {
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
-                            self.editor_panel(ui, controls, height, shape.bounds.size());
+                            self.editor_panel(ui, controls, height, size);
                         });
                         ui.vertical(|ui| {
-                            self.preview(ui, shape, 242., ms, rehearsal);
+                            self.preview(ui, 242., rehearsal, &sample);
                         });
                     });
                 } else {
@@ -91,8 +99,8 @@ impl FillEditor {
                         .id_salt("narrow fill studio")
                         .max_height(height)
                         .show(ui, |ui| {
-                            self.preview(ui, shape, width, ms, rehearsal);
-                            self.controls(ui, width, shape.bounds.size());
+                            self.preview(ui, width, rehearsal, &sample);
+                            self.controls(ui, width, size);
                         });
                 }
                 ui.separator();
@@ -280,12 +288,23 @@ impl FillEditor {
         });
     }
 
-    fn preview(&mut self, ui: &mut Ui, shape: &Element, width: f32, ms: u32, rehearsal: bool) {
+    fn preview(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        rehearsal: bool,
+        sample: &impl Fn(&Appearance, u32) -> Result<(Element, u32), String>,
+    ) {
         ui.set_width(width);
+        let mut prepared = None;
         ui.horizontal_wrapped(|ui| {
             ui.strong("Preview");
             if rehearsal {
-                ui.monospace(format!("{ms} ms"));
+                let sampled = sample(&self.draft, 0);
+                if let Ok((_, ms)) = &sampled {
+                    ui.monospace(format!("{ms} ms"));
+                }
+                prepared = Some(sampled);
             } else {
                 ui.add(
                     egui::DragValue::new(&mut self.preview_ms)
@@ -318,15 +337,14 @@ impl FillEditor {
                 }
             }
         }
-        let mut element = shape.clone();
-        if let Err(message) = self.draft.check() {
-            ui.colored_label(ui.visuals().error_fg_color, message);
-            return;
-        }
-        let mut draft = self.draft.clone();
-        element.bounds = draft.fit_bounds(element.bounds, element.rotation);
-        element.appearance = Some(std::sync::Arc::new(draft));
-        let time = if rehearsal { ms } else { self.preview_ms };
+        let (element, time) = match prepared.unwrap_or_else(|| sample(&self.draft, self.preview_ms))
+        {
+            Ok(prepared) => prepared,
+            Err(message) => {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+                return;
+            }
+        };
         match self.cache.layers(std::slice::from_ref(&element), time, 192) {
             Ok(layers) => {
                 let Some(preview_bounds) = e6_scene::Aabb::from_points(&element.rotated_corners())
