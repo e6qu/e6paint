@@ -95,7 +95,7 @@ impl BoardApi {
         reply: impl FnOnce(Result<Value, String>) + Send + 'static,
     ) {
         #[cfg(target_arch = "wasm32")]
-        if self.restoring || (self.room_first && self.collab.is_none()) {
+        if self.board_loading() {
             return reply(Err("Board is loading".into()));
         }
         // Areas measure themselves on their first frame, then fade in. Hold

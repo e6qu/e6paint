@@ -134,7 +134,7 @@ test("rehearse a draft, keep editing, save the button and author a nested slide"
   await send(page,{op:"toolbar",command:"ExitPresentation"});
   const {frames} = await send(page,{op:"insert_template", template:"UltraZoom"});
   await send(page,{op:"select",ids:[frames[2]]});
-  await expect.poll(() => hash(page)).toContain("/ultrazoom/");
+  await expect.poll(() => hash(page)).toContain(`/element/${frames[2]}`);
   await waitForFrame(page);
   await click(940,92);
   await waitForFrame(page);
@@ -146,5 +146,12 @@ test("rehearse a draft, keep editing, save the button and author a nested slide"
   expect(move.target).toBe(frames[2]);
   expect(move.translation.x).toBeGreaterThan(0);
   await send(page,{op:"toolbar",command:"Present"});
-  await expect.poll(() => hash(page)).toContain("/slide/3/at/");
+  await expect.poll(() => hash(page)).toBe(`#board/slide/${frames[2]}`);
+  await expect.poll(async () => (await read(page)).authoring.copy_saving).toBe(false);
+  const reload = collector(page);
+  await page.reload();
+  await waitPainted(page, reload);
+  await waitForFrame(page);
+  expect((await read(page)).presentation.path[2]).toBe(frames[2]);
+  expect(await slideTrack()).toEqual([move]);
 });

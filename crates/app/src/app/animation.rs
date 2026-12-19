@@ -10,13 +10,19 @@ use e6_scene::CameraStep;
 use serde_json::{Value, json};
 
 #[derive(Clone)]
+pub(super) struct ScriptOwner {
+    id: ElementId,
+    saved: String,
+}
+
+#[derive(Clone)]
 pub(super) struct Animation {
     #[cfg(target_arch = "wasm32")]
     pub(super) saved_slide: bool,
     pub(super) inspecting: bool,
     pub(super) clip: Timeline,
     pub(super) source: Option<String>,
-    pub(super) owner: Option<ElementId>,
+    pub(super) owner: Option<ScriptOwner>,
     pub(super) bounds: Aabb,
     pub(super) fill_end: u32,
     fixed_camera: Option<CameraStep>,
@@ -234,10 +240,25 @@ impl BoardApi {
         owner: &Element,
     ) -> Result<(), String> {
         self.start_animation(clip, &owner.script, None)?;
-        if let Some(animation) = &mut self.animation {
-            animation.owner = Some(owner.id);
-        }
+        self.track_animation_owner(owner);
         Ok(())
+    }
+
+    pub(super) fn track_animation_owner(&mut self, owner: &Element) {
+        if let Some(animation) = &mut self.animation {
+            animation.owner = Some(ScriptOwner {
+                id: owner.id,
+                saved: owner.script.clone(),
+            });
+        }
+    }
+
+    pub(super) fn rehearsal_owner(&self) -> Option<ElementId> {
+        self.animation
+            .as_ref()?
+            .owner
+            .as_ref()
+            .map(|owner| owner.id)
     }
 
     pub(super) fn rehearse_code(
@@ -246,7 +267,7 @@ impl BoardApi {
         elements: &[Element],
     ) -> Result<(), String> {
         let mut candidate = self.animation.clone().ok_or("No active animation")?;
-        let clip = self.validate_script(candidate.owner, &source)?;
+        let clip = self.validate_script(candidate.owner.as_ref().map(|owner| owner.id), &source)?;
         if clip.frame != candidate.clip.frame {
             return Err("Keep the current slide as the frame for this preview".into());
         }
@@ -258,6 +279,10 @@ impl BoardApi {
                     && !e.script.is_empty()
                     && compile(&e.script).is_ok_and(|saved| saved == clip)
             });
+        }
+        if let Some(code) = &mut candidate.code {
+            code.draft.clone_from(&source);
+            code.error = None;
         }
         candidate.source = Some(source);
         candidate.clip = clip;
@@ -288,8 +313,14 @@ impl BoardApi {
         elements: &[Element],
         preview: Result<&[Element], &str>,
     ) {
-        let owner = self.animation.as_ref().and_then(|a| a.owner);
-        let can_save = self.can_author() && owner.is_some_and(|id| self.editable(id).is_ok());
+        let owner = self.animation.as_ref().and_then(|a| {
+            let owner = a.owner.as_ref()?;
+            let element = elements
+                .iter()
+                .find(|e| e.id == owner.id && !e.locked && !e.hidden)?;
+            Some((owner.id, element.script == owner.saved))
+        });
+        let can_save = self.can_author() && owner.is_some();
         let Some(a) = &mut self.animation else {
             return;
         };
@@ -314,8 +345,11 @@ impl BoardApi {
         );
         let outcome = if action.edit_on_board {
             let draft = code.draft.clone();
-            self.edit_presentation(owner, PresentationEditor::Code, Some(&draft))
-                .map(|_| ())
+            match owner {
+                Some((id, true)) => self.edit_presentation(Some(id), PresentationEditor::Code, Some(&draft)).map(|_| ()),
+                Some((_, false)) => Err("The saved action changed. Copy your draft and reopen the editor to review the current action.".into()),
+                None => Err("The animation owner is no longer available.".into()),
+            }
         } else if action.run {
             let draft = code.draft.clone();
             self.rehearse_code(draft, elements)

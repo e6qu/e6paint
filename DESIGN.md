@@ -437,7 +437,8 @@ temporary cursor and participant information outside the document.
   A joining participant receives a snapshot before its access level. The
   relay subscribes the connection before obtaining the snapshot. If the
   connection falls behind the broadcast queue, it closes and rejoins with
-  a fresh snapshot.
+  a fresh snapshot. Only the initial room snapshot fits the working camera.
+  A failed periodic SQLite write retains the dirty state for the next tick.
 
 The [relay binary](crates/relay/src/main.rs) reads `E6PAINT_RELAY_ADDR`
 (default `127.0.0.1:8480`), `E6PAINT_RELAY_DB` (default `./e6paint-relay.db`)

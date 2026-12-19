@@ -211,7 +211,7 @@ async fn join_room(
         .map_err(|_| "room closed during join".to_string())?;
     let snapshot = receiver
         .await
-        .map_err(|_| "room closed during join".to_string())?;
+        .map_err(|_| "room closed during join".to_string())??;
     Ok((handles, snapshot, broadcast_rx))
 }
 
@@ -231,7 +231,7 @@ async fn run_connection(
 
     // Joining peer receives the current snapshot first. The actor's reply is already a
     // tagged frame.
-    if snapshot.len() > 1 && sink.send(Message::Binary(snapshot.into())).await.is_err() {
+    if sink.send(Message::Binary(snapshot.into())).await.is_err() {
         return;
     }
 

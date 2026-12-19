@@ -176,6 +176,43 @@ test("save a shader variation from playback and reopen the demo copy", async ({ 
   await expect.poll(source).toBe(original);
 });
 
+test("save a demo opened from the board after an OPFS write failure", async ({ page }) => {
+  await page.addInitScript(() => {
+    const { createWritable } = FileSystemFileHandle.prototype;
+    window.failDemoCopySave = true;
+    FileSystemFileHandle.prototype.createWritable = function (...args) {
+      if (window.failDemoCopySave && this.name.startsWith("draft-")) {
+        return Promise.reject(new Error("Test copy write failed"));
+      }
+      return createWritable.apply(this, args);
+    };
+  });
+
+  await open(page);
+  await send(page, { op: "settings", reduced_motion: true });
+  const { frames: [id] } = await send(page, { op: "insert_template", template: "ShaderLab" });
+  await click(page, 941, 92); // Edit shader directly from the board
+  await expect.poll(async () => (await read(page)).authoring.animation_editor?.id).toBe(id);
+  await expect(page).toHaveURL(/[?&]draft=/);
+  await expect.poll(async () => (await read(page)).authoring.copy_save_error)
+    .toContain("Test copy write failed");
+
+  const { script } = await send(page, { op: "get_script", id });
+  await send(page, { op: "set_script", id, source: script.replace("words=Silk", "words=Saved copy") });
+  await expect.poll(async () => (await read(page)).authoring.copy_saving).toBe(false);
+  await page.evaluate(() => { window.failDemoCopySave = false; });
+  await send(page, { op: "keep_demo_copy" });
+  await expect.poll(async () => (await read(page)).authoring).toMatchObject({
+    copy_saving: false, copy_save_error: null,
+  });
+
+  const reload = collector(page);
+  await page.reload();
+  await waitPainted(page, reload);
+  await waitForFrame(page);
+  expect((await send(page, { op: "get_script", id })).script).toContain("words=Saved copy");
+});
+
 test("the playback code preview projects shader paint with the live camera shear", async ({ page }) => {
   await open(page);
   await page.keyboard.press("Escape");

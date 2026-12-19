@@ -9,7 +9,7 @@
 
 const fs = require("fs");
 const { test, expect } = require("@playwright/test");
-const { collector, waitPainted, modKey } = require("./helpers");
+const { collector, waitPainted, waitForFrame, modKey } = require("./helpers");
 
 const RELAY_LOG = "target/e2e-relay.log";
 const RELAY_DB = "target/e2e-relay.db";
@@ -153,12 +153,6 @@ test("share-link peers join, edits sync, and the room persists", async ({
     })
     .toBe(true);
 
-  // NOTE: a reconnect e2e (drop B's network, assert auto-reconnect) is not
-  // possible with Playwright: offline emulation cannot sever an established
-  // loopback WebSocket, so the pong timeout never fires. The detection logic
-  // itself is unit-tested (collab::pong_timed_out); the reconnect machinery
-  // (backoff + full-history resend) runs against the live relay in practice.
-
   // Resize: place a rect, select it, drag its SE corner - the set_geometry
   // batches must reach the relay.
   await page.keyboard.press("4");
@@ -220,4 +214,48 @@ test("share-link peers join, edits sync, and the room persists", async ({
       { timeout: 45_000, intervals: [1_000, 2_000, 5_000, 10_000] }
     )
     .toBe(true);
+});
+
+
+test("reconnecting catches up with the room and keeps the working camera", async ({ page, context, request }) => {
+  await page.addInitScript(() => {
+    window.roomSockets = [];
+    window.WebSocket = class extends window.WebSocket {
+      constructor(...args) {
+        super(...args);
+        if (new URL(this.url).port === "8480") window.roomSockets.push(this);
+      }
+    };
+  });
+  const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  const url = `/?room=${room.room_id}&token=${room.token}`;
+  const send = (target, command) => target.evaluate(cmd => window.e6paint.command(cmd), command);
+  const read = target => send(target, { op: "read" });
+  const open = async target => {
+    const log = collector(target);
+    await target.goto(url);
+    await waitPainted(target, log);
+    await expect.poll(async () => {
+      try { return (await read(target)).room?.read_only; }
+      catch (error) {
+        if (!error.message.includes("Board is loading")) throw error;
+      }
+    }).toBe(false);
+  };
+  await open(page);
+  await send(page, { op: "view", center: { x: 810, y: 430 }, zoom: 2 });
+  await waitForFrame(page);
+  const { view } = await read(page);
+  const peer = await context.newPage();
+  await open(peer);
+
+  await page.evaluate(() => window.roomSockets[0].close());
+  const { id } = await send(peer, {
+    op: "create", kind: "Rect", bounds: { min: { x: 40, y: 20 }, max: { x: 100, y: 70 } },
+  });
+  await expect.poll(() => page.evaluate(() => window.roomSockets.length)).toBe(2);
+  await expect.poll(async () => (await read(page)).elements.some(e => e.id === id)).toBe(true);
+  await waitForFrame(page);
+  expect((await read(page)).view).toMatchObject({ center: view.center, zoom: view.zoom });
+  await peer.close();
 });

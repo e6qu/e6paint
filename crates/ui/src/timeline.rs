@@ -120,6 +120,7 @@ impl Studio {
         view: &BoardView<'_>,
         cmd: &mut HudCommand,
         reduced: bool,
+        save_error: Option<&str>,
     ) -> bool {
         if !self.opened {
             self.source = named(&self.source, view.elements);
@@ -165,7 +166,10 @@ impl Studio {
                     self.body(ui, view, narrow, reduced);
                 });
             ui.separator();
-            self.footer(ui, id, view, cmd, narrow);
+            if let Some(message) = save_error {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+            }
+            self.footer(ui, id, view, cmd, narrow, save_error.is_none());
         });
         close || response.should_close()
     }
@@ -209,6 +213,7 @@ impl Studio {
         view: &BoardView<'_>,
         cmd: &mut HudCommand,
         narrow: bool,
+        can_save: bool,
     ) {
         let result = resolve(&self.source, view.elements)
             .and_then(|s| compile(&s))
@@ -228,7 +233,10 @@ impl Studio {
             });
             let remove = glyph(ui, Icon::Trash, "Remove saved action", false, 32.);
             egui::Popup::menu(&remove).show(|ui| {
-                if ui.button("Remove animation").clicked() {
+                if ui
+                    .add_enabled(can_save, egui::Button::new("Remove animation"))
+                    .clicked()
+                {
                     self.source.clear();
                     *cmd = HudCommand::SaveButton;
                     ui.close();
@@ -247,7 +255,7 @@ impl Studio {
                 let save = egui::Button::new(label)
                     .fill(ACCENT)
                     .min_size(vec2(122., 34.));
-                if ui.add_enabled(result.is_ok(), save).clicked() {
+                if ui.add_enabled(result.is_ok() && can_save, save).clicked() {
                     *cmd = HudCommand::SaveButton;
                 }
             });

@@ -105,7 +105,7 @@ pub enum BoardCommand {
         id: Target,
         appearance: e6_scene::appearance::Appearance,
     },
-    /// Keep a temporary browser demo as a separate editable local copy.
+    /// Keep a temporary browser demo as a separate editable local copy, or retry saving its copy.
     KeepDemoCopy {},
     /// Query projection status, open the browser display chooser or stop projecting. The user selects the device.
     Projection { action: ProjectionAction },
@@ -405,7 +405,7 @@ impl BoardApi {
         use BoardCommand::*;
         use HudCommand as H;
         #[cfg(target_arch = "wasm32")]
-        if self.restoring || (self.room_first && self.collab.is_none()) {
+        if self.board_loading() {
             return Err("Board is loading".into());
         }
         #[cfg(target_arch = "wasm32")]

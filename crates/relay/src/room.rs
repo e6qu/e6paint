@@ -38,7 +38,9 @@ pub enum RoomMsg {
     /// A peer sent ephemeral presence JSON.
     Presence { peer: PeerId, json: String },
     /// A joining peer requests the current snapshot.
-    Snapshot { reply: oneshot::Sender<Vec<u8>> },
+    Snapshot {
+        reply: oneshot::Sender<Result<Vec<u8>, String>>,
+    },
 }
 
 /// How many imported batches trigger a deep compaction by default (fresh doc rebuilt
@@ -141,15 +143,10 @@ pub fn spawn(
                     Some(RoomMsg::Presence { peer, json }) => {
                         let _ = broadcast.send((peer, TAG_PRESENCE, json.into_bytes()));
                     },
-                    Some(RoomMsg::Snapshot { reply }) => match export_snapshot(&doc) {
-                        Ok(bytes) => {
-                            let _ = reply.send(wrap(TAG_SNAPSHOT, &bytes));
-                        }
-                        Err(err) => {
-                            log::error!("snapshot export failed: {err}");
-                            let _ = reply.send(wrap(TAG_SNAPSHOT, &[]));
-                        }
-                    },
+                    Some(RoomMsg::Snapshot { reply }) => {
+                        let snapshot = export_snapshot(&doc).map(|bytes| wrap(TAG_SNAPSHOT, &bytes));
+                        let _ = reply.send(snapshot);
+                    }
                     None => {
                         if dirty
                             && let Err(err) = persist_snapshot(&doc, &persist)
@@ -160,10 +157,10 @@ pub fn spawn(
                     }
                 },
                 _ = ticker.tick(), if dirty => {
-                    if let Err(err) = persist_snapshot(&doc, &persist) {
-                        log::error!("periodic snapshot persist failed: {err}");
+                    match persist_snapshot(&doc, &persist) {
+                        Ok(()) => dirty = false,
+                        Err(err) => log::error!("periodic snapshot persist failed: {err}"),
                     }
-                    dirty = false;
                 }
             }
             if batches_since_compact >= compact_every {
