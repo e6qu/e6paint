@@ -1,6 +1,12 @@
-//! SQLite persistence: rooms, tokens, latest snapshots.
+//! SQLite persistence for room access, checkpoints, and committed update batches.
 
-use std::path::Path;
+use std::{
+    fs::{self, File, OpenOptions},
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+use loro::{EncodedBlobMode, LoroDoc};
 
 pub use rusqlite::Connection;
 
@@ -11,13 +17,21 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     }
     let conn = Connection::open(path).map_err(|err| err.to_string())?;
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS rooms (
+        "PRAGMA foreign_keys = ON;
+        PRAGMA synchronous = FULL;
+        CREATE TABLE IF NOT EXISTS rooms (
             id       TEXT PRIMARY KEY,
             token    TEXT NOT NULL,
             read_token TEXT,
             snapshot BLOB,
             updated_at INTEGER NOT NULL DEFAULT 0
-        );",
+        );
+        CREATE TABLE IF NOT EXISTS room_updates (
+            sequence INTEGER PRIMARY KEY,
+            room_id TEXT NOT NULL REFERENCES rooms(id),
+            batch BLOB NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS room_updates_by_room ON room_updates(room_id, sequence);",
     )
     .map_err(|err| err.to_string())?;
     let has_view_token: bool = conn
@@ -40,7 +54,6 @@ pub struct RoomRow {
     pub id: String,
     pub token: String,
     pub read_token: Option<String>,
-    pub snapshot: Option<Vec<u8>>,
 }
 
 pub fn insert_room(
@@ -59,7 +72,7 @@ pub fn insert_room(
 
 pub fn load_room(conn: &Connection, id: &str) -> Result<Option<RoomRow>, String> {
     let mut statement = conn
-        .prepare("SELECT id, token, read_token, snapshot FROM rooms WHERE id = ?1")
+        .prepare("SELECT id, token, read_token FROM rooms WHERE id = ?1")
         .map_err(|err| err.to_string())?;
     let mut rows = statement.query([id]).map_err(|err| err.to_string())?;
     match rows.next().map_err(|err| err.to_string())? {
@@ -67,19 +80,140 @@ pub fn load_room(conn: &Connection, id: &str) -> Result<Option<RoomRow>, String>
             id: row.get(0).map_err(|err| err.to_string())?,
             token: row.get(1).map_err(|err| err.to_string())?,
             read_token: row.get(2).map_err(|err| err.to_string())?,
-            snapshot: row.get(3).map_err(|err| err.to_string())?,
         })),
         None => Ok(None),
     }
 }
 
-pub fn save_snapshot(conn: &Connection, id: &str, snapshot: &[u8]) -> Result<(), String> {
+#[derive(Clone)]
+pub(crate) struct Database(Arc<DatabaseFile>);
+
+struct DatabaseFile {
+    connection: Mutex<Connection>,
+    _lease: File,
+}
+
+impl Database {
+    pub(crate) fn claim(path: &Path) -> Result<Self, String> {
+        let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+        let parent = path
+            .parent()
+            .ok_or("Room database needs a parent directory")?;
+        let name = path.file_name().ok_or("Room database needs a file name")?;
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        let canonical = match fs::canonicalize(&path) {
+            Ok(canonical) => canonical,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::canonicalize(parent)
+                .map_err(|error| error.to_string())?
+                .join(name),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut lease_path = canonical.as_os_str().to_os_string();
+        lease_path.push(".relay-lock");
+        let lease = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lease_path)
+            .map_err(|error| format!("Could not open room database lease: {error}"))?;
+        lease
+            .try_lock()
+            .map_err(|error| format!("Could not exclusively claim room database: {error}"))?;
+        Ok(Self(Arc::new(DatabaseFile {
+            connection: Mutex::new(open(&canonical)?),
+            _lease: lease,
+        })))
+    }
+
+    pub(crate) async fn run<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let connection = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = connection
+                .connection
+                .lock()
+                .map_err(|_| "Room database mutex poisoned")?;
+            operation(&mut connection)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+}
+
+pub(crate) fn append(conn: &Connection, room: &str, batch: &[u8]) -> Result<(), String> {
     conn.execute(
-        "UPDATE rooms SET snapshot = ?1, updated_at = unixepoch() WHERE id = ?2",
-        rusqlite::params![snapshot, id],
+        "INSERT INTO room_updates (room_id, batch) VALUES (?1, ?2)",
+        rusqlite::params![room, batch],
     )
-    .map_err(|err| err.to_string())?;
+    .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+pub(crate) fn checkpoint(conn: &mut Connection, room: &str, snapshot: &[u8]) -> Result<(), String> {
+    let transaction = conn.transaction().map_err(|error| error.to_string())?;
+    let changed = transaction
+        .execute(
+            "UPDATE rooms SET snapshot = ?1, updated_at = unixepoch() WHERE id = ?2",
+            rusqlite::params![snapshot, room],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed != 1 {
+        return Err("Cannot checkpoint a missing room".into());
+    }
+    transaction
+        .execute("DELETE FROM room_updates WHERE room_id = ?1", [room])
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+pub(crate) fn import_complete(doc: &LoroDoc, bytes: &[u8]) -> Result<bool, String> {
+    let result = doc.import(bytes).map_err(|error| error.to_string())?;
+    if result
+        .pending
+        .is_some_and(|ranges| ranges.iter().next().is_some())
+    {
+        return Err("Board update is missing causal dependencies".into());
+    }
+    Ok(result.success.iter().next().is_some())
+}
+
+pub(crate) fn restore(conn: &Connection, room: &str) -> Result<(LoroDoc, bool), String> {
+    let read = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let snapshot: Option<Vec<u8>> = read
+        .query_row("SELECT snapshot FROM rooms WHERE id = ?1", [room], |row| {
+            row.get(0)
+        })
+        .map_err(|error| error.to_string())?;
+    let doc = LoroDoc::new();
+    if let Some(snapshot) = snapshot {
+        let metadata = LoroDoc::decode_import_blob_meta(&snapshot, true)
+            .map_err(|error| format!("Invalid room checkpoint: {error}"))?;
+        if !matches!(
+            metadata.mode,
+            EncodedBlobMode::Snapshot | EncodedBlobMode::OutdatedSnapshot
+        ) {
+            return Err("Stored room checkpoint is not a full snapshot".into());
+        }
+        import_complete(&doc, &snapshot)?;
+    }
+    let mut statement = read
+        .prepare("SELECT batch FROM room_updates WHERE room_id = ?1 ORDER BY sequence")
+        .map_err(|error| error.to_string())?;
+    let mut rows = statement.query([room]).map_err(|error| error.to_string())?;
+    let mut journal = false;
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        let batch: Vec<u8> = row.get(0).map_err(|error| error.to_string())?;
+        import_complete(&doc, &batch)?;
+        journal = true;
+    }
+    drop(rows);
+    drop(statement);
+    read.commit().map_err(|error| error.to_string())?;
+    Ok((doc, journal))
 }
 
 #[cfg(test)]
@@ -114,16 +248,42 @@ mod tests {
         let row = load_room(&conn, "room-1")?.ok_or("room must exist")?;
         assert_eq!(row.token, "tok-1");
         assert_eq!(row.read_token.as_deref(), Some("ro-tok-1"));
-        assert!(row.snapshot.is_none(), "fresh room has no snapshot");
+        assert!(!restore(&conn, "room-1")?.1);
         assert!(load_room(&conn, "missing")?.is_none());
 
-        save_snapshot(&conn, "room-1", &[1, 2, 3])?;
-        assert_eq!(
-            load_room(&conn, "room-1")?
-                .ok_or("room must exist")?
-                .snapshot,
-            Some(vec![1, 2, 3])
-        );
+        let doc = LoroDoc::new();
+        doc.get_map("board").insert("caption", "checkpointed")?;
+        let batch = doc.export(loro::ExportMode::all_updates())?;
+        append(&conn, "room-1", &batch)?;
+        let (recovered, journal) = restore(&conn, "room-1")?;
+        assert!(journal);
+        assert_eq!(doc.get_deep_value(), recovered.get_deep_value());
+        let mut conn = conn;
+        conn.execute_batch(
+            "CREATE TRIGGER reject_prune BEFORE DELETE ON room_updates
+            BEGIN SELECT RAISE(ABORT, 'injected checkpoint failure'); END;",
+        )?;
+        let snapshot = doc.export(loro::ExportMode::Snapshot)?;
+        assert!(checkpoint(&mut conn, "room-1", &snapshot).is_err());
+        let old_snapshot: Option<Vec<u8>> = conn.query_row(
+            "SELECT snapshot FROM rooms WHERE id = 'room-1'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(old_snapshot.is_none());
+        let (recovered, journal) = restore(&conn, "room-1")?;
+        assert!(journal);
+        assert_eq!(doc.get_deep_value(), recovered.get_deep_value());
+        conn.execute_batch("DROP TRIGGER reject_prune;")?;
+        checkpoint(
+            &mut conn,
+            "room-1",
+            &doc.export(loro::ExportMode::Snapshot)?,
+        )?;
+        let (recovered, journal) = restore(&conn, "room-1")?;
+        assert!(!journal);
+        assert_eq!(doc.get_deep_value(), recovered.get_deep_value());
+        drop(conn);
         std::fs::remove_file(&path)?;
         Ok(())
     }

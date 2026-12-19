@@ -27,7 +27,7 @@ web app can open a separate room document synchronized through a relay.
 | D13 | Typed diagram families | [BlockKind](crates/dsl/src/ast.rs) defines the supported set. |
 | D14 | Direct manipulation | Tools, inspector actions and remote commands share an editor. |
 | D15 | [AGPL-3.0-or-later](LICENSE) | Bundled assets must have compatible licenses and pinned sources. |
-| D16 | Self-hosted relay | A separate process serves room traffic and persists snapshots in SQLite. |
+| D16 | Self-hosted relay | A separate process serves room traffic and journals committed room updates and checkpoints in SQLite. |
 | D18 | Arrows and blocks | Diagram families share a lexer and statement syntax. |
 
 ## 3. Boundaries
@@ -57,7 +57,7 @@ with the app and builds independently. See the [dependency rules](AGENTS.md#work
 | [ui](crates/ui/src/lib.rs) | Shell | egui controls, panels, overlays and dialogs |
 | [app](crates/app/src) | Shell | Board API, web and native hosts, presentation, persistence, CLI and MCP |
 | [render-worker](crates/render-worker) | Shell | WebAssembly worker for browser PNG export |
-| [relay](crates/relay/src/lib.rs) | Shell | Room access, WebSocket messages, snapshot persistence and compaction |
+| [relay](crates/relay/src/lib.rs) | Shell | Room access, WebSocket messages, durable update journal and checkpoints |
 
 ## 5. Data model
 
@@ -85,6 +85,11 @@ maps three root containers to a materialized `BoardState`.
 - Labels and comments are strings. Concurrent edits resolve per field.
 - Browsers keep local snapshots in the origin private file system (OPFS).
   Native hosts can use a dedicated directory. [Storage options](API.md#choose-a-host)
+  Native snapshot writes stage and sync the bytes before replacing the prior
+  file. The GUI recovery gate blocks automatic persistence after a failed
+  restore until an explicit reset. The browser only treats a missing
+  primary file as a first run. Lean and TLC check the recovery policy against
+  the compiled Rust decisions. [Formal check scope and assumptions](CONTRIBUTING.md#formal-verification-for-recovery-and-data-integrity)
 
 ## 6. Scene and rendering pipeline
 
@@ -421,29 +426,38 @@ The web app connects to [e6-relay](crates/relay/src/lib.rs) over WebSocket.
 Binary frames carry document updates and snapshots. Presence messages carry
 temporary cursor and participant information outside the document.
 
-- Creating a room returns an edit token and a view token. The relay enforces
-  write access. Clients wait for the access level before enabling editing.
+- Creating a room returns an edit token and a view token. The relay checks
+  write access per connection. The browser enables sync only after it applies a
+  full snapshot and receives a write grant on that connection. A participant who
+  already had write access can keep editing in the current tab while offline.
+  Only the initial room join fits the working camera.
 - Opening a room bypasses local restore, the starter board and local autosave.
   Reset is restricted to local boards. Failed local restore pauses autosave
   until reset or a successful reload.
-- On a writable connection, clients send full Loro history once, then export
-  only changes since the last send when the relay advertises ordered updates.
-  A reconnect starts with full history.
-  The read model rebuilds when an import advances the Loro state. A pending
-  ping keeps its deadline until a pong arrives or the connection times out.
-  Concurrent moves resolve per field for ordinary elements and per shape
-  state for elements that use the compound register.
-- The relay distributes changes and stores periodic snapshots in SQLite.
-  A joining participant receives a snapshot before its access level. The
-  relay subscribes the connection before obtaining the snapshot. If the
-  connection falls behind the broadcast queue, it closes and rejoins with
-  a fresh snapshot. Only the initial room snapshot fits the working camera.
-  A failed periodic SQLite write retains the dirty state for the next tick.
+- A writer sends full Loro history on its first push after joining or
+  reconnecting. It then exports changes since the last send when the relay
+  advertises ordered updates. Concurrent moves resolve per field for ordinary
+  elements and per shape state for elements that use the compound register.
+  A connection times out if the handshake stalls or a heartbeat goes unanswered.
+  Cursor presence expires after 15 seconds without an update.
+- A room actor applies and commits each complete update to the SQLite journal
+  before publishing it. A failed import or journal write forces recovery from
+  disk before the actor serves another request. A checkpoint replaces the
+  full snapshot and prunes the room's journal in one transaction. If a
+  checkpoint fails, the journal remains available for replay. A joining
+  participant receives the live snapshot before its access grant. The relay
+  subscribes it before taking the snapshot, and a connection that falls behind
+  the broadcast queue rejoins with a fresh snapshot. Recovery refuses joins
+  if the checkpoint or journal cannot be read and replayed.
 
 The [relay binary](crates/relay/src/main.rs) reads `E6PAINT_RELAY_ADDR`
 (default `127.0.0.1:8480`), `E6PAINT_RELAY_DB` (default `./e6paint-relay.db`)
-and `E6PAINT_COMPACT_EVERY` (default 500 imported batches). Configure a
-hosted relay with `?relay=https://…` and terminate TLS at a trusted proxy.
+and `E6PAINT_COMPACT_EVERY` (default 500 committed batches). The actor also
+checks for pending checkpoints and idle rooms every 30 seconds. Use one relay
+process per SQLite database on a local filesystem. The relay holds a lock on
+the adjacent `.relay-lock` file for as long as it uses the database. Leave
+that file in place while serving rooms. Configure a hosted relay with
+`?relay=https://…` and terminate TLS at a trusted proxy.
 
 ## 10. Performance targets
 

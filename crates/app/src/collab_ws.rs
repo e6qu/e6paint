@@ -27,7 +27,6 @@ pub struct RoomConnection {
 /// Socket events, drained by the app each frame.
 #[derive(Debug, Clone)]
 pub enum WsEvent {
-    Open,
     /// Tagged binary frame (relay protocol).
     Frame(Vec<u8>),
     Closed,
@@ -40,7 +39,6 @@ pub enum WsEvent {
 pub struct Transport {
     socket: web_sys::WebSocket,
     _onmessage: wasm_bindgen::closure::Closure<dyn FnMut(wasm_bindgen::JsValue)>,
-    _onopen: wasm_bindgen::closure::Closure<dyn FnMut()>,
     _onclose: wasm_bindgen::closure::Closure<dyn FnMut()>,
 }
 
@@ -173,7 +171,7 @@ impl JoinFlow {
         self.room.lock().ok().and_then(|mut slot| slot.take())
     }
 
-    /// The live transport, once the socket opens.
+    /// The live transport, once the socket is created.
     pub fn take_transport(&self) -> Option<Transport> {
         self.ready.borrow_mut().take()
     }
@@ -258,14 +256,6 @@ impl Transport {
                 },
             )
         };
-        let onopen = {
-            let events = events.clone();
-            wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-                if let Ok(mut queue) = events.lock() {
-                    queue.push(WsEvent::Open);
-                }
-            })
-        };
         let onclose = {
             let events = events.clone();
             wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
@@ -275,12 +265,10 @@ impl Transport {
             })
         };
         socket.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
-        socket.set_onopen(Some(onopen.as_ref().unchecked_ref()));
         socket.set_onclose(Some(onclose.as_ref().unchecked_ref()));
         Ok(Self {
             socket,
             _onmessage: onmessage,
-            _onopen: onopen,
             _onclose: onclose,
         })
     }
@@ -302,7 +290,6 @@ impl Transport {
 impl Drop for Transport {
     fn drop(&mut self) {
         // A stale socket must not call a dropped Rust closure after reconnect.
-        self.socket.set_onopen(None);
         self.socket.set_onmessage(None);
         self.socket.set_onclose(None);
         if let Err(err) = self.socket.close() {

@@ -1,6 +1,6 @@
 # e6paint — uniform targets (AGENTS.md). `make check` is the gate.
 
-.PHONY: default fmt fmt-check lint test build-native build-web run-native run-web check clean install-tools
+.PHONY: formal default fmt fmt-check lint test build-native build-web run-native run-web check clean install-tools
 
 default: check
 
@@ -36,6 +36,9 @@ run-web:
 	cd crates/app && trunk serve
 
 check: fmt-check lint test
+
+formal:
+	python3 formal/check.py
 
 clean:
 	cargo clean

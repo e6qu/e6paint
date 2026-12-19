@@ -76,6 +76,8 @@ mod tests {
     }
 }
 
+pub mod session;
+
 /// WS binary frame tags — wire-compatible with the relay protocol.
 pub mod frame {
     /// Board update batch (Loro updates).
@@ -84,7 +86,7 @@ pub mod frame {
     pub const TAG_PRESENCE: u8 = 2;
     /// Snapshot (join payload).
     pub const TAG_SNAPSHOT: u8 = 3;
-    /// Server -> peer, right after the join snapshot: `{"read_only": bool}`.
+    /// Server -> peer, right after the join snapshot, with `read_only` and optional `ordered_updates`.
     pub const TAG_WELCOME: u8 = 4;
     /// Client -> server liveness probe; the server echoes TAG_PONG.
     pub const TAG_PING: u8 = 5;

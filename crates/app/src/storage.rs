@@ -2,9 +2,15 @@
 //! cache dir on native) and JSON export. All filesystem/browser IO lives in this shell
 //! module; the core never touches it.
 
+pub(crate) mod recovery;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native {
-    use std::path::{Path, PathBuf};
+    use std::{
+        fs::File,
+        io::{self, Write},
+        path::{Path, PathBuf},
+    };
 
     /// Board snapshots and exports share a directory. An explicit board
     /// directory isolates separate native sessions from the default board.
@@ -33,10 +39,26 @@ pub mod native {
     }
 
     pub fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-        }
-        std::fs::write(path, bytes).map_err(|err| err.to_string())
+        replace_snapshot(path, |file| file.write_all(bytes)).map_err(|error| error.to_string())
+    }
+
+    fn replace_snapshot(
+        path: &Path,
+        write: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let directory = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(directory)?;
+        let mut staging = tempfile::Builder::new()
+            .prefix(".e6paint-snapshot-")
+            .tempfile_in(directory)?;
+        write(staging.as_file_mut())?;
+        staging.as_file().sync_all()?;
+        // Readers see the previous snapshot until the complete replacement is published.
+        staging.persist(path).map_err(|error| error.error)?;
+        Ok(())
     }
 
     /// `Ok(None)` when nothing has been saved yet (first run) — that is expected, not an
@@ -81,6 +103,31 @@ pub mod native {
         }
 
         #[test]
+        fn failed_staging_preserves_the_previous_snapshot() -> Result<(), Box<dyn std::error::Error>>
+        {
+            let directory = tempfile::tempdir()?;
+            let path = directory.path().join("board.e6p");
+            save(&path, b"previous snapshot")?;
+            let result = replace_snapshot(&path, |file| {
+                file.write_all(b"partial bytes")?;
+                assert_eq!(std::fs::read(&path)?, b"previous snapshot");
+                Err(io::Error::other("injected snapshot write error"))
+            });
+            assert!(result.is_err());
+            assert_eq!(
+                load(&path)?.as_deref(),
+                Some(b"previous snapshot".as_slice())
+            );
+            assert_eq!(std::fs::read_dir(directory.path())?.count(), 1);
+            save(&path, b"complete replacement")?;
+            assert_eq!(
+                load(&path)?.as_deref(),
+                Some(b"complete replacement".as_slice())
+            );
+            Ok(())
+        }
+
+        #[test]
         fn save_creates_missing_directories() -> Result<(), Box<dyn std::error::Error>> {
             let path = temp_path("nested").join("deep").join("board.e6p");
             save(&path, b"x")?;
@@ -112,7 +159,7 @@ pub mod web {
     async fn board_file_handle(
         copy: Option<&str>,
         create: bool,
-    ) -> Result<web_sys::FileSystemFileHandle, String> {
+    ) -> Result<Option<web_sys::FileSystemFileHandle>, String> {
         let window = web_sys::window().ok_or("no window")?;
         let storage = window.navigator().storage();
         let root = JsFuture::from(storage.get_directory())
@@ -124,17 +171,30 @@ pub mod web {
         let filename = copy.map_or_else(|| BOARD_FILE.to_owned(), |id| format!("draft-{id}.e6p"));
         let options = web_sys::FileSystemGetFileOptions::new();
         options.set_create(create);
-        let handle = JsFuture::from(root.get_file_handle_with_options(&filename, &options))
-            .await
-            .map_err(|err| describe_js_error(&filename, err))?;
+        let handle =
+            match JsFuture::from(root.get_file_handle_with_options(&filename, &options)).await {
+                Ok(handle) => handle,
+                Err(error)
+                    if !create
+                        && error
+                            .dyn_ref::<web_sys::DomException>()
+                            .is_some_and(|error| error.name() == "NotFoundError") =>
+                {
+                    return Ok(None);
+                }
+                Err(error) => return Err(describe_js_error(&filename, error)),
+            };
         handle
             .dyn_into()
+            .map(Some)
             .map_err(|_| format!("{filename} did not yield a file handle"))
     }
 
     /// Autosave the CRDT snapshot into the origin-private filesystem.
     pub async fn save_snapshot(copy: Option<&str>, bytes: &[u8]) -> Result<(), String> {
-        let handle = board_file_handle(copy, true).await?;
+        let handle = board_file_handle(copy, true)
+            .await?
+            .ok_or("The browser did not create the snapshot file")?;
         let writable = JsFuture::from(handle.create_writable())
             .await
             .map_err(|err| describe_js_error("create_writable", err))?;
@@ -155,10 +215,8 @@ pub mod web {
 
     /// Load the autosaved snapshot; `Ok(None)` when none exists yet (first run).
     pub async fn load_snapshot(copy: Option<&str>) -> Result<Option<Vec<u8>>, String> {
-        let handle = match board_file_handle(copy, false).await {
-            Ok(handle) => handle,
-            Err(err) if err.contains("NotFoundError") => return Ok(None),
-            Err(err) => return Err(err),
+        let Some(handle) = board_file_handle(copy, false).await? else {
+            return Ok(None);
         };
         let file = JsFuture::from(handle.get_file())
             .await

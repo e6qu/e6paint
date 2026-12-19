@@ -162,6 +162,57 @@ test("an unreadable local snapshot survives edits in the recovery session", asyn
   expect(bytes).toBe("damaged snapshot");
 });
 
+test("an OPFS access error containing NotFoundError never seeds a new board", async ({ page }) => {
+  await page.addInitScript(() => {
+    const { getFileHandle } = FileSystemDirectoryHandle.prototype;
+    FileSystemDirectoryHandle.prototype.getFileHandle = function (name, options) {
+      if (name === "board.e6p") {
+        return Promise.reject(new DOMException("Test message contains NotFoundError", "NotAllowedError"));
+      }
+      return getFileHandle.call(this, name, options);
+    };
+  });
+
+  const lines = collector(page);
+  await page.goto("/");
+  await waitPainted(page, lines);
+  await expect.poll(async () => {
+    try {
+      return (await page.evaluate(() => window.e6paint.command({ op: "read" }))).elements;
+    } catch (error) {
+      if (!error.message.includes("Board is loading")) throw error;
+    }
+  }).toEqual([]);
+});
+
+test("a missing demo copy stays missing until explicitly reset", async ({ page }) => {
+  const copy = "d1f00000-0000-4000-8000-000000000001";
+  const send = request => page.evaluate(cmd => window.e6paint.command(cmd), request);
+  const localFiles = () => page.evaluate(async () => {
+    const directory = await navigator.storage.getDirectory();
+    const names = [];
+    for await (const name of directory.keys()) names.push(name);
+    return names;
+  });
+  const lines = collector(page);
+  await page.goto(`/?draft=${copy}#board`);
+  await waitPainted(page, lines);
+  await expect.poll(async () => {
+    try { return (await send({ op: "read" })).elements; }
+    catch (error) {
+      if (!error.message.includes("Board is loading")) throw error;
+    }
+  }).toEqual([]);
+
+  await send({ op: "create", kind: "Rect", bounds: { min: { x: 10, y: 10 }, max: { x: 70, y: 80 } } });
+  await expect.poll(async () => (await send({ op: "read" })).authoring.copy_saving).toBe(false);
+  expect(await localFiles()).not.toContain(`draft-${copy}.e6p`);
+
+  await send({ op: "reset_local", confirm: true });
+  await expect.poll(localFiles).toContain(`draft-${copy}.e6p`);
+  await expect.poll(async () => (await send({ op: "read" })).authoring.copy_saving).toBe(false);
+});
+
 test("the browser API and canvas share diagram edits, navigation and playback", async ({ page }) => {
   const lines = collector(page);
   await page.goto("/");

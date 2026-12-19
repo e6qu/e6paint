@@ -108,6 +108,178 @@ Use the first two commands for focused feedback. `make check` runs
 `make fmt-check`, `make lint` and `make test` for the workspace. It checks
 formatting, denies Clippy warnings on native targets and runs Rust tests.
 
+### Formal verification for recovery and data integrity
+
+Use formal checks for decisions where a mistake can lose acknowledged work,
+overwrite existing data, or prevent recovery. Use Lean for a functional
+rule or an invariant over arbitrarily long sequences. Use TLA+ and TLC for
+a protocol with competing events, retries, or partial progress. Keep a
+production test at each I/O boundary where an abstraction discards details.
+
+#### Run the checks
+
+Install [Elan](https://lean-lang.org/install/), a Java runtime (CI uses Temurin
+21), and Python 3. Rust comes from the repository toolchain. Run from the
+repository root.
+
+```sh
+make formal
+```
+
+The runner uses [Lean 4.28.0](formal/lean/lean-toolchain), installed by Elan
+on the first run, and downloads the official [TLC 1.7.4
+release](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) under
+`target/formal/`. It verifies the jar's pinned SHA-256 digest before running
+it. Set `TLA2TOOLS_JAR=/path/to/tla2tools.jar` to use an existing copy of that
+exact release. With both tools installed, the checks run offline. TLC uses
+one worker and opens a local JVM monitoring socket. The GitHub Actions
+`formal` job runs the same command, alongside the Rust and browser builds.
+
+Open [Recovery.lean](formal/lean/Recovery.lean) with the Lean VS Code
+extension to inspect goals while editing. For the proof file alone, run
+`cd formal/lean && lean -DwarningAsError=true Recovery.lean`. Use the full
+`make formal` check before submitting because it audits the exported proofs
+and exercises the Rust implementation and the TLA+ model.
+
+#### Local recovery
+
+The native and web GUI both call the same [Rust recovery
+transition](crates/app/src/storage/recovery.rs) before accepting an initial
+read, scheduling an automatic snapshot write, or resetting local data.
+A genuine absence in the primary slot allows the first-run seed. A missing
+named demo copy or a read or decode error puts the board in a protected
+session where automatic writes are blocked. Only an explicit local reset
+reopens that session for saving.
+
+| Check | How it connects to implementation |
+| --- | --- |
+| [Lean policy](formal/lean/Recovery.lean) | Proves when seeding and automatic writing are allowed, and that protection lasts for an arbitrarily long sequence of requests before reset. [Audit.lean](formal/lean/Audit.lean) checks the expected theorem statements and their transitive axioms. |
+| [Rust probe](formal/rust_probe.rs) | Compiles the same source file the app uses. The runner compares all 18 state and event decisions against the executable Lean policy, including when a late read result or early write request is ignored. |
+| [TLA+ model](formal/tla/Recovery.tla) | TLC explores the transition table emitted by the compiled Rust probe. Independent history variables track whether the first read is pending and whether it failed. The invariants compare the production decisions to that history, and a check requires every input to remain enabled. The runner also injects a write in the protected state and requires TLC to report the specific violated invariant. |
+| Host tests | The [browser tests](e2e/board_controls.spec.js) exercise corrupt snapshots and a permission error whose text resembles a missing file. The [native storage test](crates/app/src/storage.rs) injects a partial staging write and checks that the previous snapshot stays readable. |
+
+#### Multiplayer handshake and relay recovery
+
+| Check | How it connects to implementation |
+| --- | --- |
+| [Lean handshake](formal/lean/Handshake.lean) | Proves that an edit requires write access, welcomes require a successfully applied snapshot, and reconnecting discards the previous grant. [HandshakeAudit.lean](formal/lean/HandshakeAudit.lean) checks the theorem statements and axioms. |
+| [Rust handshake probe](formal/handshake_probe.rs) and [TLA+ handshake](formal/tla/Handshake.tla) | The probe compiles the browser's [session policy](crates/collab/src/session.rs). The runner compares all 30 decisions with Lean. TLC tracks the current connection's snapshot and grant independently of the policy's phase. It explores every input at every reachable state and rejects a send while the reconnect is still awaiting a grant. |
+| [TLA+ room journal](formal/tla/RoomJournal.tla) | Explores a single room with up to three successive edits. It models apply, commit, broadcast, checkpoint and restart. TLC requires published versions to survive recovery and checks journal order. The runner also allows an early broadcast and a journal prune before replacement in two independent variants, and requires a counterexample for each. |
+| [Relay tests](crates/relay/src/lib.rs) and [SQLite tests](crates/relay/src/store.rs) | Exercise the actual journal and relay. They read durable state immediately after a remote peer sees a broadcast, inject an append failure and a checkpoint rollback, and check that corrupt checkpoints block joins. |
+| [Browser tests](e2e/collab.spec.js) | Exercise reconnect against the actual relay, hold back the new write grant, and check that an offline edit stays in the client until the grant arrives. |
+
+To change the browser handshake, edit the Rust transition in `session.rs`,
+the Lean transition and its audit, and the two probes if the input domain
+changes. The browser calls the transition from `handle_ws_event` and
+`flush_sync` in [app.rs](crates/app/src/app.rs). On a journal change, start
+with the `accept` and `checkpoint` functions in [room.rs](crates/relay/src/room.rs)
+and the database operations in `store.rs`. Update the journal model and the
+Rust test at the affected I/O boundary in the same change.
+
+#### Assumptions and limits
+
+- **Logic.** The Lean audit expects only Lean's documented `propext` axiom,
+  which equates logically equivalent propositions. The statements name their
+  hypotheses, including the absence of an explicit reset in the protected
+  prefix. The gate rejects unproved `sorry` terms, custom axioms, and axioms
+  introduced by native evaluation in these results. The audit uses Lean's
+  own tooling and trusts its kernel and pinned distribution.
+  [Lean proof validation](https://lean-lang.org/doc/reference/latest/Axioms/)
+- **Inputs.** Hosts classify the initial read as a valid decoded document,
+  actual absence of the primary or copy file, or failure. The browser checks
+  the exception type and name at file lookup. An explicit reset is the action
+  taken by the local reset path. The model accepts out-of-order requests and
+  late results. User edits during a protected session leave the gate unchanged.
+- **Host boundaries.** The browser emits `SnapshotApplied` only after a full
+  snapshot imports successfully. A grant is the relay's parsed welcome for the
+  current socket. The model accepts out-of-order events and checks the resulting
+  decisions. It does not model browser APIs, token issuance, Loro internals, or
+  eventual delivery. The host tests exercise the ordering and write checks.
+- **Durability.** The journal model assumes SQLite transactions are atomic,
+  and that a successful commit under `synchronous=FULL` survives on the
+  configured filesystem. A single room actor owns writes, with one active
+  relay per database. A full Loro snapshot represents all applied edits and
+  excludes pending changes. The relay rejects incomplete updates. The model
+  treats each committed batch as a version and abstracts CRDT merge, storage
+  failures, subscriber lag, and multiple rooms. The relay sends no commit
+  acknowledgment to the originating browser. An unsent edit survives a
+  reconnect while the tab retains the document, and durability begins when the
+  relay commits it. Local native storage relies on same-directory atomic
+  replacement and file sync. Those I/O boundaries have fault-injection tests.
+  [SQLite atomic commit](https://www.sqlite.org/atomiccommit.html),
+  [Loro persistence](https://www.loro.dev/docs/tutorial/persistence)
+- **Correspondence.** The runner executes the finite Rust policy and compares
+  its decisions with Lean, then checks sequences of those decisions with TLC.
+  The Rust compiler, Lean evaluator, probe-to-model mapping, TLC, and correct
+  host routing of effects are part of the evidence. This is a finite
+  conformance check at the recovery and handshake boundaries. The room journal
+  model is a separate abstraction, linked through the named relay functions and
+  their tests. TLC checks safety in these models without fairness assumptions.
+  Proving a larger Rust
+  implementation against a specification would require a verified semantics
+  or a translation and proof strategy for that code.
+  [Aeneas paper](https://arxiv.org/abs/2206.07185)
+
+#### Write or change a check
+
+1. Write the user-visible invariant and a concrete bad sequence first.
+   For example, “the first read fails, a user draws, then autosave runs”
+   must preserve the prior snapshot. Review the intended outcome separately
+   from the proposed implementation.
+2. Locate the Rust decision or effect boundary. Update the policy and the
+   Lean definition and theorem together when behavior changes. For a state or
+   event change, update both probes and the TLA+ domain. Keep the primary
+   loading, failure, reset, grant, and crash cases reachable in TLC.
+3. Put environmental premises beside the claim in the proof or in the
+   model's documented contract. Keep invariants as TLC configuration
+   checks. In Lean, use explicit hypothesis binders for real preconditions
+   and audit the theorem used by the conformance check. For example, a
+   premise that a write already preserves the last snapshot would assume
+   away the property the recovery proof is meant to check.
+4. Run `make formal` and the relevant host test. If TLC reports a
+   counterexample, read the previous state and the event or journal operation
+   that changed it. Translate the sequence into an implementation regression test
+   when it crosses I/O. To check for vacuity, temporarily allow
+   `Protected + Autosave` to return `Write` in the Rust policy. The conformance
+   check should reject it. The built-in TLC mutation checks the same bad edge
+   independently of the Lean comparison. Temporarily replacing a proof
+   with an axiom should also fail the separate Lean audit.
+5. In review, show the contract, assumptions, production entry point, and
+   evidence in the same change. An AI tool can propose a proof, a model, or a
+   counterexample. Review changes that weaken a theorem, narrow the explored
+   events, introduce a new axiom, or detach a probe from production as changes
+   to the contract itself.
+
+#### Research behind the workflow
+
+- **Specification quality sets the ceiling.** Clover tests consistency
+  among code, documentation, and formal annotations. The vericoding
+  benchmark tests models against supplied specifications. Lean
+  autoformalization research separately measures whether a formal statement
+  preserves the intended meaning. Review the statement and its proof as
+  separate artifacts. [Clover](https://arxiv.org/abs/2310.17807),
+  [Vericoding benchmark](https://arxiv.org/abs/2509.22908),
+  [Statement autoformalization evaluation](https://arxiv.org/abs/2406.07222)
+- **Exercise the implementation boundary.** AWS describes using TLA+ to
+  uncover design errors in critical systems. Research on trace validation
+  checks observations from a running implementation against a specification.
+  Specular studies how agents can help generate models and check real system
+  code. A passing model depends on the selected properties, the explored
+  configurations, and the connection to code.
+  [AWS experience report](https://lamport.azurewebsites.net/tla/formal-methods-amazon.pdf),
+  [Trace validation paper](https://arxiv.org/abs/2404.16075),
+  [Specular](https://arxiv.org/abs/2607.25333),
+  [TLC model checking guide](https://learning.tlapl.us/intro/platform/)
+- **Hacker News discussions are practitioner reports.** Readers describe
+  using LLMs to draft TLA+ models, while raising two review questions that
+  matter here. Does the property capture the intended behavior? Does it
+  still line up with the implementation? The CI gate answers the finite
+  correspondence question for this policy. The contributor and reviewer
+  still own the user-facing requirement.
+  [AI and formal verification discussion](https://news.ycombinator.com/item?id=46294574),
+  [LLMs and TLA+ models discussion](https://news.ycombinator.com/item?id=48065254),
+  [AWS correctness discussion](https://news.ycombinator.com/item?id=44135638)
+
 ### Web and browser checks
 
 ```sh
@@ -154,7 +326,8 @@ cargo audit
 ```
 
 Review findings against the [security policy](SECURITY.md). CI runs the
-native checks, web build and audit. Include the browser test results in your PR.
+native checks, formal checks, web build and audit. Include the browser test
+results in your PR.
 
 ## Submit a pull request
 

@@ -36,6 +36,7 @@ axum.workspace = true
 tokio.workspace = true
 schemars.workspace = true
 dirs.workspace = true
+tempfile.workspace = true
 rfd.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

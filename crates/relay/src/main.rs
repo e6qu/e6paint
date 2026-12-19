@@ -1,6 +1,6 @@
 //! Relay binary entry. Persists to `E6PAINT_RELAY_DB` (default `./e6paint-relay.db`),
-//! binds `E6PAINT_RELAY_ADDR` (default `127.0.0.1:8480`), deep-compacts room docs
-//! every `E6PAINT_COMPACT_EVERY` imported batches (default 500), and logs to stderr
+//! binds `E6PAINT_RELAY_ADDR` (default `127.0.0.1:8480`), checkpoints room docs
+//! every `E6PAINT_COMPACT_EVERY` committed batches (default 500), and logs to stderr
 //! (`RUST_LOG`, default `warn` per env_logger).
 
 use std::path::PathBuf;
@@ -23,7 +23,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let state = Arc::new(e6_relay::RelayState::open(db_path, compact_every)?);
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    eprintln!("e6paint relay listening on {addr} (compacting every {compact_every} batches)");
+    eprintln!("e6paint relay listening on {addr} (checkpointing every {compact_every} batches)");
     axum::serve(listener, e6_relay::router(state)).await?;
     Ok(())
 }

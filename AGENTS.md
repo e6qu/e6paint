@@ -48,6 +48,10 @@ relay  —  shares no code with the app graph; couples only over the wire protoc
 `build-web` (trunk) · `run-native` · `run-web` (trunk serve) · `check` (= fmt-check + lint +
 test — the gate) · `clean` · `install-tools`.
 
+For recovery policy changes, run `make formal`. Keep the assumptions,
+theorem statements, model properties, and production correspondence in the
+same review. [Formal verification workflow](CONTRIBUTING.md#formal-verification-for-recovery-and-data-integrity)
+
 ## Testing pyramid
 
 - **Unit** (most numerous): pure crate functions, table-driven; property tests join with the
