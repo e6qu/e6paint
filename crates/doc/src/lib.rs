@@ -26,7 +26,7 @@ use e6_scene::{
     Aabb, CameraStep, Diagram, Element, ElementId, ElementKind, ImageAsset, Point, ResizeOrigin,
     Size, appearance::Appearance,
 };
-use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
+use loro::{EncodedBlobMode, ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 
 /// A successfully sent update version on one ordered connection.
 pub struct UpdateCursor(loro::VersionVector);
@@ -607,7 +607,16 @@ impl BoardDoc {
     /// the undo manager starts empty.
     pub fn from_snapshot(bytes: &[u8]) -> Result<Self, DocError> {
         let doc = LoroDoc::new();
-        doc.import(bytes)?;
+        Self::validate_snapshot(bytes)?;
+        let result = doc.import(bytes)?;
+        if result
+            .pending
+            .is_some_and(|ranges| ranges.iter().next().is_some())
+        {
+            return Err(DocError::Corrupt(
+                "snapshot is missing causal dependencies".into(),
+            ));
+        }
         let undo = UndoManager::new(&doc);
         let built = Self {
             doc,
@@ -617,6 +626,29 @@ impl BoardDoc {
         };
         built.refresh()?;
         Ok(built)
+    }
+
+    fn validate_snapshot(bytes: &[u8]) -> Result<(), DocError> {
+        let metadata = LoroDoc::decode_import_blob_meta(bytes, true)?;
+        if matches!(
+            metadata.mode,
+            EncodedBlobMode::Snapshot | EncodedBlobMode::OutdatedSnapshot
+        ) {
+            Ok(())
+        } else {
+            Err(DocError::Corrupt("expected a full board snapshot".into()))
+        }
+    }
+
+    /// Merge a full room snapshot with the current document, including offline edits.
+    pub fn merge_snapshot(&self, bytes: &[u8]) -> Result<(), DocError> {
+        Self::validate_snapshot(bytes)?;
+        self.merge_remote(bytes, true)
+    }
+
+    /// Merge a batch from a relay that sends complete, causally ordered history.
+    pub fn apply_ordered_remote(&self, bytes: &[u8]) -> Result<(), DocError> {
+        self.merge_remote(bytes, true)
     }
 
     /// Full-state CRDT snapshot: history + current state.
@@ -655,8 +687,12 @@ impl BoardDoc {
 
     /// Merge a remote batch. Rebuild only if Loro applied changes to the state.
     pub fn apply_remote(&self, bytes: &[u8]) -> Result<(), DocError> {
+        self.merge_remote(bytes, false)
+    }
+
+    fn merge_remote(&self, bytes: &[u8], require_complete: bool) -> Result<(), DocError> {
         let before = self.doc.state_frontiers();
-        self.doc.import(bytes)?;
+        let import = self.doc.import(bytes);
         let refresh_failed = self
             .state
             .lock()
@@ -671,6 +707,16 @@ impl BoardDoc {
                     .refresh_failed = true;
             }
             result?;
+        }
+        let result = import?;
+        if require_complete
+            && result
+                .pending
+                .is_some_and(|ranges| ranges.iter().next().is_some())
+        {
+            return Err(DocError::Corrupt(
+                "update is missing causal dependencies".into(),
+            ));
         }
         Ok(())
     }

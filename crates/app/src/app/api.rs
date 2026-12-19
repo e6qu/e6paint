@@ -1651,7 +1651,7 @@ pub(super) fn drain_browser(api: &mut BoardApi, ctx: &egui::Context) {
     for _ in 0..32 {
         let Some(input) = nextCommand() else { break };
         // Leave the request queued until the saved board and camera are ready.
-        if api.restoring {
+        if api.recovery == recovery::Gate::Loading {
             break;
         }
         let cmd: BoardCommand = match serde_json::from_str(&input) {

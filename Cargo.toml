@@ -51,6 +51,7 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 # Relay persistence + realtime (M5): bundled SQLite needs no system libs.
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+tempfile = "3.27.0"
 uuid = { version = "1", features = ["v4"] }
 proptest = "1"
 kittest = "0.5"
@@ -82,6 +83,7 @@ web-sys = { version = "0.3", features = [
     "BlobPropertyBag",
     "Clipboard",
     "Document",
+    "DomException",
     "Element",
     "FileReader",
     "FileSystemDirectoryHandle",

@@ -2,8 +2,7 @@
 //!
 //! Clients exchange tagged binary frames (see [`room`]) and ephemeral presence JSON.
 //! The relay holds a live [`loro::LoroDoc`] per active room: incoming batches are
-//! imported, fanned out to the other peers, and folded into periodic snapshots
-//! persisted to SQLite. Joiners receive the current snapshot first. The wire protocol
+//! committed to SQLite before fanout and folded into periodic snapshots. Joiners receive the current snapshot first. The wire protocol
 //! is the only coupling to the app.
 
 pub mod room;
@@ -23,27 +22,29 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use room::{
-    PeerId, PersistFn, RoomHandles, RoomMsg, TAG_BATCH, TAG_PING, TAG_PONG, TAG_PRESENCE,
-    TAG_SNAPSHOT, TAG_WELCOME,
+    PeerId, RoomHandles, RoomMsg, TAG_BATCH, TAG_PING, TAG_PONG, TAG_PRESENCE, TAG_SNAPSHOT,
+    TAG_WELCOME,
 };
+
+pub(crate) type RoomRegistry = Mutex<HashMap<String, Arc<RoomHandles>>>;
 
 /// Shared relay state: SQLite handle + live room registry.
 pub struct RelayState {
     db_path: PathBuf,
-    db: Mutex<store::Connection>,
-    rooms: Mutex<HashMap<String, RoomHandles>>,
+    db: store::Database,
+    rooms: Arc<RoomRegistry>,
     compact_every: usize,
 }
 
 impl RelayState {
     /// Opens (creating) the database at `db_path`; `compact_every` is the room-doc
-    /// deep-compaction cadence handed to every room actor this state spawns.
+    /// journal checkpoint cadence handed to every room actor this state spawns.
     pub fn open(db_path: PathBuf, compact_every: usize) -> Result<Self, String> {
-        let db = store::open(&db_path)?;
+        let db = store::Database::claim(&db_path)?;
         Ok(Self {
             db_path,
-            db: Mutex::new(db),
-            rooms: Mutex::new(HashMap::new()),
+            db,
+            rooms: Arc::new(Mutex::new(HashMap::new())),
             compact_every,
         })
     }
@@ -77,13 +78,17 @@ async fn healthz() -> impl IntoResponse {
 async fn create_room(
     State(state): State<Arc<RelayState>>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let room_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
-    let read_token = uuid::Uuid::new_v4().to_string();
-    {
-        let db = state.db.lock().map_err(|_| internal("room db poisoned"))?;
-        store::insert_room(&db, &room_id, &token, &read_token).map_err(|err| internal(&err))?;
-    }
+    let (room_id, token, read_token) = state
+        .db
+        .run(|db| {
+            let room_id = uuid::Uuid::new_v4().to_string();
+            let token = uuid::Uuid::new_v4().to_string();
+            let read_token = uuid::Uuid::new_v4().to_string();
+            store::insert_room(db, &room_id, &token, &read_token)?;
+            Ok((room_id, token, read_token))
+        })
+        .await
+        .map_err(|error| internal(&error))?;
     // The static client and relay can live on different origins. This public
     // POST only mints a fresh room, with no cookies or access to existing rooms.
     Ok((
@@ -117,40 +122,32 @@ async fn ws_upgrade(
     upgrade: WebSocketUpgrade,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     // Auth: the write token grants edits, the read-only token grants presence only.
-    let (persisted_snapshot, read_only) = {
-        let db = state.db.lock().map_err(|_| internal("room db poisoned"))?;
-        let row = store::load_room(&db, &room_id)
-            .map_err(|err| internal(&err))?
-            .ok_or_else(|| {
-                (
-                    StatusCode::NOT_FOUND,
-                    Json(json!({ "error": "no such room" })),
-                )
-            })?;
-        if row.token == query.token {
-            (row.snapshot.unwrap_or_default(), false)
-        } else if row.read_token.as_deref() == Some(query.token.as_str()) {
-            (row.snapshot.unwrap_or_default(), true)
-        } else {
-            return Err((
-                StatusCode::FORBIDDEN,
-                Json(json!({ "error": "bad room token" })),
-            ));
-        }
+    let requested_room = room_id.clone();
+    let row = state
+        .db
+        .run(move |db| store::load_room(db, &requested_room))
+        .await
+        .map_err(|error| internal(&error))?
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "no such room" })),
+            )
+        })?;
+    let read_only = if row.token == query.token {
+        false
+    } else if row.read_token.as_deref() == Some(query.token.as_str()) {
+        true
+    } else {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "bad room token" })),
+        ));
     };
-
-    let (handles, snapshot, broadcast_rx) = join_room(&state, &room_id, persisted_snapshot)
+    let (handles, snapshot, broadcast_rx) = join_room(&state, &room_id)
         .await
         .map_err(|err| internal(&err))?;
     let peer = PeerId::mint();
-    handles
-        .ingest
-        .send(RoomMsg::Hello {
-            peer: peer.clone(),
-            read_only,
-        })
-        .await
-        .map_err(|_| internal("room closed during join"))?;
     Ok(upgrade.on_upgrade(move |socket| {
         run_connection(socket, handles, peer, snapshot, broadcast_rx, read_only)
     }))
@@ -160,45 +157,35 @@ async fn ws_upgrade(
 /// current state — the single snapshot source, seeded from storage at actor spawn.
 /// The registry guard is never held across an await (std Mutex is not Send).
 async fn join_room(
-    state: &Arc<RelayState>,
+    state: &RelayState,
     room_id: &str,
-    persisted_snapshot: Vec<u8>,
-) -> Result<(RoomHandles, Vec<u8>, room::RoomBroadcast), String> {
-    let (handles, spawn_channels) = {
-        let mut rooms = state
-            .rooms
-            .lock()
-            .map_err(|_| "room registry poisoned".to_string())?;
-        if let Some(handles) = rooms.get(room_id) {
-            (handles.clone(), None)
+) -> Result<(Arc<RoomHandles>, Vec<u8>, room::RoomBroadcast), String> {
+    let handles = {
+        let mut rooms = state.rooms.lock().map_err(|_| "room registry poisoned")?;
+        if let Some(handles) = rooms
+            .get(room_id)
+            .filter(|handle| !handle.ingest.is_closed())
+        {
+            handles.clone()
         } else {
             let (ingest, ingest_rx) = mpsc::channel::<RoomMsg>(64);
             let (broadcast, _) = tokio::sync::broadcast::channel::<(PeerId, u8, Vec<u8>)>(128);
-            let handles = RoomHandles {
-                ingest: ingest.clone(),
+            let handles = Arc::new(RoomHandles {
+                ingest,
                 broadcast: broadcast.clone(),
-            };
+            });
             rooms.insert(room_id.to_owned(), handles.clone());
-            (handles, Some((ingest_rx, broadcast)))
+            room::spawn(
+                ingest_rx,
+                broadcast,
+                state.db.clone(),
+                Arc::downgrade(&state.rooms),
+                state.compact_every,
+                room_id.to_owned(),
+            );
+            handles
         }
     };
-
-    if let Some((ingest_rx, broadcast)) = spawn_channels {
-        let db_path = state.db_path.clone();
-        let room_id_owned = room_id.to_owned();
-        let persist = PersistFn(Arc::new(move |bytes: &[u8]| {
-            let db = store::open(&db_path)?;
-            store::save_snapshot(&db, &room_id_owned, bytes)
-        }));
-        room::spawn(
-            ingest_rx,
-            broadcast,
-            persisted_snapshot.clone(),
-            persist,
-            state.compact_every,
-            room_id.to_owned(),
-        );
-    }
 
     // Subscribe before the snapshot request so changes during the handshake
     // are either already in the snapshot or delivered over this subscription.
@@ -218,7 +205,7 @@ async fn join_room(
 /// One connected peer: reader + writer halves over the tagged-frame protocol.
 async fn run_connection(
     socket: WebSocket,
-    handles: RoomHandles,
+    handles: Arc<RoomHandles>,
     peer: PeerId,
     snapshot: Vec<u8>,
     mut broadcast_rx: room::RoomBroadcast,
@@ -239,9 +226,9 @@ async fn run_connection(
     // silently dropping its edits on the floor.
     let welcome = wrap(
         TAG_WELCOME,
-        serde_json::to_vec(&json!({ "read_only": read_only, "ordered_updates": true }))
-            .unwrap_or_default()
-            .as_slice(),
+        json!({ "read_only": read_only, "ordered_updates": true })
+            .to_string()
+            .as_bytes(),
     );
     if sink.send(Message::Binary(welcome.into())).await.is_err() {
         return;
@@ -250,7 +237,7 @@ async fn run_connection(
     let writer_peer = peer.clone();
     // Connection-local outbound lane: pings echo here without touching the room
     // actor, so liveness works even while a peer is idle.
-    let (local_out_tx, mut local_out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+    let (local_out_tx, mut local_out_rx) = mpsc::channel::<Message>(16);
     let writer = async move {
         loop {
             tokio::select! {
@@ -295,18 +282,31 @@ async fn run_connection(
         while let Some(message) = stream.next().await {
             let Ok(message) = message else { break };
             match message {
-                Message::Binary(bytes) if bytes.len() >= 2 => match bytes[0] {
+                Message::Binary(bytes) if !bytes.is_empty() => match bytes[0] {
                     TAG_BATCH => {
-                        let send = ingest.send(RoomMsg::Batch {
-                            peer: peer.clone(),
-                            bytes: bytes[1..].to_vec(),
-                        });
-                        if send.await.is_err() {
+                        if read_only {
+                            log::warn!("peer {peer:?} attempted to edit a read-only room");
+                            continue;
+                        }
+                        let (reply, result) = oneshot::channel();
+                        if ingest
+                            .send(RoomMsg::Batch {
+                                peer: peer.clone(),
+                                bytes: bytes[1..].to_vec(),
+                                reply,
+                            })
+                            .await
+                            .is_err()
+                            || !matches!(result.await, Ok(Ok(())))
+                        {
                             break;
                         }
                     }
                     TAG_PRESENCE => {
-                        let json = String::from_utf8_lossy(&bytes[1..]).to_string();
+                        let Ok(json) = String::from_utf8(bytes[1..].to_vec()) else {
+                            log::warn!("peer {peer:?} sent presence with invalid UTF-8");
+                            continue;
+                        };
                         let send = ingest.send(RoomMsg::Presence {
                             peer: peer.clone(),
                             json,
@@ -323,7 +323,11 @@ async fn run_connection(
                     // while idle.
                     TAG_PING => {
                         let pong = wrap(TAG_PONG, &bytes[1..]);
-                        if local_out_tx.send(Message::Binary(pong.into())).is_err() {
+                        if local_out_tx
+                            .send(Message::Binary(pong.into()))
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -337,6 +341,7 @@ async fn run_connection(
     tokio::select! {
         () = writer => {}
         () = reader => {}
+        () = handles.ingest.closed() => {}
     }
     log::info!("peer {peer:?} left");
 }
@@ -365,6 +370,17 @@ pub(crate) mod tests {
             path,
             room::DEFAULT_COMPACT_EVERY_BATCHES,
         )?))
+    }
+
+    #[test]
+    fn only_one_relay_owns_a_database() -> Result<(), Box<dyn std::error::Error>> {
+        let first = test_state()?;
+        let path = first.db_path().to_path_buf();
+        assert!(RelayState::open(path.clone(), usize::MAX).is_err());
+        drop(first);
+        let reopened = RelayState::open(path, usize::MAX)?;
+        assert!(reopened.db_path().is_file());
+        Ok(())
     }
 
     #[tokio::test]
@@ -496,9 +512,80 @@ mod ws_e2e_tests {
         use loro::LoroDoc;
         let doc = LoroDoc::new();
         let map = doc.get_map("proof");
-        let _ = map.insert(marker, marker);
+        map.insert(marker, marker)?;
         doc.commit();
         Ok(doc.export(ExportMode::all_updates())?)
+    }
+
+    #[tokio::test]
+    async fn corrupt_checkpoint_refuses_joins_until_repaired()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let state = test_state()?;
+        state
+            .db
+            .run(|db| {
+                store::insert_room(db, "damaged", "edit", "view")?;
+                store::checkpoint(db, "damaged", b"damaged")
+            })
+            .await?;
+        for _ in 0..2 {
+            match join_room(&state, "damaged").await {
+                Err(error) => assert!(error.contains("Invalid room checkpoint"), "{error}"),
+                Ok(_) => return Err("Corrupt checkpoint admitted a peer".into()),
+            }
+        }
+        state
+            .db
+            .run(|db| {
+                let bytes = LoroDoc::new()
+                    .export(ExportMode::Snapshot)
+                    .map_err(|error| error.to_string())?;
+                store::checkpoint(db, "damaged", &bytes)
+            })
+            .await?;
+        let (_, snapshot, _) = join_room(&state, "damaged").await?;
+        assert_eq!(snapshot[0], TAG_SNAPSHOT);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_append_stays_out_of_live_and_reopened_rooms()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let state = test_state()?;
+        state
+            .db
+            .run(|db| {
+                store::insert_room(db, "test", "edit", "view")?;
+                db.execute_batch(
+                    "CREATE TRIGGER reject_batch BEFORE INSERT ON room_updates
+                BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;",
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await?;
+        let (handles, _, mut broadcast) = join_room(&state, "test").await?;
+        let (reply, result) = oneshot::channel();
+        handles
+            .ingest
+            .send(RoomMsg::Batch {
+                peer: PeerId::mint(),
+                bytes: sample_batch("uncommitted")?,
+                reply,
+            })
+            .await?;
+        assert!(result.await?.is_err());
+        let (_, snapshot, _) = join_room(&state, "test").await?;
+        assert!(matches!(
+            broadcast.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        let mirror = LoroDoc::new();
+        mirror.import(&snapshot[1..])?;
+        assert!(mirror.get_map("proof").get("uncommitted").is_none());
+        let disk = store::Connection::open(state.db_path())?;
+        let (recovered, _) = store::restore(&disk, "test")?;
+        assert!(recovered.get_map("proof").get("uncommitted").is_none());
+        Ok(())
     }
 
     #[tokio::test]
@@ -530,6 +617,10 @@ mod ws_e2e_tests {
         ))
         .await?;
 
+        // A payload-free heartbeat is also a barrier behind A's committed batch.
+        a_tx.send(Message::Binary(vec![TAG_PING].into())).await?;
+        assert_eq!(next_binary(&mut a_rx).await?, vec![TAG_PONG]);
+
         // Peer B joins later and receives a snapshot containing A's batch.
         let (mut b_tx, mut b_rx) = connect(addr, &room_id, &token).await?;
         let snapshot = next_binary(&mut b_rx).await?;
@@ -551,6 +642,11 @@ mod ws_e2e_tests {
         let fanout = next_binary(&mut a_rx).await?;
         assert_eq!(fanout[0], TAG_BATCH);
         assert!(String::from_utf8_lossy(&fanout[1..]).contains("from-b"));
+
+        let disk = store::Connection::open(state.db_path())?;
+        let (recovered, _) = store::restore(&disk, &room_id)?;
+        assert!(recovered.get_map("proof").get("from-a").is_some());
+        assert!(recovered.get_map("proof").get("from-b").is_some());
 
         // Presence is forwarded to the other peer only.
         a_tx.send(Message::Binary(

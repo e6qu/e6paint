@@ -9,6 +9,8 @@ use std::{
 use web_time::{Duration, Instant};
 
 #[cfg(target_arch = "wasm32")]
+use e6_collab::session::{Action as SessionAction, Event as SessionEvent, Phase, transition};
+#[cfg(target_arch = "wasm32")]
 use e6_collab::{self, Backoff, ClientIdentity, SendThrottle, frame, presence_json};
 use e6_doc::{BoardDoc, ElementSpec};
 use e6_editor::{Selection, Tool, gesture, resize};
@@ -46,7 +48,7 @@ pub use capture::ScreenshotScope;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::gfx::{FrameJob, Gfx, VelloCallback};
-use crate::storage;
+use crate::storage::{self, recovery};
 
 /// Exponential-moving-average weight for the frame-time readout.
 const FRAME_EMA_WEIGHT: f32 = 0.1;
@@ -68,6 +70,7 @@ struct RemoteCursor {
     name: String,
     color: u32,
     at: Point,
+    seen: Instant,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -88,6 +91,8 @@ struct CollabSession {
     relay_http_base: String,
     sent: Option<e6_doc::UpdateCursor>,
     ordered_updates: bool,
+    phase: Phase,
+    handshake_started: Instant,
     presence_throttle: SendThrottle,
     backoff: Backoff,
     /// When due, retry the socket connection.
@@ -151,11 +156,9 @@ impl CameraTween {
     }
 }
 
-/// Only an empty store permits a first-run seed.
-#[cfg(target_arch = "wasm32")]
 enum RestoreOutcome {
     Restored(BoardDoc),
-    Empty,
+    Missing { copy: bool },
     Failed(String),
 }
 
@@ -261,9 +264,8 @@ pub struct BoardApi {
     show_grid: bool,
     /// A committed gesture is not yet autosaved.
     dirty: bool,
+    recovery: recovery::Gate,
     restore_error: Option<String>,
-    #[cfg(target_arch = "wasm32")]
-    restoring: bool,
     #[cfg(target_arch = "wasm32")]
     save_result: Arc<Mutex<Option<Result<(), String>>>>,
     #[cfg(target_arch = "wasm32")]
@@ -341,13 +343,11 @@ impl E6App {
             // and no local board restore may interfere with it. Local web sessions
             // seed from the restore verdict (Empty) so a saved board never flashes
             // the demo first.
+            app.recovery = recovery::Gate::Loading;
             #[cfg(not(target_arch = "wasm32"))]
             app.restore_native();
             #[cfg(target_arch = "wasm32")]
-            {
-                app.restoring = true;
-                app.restore_web();
-            }
+            app.restore_web();
         }
         #[cfg(target_arch = "wasm32")]
         app.setup_file_picker();
@@ -447,9 +447,8 @@ impl BoardApi {
             pinching: false,
             show_grid: true,
             dirty: false,
+            recovery: recovery::Gate::Ready,
             restore_error: None,
-            #[cfg(target_arch = "wasm32")]
-            restoring: false,
             #[cfg(target_arch = "wasm32")]
             save_result: Arc::new(Mutex::new(None)),
             #[cfg(target_arch = "wasm32")]
@@ -645,17 +644,7 @@ impl BoardApi {
             } else {
                 storage::web::load_snapshot(copy.as_deref()).await
             };
-            let outcome = match loaded {
-                Ok(Some(bytes)) => match BoardDoc::from_snapshot(&bytes) {
-                    Ok(doc) => RestoreOutcome::Restored(doc),
-                    Err(err) => RestoreOutcome::Failed(err.to_string()),
-                },
-                Ok(None) if copy.is_some() => RestoreOutcome::Failed(
-                    "This editable demo copy is unavailable on this device".into(),
-                ),
-                Ok(None) => RestoreOutcome::Empty,
-                Err(err) => RestoreOutcome::Failed(err),
-            };
+            let outcome = Self::decode_restore(loaded, copy.is_some());
             match inbox.lock() {
                 Ok(mut slot) => *slot = Some(outcome),
                 Err(err) => log::error!("restore queue unavailable: {err}"),
@@ -739,25 +728,69 @@ impl BoardApi {
         Ok(())
     }
 
+    fn decode_restore(result: Result<Option<Vec<u8>>, String>, copy: bool) -> RestoreOutcome {
+        match result {
+            Ok(Some(bytes)) => match BoardDoc::from_snapshot(&bytes) {
+                Ok(doc) => RestoreOutcome::Restored(doc),
+                Err(error) => RestoreOutcome::Failed(error.to_string()),
+            },
+            Ok(None) => RestoreOutcome::Missing { copy },
+            Err(error) => RestoreOutcome::Failed(error),
+        }
+    }
+
+    fn apply_restore(&mut self, outcome: RestoreOutcome) {
+        let event = match &outcome {
+            RestoreOutcome::Restored(_) => recovery::Event::Loaded,
+            RestoreOutcome::Missing { copy: false } => recovery::Event::MissingPrimary,
+            RestoreOutcome::Missing { copy: true } => recovery::Event::MissingCopy,
+            RestoreOutcome::Failed(_) => recovery::Event::Failed,
+        };
+        let (gate, effect) = recovery::transition(self.recovery, event);
+        self.recovery = gate;
+        match (effect, outcome) {
+            (recovery::Effect::Install, RestoreOutcome::Restored(doc)) => self.replace_doc(doc),
+            (recovery::Effect::Seed, RestoreOutcome::Missing { copy: false }) => {
+                self.load_demo_board_if_unseeded()
+            }
+            (recovery::Effect::Protect, RestoreOutcome::Failed(error)) => {
+                self.restore_error = Some(error)
+            }
+            (recovery::Effect::Protect, RestoreOutcome::Missing { copy: true }) => {
+                self.restore_error =
+                    Some("This editable demo copy is unavailable on this device".into());
+            }
+            (recovery::Effect::Ignore, _) => {}
+            _ => self.fail("Recovery returned an action that does not match the snapshot read"),
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn restore_native(&mut self) {
         let path = storage::native::board_path();
-        match storage::native::load(&path) {
-            Ok(Some(bytes)) => match BoardDoc::from_snapshot(&bytes) {
-                Ok(doc) => {
-                    log::info!("restored board from {}", path.display());
-                    self.replace_doc(doc);
-                }
-                Err(err) => self.restore_error = Some(format!("{} ({err})", path.display())),
-            },
-            Ok(None) => self.load_demo_board_if_unseeded(),
-            Err(err) => self.restore_error = Some(format!("{} ({err})", path.display())),
+        let outcome = match Self::decode_restore(storage::native::load(&path), false) {
+            RestoreOutcome::Failed(error) => {
+                RestoreOutcome::Failed(format!("{} ({error})", path.display()))
+            }
+            outcome => outcome,
+        };
+        self.apply_restore(outcome);
+    }
+
+    fn reset_recovery(&mut self) -> Result<(), String> {
+        let (gate, effect) = recovery::transition(self.recovery, recovery::Event::Reset);
+        if effect != recovery::Effect::Reset {
+            return Err("Wait for the board to finish loading before resetting data".into());
         }
+        self.recovery = gate;
+        self.restore_error = None;
+        Ok(())
     }
 
     /// Push a committed gesture's snapshot to local storage at most once concurrently.
     fn autosave(&mut self) {
-        if self.restore_error.is_some() {
+        let (_, effect) = recovery::transition(self.recovery, recovery::Event::Autosave);
+        if effect != recovery::Effect::Write {
             return;
         }
         let snapshot = match self.doc.snapshot() {
@@ -776,7 +809,7 @@ impl BoardApi {
         {
             let path = storage::native::board_path();
             if let Err(err) = storage::native::save(&path, &snapshot) {
-                log::error!("autosave to {} failed: {err}", path.display());
+                self.fail(format!("Autosave to {} failed: {err}", path.display()));
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -1303,8 +1336,9 @@ impl BoardApi {
         doc.commit();
         // Keep initialization metadata out of the user's undo stack.
         let bytes = doc.snapshot().map_err(|e| e.to_string())?;
-        self.replace_doc(BoardDoc::from_snapshot(&bytes).map_err(|e| e.to_string())?);
-        self.restore_error = None;
+        let cleared = BoardDoc::from_snapshot(&bytes).map_err(|e| e.to_string())?;
+        self.reset_recovery()?;
+        self.replace_doc(cleared);
         self.hud.notice = None;
         self.chrome = Chrome::default();
         self.last_preferences = None;
@@ -1733,7 +1767,10 @@ impl BoardApi {
             HudCommand::ClearLocal => self.fail("Use reset_local with confirmation"),
             HudCommand::ToggleTheme => self.chrome.dark = !self.chrome.dark,
             HudCommand::Reset => {
-                self.restore_error = None;
+                if let Err(message) = self.reset_recovery() {
+                    self.fail(message);
+                    return;
+                }
                 self.hud.notice = None;
                 self.replace_doc(BoardDoc::new());
                 if !self.room_first {
@@ -2277,6 +2314,8 @@ impl BoardApi {
             relay_http_base: self.relay_http_base.clone(),
             sent: None,
             ordered_updates: false,
+            phase: transition(Phase::Disconnected, SessionEvent::Connect).0,
+            handshake_started: Instant::now(),
             presence_throttle: SendThrottle::default(),
             backoff: Backoff::default(),
             reconnect_at: None,
@@ -2302,6 +2341,8 @@ impl BoardApi {
         match flow.reconnect(&url) {
             Ok(transport) => {
                 session.transport = Some(transport);
+                session.phase = transition(session.phase, SessionEvent::Connect).0;
+                session.handshake_started = Instant::now();
                 session.sent = None;
                 session.ordered_updates = false;
                 session.last_ping_sent = None;
@@ -2325,7 +2366,9 @@ impl BoardApi {
         if self.links.waiting_for_room {
             return false;
         }
-        let Some(session) = self.collab.as_mut().filter(|session| !session.read_only) else {
+        let Some(session) = self.collab.as_mut().filter(|session| {
+            transition(session.phase, SessionEvent::Send).1 == SessionAction::Push
+        }) else {
             return true;
         };
         let Some(transport) = session
@@ -2338,8 +2381,7 @@ impl BoardApi {
         match self.doc.updates_after(session.sent.as_ref()) {
             Ok(Some((batch, version))) => {
                 if let Err(error) = transport.send(frame::wrap(frame::TAG_BATCH, &batch)) {
-                    log::error!("sync push failed: {error}");
-                    self.notify("Sync failed. Retrying…");
+                    self.retry_room(format!("Could not send board changes: {error}"));
                     return false;
                 }
                 session.sent = session.ordered_updates.then_some(version);
@@ -2360,117 +2402,198 @@ impl BoardApi {
         self.hud.notice_until = Some(Instant::now() + Duration::from_secs(8));
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn retry_room(&mut self, message: impl Into<String>) {
+        let Some(session) = self.collab.as_mut() else {
+            return;
+        };
+        if session.transport.take().is_none() {
+            return;
+        }
+        session.phase = transition(session.phase, SessionEvent::Disconnect).0;
+        session.remote_cursors.clear();
+        let delay = session.backoff.fail();
+        session.reconnect_at = Some(Instant::now() + delay);
+        let message = message.into();
+        log::warn!(
+            "room {}: {message}; reconnecting in {delay:?}",
+            session.room.room_id
+        );
+        self.notify(format!("{message}. Reconnecting…"));
+    }
+
     /// Apply one inbound socket event.
     #[cfg(target_arch = "wasm32")]
     fn handle_ws_event(&mut self, event: crate::collab_ws::WsEvent) {
+        use crate::collab_ws::WsEvent;
         match event {
-            crate::collab_ws::WsEvent::Failed(message) => {
-                self.notify(format!("share failed: {message}"));
-            }
-            crate::collab_ws::WsEvent::Open => {
-                if let Some(session) = self.collab.as_mut() {
-                    session.backoff.reset();
-                }
-            }
-            crate::collab_ws::WsEvent::Frame(bytes) => {
+            WsEvent::Failed(message) => self.notify(format!("Could not join the room: {message}")),
+            WsEvent::Closed => self.retry_room("Connection to the room closed"),
+            WsEvent::Frame(bytes) => {
+                let Some(session) = self
+                    .collab
+                    .as_mut()
+                    .filter(|session| session.transport.is_some())
+                else {
+                    return;
+                };
                 let Some((tag, payload)) = frame::unwrap(&bytes) else {
+                    self.retry_room("The relay sent an empty frame");
                     return;
                 };
                 match tag {
                     frame::TAG_PONG => {
-                        let session = self.collab.as_mut();
-                        if let Some(session) = session {
-                            session.last_pong_at = Some(Instant::now());
+                        session.last_pong_at = Some(Instant::now());
+                    }
+                    frame::TAG_SNAPSHOT => {
+                        let (next, action) =
+                            transition(session.phase, SessionEvent::SnapshotApplied);
+                        if action != SessionAction::Accept {
+                            self.retry_room("The relay sent an unexpected board snapshot");
+                            return;
                         }
+                        if let Err(error) = self.doc.merge_snapshot(payload) {
+                            self.retry_room(format!("Could not apply the room snapshot: {error}"));
+                            return;
+                        }
+                        session.phase = next;
+                        log::info!("board snapshot applied ({} bytes)", payload.len());
                     }
                     frame::TAG_WELCOME => {
-                        let (read_only, ordered_updates) =
-                            match serde_json::from_slice::<Welcome>(payload) {
-                                Ok(welcome) => (welcome.read_only, welcome.ordered_updates),
-                                Err(error) => {
-                                    self.notify(format!(
-                                        "Could not read the relay welcome: {error}"
-                                    ));
-                                    return;
-                                }
-                            };
-                        let session = self.collab.as_mut();
-                        if let Some(session) = session {
-                            if session.read_only && !read_only {
-                                self.gesture.tool = Tool::Select;
+                        let welcome = match serde_json::from_slice::<Welcome>(payload) {
+                            Ok(welcome) => welcome,
+                            Err(error) => {
+                                self.retry_room(format!(
+                                    "Could not read the relay welcome: {error}"
+                                ));
+                                return;
                             }
-                            session.read_only = read_only;
-                            session.ordered_updates = ordered_updates;
-                            if !read_only {
-                                self.dirty = true;
-                            }
-                            if session.room.read_token.is_some() && self.copy_on_join {
-                                self.copy_on_join = false;
-                                self.copy_link(false);
-                            }
+                        };
+                        let event = if welcome.read_only {
+                            SessionEvent::ReadWelcome
+                        } else {
+                            SessionEvent::WriteWelcome
+                        };
+                        let (next, action) = transition(session.phase, event);
+                        if action != SessionAction::Accept {
+                            self.retry_room(
+                                "The relay granted access before a valid room snapshot",
+                            );
+                            return;
                         }
-                        if read_only {
+                        session.phase = next;
+                        session.backoff.reset();
+                        if session.read_only && !welcome.read_only {
+                            self.gesture.tool = Tool::Select;
+                        }
+                        session.read_only = welcome.read_only;
+                        session.ordered_updates = welcome.ordered_updates;
+                        self.dirty |= !welcome.read_only;
+                        if self.links.waiting_for_room {
+                            self.links.waiting_for_room = false;
+                            self.fitted = false;
+                        }
+                        let copy = self.copy_on_join && session.room.read_token.is_some();
+                        self.notify(if welcome.read_only {
                             log::info!("view-only session");
-                            self.notify("view-only session");
+                            "view-only session"
+                        } else {
+                            "connected to the room"
+                        });
+                        if copy {
+                            self.copy_on_join = false;
+                            self.copy_link(false);
                         }
                     }
-                    frame::TAG_SNAPSHOT | frame::TAG_BATCH => {
-                        if let Err(error) = self.doc.apply_remote(payload) {
-                            self.fail(format!("Could not apply room update: {error}"));
-                        } else if tag == frame::TAG_SNAPSHOT {
-                            if self.links.waiting_for_room {
-                                self.links.waiting_for_room = false;
-                                self.fitted = false;
-                            }
-                            log::info!("board snapshot applied ({} bytes)", payload.len());
+                    frame::TAG_BATCH => {
+                        if !session.phase.is_ready() {
+                            self.retry_room("The relay sent board changes before granting access");
+                            return;
+                        }
+                        let result = if session.ordered_updates {
+                            self.doc.apply_ordered_remote(payload)
+                        } else {
+                            self.doc.apply_remote(payload)
+                        };
+                        if let Err(error) = result {
+                            self.retry_room(format!("Could not apply a room update: {error}"));
                         } else {
                             log::info!("remote board update applied ({} bytes)", payload.len());
                         }
                     }
-                    frame::TAG_PRESENCE => match e6_collab::presence_from_json(payload) {
-                        Ok(update) => {
-                            let peer = update.identity.peer;
-                            let name = update.identity.name;
-                            let at = update.cursor;
-                            let color = update.identity.color;
-                            let session = self.collab.as_mut();
-                            let Some(session) = session else { return };
-                            if session.identity.peer == peer {
-                                return;
-                            }
-                            let cursors = &mut session.remote_cursors;
-                            if let Some(slot) =
-                                cursors.iter_mut().find(|cursor| cursor.peer == peer)
-                            {
-                                slot.at = at;
-                                slot.name = name;
-                            } else {
-                                cursors.push(RemoteCursor {
+                    frame::TAG_PRESENCE if session.phase.is_ready() => {
+                        match e6_collab::presence_from_json(payload) {
+                            Ok(update) => {
+                                let peer = update.identity.peer;
+                                let name = update.identity.name;
+                                let at = update.cursor;
+                                let color = update.identity.color;
+                                let seen = Instant::now();
+                                if session.identity.peer == peer {
+                                    return;
+                                }
+                                let cursors = &mut session.remote_cursors;
+                                let cursor = RemoteCursor {
                                     peer,
                                     name,
                                     color,
                                     at,
-                                });
+                                    seen,
+                                };
+                                if let Some(slot) = cursors
+                                    .iter_mut()
+                                    .find(|existing| existing.peer == cursor.peer)
+                                {
+                                    *slot = cursor;
+                                } else {
+                                    cursors.push(cursor);
+                                }
                             }
+                            Err(err) => log::error!("{err}"),
                         }
-                        Err(err) => log::error!("{err}"),
-                    },
+                    }
                     _ => {}
                 }
             }
-            crate::collab_ws::WsEvent::Closed => {
-                let (room_id, delay) = {
-                    let Some(session) = self.collab.as_mut() else {
-                        return;
-                    };
-                    let delay = session.backoff.fail();
-                    session.reconnect_at = Some(Instant::now() + delay);
-                    session.transport = None;
-                    (session.room.room_id.clone(), delay)
-                };
-                log::warn!("room {room_id} socket closed; reconnecting in {delay:?}");
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn room_liveness(&mut self, now: Instant) -> Option<String> {
+        const PING_INTERVAL: Duration = Duration::from_secs(5);
+        const ROOM_TIMEOUT: Duration = Duration::from_secs(15);
+        let session = self.collab.as_mut()?;
+        session
+            .remote_cursors
+            .retain(|cursor| now.duration_since(cursor.seen) < ROOM_TIMEOUT);
+        let transport = session.transport.as_ref()?;
+        if !session.phase.is_ready() {
+            return (now.duration_since(session.handshake_started) >= ROOM_TIMEOUT)
+                .then(|| "Timed out waiting for the room snapshot and access grant".into());
+        }
+        if e6_collab::pong_timed_out(
+            session.last_ping_sent,
+            session.last_pong_at,
+            now,
+            ROOM_TIMEOUT,
+        ) {
+            return Some("The room stopped responding".into());
+        }
+        if !transport.is_open() {
+            return Some("Connection to the room closed".into());
+        }
+        if e6_collab::ping_due(
+            session.last_ping_sent,
+            session.last_pong_at,
+            now,
+            PING_INTERVAL,
+        ) {
+            session.last_ping_sent = Some(now);
+            if let Err(error) = transport.send(frame::wrap(frame::TAG_PING, &[0])) {
+                return Some(format!("Could not reach the room: {error}"));
             }
         }
+        None
     }
 
     /// Center of the canvas in world space.
@@ -3044,10 +3167,11 @@ impl BoardApi {
         let Some(session) = self.collab.as_mut() else {
             return;
         };
-        if !session
-            .transport
-            .as_ref()
-            .is_some_and(|transport| transport.is_open())
+        if !session.phase.is_ready()
+            || !session
+                .transport
+                .as_ref()
+                .is_some_and(|transport| transport.is_open())
             || !session.presence_throttle.ready(now)
         {
             return;
@@ -4566,7 +4690,7 @@ impl BoardApi {
         self.hud.total_elements = self.doc.with_elements(<[Element]>::len);
         self.hud.selected_elements = self.selection.len();
         #[cfg(target_arch = "wasm32")]
-        if !self.restoring {
+        if self.recovery != recovery::Gate::Loading {
             self.update_screen_reader_announcement();
         }
 
@@ -4579,21 +4703,12 @@ impl BoardApi {
                 .lock()
                 .ok()
                 .and_then(|mut slot| slot.take());
-            if restored.is_some() {
-                self.restoring = false;
+            if let Some(outcome) = restored {
+                self.apply_restore(outcome);
             }
-            if self.restoring {
+            if self.recovery == recovery::Gate::Loading {
                 ui.centered_and_justified(|ui| ui.spinner());
                 return;
-            }
-            match restored {
-                Some(RestoreOutcome::Restored(doc)) => {
-                    log::info!("restored board from OPFS");
-                    self.replace_doc(doc);
-                }
-                Some(RestoreOutcome::Failed(err)) => self.restore_error = Some(err),
-                Some(RestoreOutcome::Empty) => self.load_demo_board_if_unseeded(),
-                None => {}
             }
             let saved = self
                 .save_result
@@ -4621,7 +4736,6 @@ impl BoardApi {
             && let Some(transport) = flow.take_transport()
         {
             log::info!("collab session joined");
-            self.notify("connected to the room");
             self.build_session(transport);
         }
         #[cfg(target_arch = "wasm32")]
@@ -4645,45 +4759,8 @@ impl BoardApi {
             for event in events {
                 self.handle_ws_event(event);
             }
-            // Liveness heartbeat: ping on an interval; a ping without a pong
-            // inside the timeout means the transport is dead (no OS-level error
-            // fires for half-open sockets), so force a reconnect.
-            if let Some(session) = self.collab.as_mut()
-                && session.transport.as_ref().is_some_and(|t| t.is_open())
-            {
-                let now = Instant::now();
-                const PING_INTERVAL: Duration = Duration::from_secs(5);
-                const PONG_TIMEOUT: Duration = Duration::from_secs(15);
-                let ping_due = e6_collab::ping_due(
-                    session.last_ping_sent,
-                    session.last_pong_at,
-                    now,
-                    PING_INTERVAL,
-                );
-                if ping_due {
-                    session.last_ping_sent = Some(now);
-                    let frame = frame::wrap(frame::TAG_PING, &[]);
-                    if let Some(transport) = session.transport.as_ref()
-                        && let Err(err) = transport.send(frame)
-                    {
-                        log::error!("ping send failed: {err}");
-                        let delay = session.backoff.fail();
-                        session.transport = None;
-                        session.reconnect_at = Some(now + delay);
-                    }
-                }
-                let stale = e6_collab::pong_timed_out(
-                    session.last_ping_sent,
-                    session.last_pong_at,
-                    now,
-                    PONG_TIMEOUT,
-                );
-                if stale {
-                    log::warn!("connection lost (no pong); reconnecting");
-                    let delay = session.backoff.fail();
-                    session.transport = None;
-                    session.reconnect_at = Some(now + delay);
-                }
+            if let Some(message) = self.room_liveness(Instant::now()) {
+                self.retry_room(message);
             }
 
             // Auto-reconnect: when a dropped session's retry window elapses, reopen the

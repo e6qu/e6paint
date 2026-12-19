@@ -259,3 +259,63 @@ test("reconnecting catches up with the room and keeps the working camera", async
   expect((await read(page)).view).toMatchObject({ center: view.center, zoom: view.zoom });
   await peer.close();
 });
+
+test("reconnect holds offline edits until the new write grant", async ({ page, context, request }) => {
+  const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  const url = `/?room=${room.room_id}&token=${room.token}`;
+  const sockets = [];
+  let releaseWelcome;
+  let earlyBatches = 0;
+  let reconnectSnapshot = false;
+  await page.routeWebSocket(/\/ws\//, socket => {
+    sockets.push(socket);
+    const reconnect = sockets.length === 2;
+    const upstream = socket.connectToServer();
+    if (reconnect) {
+      socket.onMessage(message => {
+        if (typeof message !== "string" && message[0] === 1 && releaseWelcome) earlyBatches++;
+        upstream.send(message);
+      });
+      upstream.onMessage(message => {
+        if (typeof message !== "string" && message[0] === 4) {
+          releaseWelcome = () => {
+            releaseWelcome = undefined;
+            socket.send(message);
+          };
+        } else {
+          if (typeof message !== "string" && message[0] === 3) reconnectSnapshot = true;
+          socket.send(message);
+        }
+      });
+    }
+  });
+
+  const send = (target, command) => target.evaluate(cmd => window.e6paint.command(cmd), command);
+  const read = target => send(target, { op: "read" });
+  const open = async target => {
+    const log = collector(target);
+    await target.goto(url);
+    await waitPainted(target, log);
+    await expect.poll(async () => {
+      try { return (await read(target)).room?.read_only; }
+      catch (error) {
+        if (!error.message.includes("Board is loading")) throw error;
+      }
+    }).toBe(false);
+  };
+  await open(page);
+  const peer = await context.newPage();
+  await open(peer);
+  await sockets[0].close();
+  await expect.poll(() => reconnectSnapshot && Boolean(releaseWelcome)).toBe(true);
+  const { id } = await send(page, {
+    op: "create", kind: "Rect", bounds: { min: { x: 40, y: 20 }, max: { x: 100, y: 70 } },
+  });
+  await waitForFrame(page);
+  expect((await read(page)).elements.some(element => element.id === id)).toBe(true);
+  expect(earlyBatches).toBe(0);
+  expect((await read(peer)).elements.some(element => element.id === id)).toBe(false);
+  releaseWelcome();
+  await expect.poll(async () => (await read(peer)).elements.some(element => element.id === id)).toBe(true);
+  await peer.close();
+});

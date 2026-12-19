@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 impl BoardApi {
     #[cfg(target_arch = "wasm32")]
     pub(super) fn board_loading(&self) -> bool {
-        self.restoring
+        self.recovery == recovery::Gate::Loading
             || (self.room_first && (self.collab.is_none() || self.links.waiting_for_room))
     }
 

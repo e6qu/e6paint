@@ -499,7 +499,7 @@ impl BoardApi {
     }
 
     pub(super) fn publish_address(&mut self) {
-        if self.restoring
+        if self.recovery == recovery::Gate::Loading
             || self.links.disabled
             || self.links.waiting_for_room
             || self.join_flow.is_some() && self.collab.is_none()
@@ -584,7 +584,7 @@ impl BoardApi {
     }
 
     pub(super) fn follow_address(&mut self, viewport: Size) {
-        if self.links.waiting_for_room || self.restoring {
+        if self.links.waiting_for_room || self.recovery == recovery::Gate::Loading {
             return;
         }
         let Some(hash) = readAddress() else {
