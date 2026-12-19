@@ -107,7 +107,12 @@ impl BoardApi {
             PresentationEditor::Code | PresentationEditor::Motion => {
                 let code =
                     (editor == PresentationEditor::Code).then(|| draft.unwrap_or(&source.script));
-                if !self.chrome.open_motion(&source, &elements, code) {
+                if !self.chrome.open_motion(
+                    &source,
+                    &elements,
+                    code,
+                    editor == PresentationEditor::Motion,
+                ) {
                     return Err("Could not open the animation editor for this slide".into());
                 }
             }

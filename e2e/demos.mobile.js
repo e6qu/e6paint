@@ -114,7 +114,9 @@ end`;
   await expect.poll(source).toBe(draft);
   await expect.poll(async () => (await read(page)).authoring.copy_saving).toBe(false);
 
-  await open(page, page.url());
+  await page.reload();
+  await page.waitForFunction(() => window.e6paint && document.querySelector("#startup").hidden);
+  await waitForFrame(page);
   await expect.poll(source).toBe(draft);
   await command(page, { op: "toolbar", command: "Present" });
   await expect.poll(async () => (await read(page)).presentation.animation?.cue).toBe("Phone variation");

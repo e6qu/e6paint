@@ -164,7 +164,10 @@ test("save a shader variation from playback and reopen the demo copy", async ({ 
   await expect.poll(source).toContain("words=Violet Silk");
   await expect.poll(async () => (await read(page)).authoring.copy_saving).toBe(false);
 
-  await open(page, page.url());
+  const reload = collector(page);
+  await page.reload();
+  await waitPainted(page, reload);
+  await waitForFrame(page);
   await expect.poll(source).toContain("return vec3(1.0, 0.0, 1.0);");
   await toolbar(page, "Present");
   await expect.poll(async () => (await read(page)).presentation.animation?.cue).toBe("Violet Silk");
@@ -370,6 +373,18 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   await seek(page, 4000);
   expect((await read(page)).presentation.rotation).toBeCloseTo(27);
   expect((await read(page)).presentation.shear).toBeCloseTo(0.1);
+
+  await click(page, 60, 35); // Fill shaders
+  await click(page, 330, 562);
+  await page.keyboard.press(modKey + "+a");
+  const savedVariation = "return vec4(0.0, 0.0, 1.0, input.a);";
+  await page.keyboard.type(savedVariation);
+  await click(page, 403, 737); // Edit saved fill
+  await expect.poll(async () => (await read(page)).presentation.index).toBeNull();
+  await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
+  expect(await appearance()).toEqual(saved);
+  await click(page, 296, 729); // Save fill
+  await expect.poll(async () => (await appearance()).layers[0].source).toBe(savedVariation);
 });
 
 test("compound masks clip operand shader evaluation and preserve authored styles", async ({ page }) => {

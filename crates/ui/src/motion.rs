@@ -30,7 +30,7 @@ pub(super) fn code_action(source: &str) -> Option<&'static str> {
 
 impl Chrome {
     pub(super) fn edit_motion(&mut self, source: &Element, view: &BoardView<'_>) {
-        self.open_motion(source, view.elements, None);
+        self.open_motion(source, view.elements, None, false);
     }
 
     pub fn open_motion(
@@ -38,6 +38,7 @@ impl Chrome {
         source: &Element,
         elements: &[Element],
         code: Option<&str>,
+        force_timeline: bool,
     ) -> bool {
         let frames = visible_frames(elements);
         let Some(target) = frames
@@ -75,11 +76,8 @@ impl Chrome {
         }
         let text = code.unwrap_or(&source.script);
         self.studio = (code.is_some() || !text.is_empty()).then(|| {
-            crate::timeline::Studio::new(
-                &moves,
-                text,
-                code.is_some() || code_action(text).is_some(),
-            )
+            let code = code.is_some() || (!force_timeline && code_action(text).is_some());
+            crate::timeline::Studio::new(&moves, text, code)
         });
         self.button_editor = Some((source.id, moves));
         self.motion_index = 0;
