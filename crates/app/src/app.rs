@@ -2417,11 +2417,13 @@ impl BoardApi {
                     frame::TAG_SNAPSHOT | frame::TAG_BATCH => {
                         if let Err(error) = self.doc.apply_remote(payload) {
                             self.fail(format!("Could not apply room update: {error}"));
-                        } else {
-                            if tag == frame::TAG_SNAPSHOT && self.links.waiting_for_room {
+                        } else if tag == frame::TAG_SNAPSHOT {
+                            if self.links.waiting_for_room {
                                 self.links.waiting_for_room = false;
                                 self.fitted = false;
                             }
+                            log::info!("board snapshot applied ({} bytes)", payload.len());
+                        } else {
                             log::info!("remote board update applied ({} bytes)", payload.len());
                         }
                     }

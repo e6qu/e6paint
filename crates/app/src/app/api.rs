@@ -405,9 +405,7 @@ impl BoardApi {
         use BoardCommand::*;
         use HudCommand as H;
         #[cfg(target_arch = "wasm32")]
-        if self.restoring
-            || (self.room_first && (self.collab.is_none() || self.links.waiting_for_room))
-        {
+        if self.board_loading() {
             return Err("Board is loading".into());
         }
         #[cfg(target_arch = "wasm32")]

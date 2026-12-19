@@ -4,9 +4,15 @@ use e6_scene::appearance::Appearance;
 use serde_json::{Value, json};
 
 impl BoardApi {
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn board_loading(&self) -> bool {
+        self.restoring
+            || (self.room_first && (self.collab.is_none() || self.links.waiting_for_room))
+    }
+
     pub(super) fn can_author(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
-        if (self.room_first && self.links.waiting_for_room)
+        if self.board_loading()
             || self
                 .collab
                 .as_ref()
@@ -249,6 +255,20 @@ mod tests {
             ),
         })?;
         assert!((board.angle.to_degrees() - 30.).abs() < 0.001);
+
+        board.execute(BoardCommand::RehearseAppearance {
+            id: shape.into(),
+            appearance: Appearance::default(),
+        })?;
+        let shape = board.element(shape)?;
+        assert!(board.stage_has_fill(&shape));
+        board.open_fill(shape.id)?;
+        let editor = board
+            .fill_editor
+            .as_ref()
+            .ok_or("Missing rehearsed fill editor")?;
+        assert!(editor.matches_saved(shape.appearance.as_deref()));
+        assert!(editor.draft.is_empty());
         Ok(())
     }
 
