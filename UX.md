@@ -168,12 +168,16 @@ on the board. Use **Edit code** to open the slide's animation source and choose
 **Save animation** when you're done. In a temporary browser demo, either
 edit control opens a separate local copy that you can reopen from its URL
 on the same device. On the board, **Main menu → Keep editable copy** keeps
-work you've already done in a temporary demo.
+work you've already done in a temporary demo. Opening the board's motion,
+code or fill editor also starts a local copy. If the browser reports a write
+error, use **Main menu → Retry saving demo copy**.
 
 For scripted slides, **Slide code** shows the source running in the
 presentation. **Run code** tries a variation at the same playhead.
 **Edit saved code** carries the draft to its slide or button on the board.
 Use **Scenes** to find every slide, button and animation in the presentation.
+If a collaborator changes the saved action or fill while you edit, copy your
+draft and reopen the editor to review their changes before saving.
 
 | Template | How to explore |
 | --- | --- |

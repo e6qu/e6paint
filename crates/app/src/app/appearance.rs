@@ -160,20 +160,21 @@ impl BoardApi {
         if !Appearance::accepts(&shape) {
             return Err("Choose a visible shape to edit its fill".into());
         }
-        self.end_editing();
         if self.present.is_some() {
             self.inspect_view();
+        } else {
+            self.keep_demo_copy()?;
         }
+        self.end_editing();
         if let Some(animation) = &mut self.animation {
             animation.code = None;
         }
-        let appearance = self
-            .preview_fills
-            .get(&id)
-            .or(shape.appearance.as_ref())
-            .map(|value| value.as_ref().clone())
-            .unwrap_or_default();
-        self.fill_editor = Some(e6_ui::FillEditor::new(id, appearance));
+        let saved = shape.appearance.as_deref().cloned().unwrap_or_default();
+        let mut editor = e6_ui::FillEditor::new(id, saved);
+        if let Some(rehearsal) = self.preview_fills.get(&id) {
+            editor.draft.clone_from(rehearsal);
+        }
+        self.fill_editor = Some(editor);
         Ok(())
     }
 
@@ -194,7 +195,12 @@ impl BoardApi {
             |draft, time| self.preview_fill(elements, shape, draft, time),
         );
         if action.edit_on_board {
-            match self.edit_presentation(Some(shape.id), PresentationEditor::Fill, None) {
+            let result = if editor.matches_saved(shape.appearance.as_deref()) {
+                self.edit_presentation(Some(shape.id), PresentationEditor::Fill, None)
+            } else {
+                Err("This fill changed while you were editing. Reopen the shape to edit the current fill.".into())
+            };
+            match result {
                 Ok(_) => {
                     if let Some(saved) = &mut self.fill_editor {
                         saved.draft = editor.draft;
@@ -277,9 +283,7 @@ impl BoardApi {
     }
 
     pub(super) fn stage_has_fill(&self, element: &Element) -> bool {
-        self.preview_fills
-            .get(&element.id)
-            .map_or_else(|| element.has_shape_fill(), |fill| !fill.is_empty())
+        element.has_shape_fill() || self.preview_fills.contains_key(&element.id)
     }
 
     fn preview_fill(
@@ -307,7 +311,7 @@ impl BoardApi {
         {
             stage.retain(|e| {
                 let shaped = if e.id == shape.id {
-                    !draft.is_empty()
+                    !draft.is_empty() || self.stage_has_fill(e)
                 } else {
                     self.stage_has_fill(e)
                 };
@@ -346,9 +350,18 @@ impl BoardApi {
         e6_editor::animation::check_fill(&draft)?;
         let (candidate, time) = self.preview_fill(elements, shape, &draft, 0)?;
         self.fills.get_mut().image(&candidate, time, 384)?;
-        self.preview_fills
-            .insert(shape.id, std::sync::Arc::new(draft));
-        self.refresh_fill_clock()
+        let draft = std::sync::Arc::new(draft);
+        self.preview_fills.insert(shape.id, draft.clone());
+        self.refresh_fill_clock()?;
+        if let Some(editor) = self
+            .fill_editor
+            .as_mut()
+            .filter(|editor| editor.id == shape.id)
+        {
+            editor.draft.clone_from(draft.as_ref());
+            editor.error = None;
+        }
+        Ok(())
     }
 
     pub(super) fn apply_preview_fills<'a>(

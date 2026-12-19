@@ -42,7 +42,7 @@ test("a fresh browser rebuilds the addressed demo object and slide without earli
     await expect.poll(async () => (await read(page)).presentation.index).toBe(2);
     expect((await read(page)).elements.length).toBe(count);
     await send(page, {op:"pan",delta:{x:84,y:-21}});
-    await expect.poll(() => hash(page)).toContain("/slide/3/at/");
+    await expect.poll(() => hash(page)).toContain(`/slide/${frames[2]}/at/`);
     await guest.goto("about:blank");
     await open(guest,page.url());
     const slide = await read(guest);
@@ -134,7 +134,7 @@ test("rehearse a draft, keep editing, save the button and author a nested slide"
   await send(page,{op:"toolbar",command:"ExitPresentation"});
   const {frames} = await send(page,{op:"insert_template", template:"UltraZoom"});
   await send(page,{op:"select",ids:[frames[2]]});
-  await expect.poll(() => hash(page)).toContain("/ultrazoom/");
+  await expect.poll(() => hash(page)).toContain(`/element/${frames[2]}`);
   await waitForFrame(page);
   await click(940,92);
   await waitForFrame(page);

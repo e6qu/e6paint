@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 impl BoardApi {
     pub(super) fn can_author(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
-        if self
-            .collab
-            .as_ref()
-            .is_some_and(|session| session.read_only)
+        if (self.room_first && self.links.waiting_for_room)
+            || self
+                .collab
+                .as_ref()
+                .is_some_and(|session| session.read_only)
         {
             return false;
         }
@@ -23,20 +24,30 @@ impl BoardApi {
         let (temporary, copy) = (false, None::<&str>);
 
         #[cfg(target_arch = "wasm32")]
-        let copy_saving =
-            copy.is_some() && (self.dirty || self.save_inflight.load(Ordering::SeqCst));
+        let (copy_saving, copy_save_error) = if copy.is_some() {
+            let finishing = self.save_result.lock().is_ok_and(|result| result.is_some());
+            (
+                self.dirty || self.save_inflight.load(Ordering::SeqCst) || finishing,
+                self.save_failure.as_deref(),
+            )
+        } else {
+            (false, None)
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        let copy_saving = false;
+        let (copy_saving, copy_save_error) = (false, None::<&str>);
 
         json!({
             "temporary_demo": temporary,
             "local_copy": copy,
             "copy_saving": copy_saving,
+            "copy_save_error": copy_save_error,
             "can_edit": self.can_author(),
             "animation_editor": self.chrome.button_editor.as_ref().map(|(id, steps)| json!({
                 "id": id, "source": self.chrome.animation_source(), "steps": steps
             })),
             "fill_editor": self.fill_editor.as_ref().map(|editor| editor.id),
+            "fill_draft": self.fill_editor.as_ref().map(|editor| &editor.draft),
+            "rehearsal_owner": self.rehearsal_owner(),
             "rehearsal_script": self.animation.as_ref().and_then(|a| a.source.as_deref())
         })
     }
@@ -137,12 +148,21 @@ mod tests {
         let saved = board.element(slide)?.script;
         let changed = saved.replace("words=Silk", "words=Silk variation");
         assert_ne!(saved, changed);
+        board.execute(BoardCommand::Toolbar {
+            command: HudCommand::ShowSlideCode,
+        })?;
         board.execute(BoardCommand::RehearseScript {
             source: changed.clone(),
         })?;
         assert_eq!(board.element(slide)?.script, saved);
         let stage_source = board.animation.as_ref().and_then(|a| a.source.as_deref());
         assert_eq!(stage_source, Some(changed.as_str()));
+        let code = board
+            .animation
+            .as_ref()
+            .and_then(|a| a.code.as_ref())
+            .ok_or("Missing playback editor")?;
+        assert_eq!(code.draft, changed);
 
         let editing = board.execute(BoardCommand::EditPresentation {
             id: None,
@@ -183,6 +203,7 @@ mod tests {
         board.execute(BoardCommand::Toolbar {
             command: HudCommand::Present,
         })?;
+        board.open_fill(shape)?;
         board.execute(BoardCommand::RehearseAppearance {
             id: shape.into(),
             appearance: appearance.clone(),
@@ -191,6 +212,11 @@ mod tests {
         let read = board.execute(get.clone())?;
         assert!(read["appearance"].is_null());
         assert_eq!(read["rehearsal"]["layers"][0]["name"], "Test fill");
+        let editor = board
+            .fill_editor
+            .as_ref()
+            .ok_or("Missing playback fill editor")?;
+        assert_eq!(editor.draft, appearance);
 
         board.execute(BoardCommand::EditPresentation {
             id: Some(shape.into()),
@@ -223,6 +249,37 @@ mod tests {
             ),
         })?;
         assert!((board.angle.to_degrees() - 30.).abs() < 0.001);
+        Ok(())
+    }
+
+    #[test]
+    fn studio_draft_cannot_overwrite_a_newer_saved_action() -> Result<(), String> {
+        let mut board = BoardApi::empty();
+        let frames = board.insert_template(Preset::ShaderLab, Scheme::Iris, false)?;
+        let slide = frames[0];
+        let saved = board.element(slide)?.script;
+        board.execute(BoardCommand::EditPresentation {
+            id: Some(slide.into()),
+            editor: PresentationEditor::Code,
+        })?;
+        board.run_hud_command(HudCommand::PreviewMoves);
+        assert_eq!(board.rehearsal_owner(), Some(slide));
+        board.exit_present();
+
+        let newer = saved.replace("words=Silk", "words=Newer");
+        board.execute(BoardCommand::SetScript {
+            id: slide.into(),
+            source: newer.clone(),
+        })?;
+        board.run_hud_command(HudCommand::SaveButton);
+        assert!(
+            board
+                .command_error
+                .as_deref()
+                .is_some_and(|error| error.contains("saved action changed"))
+        );
+        assert_eq!(board.element(slide)?.script, newer);
+        assert_eq!(board.chrome.animation_source(), Some(saved.as_str()));
         Ok(())
     }
 }

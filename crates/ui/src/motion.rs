@@ -79,6 +79,7 @@ impl Chrome {
             let code = code.is_some() || (!force_timeline && code_action(text).is_some());
             crate::timeline::Studio::new(&moves, text, code)
         });
+        self.motion_original = Some((source.script.clone(), source.button.clone()));
         self.button_editor = Some((source.id, moves));
         self.motion_index = 0;
         true
@@ -87,9 +88,27 @@ impl Chrome {
     pub fn animation_source(&self) -> Option<&str> {
         self.studio.as_ref().map(|s| s.source.as_str())
     }
+    pub fn check_motion_save(&self, source: Option<&Element>) -> Result<(), &'static str> {
+        let source = source.ok_or("The animation owner is no longer available.")?;
+        if source.hidden || source.locked {
+            return Err("Show and unlock the animation owner before saving.");
+        }
+        let (script, steps) = self
+            .motion_original
+            .as_ref()
+            .ok_or("Reopen the animation to save it.")?;
+        if *script != source.script || *steps != source.button {
+            return Err(
+                "The saved action changed. Copy your draft and reopen the editor to review the current action.",
+            );
+        }
+        Ok(())
+    }
+
     pub fn close_motion(&mut self) {
         self.studio = None;
         self.button_editor = None;
+        self.motion_original = None;
     }
 
     pub(super) fn button_dialog(
@@ -98,17 +117,26 @@ impl Chrome {
         view: &BoardView<'_>,
         cmd: &mut HudCommand,
     ) {
-        let Some((id, moves)) = &mut self.button_editor else {
+        let Some((id, _)) = &self.button_editor else {
             return;
         };
+        let id = *id;
+        let source = view.elements.iter().find(|e| e.id == id);
+        let save_error = if view.read_only {
+            Some("Read-only board")
+        } else {
+            self.check_motion_save(source).err()
+        };
         if let Some(studio) = self.studio.as_mut() {
-            if studio.dialog(ctx, *id, view, cmd, self.controls.reduced_motion) {
+            if studio.dialog(ctx, id, view, cmd, self.controls.reduced_motion, save_error) {
                 self.close_motion();
             }
             return;
         }
+        let Some((id, moves)) = &mut self.button_editor else {
+            return;
+        };
         let frames = visible_frames(view.elements);
-        let source = view.elements.iter().find(|e| e.id == *id);
         let slide = source.is_some_and(|e| e.kind == ElementKind::Frame);
         let index = &mut self.motion_index;
         let size = ctx.content_rect().size();
@@ -241,11 +269,17 @@ impl Chrome {
                         )
                         .fill(ACCENT)
                         .min_size(vec2(118., 34.));
-                        if ui.add_enabled(valid, save).clicked() {
+                        if ui
+                            .add_enabled(valid && save_error.is_none(), save)
+                            .clicked()
+                        {
                             *cmd = HudCommand::SaveButton;
                         }
                     });
                 });
+                if let Some(message) = save_error {
+                    ui.colored_label(ui.visuals().error_fg_color, message);
+                }
                 if !valid {
                     ui.colored_label(
                         ui.visuals().error_fg_color,
@@ -254,7 +288,7 @@ impl Chrome {
                 }
             });
         if close || modal.should_close() {
-            self.button_editor = None;
+            self.close_motion();
         }
     }
 }

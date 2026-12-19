@@ -300,6 +300,7 @@ pub struct Chrome {
     help_seen: bool,
     pub name_edit: Option<(ElementId, String)>,
     pub(super) motion_index: usize,
+    pub(super) motion_original: Option<(String, Vec<e6_scene::CameraStep>)>,
     pub(super) studio: Option<crate::timeline::Studio>,
     pub button_editor: Option<(ElementId, Vec<e6_scene::CameraStep>)>,
     pub category: &'static str,
@@ -344,6 +345,7 @@ pub struct BoardView<'a> {
     pub read_only: bool,
     pub in_room: bool,
     pub temporary_demo: bool,
+    pub demo_save_failed: bool,
 }
 
 impl Chrome {
@@ -502,6 +504,13 @@ impl Chrome {
                     if view.temporary_demo
                         && !view.read_only
                         && ui.button("Keep editable copy").clicked()
+                    {
+                        cmd = HudCommand::KeepDemoCopy;
+                        ui.close();
+                    }
+                    if view.demo_save_failed
+                        && !view.read_only
+                        && ui.button("Retry saving demo copy").clicked()
                     {
                         cmd = HudCommand::KeepDemoCopy;
                         ui.close();
@@ -2197,7 +2206,7 @@ pub struct PlaybackControls {
     pub projecting: bool,
 }
 
-pub fn edit_slide_control(ctx: &Context, animated: bool) -> HudCommand {
+pub fn edit_slide_control(ctx: &Context, animated: bool, code_editable: bool) -> HudCommand {
     let mut command = HudCommand::None;
     let offset = if animated && ctx.content_rect().width() < 940. {
         62.
@@ -2212,7 +2221,8 @@ pub fn edit_slide_control(ctx: &Context, animated: bool) -> HudCommand {
         |ui| {
             ui.horizontal(|ui| {
                 if ui
-                    .add(
+                    .add_enabled(
+                        code_editable,
                         egui::Button::new(
                             egui::RichText::new("Edit code")
                                 .color(Color32::WHITE)
@@ -2221,6 +2231,7 @@ pub fn edit_slide_control(ctx: &Context, animated: bool) -> HudCommand {
                         .fill(ACCENT)
                         .min_size(vec2(78., 32.)),
                     )
+                    .on_disabled_hover_text("Unlock the slide on the board to edit its code")
                     .on_hover_text("Open the slide’s saved animation and shader source")
                     .clicked()
                 {

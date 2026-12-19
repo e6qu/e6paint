@@ -265,7 +265,9 @@ pub struct BoardApi {
     #[cfg(target_arch = "wasm32")]
     restoring: bool,
     #[cfg(target_arch = "wasm32")]
-    save_error: Arc<Mutex<Option<String>>>,
+    save_result: Arc<Mutex<Option<Result<(), String>>>>,
+    #[cfg(target_arch = "wasm32")]
+    save_failure: Option<String>,
     /// Source text of the last mol expansion (drives re-apply).
     mol_applied: Option<String>,
     /// Live collaboration session state (web only).
@@ -449,7 +451,9 @@ impl BoardApi {
             #[cfg(target_arch = "wasm32")]
             restoring: false,
             #[cfg(target_arch = "wasm32")]
-            save_error: Arc::new(Mutex::new(None)),
+            save_result: Arc::new(Mutex::new(None)),
+            #[cfg(target_arch = "wasm32")]
+            save_failure: None,
             mol_applied: None,
             #[cfg(target_arch = "wasm32")]
             collab: None,
@@ -729,6 +733,8 @@ impl BoardApi {
             self.doc.set_seeded().map_err(api::error)?;
             self.doc.commit();
             self.dirty = true;
+        } else if self.local_copy.is_some() && self.save_failure.is_some() {
+            self.dirty = true;
         }
         Ok(())
     }
@@ -757,7 +763,12 @@ impl BoardApi {
         let snapshot = match self.doc.snapshot() {
             Ok(bytes) => bytes,
             Err(err) => {
-                log::error!("snapshot export failed: {err}");
+                let message = format!("Snapshot export failed: {err}");
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.save_failure = Some(message.clone());
+                }
+                self.fail(message);
                 return;
             }
         };
@@ -774,14 +785,16 @@ impl BoardApi {
                 return;
             }
             let inflight = self.save_inflight.clone();
-            let errors = self.save_error.clone();
+            let completed = self.save_result.clone();
             let copy = self.local_copy.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                if let Err(err) = storage::web::save_snapshot(copy.as_deref(), &snapshot).await {
-                    log::error!("OPFS autosave failed: {err}");
-                    if let Ok(mut slot) = errors.lock() {
-                        *slot = Some(err);
-                    }
+                let result = storage::web::save_snapshot(copy.as_deref(), &snapshot).await;
+                if let Err(message) = &result {
+                    log::error!("OPFS autosave failed: {message}");
+                }
+                match completed.lock() {
+                    Ok(mut slot) => *slot = Some(result),
+                    Err(error) => log::error!("Autosave result queue unavailable: {error}"),
                 }
                 inflight.store(false, Ordering::SeqCst);
             });
@@ -818,6 +831,7 @@ impl BoardApi {
             self.links = Default::default();
         }
         self.exit_present();
+        self.chrome.close_motion();
         self.doc = doc;
         self.selection.clear();
         self.gesture = e6_editor::gesture::GestureState {
@@ -1332,6 +1346,20 @@ impl BoardApi {
         if matches!(command, HudCommand::SaveButton | HudCommand::PreviewMoves) {
             if let Some((id, steps)) = self.chrome.button_editor.clone() {
                 let preview = command == HudCommand::PreviewMoves;
+                if !preview {
+                    let owner = self.element(id).ok();
+                    if let Err(message) = self.chrome.check_motion_save(owner.as_ref()) {
+                        self.fail(message);
+                        return;
+                    }
+                }
+                let owner = if preview && self.chrome.animation_source().is_some() {
+                    self.element(id)
+                        .ok()
+                        .filter(|owner| self.chrome.check_motion_save(Some(owner)).is_ok())
+                } else {
+                    None
+                };
                 let action = if let Some(text) = self.chrome.animation_source() {
                     let source = text.to_owned();
                     if preview {
@@ -1355,7 +1383,11 @@ impl BoardApi {
                 };
                 match self.execute(action) {
                     Ok(_) if !preview => self.chrome.close_motion(),
-                    Ok(_) => {}
+                    Ok(_) => {
+                        if let Some(owner) = owner {
+                            self.track_animation_owner(&owner);
+                        }
+                    }
                     Err(err) => self.fail(err),
                 }
             }
@@ -2290,6 +2322,9 @@ impl BoardApi {
     /// The first batch repairs any gap from a previous connection.
     #[cfg(target_arch = "wasm32")]
     fn flush_sync(&mut self) -> bool {
+        if self.links.waiting_for_room {
+            return false;
+        }
         let Some(session) = self.collab.as_mut().filter(|session| !session.read_only) else {
             return true;
         };
@@ -2379,26 +2414,14 @@ impl BoardApi {
                             self.notify("view-only session");
                         }
                     }
-                    frame::TAG_SNAPSHOT => {
-                        self.links.waiting_for_room = false;
-                        if let Err(err) = self.doc.apply_remote(payload) {
-                            log::error!("remote update rejected: {err}");
+                    frame::TAG_SNAPSHOT | frame::TAG_BATCH => {
+                        if let Err(error) = self.doc.apply_remote(payload) {
+                            self.fail(format!("Could not apply room update: {error}"));
                         } else {
-                            log::info!(
-                                "board snapshot applied ({} bytes) fitted={}",
-                                payload.len(),
-                                self.fitted
-                            );
-                            // Fit once, when the joined board first arrives.
-                            // Incremental batches must never move the camera.
-                            self.fitted = false;
-                        }
-                    }
-                    frame::TAG_BATCH => {
-                        self.links.waiting_for_room = false;
-                        if let Err(err) = self.doc.apply_remote(payload) {
-                            log::error!("remote update rejected: {err}");
-                        } else {
+                            if tag == frame::TAG_SNAPSHOT && self.links.waiting_for_room {
+                                self.links.waiting_for_room = false;
+                                self.fitted = false;
+                            }
                             log::info!("remote board update applied ({} bytes)", payload.len());
                         }
                     }
@@ -4570,9 +4593,16 @@ impl BoardApi {
                 Some(RestoreOutcome::Empty) => self.load_demo_board_if_unseeded(),
                 None => {}
             }
-            let failure = self.save_error.lock().ok().and_then(|mut slot| slot.take());
-            if let Some(err) = failure {
-                self.notify(format!("Could not save your board. {err}"));
+            let saved = self
+                .save_result
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some(result) = saved {
+                self.save_failure = result.err();
+                if let Some(err) = &self.save_failure {
+                    self.notify(format!("Could not save your board. {err}"));
+                }
             }
             let picked = self
                 .pending_image
@@ -4884,7 +4914,7 @@ impl BoardApi {
                     let mut shown = std::collections::BTreeSet::new();
                     let shaded = display
                         .iter()
-                        .filter(|e| !e.hidden && e.has_shape_fill() && shown.insert(e.id))
+                        .filter(|e| !e.hidden && self.stage_has_fill(e) && shown.insert(e.id))
                         .collect::<Vec<_>>();
                     if !shaded.is_empty() {
                         self.run_hud_command(e6_ui::presentation_fills(
@@ -4911,6 +4941,7 @@ impl BoardApi {
                     self.run_hud_command(e6_ui::edit_slide_control(
                         ui.ctx(),
                         self.animation.is_some(),
+                        frames.get(index).is_some_and(|frame| !frame.locked),
                     ));
                 }
             }
@@ -4936,21 +4967,21 @@ impl BoardApi {
             self.fit_camera(viewport.size());
         }
         #[cfg(target_arch = "wasm32")]
-        let (people, read_only, can_share_view, in_room) = if let Some(s) = self.collab.as_ref() {
+        let (people, can_share_view, in_room) = if let Some(s) = self.collab.as_ref() {
             (
                 s.remote_cursors
                     .iter()
                     .map(|c| c.name.clone())
                     .collect::<Vec<_>>(),
-                s.read_only,
                 s.room.read_token.is_some(),
                 true,
             )
         } else {
-            (Vec::new(), false, false, self.room_first)
+            (Vec::new(), false, self.room_first)
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let (people, read_only, can_share_view, in_room) = (Vec::new(), false, false, false);
+        let (people, can_share_view, in_room) = (Vec::new(), false, false);
+        let read_only = !self.can_author();
         self.hud.title = if self.demo {
             "Demo · temporary board".into()
         } else {
@@ -5019,6 +5050,11 @@ impl BoardApi {
         if self.chrome.panel == Some(DrawerTab::Presentations) {
             self.chrome.decks = self.decks();
         }
+        let motion_owner = self.chrome.button_editor.as_ref().map(|(id, _)| *id);
+        #[cfg(target_arch = "wasm32")]
+        let demo_save_failed = self.local_copy.is_some() && self.save_failure.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let demo_save_failed = false;
         let command = self.chrome.draw(
             ui.ctx(),
             &BoardView {
@@ -5032,8 +5068,19 @@ impl BoardApi {
                 read_only,
                 in_room,
                 temporary_demo: self.demo,
+                demo_save_failed,
             },
         );
+        if self
+            .chrome
+            .button_editor
+            .as_ref()
+            .is_some_and(|(id, _)| Some(*id) != motion_owner)
+            && let Err(message) = self.keep_demo_copy()
+        {
+            self.chrome.close_motion();
+            self.fail(message);
+        }
         // Escape dismisses the active menu before it cancels a canvas gesture or edit.
         if popup_open {
             ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
