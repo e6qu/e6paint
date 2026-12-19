@@ -13,8 +13,9 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
 - **Draw** — Press N and click to place a blank sticky note. Double-click to
   add text. Press S to draw a shape and drag a violet dot to connect it.
 - **Present** — Try [the template gallery](https://e6qu.github.io/e6paint/?demo=1)
-  and press Play on a presentation. The demo is temporary. To keep a layout,
-  open **Templates** on your own board and insert it there.
+  and press Play on a presentation. Choose **Edit slide** to open an editable
+  copy that saves on this device. To add the template to an existing board,
+  open **Templates** from that board.
 - **Paint with code** — Play [Shader Lab](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/1)
   for 20 linked effects. Jump to [Fire](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/4),
   [Ink](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/5),
@@ -22,7 +23,7 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
   [Terrain](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/7),
   [Kaleido](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/13)
   or [Tunnel](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/20).
-  Open **Shader code** during playback to change a formula and see the result.
+  Open **Shader code** during playback to try a formula, or **Edit code** to save changes.
   Use **Animation → Code → + Shader** to [animate a shape you draw](ANIMATION.md#fragment-shaders).
 - **Explore** — [Planets: Extended Edition](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/1)
   runs for 24 minutes 50 seconds. Press Space to start. Follow the clocks, fuel

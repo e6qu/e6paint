@@ -390,7 +390,7 @@ impl BoardApi {
             if !target.script.is_empty() {
                 let clip = self.validate_script(Some(target.id), &target.script)?;
                 self.record_animation();
-                return self.start_animation(clip, &target.script, None);
+                return self.start_authored_animation(clip, &target);
             }
         }
         self.steps = steps.into();

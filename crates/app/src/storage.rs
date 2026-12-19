@@ -109,7 +109,10 @@ pub mod web {
         }
     }
 
-    async fn board_file_handle(create: bool) -> Result<web_sys::FileSystemFileHandle, String> {
+    async fn board_file_handle(
+        copy: Option<&str>,
+        create: bool,
+    ) -> Result<web_sys::FileSystemFileHandle, String> {
         let window = web_sys::window().ok_or("no window")?;
         let storage = window.navigator().storage();
         let root = JsFuture::from(storage.get_directory())
@@ -118,19 +121,20 @@ pub mod web {
         let root: web_sys::FileSystemDirectoryHandle = root
             .dyn_into()
             .map_err(|_| "OPFS get_directory did not yield a directory handle".to_string())?;
+        let filename = copy.map_or_else(|| BOARD_FILE.to_owned(), |id| format!("draft-{id}.e6p"));
         let options = web_sys::FileSystemGetFileOptions::new();
         options.set_create(create);
-        let handle = JsFuture::from(root.get_file_handle_with_options(BOARD_FILE, &options))
+        let handle = JsFuture::from(root.get_file_handle_with_options(&filename, &options))
             .await
-            .map_err(|err| describe_js_error(BOARD_FILE, err))?;
+            .map_err(|err| describe_js_error(&filename, err))?;
         handle
             .dyn_into()
-            .map_err(|_| format!("{BOARD_FILE} did not yield a file handle"))
+            .map_err(|_| format!("{filename} did not yield a file handle"))
     }
 
     /// Autosave the CRDT snapshot into the origin-private filesystem.
-    pub async fn save_snapshot(bytes: &[u8]) -> Result<(), String> {
-        let handle = board_file_handle(true).await?;
+    pub async fn save_snapshot(copy: Option<&str>, bytes: &[u8]) -> Result<(), String> {
+        let handle = board_file_handle(copy, true).await?;
         let writable = JsFuture::from(handle.create_writable())
             .await
             .map_err(|err| describe_js_error("create_writable", err))?;
@@ -150,8 +154,8 @@ pub mod web {
     }
 
     /// Load the autosaved snapshot; `Ok(None)` when none exists yet (first run).
-    pub async fn load_snapshot() -> Result<Option<Vec<u8>>, String> {
-        let handle = match board_file_handle(false).await {
+    pub async fn load_snapshot(copy: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+        let handle = match board_file_handle(copy, false).await {
             Ok(handle) => handle,
             Err(err) if err.contains("NotFoundError") => return Ok(None),
             Err(err) => return Err(err),

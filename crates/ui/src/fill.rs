@@ -27,6 +27,7 @@ pub struct FillEditor {
 #[derive(Default)]
 pub struct FillEditorAction {
     pub apply: bool,
+    pub edit_on_board: bool,
     pub close: bool,
 }
 
@@ -55,6 +56,7 @@ impl FillEditor {
         ctx: &Context,
         size: Size,
         rehearsal: bool,
+        can_author: bool,
         sample: impl Fn(&Appearance, u32) -> Result<(Element, u32), String>,
     ) -> FillEditorAction {
         let viewport = ctx.content_rect().size();
@@ -108,6 +110,9 @@ impl FillEditor {
                     action.apply = ui
                         .button(if rehearsal { "Run code" } else { "Save fill" })
                         .clicked();
+                    if rehearsal && can_author {
+                        action.edit_on_board = ui.button("Edit saved fill").clicked();
+                    }
                     if let Some(error) = &self.error {
                         ui.colored_label(ui.visuals().error_fg_color, error);
                     }

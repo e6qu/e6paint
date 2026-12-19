@@ -16,6 +16,7 @@ pub(super) struct Animation {
     pub(super) inspecting: bool,
     pub(super) clip: Timeline,
     pub(super) source: Option<String>,
+    pub(super) owner: Option<ElementId>,
     pub(super) bounds: Aabb,
     pub(super) fill_end: u32,
     fixed_camera: Option<CameraStep>,
@@ -94,6 +95,7 @@ impl BoardApi {
                     next: None,
                 },
                 source: None,
+                owner: None,
                 bounds: frame.bounds,
                 fill_end,
                 fixed_camera: Some(step),
@@ -214,6 +216,7 @@ impl BoardApi {
             elapsed: u64::from(if clip.mode == Mode::Out { d - ms } else { ms }),
             clip,
             source: Some(source.to_owned()),
+            owner: None,
             bounds: frame.bounds,
             fill_end,
             fixed_camera: None,
@@ -225,13 +228,25 @@ impl BoardApi {
         Ok(())
     }
 
+    pub(super) fn start_authored_animation(
+        &mut self,
+        clip: Timeline,
+        owner: &Element,
+    ) -> Result<(), String> {
+        self.start_animation(clip, &owner.script, None)?;
+        if let Some(animation) = &mut self.animation {
+            animation.owner = Some(owner.id);
+        }
+        Ok(())
+    }
+
     pub(super) fn rehearse_code(
         &mut self,
         source: String,
         elements: &[Element],
     ) -> Result<(), String> {
-        let clip = self.validate_script(None, &source)?;
         let mut candidate = self.animation.clone().ok_or("No active animation")?;
+        let clip = self.validate_script(candidate.owner, &source)?;
         if clip.frame != candidate.clip.frame {
             return Err("Keep the current slide as the frame for this preview".into());
         }
@@ -246,6 +261,7 @@ impl BoardApi {
         }
         candidate.source = Some(source);
         candidate.clip = clip;
+        candidate.fixed_camera = None;
 
         // Validate the same composition the canvas will use, including live fill drafts.
         let previous = self.animation.replace(candidate);
@@ -260,55 +276,66 @@ impl BoardApi {
         result
     }
 
-    pub(super) fn draw_playback_code(&mut self, ctx: &egui::Context, elements: &[Element]) -> bool {
-        if self
-            .animation
+    pub(super) fn inspecting_code(&self) -> bool {
+        self.animation
             .as_ref()
-            .is_none_or(|a| a.source.is_none() || a.code.is_none())
-        {
-            return false;
-        }
-        let preview = self.painted_viewport(elements.to_vec());
+            .is_some_and(|a| a.source.is_some() && a.code.is_some())
+    }
+
+    pub(super) fn draw_playback_code(
+        &mut self,
+        ctx: &egui::Context,
+        elements: &[Element],
+        preview: Result<&[Element], &str>,
+    ) {
+        let owner = self.animation.as_ref().and_then(|a| a.owner);
+        let can_save = self.can_author() && owner.is_some_and(|id| self.editable(id).is_ok());
         let Some(a) = &mut self.animation else {
-            return false;
+            return;
         };
         let duration = a.duration();
         let (Some(source), Some(code)) = (&a.source, &mut a.code) else {
-            return false;
+            return;
         };
-        let result = code.show(
+        let action = code.show(
             ctx,
             e6_ui::PlaybackCodeView {
                 source,
+                can_save,
                 clip: &a.clip,
                 ms: a.ms,
                 duration,
-                preview: preview.as_deref().map_err(String::as_str),
+                preview,
                 bounds: self.camera.viewport_aabb(self.last_viewport),
                 shear: self.shear,
                 dark: self.chrome.dark,
                 elements,
             },
         );
-        let outcome = if result.run {
+        let outcome = if action.edit_on_board {
+            let draft = code.draft.clone();
+            self.edit_presentation(owner, PresentationEditor::Code, Some(&draft))
+                .map(|_| ())
+        } else if action.run {
             let draft = code.draft.clone();
             self.rehearse_code(draft, elements)
-        } else if let Some(time) = result.seek {
+        } else if let Some(time) = action.seek {
             self.control_animation(Some(time), false)
         } else {
             Ok(())
         };
         if let Some(a) = &mut self.animation {
-            if result.close {
+            if action.close {
                 a.code = None;
-            } else if (result.run || result.seek.is_some())
+            } else if (action.run || action.seek.is_some() || action.edit_on_board)
                 && let Some(code) = &mut a.code
             {
                 code.error = outcome.err();
-                ctx.request_repaint();
             }
         }
-        true
+        if action.close || action.run || action.seek.is_some() || action.edit_on_board {
+            ctx.request_repaint();
+        }
     }
 
     /// Inspecting a detail suspends both clocks while retaining the sampled

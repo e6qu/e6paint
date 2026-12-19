@@ -358,6 +358,30 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
         invoke("board_screenshot", json!({}))?["content"][0]["type"],
         "image"
     );
+    let draft = script.replace("360", "90");
+    let rehearsal = invoke("board_rehearse_script", json!({"source":draft}))?;
+    assert_eq!(rehearsal["isError"], false);
+    let response: Value = serde_json::from_str(&http(port, api, auth, &read)?.1)?;
+    assert_eq!(response["presentation"]["rotation"], 45.);
+    assert_eq!(response["authoring"]["rehearsal_script"], draft);
+
+    let edit = cli()
+        .arg("edit_presentation")
+        .arg(r#"{"editor":"code"}"#)
+        .output()?;
+    assert!(
+        edit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&edit.stderr)
+    );
+    let editing: Value = serde_json::from_slice(&edit.stdout)?;
+    assert_eq!(editing["id"], id);
+    assert_eq!(editing["authoring"]["animation_editor"]["source"], script);
+    let save = invoke("board_set_script", json!({"id":id,"source":draft}))?;
+    assert_eq!(save["isError"], false);
+    let saved: Value =
+        serde_json::from_str(&http(port, api, auth, &json!({"op":"get_script", "id":id}))?.1)?;
+    assert_eq!(saved["script"], draft);
     Ok(())
 }
 

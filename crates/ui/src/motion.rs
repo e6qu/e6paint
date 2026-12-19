@@ -30,7 +30,17 @@ pub(super) fn code_action(source: &str) -> Option<&'static str> {
 
 impl Chrome {
     pub(super) fn edit_motion(&mut self, source: &Element, view: &BoardView<'_>) {
-        let frames = visible_frames(view);
+        self.open_motion(source, view.elements, None, false);
+    }
+
+    pub fn open_motion(
+        &mut self,
+        source: &Element,
+        elements: &[Element],
+        code: Option<&str>,
+        force_timeline: bool,
+    ) -> bool {
+        let frames = visible_frames(elements);
         let Some(target) = frames
             .iter()
             .find(|f| {
@@ -42,7 +52,7 @@ impl Chrome {
             })
             .or_else(|| frames.first())
         else {
-            return;
+            return false;
         };
         let mut moves = source.button.clone();
         if moves.is_empty() {
@@ -64,15 +74,14 @@ impl Chrome {
             }
             moves.push(first);
         }
-        self.studio = (!source.script.is_empty()).then(|| {
-            crate::timeline::Studio::new(
-                &moves,
-                &source.script,
-                code_action(&source.script).is_some(),
-            )
+        let text = code.unwrap_or(&source.script);
+        self.studio = (code.is_some() || !text.is_empty()).then(|| {
+            let code = code.is_some() || (!force_timeline && code_action(text).is_some());
+            crate::timeline::Studio::new(&moves, text, code)
         });
         self.button_editor = Some((source.id, moves));
         self.motion_index = 0;
+        true
     }
 
     pub fn animation_source(&self) -> Option<&str> {
@@ -98,7 +107,7 @@ impl Chrome {
             }
             return;
         }
-        let frames = visible_frames(view);
+        let frames = visible_frames(view.elements);
         let source = view.elements.iter().find(|e| e.id == *id);
         let slide = source.is_some_and(|e| e.kind == ElementKind::Frame);
         let index = &mut self.motion_index;
@@ -250,9 +259,8 @@ impl Chrome {
     }
 }
 
-fn visible_frames<'a>(view: &'a BoardView<'_>) -> Vec<&'a Element> {
-    let mut frames: Vec<_> = view
-        .elements
+fn visible_frames(elements: &[Element]) -> Vec<&Element> {
+    let mut frames: Vec<_> = elements
         .iter()
         .filter(|e| e.kind == ElementKind::Frame && !e.hidden)
         .collect();

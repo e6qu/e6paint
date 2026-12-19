@@ -136,6 +136,46 @@ test("open the running shader source, rehearse a change and return to the editab
   expect(await source()).toBe(original);
 });
 
+test("save a shader variation from playback and reopen the demo copy", async ({ page }) => {
+  await open(page, "/?demo=1#demo/shader-lab/iris/slide/1/time/4000");
+  const { frame: id } = (await read(page)).presentation.animation;
+  const source = async () => (await send(page, { op: "get_script", id })).script;
+  const original = await source();
+  const draft = original.replace("words=Silk", "words=Violet Silk")
+    .replace("return vec3(red, green, blue);", "return vec3(1.0, 0.0, 1.0);");
+  expect(draft).not.toBe(original);
+  await click(page, 970, 36); // Shader code
+  await click(page, 320, 276);
+  await page.keyboard.press(modKey + "+a");
+  await page.keyboard.type(draft);
+  await waitForFrame(page);
+  await click(page, 265, 725); // Run code
+  await expect.poll(async () => (await read(page)).presentation.animation?.cue).toBe("Violet Silk");
+  expect(await source()).toBe(original);
+
+  await click(page, 366, 725); // Edit saved code
+  await expect.poll(async () => (await read(page)).authoring.animation_editor?.source)
+    .toContain("return vec3(1.0, 0.0, 1.0);");
+  const editorSource = (await read(page)).authoring.animation_editor.source;
+  const compiled = async source => (await send(page, { op: "check_script", id, source })).source;
+  expect(await compiled(editorSource)).toBe(await compiled(draft));
+  await expect(page).toHaveURL(/[?&]draft=/);
+  await click(page, 1101, 696); // Save animation
+  await expect.poll(source).toContain("words=Violet Silk");
+  await expect.poll(async () => (await read(page)).authoring.copy_saving).toBe(false);
+
+  const reload = collector(page);
+  await page.reload();
+  await waitPainted(page, reload);
+  await waitForFrame(page);
+  await expect.poll(source).toContain("return vec3(1.0, 0.0, 1.0);");
+  await toolbar(page, "Present");
+  await expect.poll(async () => (await read(page)).presentation.animation?.cue).toBe("Violet Silk");
+
+  await open(page, "/?demo=1#demo/shader-lab/iris/slide/1");
+  await expect.poll(source).toBe(original);
+});
+
 test("the playback code preview projects shader paint with the live camera shear", async ({ page }) => {
   await open(page);
   await page.keyboard.press("Escape");
@@ -333,6 +373,18 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   await seek(page, 4000);
   expect((await read(page)).presentation.rotation).toBeCloseTo(27);
   expect((await read(page)).presentation.shear).toBeCloseTo(0.1);
+
+  await click(page, 60, 35); // Fill shaders
+  await click(page, 330, 562);
+  await page.keyboard.press(modKey + "+a");
+  const savedVariation = "return vec4(0.0, 0.0, 1.0, input.a);";
+  await page.keyboard.type(savedVariation);
+  await click(page, 403, 737); // Edit saved fill
+  await expect.poll(async () => (await read(page)).presentation.index).toBeNull();
+  await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
+  expect(await appearance()).toEqual(saved);
+  await click(page, 296, 729); // Save fill
+  await expect.poll(async () => (await appearance()).layers[0].source).toBe(savedVariation);
 });
 
 test("compound masks clip operand shader evaluation and preserve authored styles", async ({ page }) => {
