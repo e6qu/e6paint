@@ -163,7 +163,10 @@ def main():
         config = journal_config.read_text()
         command = tlc_command(jar, "RoomJournal")
         subprocess.run(command, cwd=work, check=True)
-        for witness in ("NoPendingWriteAfterAReceipt", "NoCheckpointAfterAReceipt"):
+        for witness in (
+            "NoPendingWriteAfterAReceipt", "NoCheckpointAfterAReceipt",
+            "NoCheckpointWithAQueuedReceipt", "NoNextWriteWithAQueuedReceipt",
+        ):
             journal_config.write_text(config + f"\nINVARIANT {witness}\n")
             check_counterexample(command, work, witness)
         for setting, invariant in (

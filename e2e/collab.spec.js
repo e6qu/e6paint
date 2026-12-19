@@ -370,6 +370,10 @@ test("only the matching commit receipt clears pending room edits", async ({ page
   await expect.poll(closeWouldWarn).toBe(true);
   await expect.poll(async () => (await read(peer)).elements.some(e => e.id === first.id)).toBe(true);
 
+  const concurrent = await send(peer, rect(240));
+  await expect.poll(async () => (await read(page)).elements.some(e => e.id === concurrent.id)).toBe(true);
+  expect(await pending()).toBe(true);
+
   const second = await send(page, rect(140));
   const { socket, message } = receipts[0];
   const unrelated = Buffer.from(message);
