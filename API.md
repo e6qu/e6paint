@@ -176,8 +176,11 @@ data. Browser PNG exports use the raster worker.
 
 In a browser room, `read.room.commit_acks` reports whether the current relay
 connection supports commit receipts. `read.room.unconfirmed_changes` reports
-whether this browser still has local changes awaiting confirmation. For a new
-room it also covers the initial board upload.
+edits still awaiting a receipt, including edits recovered from this device.
+`read.room.unprotected_changes` reports whether any current local edits still
+need a successful device save or relay receipt. A new room's initial board
+upload is included in both fields. `read.room.local_recovery_failed` reports a
+read or decode failure while opening the local room journal.
 
 ## Project from the website
 

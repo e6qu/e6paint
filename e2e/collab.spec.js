@@ -367,7 +367,7 @@ test("only the matching commit receipt clears pending room edits", async ({ page
   const first = await send(page, rect(40));
   await expect.poll(() => receipts.length).toBe(1);
   await expect.poll(pending).toBe(true);
-  await expect.poll(closeWouldWarn).toBe(true);
+  await expect.poll(closeWouldWarn).toBe(false);
   await expect.poll(async () => (await read(peer)).elements.some(e => e.id === first.id)).toBe(true);
 
   const concurrent = await send(peer, rect(240));
@@ -393,4 +393,225 @@ test("only the matching commit receipt clears pending room edits", async ({ page
   await expect.poll(pending).toBe(false);
   await expect.poll(closeWouldWarn).toBe(false);
   await peer.close();
+});
+
+async function openRoomEditor(page, url) {
+  const log = collector(page);
+  await page.goto(url);
+  await waitPainted(page, log);
+  await expect.poll(async () => {
+    try {
+      return (await readRoomBoard(page)).room?.read_only;
+    } catch (error) {
+      if (!error.message.includes("Board is loading")) throw error;
+    }
+  }).toBe(false);
+}
+
+async function readRoomBoard(page) {
+  return page.evaluate(() => window.e6paint.command({ op: "read" }));
+}
+
+async function roomJournalSize(page) {
+  return page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open("e6paint-room-outbox", 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction("updates").objectStore("updates").count();
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+      db.close();
+    };
+  }));
+}
+
+async function roomRect(page, x) {
+  return page.evaluate(x => window.e6paint.command({
+    op: "create", kind: "Rect", bounds: { min: { x, y: 20 }, max: { x: x + 60, y: 70 } },
+  }), x);
+}
+
+test("reopening a room restores journaled edits after a fresh write grant", async ({ page, context, request }) => {
+  const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  const url = "/?room=" + room.room_id + "&token=" + room.token;
+  const peer = await context.newPage();
+  await openRoomEditor(peer, url);
+  await page.routeWebSocket(/\/ws\//, socket => {
+    const upstream = socket.connectToServer();
+    socket.onMessage(message => {
+      if (typeof message === "string" || ![1, 7].includes(message[0])) upstream.send(message);
+    });
+  });
+  await openRoomEditor(page, url);
+  const first = await roomRect(page, 25);
+  await expect.poll(() => roomJournalSize(page)).toBe(1);
+  const second = await roomRect(page, 150);
+  await expect.poll(() => roomJournalSize(page)).toBe(2);
+  await expect.poll(async () => (await readRoomBoard(page)).room).toMatchObject({
+    unconfirmed_changes: true, unprotected_changes: false,
+  });
+  expect((await readRoomBoard(peer)).elements).toHaveLength(0);
+  await page.close();
+
+  const viewer = await context.newPage();
+  const viewerLog = collector(viewer);
+  await viewer.goto("/?room=" + room.room_id + "&token=" + room.read_token);
+  await waitPainted(viewer, viewerLog);
+  await expect.poll(async () => {
+    try { return (await readRoomBoard(viewer)).room?.read_only; }
+    catch (error) {
+      if (!error.message.includes("Board is loading")) throw error;
+    }
+  }).toBe(true);
+  expect((await readRoomBoard(viewer)).elements).toHaveLength(0);
+  expect(await roomJournalSize(viewer)).toBe(2);
+  await viewer.close();
+
+  const otherRoom = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  const other = await context.newPage();
+  await openRoomEditor(other, "/?room=" + otherRoom.room_id + "&token=" + otherRoom.token);
+  expect((await readRoomBoard(other)).elements).toHaveLength(0);
+  expect(await roomJournalSize(other)).toBe(2);
+  await other.close();
+
+  const reopened = await context.newPage();
+  await openRoomEditor(reopened, url);
+  for (const id of [first.id, second.id]) {
+    expect((await readRoomBoard(reopened)).elements.some(element => element.id === id)).toBe(true);
+    await expect.poll(async () => (await readRoomBoard(peer)).elements.some(element => element.id === id)).toBe(true);
+  }
+  await expect.poll(() => roomJournalSize(reopened)).toBe(0);
+  await expect.poll(async () => (await readRoomBoard(reopened)).room.unconfirmed_changes).toBe(false);
+  await peer.close();
+  await reopened.close();
+});
+
+test("a failed browser journal write leaves the tab warning until the relay commits", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args) {
+      if (this.name === "e6paint-room-outbox" && args[1] === "readwrite") {
+        throw new DOMException("injected local storage error", "QuotaExceededError");
+      }
+      return transaction.apply(this, args);
+    };
+  });
+  const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  let hold = false;
+  let release;
+  await page.routeWebSocket(/\/ws\//, socket => {
+    const upstream = socket.connectToServer();
+    upstream.onMessage(message => {
+      if (hold && typeof message !== "string" && message[0] === 8) {
+        release = () => socket.send(message);
+      } else {
+        socket.send(message);
+      }
+    });
+  });
+  await openRoomEditor(page, "/?room=" + room.room_id + "&token=" + room.token);
+  // A local edit has a separate confirmation from the initial empty push.
+  hold = true;
+  await roomRect(page, 30);
+  const closeWouldWarn = () => page.evaluate(() =>
+    !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await expect.poll(closeWouldWarn).toBe(true);
+  await expect.poll(async () => (await readRoomBoard(page)).room.unprotected_changes).toBe(true);
+  await expect.poll(() => typeof release).toBe("function");
+  expect(await roomJournalSize(page)).toBe(0);
+  hold = false;
+  release();
+  // If the initial confirmation was also held, let the next update get a receipt.
+  await expect.poll(closeWouldWarn).toBe(false);
+  expect((await readRoomBoard(page)).room.unconfirmed_changes).toBe(false);
+});
+
+test("a corrupt browser journal leaves stored room state and recovery data intact", async ({ page, context, request }) => {
+  const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  const url = "/?room=" + room.room_id + "&token=" + room.token;
+  await openRoomEditor(page, url);
+  const marker = await roomRect(page, 90);
+  await expect.poll(async () => (await readRoomBoard(page)).room.unconfirmed_changes).toBe(false);
+  await expect.poll(() => roomJournalSize(page)).toBe(0);
+  await page.evaluate(id => new Promise((resolve, reject) => {
+    const open = indexedDB.open("e6paint-room-outbox", 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("updates", "readwrite");
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+      tx.objectStore("updates").add({
+        room: JSON.stringify(["http://127.0.0.1:8480", id]),
+        id: "damaged",
+        data: new Uint8Array([0, 1, 2]),
+      });
+    };
+  }), room.room_id);
+  const reopened = await context.newPage();
+  await openRoomEditor(reopened, url);
+  const recovered = await readRoomBoard(reopened);
+  expect(recovered.room.local_recovery_failed).toBe(true);
+  expect(recovered.elements.map(element => element.id)).toEqual([marker.id]);
+  expect(await roomJournalSize(reopened)).toBe(1);
+  await reopened.close();
+});
+
+test("room recovery waits for causal history sent after the join snapshot", async ({ page, context, request }) => {
+  const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  const url = "/?room=" + room.room_id + "&token=" + room.token;
+  await page.routeWebSocket(/\/ws\//, socket => {
+    const upstream = socket.connectToServer();
+    socket.onMessage(message => {
+      if (typeof message === "string" || ![1, 7].includes(message[0])) upstream.send(message);
+    });
+  });
+  await openRoomEditor(page, url);
+  const peer = await context.newPage();
+  await openRoomEditor(peer, url);
+
+  const reopened = await context.newPage();
+  const lines = collector(reopened);
+  let releaseWelcome;
+  let releaseHistory;
+  await reopened.routeWebSocket(/\/ws\//, socket => {
+    const upstream = socket.connectToServer();
+    upstream.onMessage(message => {
+      if (typeof message !== "string" && message[0] === 4) {
+        releaseWelcome = () => socket.send(message);
+      } else if (typeof message !== "string" && message[0] === 1 && !releaseHistory) {
+        releaseHistory = () => socket.send(message);
+      } else {
+        socket.send(message);
+      }
+    });
+  });
+  await reopened.goto(url);
+  await waitPainted(reopened, lines);
+  await expect.poll(() => typeof releaseWelcome).toBe("function");
+
+  const ancestor = await roomRect(peer, 35);
+  await expect.poll(() => typeof releaseHistory).toBe("function");
+  await expect.poll(async () => (await readRoomBoard(page)).elements.some(e => e.id === ancestor.id)).toBe(true);
+  const offline = await roomRect(page, 180);
+  await expect.poll(() => roomJournalSize(page)).toBe(1);
+  await page.close();
+
+  releaseWelcome();
+  await expect.poll(() => lines.some(line => line.includes("waiting for relay history"))).toBe(true);
+  expect(await roomJournalSize(reopened)).toBe(1);
+  releaseHistory();
+  await expect.poll(async () => {
+    try { return (await readRoomBoard(reopened)).elements.some(e => e.id === offline.id); }
+    catch (error) {
+      if (!error.message.includes("Board is loading")) throw error;
+      return false;
+    }
+  }).toBe(true);
+  expect((await readRoomBoard(reopened)).room.local_recovery_failed).toBe(false);
+  await expect.poll(async () => (await readRoomBoard(peer)).elements.some(e => e.id === offline.id)).toBe(true);
+  await expect.poll(() => roomJournalSize(reopened)).toBe(0);
+  await peer.close();
+  await reopened.close();
 });

@@ -86,6 +86,7 @@ struct Welcome {
 #[cfg(target_arch = "wasm32")]
 struct PendingRoomUpdate {
     cursor: e6_doc::UpdateCursor,
+    records: Vec<String>,
     started: Instant,
 }
 
@@ -101,6 +102,7 @@ struct CollabSession {
     ordered_updates: bool,
     commit_acks: bool,
     commits: e6_collab::commits::Commits<PendingRoomUpdate>,
+    outbox: crate::room_outbox::Outbox,
     leave_guard: Option<crate::collab_ws::LeaveGuard>,
     sync_pending: bool,
     initial_sync_pending: bool,
@@ -123,21 +125,32 @@ struct CollabSession {
 impl CollabSession {
     fn has_unconfirmed_edits(&self, doc: &BoardDoc) -> bool {
         self.initial_sync_pending
+            || self.outbox.records.has_pending()
             || doc.local_revision() > self.commits.confirmed()
             || doc.has_pending_local_edits()
     }
 
+    fn unprotected_changes(&self, doc: &BoardDoc) -> bool {
+        !self
+            .outbox
+            .can_leave(doc, self.commits.confirmed(), self.initial_sync_pending)
+    }
+
     fn save_status(&self, doc: &BoardDoc) -> Option<&'static str> {
-        if self.has_unconfirmed_edits(doc) {
-            Some(match self.phase {
-                Phase::Writer if self.commit_acks => "Saving edits to room…",
-                Phase::Writer => "This relay cannot confirm saved edits",
-                Phase::Viewer => "Unsaved edits · room is view-only",
-                _ => "Unsaved room edits · connecting…",
-            })
-        } else {
-            None
+        if self.outbox.recovery_failed {
+            return Some("Could not recover edits saved on this device");
         }
+        if !self.has_unconfirmed_edits(doc) {
+            return None;
+        }
+        Some(match (self.phase, self.unprotected_changes(doc)) {
+            (Phase::Writer, _) if !self.commit_acks => "This relay cannot confirm saved edits",
+            (Phase::Writer, false) => "Saved on this device · sending to room…",
+            (Phase::Writer, true) => "Saving room edits…",
+            (_, false) => "Room edits saved on this device",
+            (Phase::Viewer, true) => "Unsaved edits · room is view-only",
+            (_, true) => "Unsaved room edits · connecting…",
+        })
     }
 }
 
@@ -2344,6 +2357,7 @@ impl BoardApi {
             return;
         };
         let initial_sync_pending = room.read_token.is_some();
+        let outbox = crate::room_outbox::Outbox::new(&self.relay_http_base, &room.room_id);
         self.collab = Some(CollabSession {
             identity: ClientIdentity {
                 peer: peer.clone(),
@@ -2357,6 +2371,7 @@ impl BoardApi {
             ordered_updates: false,
             commit_acks: false,
             commits: Default::default(),
+            outbox,
             leave_guard: None,
             sync_pending: false,
             initial_sync_pending,
@@ -2412,6 +2427,11 @@ impl BoardApi {
     fn flush_sync(&mut self) {
         let Some(session) = self.collab.as_mut().filter(|session| {
             session.sync_pending
+                && session.outbox.ready_to_send(
+                    &self.doc,
+                    session.commits.confirmed(),
+                    session.initial_sync_pending,
+                )
                 && session.commits.awaiting().is_none()
                 && transition(session.phase, SessionEvent::Send).1 == SessionAction::Push
         }) else {
@@ -2429,6 +2449,7 @@ impl BoardApi {
                 let frame = if session.commit_acks {
                     let pending = PendingRoomUpdate {
                         cursor: version,
+                        records: session.outbox.records.capture(),
                         started: Instant::now(),
                     };
                     let id = match session.commits.start(self.doc.local_revision(), pending) {
@@ -2467,7 +2488,7 @@ impl BoardApi {
         let Some(session) = self.collab.as_mut() else {
             return;
         };
-        if !session.has_unconfirmed_edits(&self.doc) {
+        if !session.unprotected_changes(&self.doc) {
             session.leave_guard = None;
         } else if session.leave_guard.is_none() {
             match crate::collab_ws::LeaveGuard::install() {
@@ -2476,6 +2497,41 @@ impl BoardApi {
                     self.fail(format!("Could not enable the room leave warning: {error}"))
                 }
             }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn poll_room_outbox(&mut self) {
+        let Some(session) = self.collab.as_mut() else {
+            return;
+        };
+        let restored = session.outbox.restored();
+        let result = session
+            .outbox
+            .poll(session.phase == Phase::Writer, &self.doc);
+        if !restored && session.outbox.restored() {
+            session.sync_pending = true;
+            if self.links.waiting_for_room {
+                self.links.waiting_for_room = false;
+                self.fitted = false;
+            }
+        }
+        if let Err(error) = result {
+            self.fail(error);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn save_room_outbox(&mut self) {
+        if let Some(session) = self.collab.as_mut().filter(|session| !session.read_only)
+            && let Err(error) = session.outbox.save(
+                &self.doc,
+                &session.identity.peer,
+                session.commits.confirmed(),
+                session.initial_sync_pending,
+            )
+        {
+            self.fail(error);
         }
     }
 
@@ -2544,6 +2600,7 @@ impl BoardApi {
                             return;
                         }
                         session.phase = next;
+                        session.outbox.received_history();
                         log::info!("board snapshot applied ({} bytes)", payload.len());
                     }
                     frame::TAG_WELCOME => {
@@ -2577,7 +2634,12 @@ impl BoardApi {
                         session.ordered_updates = welcome.ordered_updates;
                         session.commit_acks = welcome.commit_acks;
                         session.sync_pending = !welcome.read_only;
-                        if self.links.waiting_for_room {
+                        if !welcome.read_only {
+                            session.outbox.load();
+                        }
+                        if self.links.waiting_for_room
+                            && (welcome.read_only || session.outbox.restored())
+                        {
                             self.links.waiting_for_room = false;
                             self.fitted = false;
                         }
@@ -2603,6 +2665,7 @@ impl BoardApi {
                         let id = u64::from_be_bytes(bytes);
                         if let Some(update) = session.commits.confirm(id) {
                             session.sent = session.ordered_updates.then_some(update.cursor);
+                            session.outbox.records.confirm(update.records);
                             session.initial_sync_pending = false;
                             if self.copy_on_join && session.room.read_token.is_some() {
                                 self.copy_on_join = false;
@@ -2625,6 +2688,7 @@ impl BoardApi {
                         if let Err(error) = result {
                             self.retry_room(format!("Could not apply a room update: {error}"));
                         } else {
+                            session.outbox.received_history();
                             log::info!("remote board update applied ({} bytes)", payload.len());
                         }
                     }
@@ -4875,6 +4939,7 @@ impl BoardApi {
             for event in events {
                 self.handle_ws_event(event);
             }
+            self.poll_room_outbox();
             if let Some(message) = self.room_liveness(Instant::now()) {
                 self.retry_room(message);
             }
@@ -4908,6 +4973,7 @@ impl BoardApi {
                     }
                     self.dirty = false;
                 }
+                self.save_room_outbox();
                 self.flush_sync();
             }
         }
