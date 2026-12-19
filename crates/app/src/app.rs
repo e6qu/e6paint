@@ -9,7 +9,7 @@ use std::{
 use web_time::{Duration, Instant};
 
 #[cfg(target_arch = "wasm32")]
-use e6_collab::{self, Backoff, ClientIdentity, Outbox, SendThrottle, frame, presence_json};
+use e6_collab::{self, Backoff, ClientIdentity, SendThrottle, frame, presence_json};
 use e6_doc::{BoardDoc, ElementSpec};
 use e6_editor::{Selection, Tool, gesture, resize};
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +29,7 @@ use vello::Scene;
 mod animation;
 mod api;
 mod appearance;
+mod authoring;
 mod capture;
 mod decks;
 #[cfg(target_arch = "wasm32")]
@@ -38,7 +39,9 @@ mod projection;
 mod story;
 mod templates;
 mod tutorial;
-pub use api::{BoardCommand, ExportFormat, Navigation, ProjectionAction, Target};
+pub use api::{
+    BoardCommand, ExportFormat, Navigation, PresentationEditor, ProjectionAction, Target,
+};
 pub use capture::ScreenshotScope;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,6 +70,14 @@ struct RemoteCursor {
     at: Point,
 }
 
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Deserialize)]
+struct Welcome {
+    read_only: bool,
+    #[serde(default)]
+    ordered_updates: bool,
+}
+
 /// A live collaboration session's client-side state.
 #[cfg(target_arch = "wasm32")]
 struct CollabSession {
@@ -75,7 +86,8 @@ struct CollabSession {
     transport: Option<crate::collab_ws::Transport>,
     /// HTTP base for reconnects (the WS URL derives from it).
     relay_http_base: String,
-    outbox: Outbox,
+    sent: Option<e6_doc::UpdateCursor>,
+    ordered_updates: bool,
     presence_throttle: SendThrottle,
     backoff: Backoff,
     /// When due, retry the socket connection.
@@ -224,6 +236,8 @@ pub struct BoardApi {
     /// seed, restore, and autosave stay out of the way.
     room_first: bool,
     demo: bool,
+    #[cfg(target_arch = "wasm32")]
+    local_copy: Option<String>,
     #[cfg(target_arch = "wasm32")]
     links: links::Links,
     /// Where rooms are created and joined (`?relay=` override or the default).
@@ -413,6 +427,8 @@ impl BoardApi {
             room_first: false,
             demo: false,
             #[cfg(target_arch = "wasm32")]
+            local_copy: None,
+            #[cfg(target_arch = "wasm32")]
             links: Default::default(),
             #[cfg(target_arch = "wasm32")]
             relay_http_base: RELAY_HTTP_BASE.to_owned(),
@@ -468,15 +484,18 @@ impl BoardApi {
             return false;
         };
         let hash = web_sys::window().and_then(|w| w.location().hash().ok());
-        self.demo = (search
-            .trim_start_matches('?')
-            .split('&')
-            .any(|p| p == "demo=1")
-            || hash.is_some_and(|s| s.starts_with("#demo/")) && !links::localEntry())
-            && e6_collab::parse_share_query(&search).is_none();
+        let share = e6_collab::parse_share_query(&search);
+        self.local_copy = share.is_none().then(links::copy_in_address).flatten();
+        self.demo = share.is_none()
+            && self.local_copy.is_none()
+            && (search
+                .trim_start_matches('?')
+                .split('&')
+                .any(|p| p == "demo=1")
+                || hash.is_some_and(|s| s.starts_with("#demo/")) && !links::localEntry());
         self.relay_http_base =
             Self::relay_base_override(&search).unwrap_or(RELAY_HTTP_BASE.to_owned());
-        if let Some(link) = e6_collab::parse_share_query(&search) {
+        if let Some(link) = share {
             log::info!("share link detected; joining room {}", link.room);
             self.notify("joining room...");
             self.join_flow = Some(crate::collab_ws::JoinFlow::connect_to(
@@ -612,12 +631,24 @@ impl BoardApi {
     #[cfg(target_arch = "wasm32")]
     fn restore_web(&mut self) {
         let inbox = self.pending_restore.clone();
+        let copy = self.local_copy.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let outcome = match storage::web::load_snapshot().await {
+            let invalid = copy.as_deref().is_some_and(|id| {
+                id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            });
+            let loaded = if invalid {
+                Err("Invalid editable demo link".into())
+            } else {
+                storage::web::load_snapshot(copy.as_deref()).await
+            };
+            let outcome = match loaded {
                 Ok(Some(bytes)) => match BoardDoc::from_snapshot(&bytes) {
                     Ok(doc) => RestoreOutcome::Restored(doc),
                     Err(err) => RestoreOutcome::Failed(err.to_string()),
                 },
+                Ok(None) if copy.is_some() => RestoreOutcome::Failed(
+                    "This editable demo copy is unavailable on this device".into(),
+                ),
                 Ok(None) => RestoreOutcome::Empty,
                 Err(err) => RestoreOutcome::Failed(err),
             };
@@ -688,6 +719,20 @@ impl BoardApi {
         self.dirty = true;
     }
 
+    pub(super) fn keep_demo_copy(&mut self) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        if self.demo {
+            let id = links::keep_copy()
+                .map_err(|error| format!("Could not open an editable demo copy: {error:?}"))?;
+            self.local_copy = Some(id);
+            self.demo = false;
+            self.doc.set_seeded().map_err(api::error)?;
+            self.doc.commit();
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn restore_native(&mut self) {
         let path = storage::native::board_path();
@@ -730,8 +775,9 @@ impl BoardApi {
             }
             let inflight = self.save_inflight.clone();
             let errors = self.save_error.clone();
+            let copy = self.local_copy.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                if let Err(err) = storage::web::save_snapshot(&snapshot).await {
+                if let Err(err) = storage::web::save_snapshot(copy.as_deref(), &snapshot).await {
                     log::error!("OPFS autosave failed: {err}");
                     if let Ok(mut slot) = errors.lock() {
                         *slot = Some(err);
@@ -918,7 +964,7 @@ impl BoardApi {
         if !frame.script.is_empty() {
             if let Err(e) = self
                 .validate_script(Some(frame.id), &frame.script)
-                .and_then(|clip| self.start_animation(clip, &frame.script, None))
+                .and_then(|clip| self.start_authored_animation(clip, frame))
             {
                 self.auto_play = None;
                 self.fail(e);
@@ -1356,17 +1402,20 @@ impl BoardApi {
                     self.fail("The active slide has no script");
                 }
             }
-            HudCommand::EditSlide => {
-                if let Some(frame) = self
-                    .present
-                    .and_then(|i| self.presentation_frames().into_iter().nth(i))
-                {
-                    self.exit_present();
-                    self.chrome.panel = None;
-                    self.selection.set([frame.id]);
-                    self.deck_fit(frame.bounds);
+            HudCommand::KeepDemoCopy => match self.execute(BoardCommand::KeepDemoCopy {}) {
+                Ok(_) => self.notify("Editing a local copy of this demo"),
+                Err(error) => self.fail(error),
+            },
+            HudCommand::EditSlide | HudCommand::EditSlideCode => {
+                let editor = if command == HudCommand::EditSlide {
+                    PresentationEditor::Slide
                 } else {
-                    self.fail("Open a slide to edit it");
+                    PresentationEditor::Code
+                };
+                if let Err(message) =
+                    self.execute(BoardCommand::EditPresentation { id: None, editor })
+                {
+                    self.fail(message);
                 }
             }
             HudCommand::EditFill(id) => {
@@ -2194,7 +2243,8 @@ impl BoardApi {
             room,
             transport: Some(transport),
             relay_http_base: self.relay_http_base.clone(),
-            outbox: Outbox::new(),
+            sent: None,
+            ordered_updates: false,
             presence_throttle: SendThrottle::default(),
             backoff: Backoff::default(),
             reconnect_at: None,
@@ -2220,6 +2270,8 @@ impl BoardApi {
         match flow.reconnect(&url) {
             Ok(transport) => {
                 session.transport = Some(transport);
+                session.sent = None;
+                session.ordered_updates = false;
                 session.last_ping_sent = None;
                 session.last_pong_at = None;
                 session.reconnect_at = None;
@@ -2235,42 +2287,39 @@ impl BoardApi {
         }
     }
 
-    /// Push local edits to the room (full-history batch, throttled by callers).
-    /// Returns false only when a send/export failed — the caller keeps `dirty` set
-    /// so the next frame retries. A closed or missing transport returns true:
-    /// reconnects always resend full history, so nothing can be lost.
+    /// The first batch repairs any gap from a previous connection.
     #[cfg(target_arch = "wasm32")]
     fn flush_sync(&mut self) -> bool {
-        let Some(session) = self.collab.as_mut().filter(|session| {
-            !session.read_only && session.transport.as_ref().is_some_and(|t| t.is_open())
-        }) else {
+        let Some(session) = self.collab.as_mut().filter(|session| !session.read_only) else {
             return true;
         };
-        match self.doc.full_updates() {
-            Ok(batch) => {
-                session.outbox.push(batch);
-                if let Some(frame) = session.outbox.take() {
-                    let frame = frame::wrap(frame::TAG_BATCH, &frame);
-                    let Some(transport) = session.transport.as_ref() else {
-                        return true;
-                    };
-                    if let Err(err) = transport.send(frame) {
-                        log::error!("sync push failed: {err}");
-                        self.notify("sync failed; retrying...");
-                        return false;
-                    }
+        let Some(transport) = session
+            .transport
+            .as_ref()
+            .filter(|transport| transport.is_open())
+        else {
+            return true;
+        };
+        match self.doc.updates_after(session.sent.as_ref()) {
+            Ok(Some((batch, version))) => {
+                if let Err(error) = transport.send(frame::wrap(frame::TAG_BATCH, &batch)) {
+                    log::error!("sync push failed: {error}");
+                    self.notify("Sync failed. Retrying…");
+                    return false;
                 }
+                session.sent = session.ordered_updates.then_some(version);
                 true
             }
-            Err(err) => {
-                log::error!("update export failed: {err}");
+            Ok(None) => true,
+            Err(error) => {
+                log::error!("update export failed: {error}");
+                self.notify("Could not send board changes. Retrying…");
                 false
             }
         }
     }
 
-    /// Surface a transient message in the HUD (the console is not enough — a user
-    /// clicking Share must not watch a silent button).
+    /// Surface transient messages in the HUD.
     fn notify(&mut self, message: impl Into<String>) {
         self.hud.notice = Some(message.into());
         self.hud.notice_until = Some(Instant::now() + Duration::from_secs(8));
@@ -2300,19 +2349,23 @@ impl BoardApi {
                         }
                     }
                     frame::TAG_WELCOME => {
-                        let Some(read_only) = serde_json::from_slice::<serde_json::Value>(payload)
-                            .ok()
-                            .and_then(|value| value["read_only"].as_bool())
-                        else {
-                            self.notify("The relay sent an invalid access level");
-                            return;
-                        };
+                        let (read_only, ordered_updates) =
+                            match serde_json::from_slice::<Welcome>(payload) {
+                                Ok(welcome) => (welcome.read_only, welcome.ordered_updates),
+                                Err(error) => {
+                                    self.notify(format!(
+                                        "Could not read the relay welcome: {error}"
+                                    ));
+                                    return;
+                                }
+                            };
                         let session = self.collab.as_mut();
                         if let Some(session) = session {
                             if session.read_only && !read_only {
                                 self.gesture.tool = Tool::Select;
                             }
                             session.read_only = read_only;
+                            session.ordered_updates = ordered_updates;
                             if !read_only {
                                 self.dirty = true;
                             }
@@ -2521,13 +2574,20 @@ impl BoardApi {
         if deltas.is_empty() {
             return;
         }
-        for (id, delta) in deltas {
-            if let Err(err) = self.doc.translate(id, delta.x, delta.y) {
-                self.fail(format!("align failed: {err}"));
-            }
-        }
+        let edits: Vec<_> = deltas
+            .into_iter()
+            .map(|(id, delta)| {
+                (
+                    id,
+                    e6_doc::GeometryEdit::Translate {
+                        dx: delta.x,
+                        dy: delta.y,
+                    },
+                )
+            })
+            .collect();
+        self.apply_geometry_edits(&edits);
         self.doc.commit();
-        self.dirty = true;
     }
 
     fn for_selected(&mut self, op: impl Fn(&BoardDoc, ElementId) -> Result<(), e6_doc::DocError>) {
@@ -2804,12 +2864,12 @@ impl BoardApi {
                 // undo step after the arrows settle.
                 let wx = dx * self.pixels_per_point / self.camera.zoom;
                 let wy = dy * self.pixels_per_point / self.camera.zoom;
-                for id in self.selection.iter().collect::<Vec<_>>() {
-                    if let Err(err) = self.doc.translate(id, wx, wy) {
-                        self.fail(format!("nudge failed: {err}"));
-                    }
-                }
-                self.dirty = true;
+                let edits: Vec<_> = self
+                    .selection
+                    .iter()
+                    .map(|id| (id, e6_doc::GeometryEdit::Translate { dx: wx, dy: wy }))
+                    .collect();
+                self.apply_geometry_edits(&edits);
                 self.nudge_burst = true;
                 self.last_nudge = Some(Instant::now());
             }
@@ -3613,6 +3673,43 @@ impl BoardApi {
         });
     }
 
+    fn apply_gesture_commands(&mut self, commands: Vec<gesture::Command>) {
+        use e6_doc::GeometryEdit;
+        let mut edits = Vec::new();
+        for command in commands {
+            match command {
+                gesture::Command::Translate { id, dx, dy } => {
+                    edits.push((id, GeometryEdit::Translate { dx, dy }));
+                }
+                gesture::Command::SetGeometry { id, bounds, origin } => {
+                    edits.push((
+                        id,
+                        GeometryEdit::Resize {
+                            bounds,
+                            origin: Some(origin),
+                        },
+                    ));
+                }
+                command => {
+                    self.apply_geometry_edits(&edits);
+                    edits.clear();
+                    self.apply_command(command);
+                }
+            }
+        }
+        self.apply_geometry_edits(&edits);
+    }
+
+    fn apply_geometry_edits(&mut self, edits: &[(ElementId, e6_doc::GeometryEdit)]) {
+        if edits.is_empty() {
+            return;
+        }
+        match self.doc.edit_geometry(edits) {
+            Ok(()) => self.dirty = true,
+            Err(error) => self.fail(error),
+        }
+    }
+
     /// Apply one reducer command to the document. The gesture reducer decides;
     /// this only performs the mutation and surfaces errors.
     fn apply_command(&mut self, command: e6_editor::gesture::Command) {
@@ -4005,18 +4102,23 @@ impl BoardApi {
         if size.width <= 0.0 || size.height <= 0.0 {
             return;
         }
-        let painter = ui.painter_at(viewport.rect);
         if self.chrome.dark {
             e6_render::dark_palette(elements.to_mut());
         }
-        let ms = self.animation.as_ref().map_or(0, |a| a.ms);
-        let view = self.camera.viewport_aabb(size);
-        let (elements, errors) =
-            self.fills
-                .get_mut()
-                .display_where(&elements, ms, 384, |element| {
-                    e6_render::bounds_intersect_view(element, view, self.shear)
-                });
+        let (painted, errors) = self.sample_viewport_layers(&elements, size);
+        self.paint_layers(renderer, ui, viewport, (&painted, errors), hover);
+    }
+
+    fn paint_layers(
+        &mut self,
+        renderer: &Renderer,
+        ui: &mut egui::Ui,
+        viewport: CanvasViewport,
+        (elements, errors): (&[Element], Vec<String>),
+        hover: Option<egui::Pos2>,
+    ) {
+        let size = viewport.size();
+        let painter = ui.painter_at(viewport.rect);
         let error = (!errors.is_empty()).then(|| errors.join("\n"));
         if error != self.fill_error {
             self.fill_error.clone_from(&error);
@@ -4029,7 +4131,7 @@ impl BoardApi {
             let result = if let Some(message) = error {
                 Err(message)
             } else {
-                capture::encode_display_images(elements.clone()).and_then(|elements| {
+                capture::encode_display_images(Cow::Borrowed(elements)).and_then(|elements| {
                     e6_render::skewed_viewport_svg(
                         &elements,
                         &self.camera,
@@ -4046,7 +4148,7 @@ impl BoardApi {
             &painter,
             viewport,
             &self.camera,
-            &elements,
+            elements,
             e6_ui::WebStyle {
                 sketch: self.doc.sketch(),
                 grid: self.show_grid && self.present.is_none(),
@@ -4062,7 +4164,7 @@ impl BoardApi {
                     &mut scene,
                     &self.camera,
                     size,
-                    &elements,
+                    elements,
                     self.doc.sketch(),
                     self.chrome.dark,
                     self.shear,
@@ -4072,7 +4174,7 @@ impl BoardApi {
                     &mut scene,
                     &self.camera,
                     size,
-                    &elements,
+                    elements,
                     self.doc.sketch(),
                     self.show_grid && self.present.is_none(),
                     self.chrome.dark,
@@ -4105,7 +4207,7 @@ impl BoardApi {
         if let Err(err) = draw_canvas_text(
             &painter,
             &self.camera,
-            &elements,
+            elements,
             viewport,
             self.editing,
             self.shear,
@@ -4188,7 +4290,7 @@ impl BoardApi {
             }) {
                 ui.ctx().set_cursor_icon(resize_cursor(handle));
             } else if let Some(element) =
-                gesture::topmost_at_zoom(&elements, world, self.camera.zoom / self.pixels_per_point)
+                gesture::topmost_at_zoom(elements, world, self.camera.zoom / self.pixels_per_point)
                 && !self.selection.contains(element.id)
             {
                 painter.add(viewport.outline(
@@ -4620,18 +4722,19 @@ impl BoardApi {
         let elements = self.doc.elements();
         if self.present_step(ui.ctx(), viewport.size()) {
             let editing_fill = self.draw_fill_editor(ui.ctx(), &elements);
-            let editing_code = self.draw_playback_code(ui.ctx(), &elements) || editing_fill;
+            let reviewing = self.inspecting_code();
+            let modal_open = reviewing || editing_fill;
             let response = ui.interact(
                 viewport.rect,
                 egui::Id::unique("presentation_canvas"),
-                if editing_code {
+                if modal_open {
                     egui::Sense::hover()
                 } else {
                     egui::Sense::click_and_drag()
                 },
             );
-            let pinching = !editing_code && self.pinch(&response, viewport);
-            if !editing_code && !pinching {
+            let pinching = !modal_open && self.pinch(&response, viewport);
+            if !modal_open && !pinching {
                 self.handle_camera_input(&response, viewport);
             }
             if !pinching && response.dragged() {
@@ -4640,17 +4743,18 @@ impl BoardApi {
                     delta: Point::new(d.x, d.y),
                 });
             }
-            let mut display = elements;
+            let (mut display, source) = if reviewing {
+                (elements.clone(), Some(elements))
+            } else {
+                (elements, None)
+            };
             if let Err(message) = self.filter_slide(&mut display) {
-                if let Some(code) = self.animation.as_mut().and_then(|a| a.code.as_mut()) {
-                    if code.error.as_deref() != Some(&message) {
-                        code.error = Some(message);
-                        ui.ctx().request_repaint();
-                    }
-                    return;
+                if let Some(source) = &source {
+                    self.draw_playback_code(ui.ctx(), source, Err(&message));
+                } else {
+                    self.exit_present();
+                    self.fail(message);
                 }
-                self.exit_present();
-                self.fail(message);
                 return;
             }
             if !self.hide_controls
@@ -4681,7 +4785,19 @@ impl BoardApi {
                 e6_ui::scene_inset(ui.ctx(), stage.bounds, inset, corners, self.chrome.dark);
             }
             self.turn_scene(&mut display);
-            if !editing_code
+            if let Some(source) = &source {
+                if self.chrome.dark {
+                    e6_render::dark_palette(&mut display);
+                }
+                let (painted, errors) = self.sample_viewport_layers(&display, viewport.size());
+                let error = (!errors.is_empty()).then(|| errors.join("\n"));
+                self.paint_layers(renderer, ui, viewport, (&painted, errors), None);
+                let preview = error.as_deref().map_or_else(|| Ok(painted.as_ref()), Err);
+                self.draw_playback_code(ui.ctx(), source, preview);
+                return;
+            }
+
+            if !modal_open
                 && !pinching
                 && let Some(pos) = response
                     .interact_pointer_pos()
@@ -4729,7 +4845,7 @@ impl BoardApi {
             }
 
             self.paint(renderer, ui, viewport, &display, None);
-            if self.hide_controls || editing_code {
+            if self.hide_controls || modal_open {
                 return;
             }
             if let Some(index) = self.present {
@@ -4791,11 +4907,7 @@ impl BoardApi {
                     },
                 );
                 self.run_hud_command(c);
-                #[cfg(target_arch = "wasm32")]
-                let editable = self.collab.as_ref().is_none_or(|s| !s.read_only);
-                #[cfg(not(target_arch = "wasm32"))]
-                let editable = true;
-                if editable {
+                if self.can_author() && !self.overview {
                     self.run_hud_command(e6_ui::edit_slide_control(
                         ui.ctx(),
                         self.animation.is_some(),
@@ -4918,7 +5030,8 @@ impl BoardApi {
                 selection_rect,
                 people: &people,
                 read_only,
-                in_room: in_room || self.demo,
+                in_room,
+                temporary_demo: self.demo,
             },
         );
         // Escape dismisses the active menu before it cancels a canvas gesture or edit.

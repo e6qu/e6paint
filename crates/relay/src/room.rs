@@ -58,6 +58,8 @@ pub fn compact_doc(doc: &LoroDoc) -> Result<LoroDoc, String> {
     Ok(fresh)
 }
 
+pub type RoomBroadcast = tokio::sync::broadcast::Receiver<(PeerId, u8, Vec<u8>)>;
+
 /// Handles a connection task holds to talk to the room actor and hear broadcasts.
 #[derive(Clone)]
 pub struct RoomHandles {

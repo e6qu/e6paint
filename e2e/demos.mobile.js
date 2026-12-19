@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { waitForFrame } = require("./helpers");
+const { modKey, waitForFrame } = require("./helpers");
 
 const portrait = { width: 360, height: 780 };
 const landscape = { width: 780, height: 360 };
@@ -85,6 +85,41 @@ test("Shader Lab deep links preserve the playhead through rotation and linked pl
       await checkStage(page, landscape);
     });
   }
+});
+
+test("tap Edit code, change the shader, and save it from a phone", async ({ page }) => {
+  await open(page, "/?demo=1#demo/shader-lab/iris/slide/1/time/4000");
+  const { frame: id } = (await read(page)).presentation.animation;
+  const source = async () => (await command(page, { op: "get_script", id })).script;
+  const original = await source();
+
+  await page.touchscreen.tap(222, 84); // Edit code
+  await expect.poll(async () => (await read(page)).authoring.animation_editor?.id).toBe(id);
+  await expect(page).toHaveURL(/[?&]draft=/);
+  await waitForFrame(page);
+  await page.touchscreen.tap(120, 450); // Code text
+  await page.waitForFunction(() => document.activeElement?.tagName === "INPUT");
+  await page.keyboard.press(modKey + "+a");
+  const surface = (await read(page)).elements.find(e => e.frame === `el_${id}`
+    && e.kind === "Rect" && !e.text);
+  const draft = `frame ${id}
+cue 0 Phone variation
+shader ${surface.id} 0 1000
+return vec3(1,0,1);
+end`;
+  await page.keyboard.type(draft);
+  await expect.poll(async () => (await read(page)).authoring.animation_editor?.source).toBe(draft);
+  expect(await source()).toBe(original);
+  await page.touchscreen.tap(270, 722); // Save animation
+  await expect.poll(source).toBe(draft);
+  await expect.poll(async () => (await read(page)).authoring.copy_saving).toBe(false);
+
+  await page.reload();
+  await page.waitForFunction(() => window.e6paint && document.querySelector("#startup").hidden);
+  await waitForFrame(page);
+  await expect.poll(source).toBe(draft);
+  await command(page, { op: "toolbar", command: "Present" });
+  await expect.poll(async () => (await read(page)).presentation.animation?.cue).toBe("Phone variation");
 });
 
 test("tap play, advance, go back and return to the board", async ({ page }) => {

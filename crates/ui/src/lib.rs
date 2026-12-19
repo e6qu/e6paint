@@ -179,6 +179,8 @@ pub enum HudCommand {
     Tutorial,
     ShowSlideCode,
     EditSlide,
+    EditSlideCode,
+    KeepDemoCopy,
     EditFill(ElementId),
     CombineShapes(e6_scene::appearance::BooleanOp),
     AddStickyCounter(ElementId),

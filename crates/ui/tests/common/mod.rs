@@ -83,6 +83,7 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                         people: &[],
                         read_only: state.read_only,
                         in_room: false,
+                        temporary_demo: false,
                     },
                 );
                 if let HudCommand::Tool(tool) = command {

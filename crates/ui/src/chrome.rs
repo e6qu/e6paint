@@ -343,6 +343,7 @@ pub struct BoardView<'a> {
     pub people: &'a [String],
     pub read_only: bool,
     pub in_room: bool,
+    pub temporary_demo: bool,
 }
 
 impl Chrome {
@@ -498,6 +499,13 @@ impl Chrome {
                 let menu = glyph(ui, Icon::Menu, "Main menu", false, 32.);
                 egui::Popup::menu(&menu).show(|ui| {
                     ui.set_min_width(196.);
+                    if view.temporary_demo
+                        && !view.read_only
+                        && ui.button("Keep editable copy").clicked()
+                    {
+                        cmd = HudCommand::KeepDemoCopy;
+                        ui.close();
+                    }
                     ui.menu_button("Export", |ui| {
                         for (label, c) in [
                             ("SVG (cmd/ctrl+E)", HudCommand::ExportSvg),
@@ -530,7 +538,7 @@ impl Chrome {
                         if ui.button("Diagram code").clicked() {
                             self.panel = Some(DrawerTab::Code);
                         }
-                        if !view.in_room {
+                        if !view.in_room && !view.temporary_demo {
                             ui.separator();
                             if ui.button("Reset board…").clicked() {
                                 self.confirm_reset = Some(HudCommand::Reset);
@@ -605,6 +613,7 @@ impl Chrome {
                         self.toggle(DrawerTab::Scenes);
                     }
                     if !view.in_room
+                        && !view.temporary_demo
                         && !view.read_only
                         && glyph(ui, Icon::Trash, "Clear local data…", false, side).clicked()
                     {
@@ -2201,16 +2210,33 @@ pub fn edit_slide_control(ctx: &Context, animated: bool) -> HudCommand {
         Align2::RIGHT_TOP,
         vec2(-12., offset),
         |ui| {
-            if ui
-                .add(
-                    egui::Button::new(egui::RichText::new("Edit slide").strong())
-                        .min_size(vec2(78., 30.)),
-                )
-                .on_hover_text("Open this slide and its layers on the board")
-                .clicked()
-            {
-                command = HudCommand::EditSlide;
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("Edit code")
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(ACCENT)
+                        .min_size(vec2(78., 32.)),
+                    )
+                    .on_hover_text("Open the slide’s saved animation and shader source")
+                    .clicked()
+                {
+                    command = HudCommand::EditSlideCode;
+                }
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("Edit slide").strong())
+                            .min_size(vec2(78., 32.)),
+                    )
+                    .on_hover_text("Open this slide and its layers on the board")
+                    .clicked()
+                {
+                    command = HudCommand::EditSlide;
+                }
+            });
         },
     );
     command

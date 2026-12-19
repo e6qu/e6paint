@@ -267,12 +267,32 @@ impl Links {
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 let changed = true;
-addEventListener("popstate", () => { changed = true; });
+let openCopy = copyInAddress();
+addEventListener("popstate", () => {
+    if (openCopy !== copyInAddress()) {
+        location.reload();
+        return;
+    }
+    changed = true;
+});
 addEventListener("hashchange", () => { changed = true; });
 export function readAddress() {
     if (!changed) return;
     changed = false;
     return location.hash;
+}
+export function copyInAddress() {
+    return new URL(location.href).searchParams.get("draft") ?? undefined;
+}
+export function keepCopy() {
+    const id = crypto.randomUUID();
+    const url = new URL(location.href);
+    url.searchParams.delete("demo");
+    url.searchParams.set("draft", id);
+    url.hash = "board";
+    history.replaceState({...history.state, e6paint: {local: true}}, "", url);
+    openCopy = id;
+    return id;
 }
 export function localEntry() {
     return history.state?.e6paint?.local === true;
@@ -293,6 +313,10 @@ export function writeAddress(hash,id,local,push,mapping) {
 "#)]
 extern "C" {
     fn readAddress() -> Option<String>;
+    #[wasm_bindgen::prelude::wasm_bindgen(js_name=copyInAddress)]
+    pub(super) fn copy_in_address() -> Option<String>;
+    #[wasm_bindgen::prelude::wasm_bindgen(catch, js_name=keepCopy)]
+    pub(super) fn keep_copy() -> Result<String, wasm_bindgen::JsValue>;
     fn entryId() -> String;
     fn localMapping() -> Option<String>;
     pub(super) fn localEntry() -> bool;
@@ -441,7 +465,7 @@ impl BoardApi {
         }
         let (mut target, id) = self.link_destination()?;
         let mut source = Source::Board;
-        if !self.room_first && self.collab.is_none() {
+        if self.local_copy.is_none() && !self.room_first && self.collab.is_none() {
             if let Some((example, n)) = self
                 .links
                 .examples
