@@ -28,12 +28,16 @@ use e6_scene::{
 };
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
 
+/// A successfully sent update version on one ordered connection.
+pub struct UpdateCursor(loro::VersionVector);
+
 /// Read model: the materialized board, elements in paint order.
 #[derive(Debug, Clone, Default)]
 pub struct BoardState {
     pub elements: Vec<Element>,
     lanes_dirty: bool,
     order_needs_repair: bool,
+    refresh_failed: bool,
 }
 
 impl BoardState {
@@ -262,6 +266,120 @@ pub fn resolve_display_links(
 
 fn resolve_links(elements: &mut [Element], changed: Option<ElementId>) {
     e6_scene::diagram::resolve_connector_ports(elements, changed, Element::is_node);
+}
+
+/// A world-space change to a shape's bounds and absolute path points.
+#[derive(Clone, Copy)]
+pub enum GeometryEdit {
+    Translate {
+        dx: f32,
+        dy: f32,
+    },
+    Resize {
+        bounds: Aabb,
+        origin: Option<ResizeOrigin>,
+    },
+}
+
+impl GeometryEdit {
+    fn geometry(self, slot: &Element) -> (Aabb, Vec<Point>, Option<ResizeOrigin>) {
+        match self {
+            Self::Translate { dx, dy } => {
+                let bounds = Aabb::from_min_size(
+                    Point::new(slot.bounds.min.x + dx, slot.bounds.min.y + dy),
+                    slot.bounds.size(),
+                );
+                let points = slot
+                    .points
+                    .iter()
+                    .map(|p| Point::new(p.x + dx, p.y + dy))
+                    .collect();
+                (bounds, points, None)
+            }
+            Self::Resize { bounds, origin } => {
+                let old_size = slot.bounds.size();
+                let new_size = bounds.size();
+                // A collapsed axis has no extent to scale. Its points translate with the origin.
+                let scale = |old, new| if old == 0.0 { 1.0 } else { new / old };
+                let sx = scale(old_size.width, new_size.width);
+                let sy = scale(old_size.height, new_size.height);
+                let points = slot
+                    .points
+                    .iter()
+                    .map(|p| {
+                        Point::new(
+                            bounds.min.x + (p.x - slot.bounds.min.x) * sx,
+                            bounds.min.y + (p.y - slot.bounds.min.y) * sy,
+                        )
+                    })
+                    .collect();
+                (
+                    bounds,
+                    points,
+                    Some(origin.unwrap_or_else(|| ResizeOrigin::from(slot))),
+                )
+            }
+        }
+    }
+}
+
+struct GeometryWrite {
+    map: LoroMap,
+    bounds: Aabb,
+    points: Vec<Point>,
+    compound: Option<String>,
+    font: Option<f32>,
+}
+
+impl GeometryWrite {
+    fn prepare(
+        map: LoroMap,
+        slot: &Element,
+        bounds: Aabb,
+        points: Vec<Point>,
+        origin: Option<ResizeOrigin>,
+    ) -> Result<Self, DocError> {
+        let compound = if has_compound_state(&map, slot) {
+            Some(encode_compound_state(
+                slot.kind,
+                bounds,
+                slot.rotation,
+                slot.appearance.as_deref(),
+            )?)
+        } else {
+            check_geometry(bounds, slot.rotation, slot.appearance.is_some())?;
+            None
+        };
+        let font = origin
+            .filter(|_| !slot.text.is_empty())
+            .map(|origin| origin.font_at(bounds, slot.is_line()))
+            .filter(|font| *font != slot.font_size);
+        Ok(Self {
+            map,
+            bounds,
+            points,
+            compound,
+            font,
+        })
+    }
+
+    fn apply(self, slot: &mut Element) -> Result<(), DocError> {
+        if let Some(compound) = self.compound {
+            self.map.insert(COMPOUND_STATE, compound.as_str())?;
+        } else {
+            write_bounds(&self.map, self.bounds)?;
+        }
+        if let Some(font) = self.font {
+            self.map.insert("font_size", f64::from(font))?;
+            slot.font_size = font;
+        }
+        if !self.points.is_empty() {
+            self.map.insert("points", flat_points(&self.points))?;
+        }
+        slot.bounds = self.bounds;
+        slot.points = self.points;
+        Ok(())
+    }
 }
 
 /// A fresh element to place; the document mints its id.
@@ -509,22 +627,51 @@ impl BoardDoc {
             .map_err(|err| DocError::Loro(err.to_string()))
     }
 
-    /// The complete update history as an importable batch. Incremental
-    /// `ExportMode::updates(&vv)` batches were probed and found to import as empty
-    /// (spike evidence in git history; upstream semantics to revisit) — full-history
-    /// batches are proven to converge and CRDT import is idempotent, so peers merge
-    /// redundant batches harmlessly. The relay compacts by holding a live room doc.
+    /// Full history for a new connection, reconnect, or interchange.
     pub fn full_updates(&self) -> Result<Vec<u8>, DocError> {
         self.doc
             .export(ExportMode::all_updates())
             .map_err(|err| DocError::Loro(err.to_string()))
     }
 
-    /// Merge a remote update batch into this document and refresh the read model.
-    /// Remote changes never enter the local undo stack (they belong to another peer).
+    /// The first send includes full history. Subsequent sends contain changes
+    /// after the last successfully sent version on this connection.
+    pub fn updates_after(
+        &self,
+        cursor: Option<&UpdateCursor>,
+    ) -> Result<Option<(Vec<u8>, UpdateCursor)>, DocError> {
+        self.doc.commit();
+        let version = self.doc.oplog_vv();
+        if cursor.is_some_and(|sent| sent.0 == version) {
+            return Ok(None);
+        }
+        let mode = cursor.map_or_else(ExportMode::all_updates, |sent| ExportMode::updates(&sent.0));
+        let data = self
+            .doc
+            .export(mode)
+            .map_err(|err| DocError::Loro(err.to_string()))?;
+        Ok(Some((data, UpdateCursor(version))))
+    }
+
+    /// Merge a remote batch. Rebuild only if Loro applied changes to the state.
     pub fn apply_remote(&self, bytes: &[u8]) -> Result<(), DocError> {
+        let before = self.doc.state_frontiers();
         self.doc.import(bytes)?;
-        self.refresh()?;
+        let refresh_failed = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?
+            .refresh_failed;
+        if self.doc.state_frontiers() != before || refresh_failed {
+            let result = self.refresh();
+            if result.is_err() {
+                self.state
+                    .lock()
+                    .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?
+                    .refresh_failed = true;
+            }
+            result?;
+        }
         Ok(())
     }
 
@@ -901,29 +1048,51 @@ impl BoardDoc {
         bounds: Aabb,
         origin: Option<ResizeOrigin>,
     ) -> Result<(), DocError> {
-        self.update_geometry(id, |slot| {
-            let old_size = slot.bounds.size();
-            let new_size = bounds.size();
-            // A collapsed axis has no extent to scale. Its points translate with the origin.
-            let scale = |old, new| if old == 0.0 { 1.0 } else { new / old };
-            let sx = scale(old_size.width, new_size.width);
-            let sy = scale(old_size.height, new_size.height);
-            let points = slot
-                .points
-                .iter()
-                .map(|p| {
-                    Point::new(
-                        bounds.min.x + (p.x - slot.bounds.min.x) * sx,
-                        bounds.min.y + (p.y - slot.bounds.min.y) * sy,
-                    )
-                })
-                .collect();
-            (
-                bounds,
-                points,
-                Some(origin.unwrap_or_else(|| ResizeOrigin::from(slot))),
-            )
-        })
+        self.edit_geometry(&[(id, GeometryEdit::Resize { bounds, origin })])
+    }
+
+    /// Apply a pointer update while resolving derived endpoints once.
+    pub fn edit_geometry(&self, edits: &[(ElementId, GeometryEdit)]) -> Result<(), DocError> {
+        match edits {
+            [] => return Ok(()),
+            [(id, edit)] => return self.update_geometry(*id, |slot| edit.geometry(slot)),
+            _ => {}
+        }
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let indices: HashMap<_, _> = state
+            .elements
+            .iter()
+            .enumerate()
+            .map(|(index, e)| (e.id, index))
+            .collect();
+        let mut edited = HashSet::with_capacity(edits.len());
+        let mut plans = Vec::with_capacity(edits.len());
+        for &(id, edit) in edits {
+            let index = *indices.get(&id).ok_or(DocError::NoSuchElement(id))?;
+            if !edited.insert(id) {
+                return Err(DocError::Corrupt(
+                    "Repeated element in geometry edit".into(),
+                ));
+            }
+            let map = self.element_container(&id_key(id))?;
+            let slot = &state.elements[index];
+            let (bounds, points, origin) = edit.geometry(slot);
+            let plan = GeometryWrite::prepare(map, slot, bounds, points, origin)?;
+            plans.push((index, plan));
+        }
+        for (index, plan) in plans {
+            if let Err(error) = plan.apply(&mut state.elements[index]) {
+                state.lanes_dirty = true;
+                resolve_links(&mut state.elements, None);
+                return Err(error);
+            }
+        }
+        state.lanes_dirty = true;
+        resolve_links(&mut state.elements, None);
+        Ok(())
     }
 
     fn update_geometry(
@@ -931,7 +1100,7 @@ impl BoardDoc {
         id: ElementId,
         update: impl FnOnce(&Element) -> (Aabb, Vec<Point>, Option<ResizeOrigin>),
     ) -> Result<(), DocError> {
-        let element = self.element_container(&id_key(id))?;
+        let map = self.element_container(&id_key(id))?;
         let mut state = self
             .state
             .lock()
@@ -942,32 +1111,7 @@ impl BoardDoc {
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
         let (bounds, points, origin) = update(slot);
-        if has_compound_state(&element, slot) {
-            let encoded = encode_compound_state(
-                slot.kind,
-                bounds,
-                slot.rotation,
-                slot.appearance.as_deref(),
-            )?;
-            element.insert(COMPOUND_STATE, encoded.as_str())?;
-        } else {
-            check_geometry(bounds, slot.rotation, slot.appearance.is_some())?;
-            write_bounds(&element, bounds)?;
-        }
-        if let Some(origin) = origin
-            && !slot.text.is_empty()
-        {
-            let font = origin.font_at(bounds, slot.is_line());
-            if font != slot.font_size {
-                element.insert("font_size", f64::from(font))?;
-                slot.font_size = font;
-            }
-        }
-        if !points.is_empty() {
-            element.insert("points", flat_points(&points))?;
-        }
-        slot.bounds = bounds;
-        slot.points = points;
+        GeometryWrite::prepare(map, slot, bounds, points, origin)?.apply(slot)?;
         let changed = slot.is_node().then_some(id);
         state.lanes_dirty = true;
         resolve_links(&mut state.elements, changed);
@@ -1258,18 +1402,7 @@ impl BoardDoc {
     /// Move an element by a world-space delta: bounds origin *and* any absolute points
     /// (strokes, connectors) translate together. No commit.
     pub fn translate(&self, id: ElementId, dx: f32, dy: f32) -> Result<(), DocError> {
-        self.update_geometry(id, |slot| {
-            let bounds = Aabb::from_min_size(
-                Point::new(slot.bounds.min.x + dx, slot.bounds.min.y + dy),
-                slot.bounds.size(),
-            );
-            let points = slot
-                .points
-                .iter()
-                .map(|p| Point::new(p.x + dx, p.y + dy))
-                .collect();
-            (bounds, points, None)
-        })
+        self.edit_geometry(&[(id, GeometryEdit::Translate { dx, dy })])
     }
 
     /// Decode an encoded image (PNG/JPEG) and place it as a new element, sized to fit
@@ -1649,6 +1782,7 @@ impl BoardDoc {
             .map(|mut state| {
                 state.lanes_dirty = true;
                 state.order_needs_repair = order_needs_repair;
+                state.refresh_failed = false;
                 state.elements = ordered;
             })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
@@ -2353,6 +2487,58 @@ mod tests {
     }
 
     #[test]
+    fn batch_geometry_keeps_connectors_resolved_and_undoes_in_one_step()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let board = BoardDoc::new();
+        let left = board.insert_element(&spec(0., 0., ElementKind::Rect))?;
+        let right = board.insert_element(&spec(150., 0., ElementKind::Rect))?;
+        let end = [Point::new(50., 20.), Point::new(150., 20.)];
+        let mut line = ElementSpec::simple(
+            ElementKind::Connector,
+            Aabb::from_two_points(end[0], end[1]),
+            0,
+        )
+        .with_points(end.to_vec());
+        line.diagram.anchors = [
+            Some(e6_scene::Anchor {
+                id: left,
+                side: e6_scene::Side::East,
+            }),
+            Some(e6_scene::Anchor {
+                id: right,
+                side: e6_scene::Side::West,
+            }),
+        ];
+        let link = board.insert_element(&line)?;
+        board.commit();
+
+        let points = |board: &BoardDoc| {
+            board.with_elements(|es| es.iter().find(|e| e.id == link).map(|e| e.points.clone()))
+        };
+        let original = points(&board).ok_or("Missing connector")?;
+        assert_eq!(original.len(), 2);
+        let move_right = GeometryEdit::Translate { dx: 10., dy: 8. };
+        let missing = ElementId::from_raw(u64::MAX);
+        assert!(
+            board
+                .edit_geometry(&[(left, move_right), (missing, move_right)])
+                .is_err()
+        );
+        assert_eq!(points(&board).as_ref(), Some(&original));
+
+        board.edit_geometry(&[(left, move_right), (right, move_right)])?;
+        board.commit();
+        let moved = original
+            .iter()
+            .map(|p| Point::new(p.x + 10., p.y + 8.))
+            .collect();
+        assert_eq!(points(&board), Some(moved));
+        assert!(board.undo()?);
+        assert_eq!(points(&board), Some(original));
+        Ok(())
+    }
+
+    #[test]
     fn resizing_rescales_absolute_path_points_and_undo_restores_them()
     -> Result<(), Box<dyn std::error::Error>> {
         let board = BoardDoc::new();
@@ -2792,6 +2978,38 @@ mod tests {
         // Redundant batches are harmless: CRDT import is idempotent.
         alice.apply_remote(&bob.full_updates()?)?;
         assert_eq!(alice.elements().len(), bob.elements().len());
+        Ok(())
+    }
+
+    #[test]
+    fn ordered_updates_send_only_changes_and_reconnect_with_full_history()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let alice = BoardDoc::new();
+        let bob = BoardDoc::new();
+        let mut id = alice.insert_element(&spec(0., 0., ElementKind::Rect))?;
+        for i in 1..64 {
+            id = alice.insert_element(&spec(i as f32 * 60., 0., ElementKind::Rect))?;
+        }
+
+        let (history, cursor) = alice.updates_after(None)?.ok_or("Missing initial update")?;
+        bob.apply_remote(&history)?;
+        assert!(alice.updates_after(Some(&cursor))?.is_none());
+
+        // The export must include this move even before an explicit commit.
+        alice.translate(id, 20., 38.)?;
+        let (delta, advanced) = alice.updates_after(Some(&cursor))?.ok_or("Missing move")?;
+        assert!(delta.len() < history.len() / 4);
+        bob.apply_remote(&delta)?;
+        bob.apply_remote(&delta)?;
+        assert_eq!(alice.elements(), bob.elements());
+        assert!(alice.updates_after(Some(&advanced))?.is_none());
+
+        let newcomer = BoardDoc::new();
+        let (catch_up, _) = alice
+            .updates_after(None)?
+            .ok_or("Missing reconnect update")?;
+        newcomer.apply_remote(&catch_up)?;
+        assert_eq!(alice.elements(), newcomer.elements());
         Ok(())
     }
 

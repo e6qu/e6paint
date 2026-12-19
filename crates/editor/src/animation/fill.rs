@@ -1,15 +1,16 @@
 //! Sample saved fill programs on the normal edit and presentation paths.
 use super::{Shader, shader};
 use e6_scene::{
-    Element, ElementId, ElementKind, FillStyle, Form, ImageAsset, Point, Size,
+    Element, ElementKind, FillStyle, Form, ImageAsset, Point, Size,
     appearance::{Appearance, Basis, Blend, Coverage, Operand, Outline},
     paint::{self, Axis},
 };
-use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
+use std::{borrow::Cow, sync::Arc};
 
 mod outline;
 
-const IMAGE_LIMIT: usize = 16;
+const IMAGE_BYTES: usize = 24 * 1024 * 1024;
+const IMAGE_LIMIT: usize = 256;
 
 pub fn check_fill(appearance: &Appearance) -> Result<(), String> {
     appearance.check()?;
@@ -31,7 +32,6 @@ fn check_programs(appearance: &Appearance) -> Result<(), String> {
 
 #[derive(Clone, PartialEq)]
 struct Key {
-    id: ElementId,
     appearance: Arc<Appearance>,
     form: Form,
     size: Size,
@@ -41,9 +41,19 @@ struct Key {
     edge: u32,
 }
 
+#[derive(Clone)]
+struct CachedImage {
+    key: Key,
+    result: Result<ImageAsset, String>,
+    used: u64,
+    bytes: usize,
+}
+
 #[derive(Clone, Default)]
 pub struct FillCache {
-    images: Vec<(Key, Result<ImageAsset, String>)>,
+    images: Vec<CachedImage>,
+    generation: u64,
+    bytes: usize,
     programs: shader::FillPrograms,
 }
 
@@ -123,6 +133,16 @@ impl FillCache {
         ms: u32,
         edge: u32,
     ) -> Result<Option<ImageAsset>, String> {
+        self.generation = self.generation.saturating_add(1);
+        self.sample_image(element, ms, edge)
+    }
+
+    fn sample_image(
+        &mut self,
+        element: &Element,
+        ms: u32,
+        edge: u32,
+    ) -> Result<Option<ImageAsset>, String> {
         let Some(appearance) = &element.appearance else {
             return Ok(None);
         };
@@ -134,7 +154,6 @@ impl FillCache {
             return Err(format!("{} cannot use a shader fill", element.reference()));
         }
         let key = Key {
-            id: element.id,
             appearance: appearance.clone(),
             form: element.diagram.form,
             size: element.bounds.size(),
@@ -156,8 +175,14 @@ impl FillCache {
             ms: appearance.sample_time(ms),
             edge: edge.clamp(1, 384),
         };
-        if let Some((_, image)) = self.images.iter().find(|(k, _)| *k == key) {
-            return image.clone().map(Some);
+        let result_for = |result: Result<ImageAsset, String>| {
+            result
+                .map(Some)
+                .map_err(|why| format!("Paint on {} · {why}", element.reference()))
+        };
+        if let Some(entry) = self.images.iter_mut().find(|entry| entry.key == key) {
+            entry.used = self.generation;
+            return result_for(entry.result.clone());
         }
         appearance.check()?;
         let density = key.edge as f32 / key.size.width.max(key.size.height);
@@ -193,17 +218,39 @@ impl FillCache {
                 height: height as u32,
                 rgba: Arc::new(rgba.into_iter().flatten().collect()),
                 encoded: Arc::default(),
-            })
-            .map_err(|why| format!("Paint on {} · {why}", element.reference()));
-        self.images.retain(|(previous, _)| {
-            previous.id != key.id
-                || (previous.ms == key.ms
-                    && (previous.size != key.size || previous.edge != key.edge))
-        });
-        if self.images.len() < IMAGE_LIMIT {
-            self.images.push((key, image.clone()));
+            });
+        let bytes = image
+            .as_ref()
+            .map_or_else(String::len, |asset| asset.rgba.len())
+            + key
+                .seed
+                .as_ref()
+                .map_or(0, |seed| seed.rgba.len() + seed.encoded.len());
+        if bytes > IMAGE_BYTES {
+            return result_for(image);
         }
-        image.map(Some)
+        while self.bytes + bytes > IMAGE_BYTES || self.images.len() >= IMAGE_LIMIT {
+            // Protect the most recent display pass from being evicted one
+            // element at a time when its visible rasters exceed the budget.
+            let Some((index, _)) = self
+                .images
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.used < self.generation.saturating_sub(1))
+                .min_by_key(|(_, entry)| entry.used)
+            else {
+                return result_for(image);
+            };
+            self.bytes -= self.images.swap_remove(index).bytes;
+        }
+        self.bytes += bytes;
+        self.images.push(CachedImage {
+            key,
+            result: image.clone(),
+            used: self.generation,
+            bytes,
+        });
+        result_for(image)
     }
 
     /// Expand only display copies. The original element still owns its label,
@@ -238,37 +285,26 @@ impl FillCache {
         edge: u32,
         visible: impl Fn(&Element) -> bool,
     ) -> (Cow<'a, [Element]>, Vec<String>) {
-        let sampled = |element: &Element| {
-            !element.hidden
-                && element
-                    .appearance
-                    .as_deref()
-                    .is_some_and(|appearance| appearance.needs_sampling(ms))
-                && visible(element)
-        };
-        let outline_on_shader = |element: &Element| {
-            element.is_sampled_shape()
-                && element.stroke_width > 0.
-                && element.stroke_color >> 24 > 0
-                && !element.hidden
-                && visible(element)
-        };
-        let surface = |id, size: Size| (id, size.width.to_bits(), size.height.to_bits());
-        let active = elements
-            .iter()
-            .filter(|e| sampled(e))
-            .map(|e| surface(e.id, e.bounds.size()))
-            .collect::<BTreeSet<_>>();
-        self.images
-            .retain(|(key, _)| active.contains(&surface(key.id, key.size)));
-        if active.is_empty() && !elements.iter().any(outline_on_shader) {
-            return (Cow::Borrowed(elements), Vec::new());
-        }
-        let mut output = Vec::with_capacity(elements.len());
+        self.generation = self.generation.saturating_add(1);
+        let mut output = None;
         let mut errors = Vec::new();
-        for element in elements {
-            if sampled(element) {
-                match self.image(element, ms, edge) {
+        for (index, element) in elements.iter().enumerate() {
+            let wants_fill = element
+                .appearance
+                .as_deref()
+                .is_some_and(|appearance| appearance.needs_sampling(ms));
+            let wants_outline = element.is_sampled_shape()
+                && element.stroke_width > 0.
+                && element.stroke_color >> 24 > 0;
+            if element.hidden || !(wants_fill || wants_outline) || !visible(element) {
+                if let Some(output) = &mut output {
+                    Vec::push(output, element.clone());
+                }
+                continue;
+            }
+            let output = output.get_or_insert_with(|| elements[..index].to_vec());
+            if wants_fill {
+                match self.sample_image(element, ms, edge) {
                     Ok(Some(image)) => {
                         let mut fill = Element::new(
                             element.id,
@@ -287,9 +323,6 @@ impl FillCache {
                 }
             } else {
                 output.push(element.clone());
-                if !outline_on_shader(element) {
-                    continue;
-                }
             }
             let mut shape = element.clone();
             shape.diagram.label_color = Some(element.label_ink());
@@ -303,7 +336,7 @@ impl FillCache {
             }
             output.push(shape);
         }
-        (Cow::Owned(output), errors)
+        (output.map_or(Cow::Borrowed(elements), Cow::Owned), errors)
     }
 }
 
@@ -476,7 +509,7 @@ mod tests {
     use super::*;
     use crate::gesture::topmost_at_zoom;
     use e6_scene::{
-        Aabb,
+        Aabb, ElementId,
         appearance::{BooleanOp, Compound, ShaderLayer},
     };
 
@@ -841,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn boards_with_more_surfaces_than_the_cache_keep_their_cached_pixels() -> Result<(), String> {
+    fn identical_fills_on_different_shapes_share_raster_pixels() -> Result<(), String> {
         let appearance = Arc::new(Appearance {
             layers: vec![shader(
                 "Solid",
@@ -850,24 +883,20 @@ mod tests {
             )],
             ..Default::default()
         });
-        let shapes = (0..=IMAGE_LIMIT)
+        let shapes = (0..24)
             .map(|i| {
                 let mut element = shape(i as u64 + 30, 0., 10., 0);
                 element.appearance = Some(appearance.clone());
                 element
             })
             .collect::<Vec<_>>();
-        let first = |elements: &[Element]| {
-            elements
-                .first()
-                .and_then(|e| e.image.as_ref())
-                .map(|asset| asset.rgba.clone())
-                .ok_or("Missing cached paint")
-        };
         let mut cache = FillCache::default();
-        let first_frame = first(&cache.layers(&shapes, 0, 10)?)?;
-        let second_frame = first(&cache.layers(&shapes, 0, 10)?)?;
-        assert!(Arc::ptr_eq(&first_frame, &second_frame));
+        let layers = cache.layers(&shapes, 0, 384)?;
+        let mut rasters = layers.iter().filter_map(|element| element.image.as_ref());
+        assert_eq!(rasters.clone().count(), shapes.len());
+        let first = rasters.next().ok_or("Missing cached paint")?;
+        assert!(rasters.all(|raster| Arc::ptr_eq(&first.rgba, &raster.rgba)));
+        assert_eq!(cache.images.len(), 1);
         Ok(())
     }
 }

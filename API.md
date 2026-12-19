@@ -375,6 +375,29 @@ For instance, `[2,3]` replaces line three and `[2,2]` adds after line two.
 Only `keep` copies your work onto the board. Closing a lesson retains
 practice artwork, drafts and progress in memory. A new host starts fresh.
 
+## Edit a running presentation
+
+Use `scenes`, `presentations`, or `read` to find the slides, buttons and
+shapes. The following operations also have CLI subcommands and corresponding
+named MCP tools, such as `e6-app edit_presentation` and
+`board_edit_presentation`.
+
+| Operation | Fields and behavior |
+| --- | --- |
+| `edit_presentation` | Optional `id` and `editor`. Omit the ID to use the active slide or sole selection. Choose `slide` (default), `code`, `motion`, or `fill`. Leaves playback, focuses the object on the board and opens the requested editor on a live host. |
+| `get_appearance` | `id` of a shape. Returns its saved `appearance` and its current playback `rehearsal`. |
+| `rehearse_appearance` | Shape `id` and an `appearance`. Evaluates and replaces the temporary fill on the active slide. |
+| `rehearse_script` | `source` to run on the active animated slide at its paused playhead. The frame must match the running script's frame. |
+| `keep_demo_copy` | Creates a separate browser-local copy of the temporary demo at its current URL, with no fields. Boards already in local or room storage keep their existing storage. |
+
+Use `set_script`, `set_button`, `set_appearance`, `deck`, and the ordinary
+board commands to save edits. To turn a rehearsal into a saved edit, pass
+the desired source or appearance explicitly to the corresponding setter.
+`read.authoring` reports edit access, demo copy status, the running source
+and the open authoring editor. `edit_presentation` creates a local copy
+automatically when used on a temporary browser demo. Keep that copy's URL
+to reopen it in the same browser.
+
 ## Animation programs
 
 To inspect an animated shader, send

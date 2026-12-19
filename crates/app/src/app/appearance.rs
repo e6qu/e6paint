@@ -138,18 +138,26 @@ impl BoardApi {
         Ok(())
     }
 
+    fn visible_fill_shape(&self, id: ElementId) -> Result<Element, String> {
+        let mut display = self.doc.elements();
+        self.filter_slide(&mut display)?;
+        if !display.iter().any(|e| e.id == id && !e.hidden) {
+            return Err("Choose a visible shape on the active slide".into());
+        }
+        let shape = self.element(id)?;
+        if !Appearance::accepts(&shape) {
+            return Err("Choose a shape with a fill".into());
+        }
+        Ok(shape)
+    }
+
     pub(super) fn open_fill(&mut self, id: ElementId) -> Result<(), String> {
         let shape = if self.present.is_some() {
-            let mut display = self.doc.elements();
-            self.filter_slide(&mut display)?;
-            if !display.iter().any(|e| e.id == id && !e.hidden) {
-                return Err("Choose a visible shape on the active slide".into());
-            }
-            self.element(id)?
+            self.visible_fill_shape(id)?
         } else {
             self.editable(id)?
         };
-        if !Appearance::accepts(&shape) || shape.hidden {
+        if !Appearance::accepts(&shape) {
             return Err("Choose a visible shape to edit its fill".into());
         }
         self.end_editing();
@@ -178,9 +186,28 @@ impl BoardApi {
             return true;
         };
         let preview = self.present.is_some();
-        let action = editor.show(ctx, shape.bounds.size(), preview, |draft, time| {
-            self.preview_fill(elements, shape, draft, time)
-        });
+        let action = editor.show(
+            ctx,
+            shape.bounds.size(),
+            preview,
+            self.can_author() && !shape.locked,
+            |draft, time| self.preview_fill(elements, shape, draft, time),
+        );
+        if action.edit_on_board {
+            match self.edit_presentation(Some(shape.id), PresentationEditor::Fill, None) {
+                Ok(_) => {
+                    if let Some(saved) = &mut self.fill_editor {
+                        saved.draft = editor.draft;
+                    }
+                    ctx.request_repaint();
+                }
+                Err(message) => {
+                    editor.error = Some(message);
+                    self.fill_editor = Some(editor);
+                }
+            }
+            return true;
+        }
         if action.apply {
             let draft = editor.draft.clone();
             let result = if preview {
@@ -211,23 +238,42 @@ impl BoardApi {
         true
     }
 
+    pub(super) fn sample_viewport_layers<'a>(
+        &self,
+        elements: &'a [Element],
+        size: Size,
+    ) -> (Cow<'a, [Element]>, Vec<String>) {
+        let ms = self.animation.as_ref().map_or(0, |a| a.ms);
+        let view = self.camera.viewport_aabb(size);
+        self.fills
+            .borrow_mut()
+            .display_where(elements, ms, 384, |element| {
+                e6_render::bounds_intersect_view(element, view, self.shear)
+            })
+    }
+
     pub(super) fn display_paint<'a>(
         &self,
         elements: &'a [Element],
-    ) -> Result<std::borrow::Cow<'a, [Element]>, String> {
-        let ms = self.animation.as_ref().map_or(0, |a| a.ms);
-        let view = self.camera.viewport_aabb(self.last_viewport);
-        let (display, errors) =
-            self.fills
-                .borrow_mut()
-                .display_where(elements, ms, 384, |element| {
-                    e6_render::bounds_intersect_view(element, view, self.shear)
-                });
+    ) -> Result<Cow<'a, [Element]>, String> {
+        let (display, errors) = self.sample_viewport_layers(elements, self.last_viewport);
         if errors.is_empty() {
             Ok(display)
         } else {
             Err(errors.join("\n"))
         }
+    }
+
+    pub(super) fn rehearse_shape(
+        &mut self,
+        id: ElementId,
+        draft: Appearance,
+    ) -> Result<(), String> {
+        if self.present.is_none() {
+            return Err("Open a slide to run its fill shaders".into());
+        }
+        let shape = self.visible_fill_shape(id)?;
+        self.rehearse_fill(&self.doc.elements(), &shape, draft)
     }
 
     pub(super) fn stage_has_fill(&self, element: &Element) -> bool {

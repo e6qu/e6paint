@@ -222,7 +222,10 @@ Every script and configurable setting used by a demo needs a path through
 the normal authoring controls so users can reproduce it and make variations.
 Playback exposes the authored source of the active clip. Running a draft
 replaces the runtime clip at the paused playhead. The board editor saves
-changes to the scene and its script.
+changes to the scene and its script. Playback can open the same board editor
+and transfer a script or fill draft. Opening the board editor from a temporary
+demo creates a separate OPFS snapshot slot. The draft URL identifies that
+slot and stores board object IDs for navigation.
 
 Animation references use `@name` in the authoring view. A Loro element can
 carry a unique `alias`. Unnamed elements derive a reference from their kind
@@ -286,6 +289,8 @@ authored label size.
 The shader evaluator samples layers in order with the previous pixel as an
 optional input. Each layer has a 40 ms grid measured from its own start. The
 latest sampled layer time identifies the cached composite at that playhead.
+The fill cache shares raster content among shapes with matching paint and
+geometry. It retains up to 24 MiB of raster and seed pixels per cache.
 Composing the full affine basis through nested operands keeps
 shader aspect ratios, rounded corners, and outline widths consistent with
 their physical dimensions. Pixels outside the final coverage stay transparent,
@@ -297,8 +302,9 @@ same evaluator, cache bounds and validation. Slide membership scopes the
 clock and fill rehearsal to the slide and its nested slides. The player
 samples a scene before projecting copies through a zoom loop. The canvas,
 playback code preview, and viewport capture sample fills intersecting the
-transformed viewport. Board exports sample the complete board. The locator
-samples the slide in a separate pass and displays errors in the inset.
+transformed viewport. The canvas and playback code preview share the same
+painted scene during a frame. Board exports sample the complete board. The
+locator samples the slide in a separate pass and displays errors in the inset.
 A viewport capture reports an error if its active slide disappears.
 
 A [shader action](ANIMATION.md#fragment-shaders) compiles scalar expressions
@@ -420,12 +426,18 @@ temporary cursor and participant information outside the document.
 - Opening a room bypasses local restore, the starter board and local autosave.
   Reset is restricted to local boards. Failed local restore pauses autosave
   until reset or a successful reload.
-- Clients send Loro updates on commit and writable reconnect. A pending
+- On a writable connection, clients send full Loro history once, then export
+  only changes since the last send when the relay advertises ordered updates.
+  A reconnect starts with full history.
+  The read model rebuilds when an import advances the Loro state. A pending
   ping keeps its deadline until a pong arrives or the connection times out.
   Concurrent moves resolve per field for ordinary elements and per shape
   state for elements that use the compound register.
 - The relay distributes changes and stores periodic snapshots in SQLite.
-  A joining participant receives a snapshot before its access level.
+  A joining participant receives a snapshot before its access level. The
+  relay subscribes the connection before obtaining the snapshot. If the
+  connection falls behind the broadcast queue, it closes and rejoins with
+  a fresh snapshot.
 
 The [relay binary](crates/relay/src/main.rs) reads `E6PAINT_RELAY_ADDR`
 (default `127.0.0.1:8480`), `E6PAINT_RELAY_DB` (default `./e6paint-relay.db`)
@@ -443,7 +455,9 @@ measures CPU encoding separately from GPU time.
 cargo bench -p e6-render --bench display_list
 ```
 
-Layout, import and expansion run on the main thread. Browser PNG rasterization
+Geometry edits from one pointer event share an endpoint resolution pass.
+Undo still groups the updates for the entire gesture. Layout, import and
+expansion run on the main thread. Browser PNG rasterization
 runs in a dedicated worker. [CI](.github/workflows/ci.yml) enforces separate
 gzip budgets of 5 MiB for the app and 2 MiB for the worker.
 

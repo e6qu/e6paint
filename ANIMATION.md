@@ -309,11 +309,12 @@ Change a formula between `shader` and `end`, choose **Run code**, then scrub the
 preview or choose **Done** to continue on the slide. Playback edits last for
 the session.
 
-To save a variation, choose **Edit slide**, then **Edit shader** on the selected
-frame. Change the formula and choose **Save animation**. To add a new effect,
-scrub to a new start time, open **+ Shader**, choose the surface and select a
+Choose **Edit code** during playback to open the slide's saved source.
+From the rehearsal editor, choose **Edit saved code** to bring your draft
+along. Choose **Save animation** to keep the current formula. Web demos open
+an editable copy that saves on the current device. To add a new effect, scrub
+to a new start time, open **+ Shader**, choose the surface and select a
 thumbnail. The same tools work on a frame and shape you draw on a blank board.
-Insert the template on your local board to keep edits after reloading.
 
 | Scene | What to change in Code |
 | --- | --- |

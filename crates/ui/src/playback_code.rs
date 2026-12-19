@@ -12,6 +12,7 @@ pub struct PlaybackCode {
 
 pub struct PlaybackCodeView<'a> {
     pub source: &'a str,
+    pub can_save: bool,
     pub clip: &'a Timeline,
     pub ms: u32,
     pub duration: u32,
@@ -26,6 +27,7 @@ pub struct PlaybackCodeView<'a> {
 pub struct PlaybackCodeAction {
     pub close: bool,
     pub run: bool,
+    pub edit_on_board: bool,
     pub seek: Option<u32>,
 }
 
@@ -146,6 +148,11 @@ impl PlaybackCode {
                     .min_size(vec2(102., 32.))
                     .fill(super::ACCENT);
                     action.run = ui.add(run).clicked();
+                    if view.can_save {
+                        action.edit_on_board = ui
+                            .add(egui::Button::new("Edit saved code").min_size(vec2(102., 32.)))
+                            .clicked();
+                    }
                     if let Some(message) = &self.error {
                         ui.colored_label(ui.visuals().error_fg_color, message);
                     } else if self.draft != view.source {

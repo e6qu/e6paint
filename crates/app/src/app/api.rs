@@ -70,6 +70,17 @@ pub enum ProjectionAction {
     Stop,
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresentationEditor {
+    #[default]
+    Slide,
+    Code,
+    Motion,
+    Fill,
+}
+
 /// Geometry uses world coordinates. Pan deltas and zoom pivots use viewport pixels.
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -79,6 +90,23 @@ pub enum BoardCommand {
     Read {},
     /// Inspect a saved script, its named form and any simple camera steps by ID or @name.
     GetScript { id: Target },
+    /// Open a slide or its code, motion, or shape fill editor. Defaults to the active slide or sole selection.
+    EditPresentation {
+        id: Option<Target>,
+        #[serde(default)]
+        editor: PresentationEditor,
+    },
+    /// Inspect a shape's saved appearance and its current playback rehearsal.
+    GetAppearance { id: Target },
+    /// Run replacement code on the active animation without saving it.
+    RehearseScript { source: String },
+    /// Run a shape's replacement appearance on the active slide without saving it.
+    RehearseAppearance {
+        id: Target,
+        appearance: e6_scene::appearance::Appearance,
+    },
+    /// Keep a temporary browser demo as a separate editable local copy.
+    KeepDemoCopy {},
     /// Query projection status, open the browser display chooser or stop projecting. The user selects the device.
     Projection { action: ProjectionAction },
     /// Inspect every scene, click target, entry action, script and broken link on the page.
@@ -337,6 +365,7 @@ impl BoardApi {
                 "viewport": self.last_viewport, "pixels_per_point": self.pixels_per_point
             },
             "projection":projection::state(),
+            "authoring":self.authoring_state(),
             "presentation": {
                 "controls_hidden":self.hide_controls,
                 "path": self.presentation_frames().iter().map(|e|e.id).collect::<Vec<_>>(),
@@ -385,6 +414,9 @@ impl BoardApi {
                 command,
                 Read {}
                     | GetScript { .. }
+                    | GetAppearance { .. }
+                    | RehearseScript { .. }
+                    | RehearseAppearance { .. }
                     | Projection { .. }
                     | Scenes {}
                     | Tutorial { .. }
@@ -561,6 +593,30 @@ impl BoardApi {
                     json!({"id":e.id, "reference":e.reference(),"script":e.script,"named_script":named,"button":e.button}),
                 );
             }
+            EditPresentation { id, editor } => {
+                let id = id.map(|id| id.resolve(self)).transpose()?;
+                let id = self.edit_presentation(id, editor, None)?;
+                return Ok(json!({"id":id, "editor":editor, "authoring":self.authoring_state()}));
+            }
+            GetAppearance { id } => {
+                let shape = self.element(id.resolve(self)?)?;
+                if !e6_scene::appearance::Appearance::accepts(&shape) {
+                    return Err("Choose a shape with a fill".into());
+                }
+                return Ok(json!({
+                    "id": shape.id,
+                    "appearance": shape.appearance.as_deref(),
+                    "rehearsal": self.preview_fills.get(&shape.id).map(AsRef::as_ref)
+                }));
+            }
+            RehearseScript { source } => self.rehearse_code(source, &self.doc.elements())?,
+            RehearseAppearance { id, appearance } => {
+                self.rehearse_shape(id.resolve(self)?, appearance)?;
+            }
+            KeepDemoCopy {} => {
+                self.keep_demo_copy()?;
+                return Ok(self.authoring_state());
+            }
             Projection { action } => {
                 let command = match action {
                     ProjectionAction::Choose => Some(HudCommand::Project),
@@ -641,7 +697,7 @@ impl BoardApi {
                 if !e.hidden && e.is_node() && !e.script.is_empty() {
                     let clip = self.validate_script(Some(id), &e.script)?;
                     self.record_animation();
-                    self.start_animation(clip, &e.script, None)?;
+                    self.start_authored_animation(clip, &e)?;
                     self.auto_play = None;
                     return Ok(Value::Null);
                 }
@@ -1020,9 +1076,7 @@ impl BoardApi {
                     let commands = self.doc.with_elements(|es| {
                         gesture::step(&mut self.gesture, es, &self.selection, view, event)
                     });
-                    for cmd in commands {
-                        self.apply_command(cmd);
-                    }
+                    self.apply_gesture_commands(commands);
                     if self.chrome.repeat
                         && matches!(event, Release { .. })
                         && self.last_inserted.is_some()

@@ -103,6 +103,18 @@ For a client limited to stdio, launch the absolute executable with
 server environment. This adapter forwards commands to the existing host.
 It reports an error if that host is missing or refuses access.
 
+## Edit a demo presentation
+
+Use `board_scenes` to find slides and clickable objects, and `board_get_script`
+or `board_get_appearance` to inspect their authored values.
+`board_rehearse_script` and `board_rehearse_appearance` update playback.
+Call `board_edit_presentation` to return to the board and focus the target.
+On a live host, its `editor` option opens code, motion, or fill controls.
+Use `board_set_script`, `board_set_button`, or `board_set_appearance`
+to commit edits. For an attached temporary browser demo, editing a
+presentation or calling `board_keep_demo_copy` creates a persistent copy
+on that device. [Presentation operations](API.md#edit-a-running-presentation)
+
 ## Verify the connection
 
 Try this prompt on a private board.

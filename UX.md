@@ -59,7 +59,8 @@ returns when the shape has geometry again.
 Use **+ Shader** to add an effect, then reorder or toggle entries in the fill
 stack. During a presentation, **Fill shaders** opens the same stack for the
 shapes on that slide. **Run code** applies the draft at the current playhead.
-Choose **Save fill** on the board to persist a variation.
+Choose **Edit saved fill** to carry the current draft to the board, then
+**Save fill** to keep it.
 
 - **Place once.** Click a tool, then the board. You can also drag a tool
   directly onto the canvas. Drag on the canvas to set the size. Hold Shift
@@ -162,13 +163,21 @@ name to rename the entire deck. The pen beside **Slides** renames one slide.
 ## Interactive presentations
 
 Press the play icon on a presentation tile to insert it and start presenting.
-Choose **Edit slide** during playback to select that slide on the board.
-For scripted slides, **Slide code** opens the code running in the presentation.
-Edit it and choose **Run code** to try a variation at the same playhead.
+On desktop or mobile, **Edit slide** opens the selected slide and its layers
+on the board. Use **Edit code** to open the slide's animation source and choose
+**Save animation** when you're done. In a temporary browser demo, either
+edit control opens a separate local copy that you can reopen from its URL
+on the same device. On the board, **Main menu → Keep editable copy** keeps
+work you've already done in a temporary demo.
+
+For scripted slides, **Slide code** shows the source running in the
+presentation. **Run code** tries a variation at the same playhead.
+**Edit saved code** carries the draft to its slide or button on the board.
+Use **Scenes** to find every slide, button and animation in the presentation.
 
 | Template | How to explore |
 | --- | --- |
-| Shader Lab | Play 20 linked [fragment shaders](ANIMATION.md#fragment-shaders). Open **Shader code** during playback to change a formula and see it run. On the board, select a slide and choose **Edit shader** to save changes. Use **+ Shader** to add an effect at the playhead. |
+| Shader Lab | Play 20 linked [fragment shaders](ANIMATION.md#fragment-shaders). Open **Shader code** during playback to change a formula and see it run. Choose **Edit code** to save changes. Use **+ Shader** to add an effect at the playhead. |
 | Planets: Extended Edition | Follow the [delta-v map](docs/planets.md) through 20 landings and a Venus airship flight. Open **Slide code** to edit the [planetary instruments](ANIMATION.md#planet-views-and-flight-readouts), or use **+ Instrument** to build your own scene. |
 | Ocean explorer | Choose Reef or Deep sea. Each habitat has its own Surface button. |
 | Stage cues | Click Spin, Bounce or Close-up to rehearse three independent actions. |

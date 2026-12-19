@@ -139,7 +139,7 @@ async fn ws_upgrade(
         }
     };
 
-    let (handles, snapshot) = join_room(&state, &room_id, persisted_snapshot)
+    let (handles, snapshot, broadcast_rx) = join_room(&state, &room_id, persisted_snapshot)
         .await
         .map_err(|err| internal(&err))?;
     let peer = PeerId::mint();
@@ -151,10 +151,9 @@ async fn ws_upgrade(
         })
         .await
         .map_err(|_| internal("room closed during join"))?;
-    Ok(
-        upgrade
-            .on_upgrade(move |socket| run_connection(socket, handles, peer, snapshot, read_only)),
-    )
+    Ok(upgrade.on_upgrade(move |socket| {
+        run_connection(socket, handles, peer, snapshot, broadcast_rx, read_only)
+    }))
 }
 
 /// Get (or create) the room actor's handles; the returned snapshot is the live doc's
@@ -164,7 +163,7 @@ async fn join_room(
     state: &Arc<RelayState>,
     room_id: &str,
     persisted_snapshot: Vec<u8>,
-) -> Result<(RoomHandles, Vec<u8>), String> {
+) -> Result<(RoomHandles, Vec<u8>, room::RoomBroadcast), String> {
     let (handles, spawn_channels) = {
         let mut rooms = state
             .rooms
@@ -201,6 +200,9 @@ async fn join_room(
         );
     }
 
+    // Subscribe before the snapshot request so changes during the handshake
+    // are either already in the snapshot or delivered over this subscription.
+    let broadcast_rx = handles.broadcast.subscribe();
     let (reply, receiver) = oneshot::channel();
     handles
         .ingest
@@ -210,7 +212,7 @@ async fn join_room(
     let snapshot = receiver
         .await
         .map_err(|_| "room closed during join".to_string())?;
-    Ok((handles, snapshot))
+    Ok((handles, snapshot, broadcast_rx))
 }
 
 /// One connected peer: reader + writer halves over the tagged-frame protocol.
@@ -219,6 +221,7 @@ async fn run_connection(
     handles: RoomHandles,
     peer: PeerId,
     snapshot: Vec<u8>,
+    mut broadcast_rx: room::RoomBroadcast,
     read_only: bool,
 ) {
     use futures_util::{SinkExt, StreamExt};
@@ -236,7 +239,7 @@ async fn run_connection(
     // silently dropping its edits on the floor.
     let welcome = wrap(
         TAG_WELCOME,
-        serde_json::to_vec(&json!({ "read_only": read_only }))
+        serde_json::to_vec(&json!({ "read_only": read_only, "ordered_updates": true }))
             .unwrap_or_default()
             .as_slice(),
     );
@@ -244,12 +247,11 @@ async fn run_connection(
         return;
     }
 
-    let mut broadcast_rx = handles.broadcast.subscribe();
     let writer_peer = peer.clone();
     // Connection-local outbound lane: pings echo here without touching the room
     // actor, so liveness works even while a peer is idle.
     let (local_out_tx, mut local_out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
-    let write_task = tokio::spawn(async move {
+    let writer = async move {
         loop {
             tokio::select! {
                 outcome = broadcast_rx.recv() => {
@@ -267,7 +269,9 @@ async fn run_connection(
                             }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => {
-                            log::warn!("peer lagged behind {count} frames; continuing");
+                            log::warn!("peer lagged behind {count} frames; reconnecting for a snapshot");
+                            let _ = sink.send(Message::Close(None)).await;
+                            break;
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
@@ -284,52 +288,56 @@ async fn run_connection(
                 }
             }
         }
-    });
-    let local_out_tx = std::sync::Arc::new(local_out_tx);
+    };
 
     let ingest = handles.ingest.clone();
-    while let Some(message) = stream.next().await {
-        let Ok(message) = message else { break };
-        match message {
-            Message::Binary(bytes) if bytes.len() >= 2 => match bytes[0] {
-                TAG_BATCH => {
-                    let send = ingest.send(RoomMsg::Batch {
-                        peer: peer.clone(),
-                        bytes: bytes[1..].to_vec(),
-                    });
-                    if send.await.is_err() {
-                        break;
+    let reader = async {
+        while let Some(message) = stream.next().await {
+            let Ok(message) = message else { break };
+            match message {
+                Message::Binary(bytes) if bytes.len() >= 2 => match bytes[0] {
+                    TAG_BATCH => {
+                        let send = ingest.send(RoomMsg::Batch {
+                            peer: peer.clone(),
+                            bytes: bytes[1..].to_vec(),
+                        });
+                        if send.await.is_err() {
+                            break;
+                        }
                     }
-                }
-                TAG_PRESENCE => {
-                    let json = String::from_utf8_lossy(&bytes[1..]).to_string();
-                    let send = ingest.send(RoomMsg::Presence {
-                        peer: peer.clone(),
-                        json,
-                    });
-                    if send.await.is_err() {
-                        break;
+                    TAG_PRESENCE => {
+                        let json = String::from_utf8_lossy(&bytes[1..]).to_string();
+                        let send = ingest.send(RoomMsg::Presence {
+                            peer: peer.clone(),
+                            json,
+                        });
+                        if send.await.is_err() {
+                            break;
+                        }
                     }
-                }
-                TAG_SNAPSHOT => {
-                    log::warn!("peer {peer:?} sent a snapshot frame; ignored");
-                }
-                // Liveness is between the peer and its own connection: echoed
-                // here without the room actor so dead peers are detectable even
-                // while idle.
-                TAG_PING => {
-                    let pong = wrap(TAG_PONG, &bytes[1..]);
-                    if local_out_tx.send(Message::Binary(pong.into())).is_err() {
-                        break;
+                    TAG_SNAPSHOT => {
+                        log::warn!("peer {peer:?} sent a snapshot frame; ignored");
                     }
-                }
+                    // Liveness is between the peer and its own connection: echoed
+                    // here without the room actor so dead peers are detectable even
+                    // while idle.
+                    TAG_PING => {
+                        let pong = wrap(TAG_PONG, &bytes[1..]);
+                        if local_out_tx.send(Message::Binary(pong.into())).is_err() {
+                            break;
+                        }
+                    }
+                    _ => {}
+                },
+                Message::Close(_) => break,
                 _ => {}
-            },
-            Message::Close(_) => break,
-            _ => {}
+            }
         }
+    };
+    tokio::select! {
+        () = writer => {}
+        () = reader => {}
     }
-    write_task.abort();
     log::info!("peer {peer:?} left");
 }
 
