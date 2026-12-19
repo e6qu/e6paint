@@ -618,6 +618,34 @@ pub fn rotated_region_aabb(element: &Element) -> Aabb {
     )
 }
 
+/// Test the transformed surface in the horizontal strip visible to the camera.
+pub fn bounds_intersect_view(element: &Element, view: Aabb, shear: f32) -> bool {
+    if shear == 0. && element.rotation == 0. {
+        return element.bounds.intersects(view);
+    }
+    let mid_y = view.center().y;
+    let corners = element
+        .rotated_corners()
+        .map(|p| Point::new(p.x + shear * (p.y - mid_y), p.y));
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut include = |x: f32| {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+    };
+    for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+        if a.y >= view.min.y && a.y <= view.max.y {
+            include(a.x);
+        }
+        for y in [view.min.y, view.max.y] {
+            if y > a.y.min(b.y) && y < a.y.max(b.y) {
+                include(a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y)));
+            }
+        }
+    }
+    min_x <= view.max.x && max_x >= view.min.x
+}
+
 fn screen_rect(camera: &Camera, bounds: Aabb) -> Rect {
     let min = camera.world_to_screen(bounds.min);
     let size = bounds.size();

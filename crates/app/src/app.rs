@@ -209,6 +209,7 @@ pub struct BoardApi {
     animation: Option<animation::Animation>,
     shaders: std::cell::RefCell<e6_editor::animation::ShaderCache>,
     fills: std::cell::RefCell<e6_editor::animation::FillCache>,
+    inset_fills: e6_editor::animation::FillCache,
     fill_editor: Option<e6_ui::FillEditor>,
     preview_fills:
         std::collections::BTreeMap<ElementId, std::sync::Arc<e6_scene::appearance::Appearance>>,
@@ -390,6 +391,7 @@ impl BoardApi {
             animation: None,
             shaders: Default::default(),
             fills: Default::default(),
+            inset_fills: Default::default(),
             fill_editor: None,
             preview_fills: Default::default(),
             survey: Default::default(),
@@ -4008,13 +4010,12 @@ impl BoardApi {
             e6_render::dark_palette(elements.to_mut());
         }
         let ms = self.animation.as_ref().map_or(0, |a| a.ms);
-        let region = self.fill_viewport(size);
-        let locator = self.animation.as_ref().is_some_and(|a| a.clip.locator(ms));
+        let view = self.camera.viewport_aabb(size);
         let (elements, errors) =
             self.fills
                 .get_mut()
                 .display_where(&elements, ms, 384, |element| {
-                    locator || e6_render::rotated_region_aabb(element).intersects(region)
+                    e6_render::bounds_intersect_view(element, view, self.shear)
                 });
         let error = (!errors.is_empty()).then(|| errors.join("\n"));
         if error != self.fill_error {
@@ -4619,61 +4620,7 @@ impl BoardApi {
         let elements = self.doc.elements();
         if self.present_step(ui.ctx(), viewport.size()) {
             let editing_fill = self.draw_fill_editor(ui.ctx(), &elements);
-            let editing_code = if let Some(a) = &mut self.animation
-                && let Some(source) = &a.source
-                && let Some(code) = &mut a.code
-            {
-                let duration = a.clip.duration().max(a.fill_end);
-                let mut preview = std::borrow::Cow::Borrowed(elements.as_slice());
-                if !self.preview_fills.is_empty()
-                    && let Err(message) =
-                        Self::apply_preview_fills(&self.preview_fills, preview.to_mut())
-                {
-                    code.error = Some(message);
-                } else if a.clip.has_instruments()
-                    && let Err(message) = self.survey.get_mut().sample_clip(
-                        &a.clip,
-                        a.ms,
-                        preview.to_mut(),
-                        |bytes| e6_doc::decode_image(bytes).map_err(api::error),
-                    )
-                {
-                    code.error = Some(message);
-                }
-                let result = code.show(
-                    ui.ctx(),
-                    e6_ui::PlaybackCodeView {
-                        source,
-                        clip: &a.clip,
-                        ms: a.ms,
-                        duration,
-                        bounds: a.bounds,
-                        elements: &preview,
-                    },
-                );
-                let outcome = if result.run {
-                    let draft = code.draft.clone();
-                    self.rehearse_code(draft, &elements)
-                } else if let Some(time) = result.seek {
-                    self.control_animation(Some(time), false)
-                } else {
-                    Ok(())
-                };
-                if let Some(a) = &mut self.animation {
-                    if result.close {
-                        a.code = None;
-                    } else if (result.run || result.seek.is_some())
-                        && let Some(code) = &mut a.code
-                    {
-                        code.error = outcome.err();
-                        ui.ctx().request_repaint();
-                    }
-                }
-                true
-            } else {
-                false
-            };
-            let editing_code = editing_code || editing_fill;
+            let editing_code = self.draw_playback_code(ui.ctx(), &elements) || editing_fill;
             let response = ui.interact(
                 viewport.rect,
                 egui::Id::unique("presentation_canvas"),
@@ -4716,8 +4663,22 @@ impl BoardApi {
                 let (lo, hi) = (bounds.min, bounds.max);
                 let corners = [lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y)]
                     .map(|p| self.unturn(p));
-                let (painted, _) = self.fills.get_mut().display(&display, animation.ms, 384);
-                e6_ui::scene_inset(ui.ctx(), stage.bounds, &painted, corners);
+                let mut inset = Cow::Borrowed(display.as_slice());
+                if self.chrome.dark {
+                    e6_render::dark_palette(inset.to_mut());
+                }
+                let (painted, errors) =
+                    self.inset_fills
+                        .display_where(&inset, animation.ms, 192, |e| {
+                            e6_render::bounds_intersect_view(e, stage.bounds, 0.)
+                        });
+                let error = errors.join("\n");
+                let inset = if errors.is_empty() {
+                    Ok(painted.as_ref())
+                } else {
+                    Err(error.as_str())
+                };
+                e6_ui::scene_inset(ui.ctx(), stage.bounds, inset, corners, self.chrome.dark);
             }
             self.turn_scene(&mut display);
             if !editing_code

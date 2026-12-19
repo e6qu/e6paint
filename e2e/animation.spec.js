@@ -136,6 +136,51 @@ test("open the running shader source, rehearse a change and return to the editab
   expect(await source()).toBe(original);
 });
 
+test("the playback code preview projects shader paint with the live camera shear", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await send(page, { op: "settings", reduced_motion: true });
+  const { slide } = await send(page, { op: "deck", action: { kind: "create", origin: { x: 0, y: 0 } } });
+  const panel = async y => (await send(page, {
+    op: "create", kind: "Rect", fill: 0xff29384c,
+    bounds: { min: { x: 450, y }, max: { x: 530, y: y + 60 } },
+  })).id;
+  const red = await panel(100);
+  const green = await panel(330);
+  await send(page, {
+    op: "set_script", id: slide,
+    source: [
+      `frame ${slide}`, "camera", "at ms=0 shear=0.6",
+      `shader ${red} 0 1000`, "return vec3(1,0,0);", "end",
+      `shader ${green} 0 1000`, "return vec3(0,1,0);", "end",
+    ].join("\n"),
+  });
+  await toolbar(page, "Present");
+  await toolbar(page, "ShowSlideCode");
+  // The modal keeps the shader colors at full brightness above the dimmed slide.
+  const separation = async () => {
+    const png = await page.screenshot({ clip: { x: 760, y: 80, width: 410, height: 350 } });
+    return page.evaluate(async data => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      const count = [0, 0];
+      const sum = [0, 0];
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+        const channel = r > 245 && g < 10 && b < 10 ? 0 : g > 245 && r < 10 && b < 10 ? 1 : -1;
+        if (channel >= 0) {
+          count[channel]++;
+          sum[channel] += (i / 4) % bitmap.width;
+        }
+      }
+      return count.every(n => n > 20) ? sum[1] / count[1] - sum[0] / count[0] : null;
+    }, png.toString("base64"));
+  };
+  await expect.poll(separation).toBeGreaterThan(20);
+});
+
 test("a timed shader follows a shape after its form changes", async ({ page }) => {
   await open(page);
   await page.keyboard.press("Escape");
@@ -443,6 +488,7 @@ test("zoom-loop copies follow the source geometry and overlapping decks keep sep
 });
 
 test("viewport capture samples visible fills when an offscreen shader fails", async ({ page }) => {
+  const log = collector(page);
   await open(page);
   await page.keyboard.press("Escape");
   await send(page, { op: "settings", reduced_motion: true });
@@ -457,12 +503,28 @@ test("viewport capture samples visible fills when an offscreen shader fails", as
   }] } });
   await send(page, {
     op: "set_script", id: slide,
-    source: `frame ${slide}\ncamera\nat ms=0 scale=3 x=-0.3\nat ms=1000 scale=3 x=-0.3\nat ms=1040`,
+    source: `frame ${slide}\ncamera\nat ms=0 scale=3 x=-0.3\nat ms=1000 scale=3 x=-0.3\nat ms=1040\nlocator 0 on`,
   });
   await toolbar(page, "Present");
   await seek(page, 1000);
   const capture = () => send(page, { op: "screenshot", scope: "viewport" });
+  expect((await read(page)).presentation.animation.locator).toBe(true);
   expect((await capture()).base64).toMatch(/^iVBORw0KGgo/);
+  await expect.poll(async () => {
+    const png = await page.screenshot({ clip: { x: 1090, y: 20, width: 250, height: 130 } });
+    return page.evaluate(async data => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      let red = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] > 100 && pixels[i] - Math.max(pixels[i + 1], pixels[i + 2]) > 65) red++;
+      }
+      return red;
+    }, png.toString("base64"));
+  }).toBeGreaterThan(20);
+  expect(log.filter(line => line.includes("Bad sample"))).toEqual([]);
   await seek(page, 1040);
   // The error is also surfaced by capture when that part of the slide enters view.
   await expect(capture()).rejects.toThrow("Bad sample");

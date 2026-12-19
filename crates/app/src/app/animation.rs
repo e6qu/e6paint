@@ -250,20 +250,65 @@ impl BoardApi {
         // Validate the same composition the canvas will use, including live fill drafts.
         let previous = self.animation.replace(candidate);
         let view = (self.camera, self.angle, self.shear, self.auto_play);
-        let result = self.control_animation(Some(ms), false).and_then(|()| {
-            let mut display = elements.to_vec();
-            self.filter_slide(&mut display)?;
-            self.turn_scene(&mut display);
-            if self.chrome.dark {
-                e6_render::dark_palette(&mut display);
-            }
-            self.display_paint(&display).map(|_| ())
-        });
+        let result = self
+            .control_animation(Some(ms), false)
+            .and_then(|()| self.painted_viewport(elements.to_vec()).map(|_| ()));
         if result.is_err() {
             self.animation = previous;
             (self.camera, self.angle, self.shear, self.auto_play) = view;
         }
         result
+    }
+
+    pub(super) fn draw_playback_code(&mut self, ctx: &egui::Context, elements: &[Element]) -> bool {
+        if self
+            .animation
+            .as_ref()
+            .is_none_or(|a| a.source.is_none() || a.code.is_none())
+        {
+            return false;
+        }
+        let preview = self.painted_viewport(elements.to_vec());
+        let Some(a) = &mut self.animation else {
+            return false;
+        };
+        let duration = a.duration();
+        let (Some(source), Some(code)) = (&a.source, &mut a.code) else {
+            return false;
+        };
+        let result = code.show(
+            ctx,
+            e6_ui::PlaybackCodeView {
+                source,
+                clip: &a.clip,
+                ms: a.ms,
+                duration,
+                preview: preview.as_deref().map_err(String::as_str),
+                bounds: self.camera.viewport_aabb(self.last_viewport),
+                shear: self.shear,
+                dark: self.chrome.dark,
+                elements,
+            },
+        );
+        let outcome = if result.run {
+            let draft = code.draft.clone();
+            self.rehearse_code(draft, elements)
+        } else if let Some(time) = result.seek {
+            self.control_animation(Some(time), false)
+        } else {
+            Ok(())
+        };
+        if let Some(a) = &mut self.animation {
+            if result.close {
+                a.code = None;
+            } else if (result.run || result.seek.is_some())
+                && let Some(code) = &mut a.code
+            {
+                code.error = outcome.err();
+                ctx.request_repaint();
+            }
+        }
+        true
     }
 
     /// Inspecting a detail suspends both clocks while retaining the sampled

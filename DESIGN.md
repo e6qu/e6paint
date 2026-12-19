@@ -294,10 +294,12 @@ The renderer receives transient RGBA fill passes. PNG and SVG exports embed
 the same sampled paint, including transparent Boolean cuts. Snapshots retain
 the editable geometry and shader source. Board and rehearsal drafts use the
 same evaluator, cache bounds and validation. Slide membership scopes the
-clock to the slide and its nested slides. The player samples a scene before
-projecting copies through a zoom loop. Canvas and viewport captures sample
-fills in the visible region, while board exports sample the complete board.
-Shader errors are surfaced on the canvas and exports return the error.
+clock and fill rehearsal to the slide and its nested slides. The player
+samples a scene before projecting copies through a zoom loop. The canvas,
+playback code preview, and viewport capture sample fills intersecting the
+transformed viewport. Board exports sample the complete board. The locator
+samples the slide in a separate pass and displays errors in the inset.
+A viewport capture reports an error if its active slide disappears.
 
 A [shader action](ANIMATION.md#fragment-shaders) compiles scalar expressions
 into a bounded sequence of register operations in the editor crate. The

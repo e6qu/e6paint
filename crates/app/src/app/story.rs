@@ -179,15 +179,12 @@ impl BoardApi {
             .map(|(i, _)| i)
     }
 
-    pub(super) fn filter_slide(&self, elements: &mut Vec<Element>) -> Result<(), String> {
-        let Some(index) = self.present else {
-            return Ok(());
-        };
-        let frames = self.presentation_frames();
-        let Some(selected) = frames.get(index) else {
-            return Ok(());
-        };
-        Self::apply_preview_fills(&self.preview_fills, elements.iter_mut())?;
+    pub(super) fn slide_scope(
+        &self,
+        elements: &mut Vec<Element>,
+        frames: &[Element],
+        selected: &Element,
+    ) -> Option<SlideScope> {
         if self.deck.is_some() {
             let tags: BTreeSet<_> = frames
                 .iter()
@@ -203,9 +200,25 @@ impl BoardApi {
                 frames.iter().any(|f| f.bounds.contains(e.bounds.center()))
             });
         }
-        let scope = (!self.immersive() && !self.overview && self.camera_tween.is_none())
-            .then(|| SlideScope::new(selected, &frames));
-        if let Some(portal) = self.portal(&frames)
+        (!self.immersive() && !self.overview && self.camera_tween.is_none())
+            .then(|| SlideScope::new(selected, frames))
+    }
+
+    pub(super) fn filter_slide(&self, elements: &mut Vec<Element>) -> Result<(), String> {
+        let Some(index) = self.present else {
+            return Ok(());
+        };
+        let frames = self.presentation_frames();
+        let selected = frames.get(index).ok_or("The active slide is unavailable")?;
+        let scope = self.slide_scope(elements, &frames, selected);
+        let portal = self.portal(&frames);
+        if portal.is_none()
+            && let Some(scope) = &scope
+        {
+            elements.retain(|e| scope.contains(e, self.stage_has_fill(e)));
+        }
+        Self::apply_preview_fills(&self.preview_fills, elements.iter_mut())?;
+        if let Some(portal) = portal
             && let Some(root) = frames.first()
         {
             // Membership comes from authored positions. Sample each element
@@ -258,9 +271,6 @@ impl BoardApi {
             }
             elements.extend(copy);
         } else {
-            if let Some(scope) = scope {
-                elements.retain(|e| scope.contains(e, e.has_shape_fill()));
-            }
             self.sample_display(elements)?;
         }
         self.expand_animation_portal(elements);

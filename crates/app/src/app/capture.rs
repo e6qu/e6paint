@@ -57,13 +57,8 @@ impl BoardApi {
     }
 
     pub(super) fn viewport_svg(&self) -> Result<String, String> {
-        let mut elements = self.doc.elements();
-        self.filter_slide(&mut elements)?;
-        self.turn_scene(&mut elements);
-        if self.chrome.dark {
-            e6_render::dark_palette(&mut elements);
-        }
-        let elements = encode_display_images(self.display_paint(&elements)?)?;
+        let elements = self.painted_viewport(self.doc.elements())?;
+        let elements = encode_display_images(Cow::Owned(elements))?;
         e6_render::skewed_viewport_svg(
             &elements,
             &self.camera,
@@ -71,6 +66,21 @@ impl BoardApi {
             self.chrome.dark,
             self.shear,
         )
+    }
+
+    pub(super) fn painted_viewport(
+        &self,
+        mut elements: Vec<Element>,
+    ) -> Result<Vec<Element>, String> {
+        self.filter_slide(&mut elements)?;
+        self.turn_scene(&mut elements);
+        if self.chrome.dark {
+            e6_render::dark_palette(&mut elements);
+        }
+        match self.display_paint(&elements)? {
+            Cow::Borrowed(_) => Ok(elements),
+            Cow::Owned(painted) => Ok(painted),
+        }
     }
 
     pub(super) fn export_painted(&self) -> Result<Vec<Element>, String> {
@@ -165,4 +175,27 @@ pub(super) fn encode_display_images(
         }
     }
     Ok(elements)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewport_capture_reports_when_the_active_slide_disappears() -> Result<(), String> {
+        let mut app = BoardApi::empty();
+        app.last_viewport = Size::new(800., 600.);
+        let bounds = Aabb::from_min_size(Point::ZERO, Size::new(200., 100.));
+        let frame = app
+            .doc
+            .insert_element(&ElementSpec::simple(ElementKind::Frame, bounds, 0))
+            .map_err(api::error)?;
+        app.present = Some(0);
+        app.viewport_svg()?;
+        app.doc.remove_element(frame).map_err(api::error)?;
+
+        let result = app.viewport_svg();
+        assert!(matches!(result, Err(error) if error == "The active slide is unavailable"));
+        Ok(())
+    }
 }
