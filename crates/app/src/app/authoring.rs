@@ -203,6 +203,26 @@ mod tests {
         let read = board.execute(get)?;
         assert_eq!(read["appearance"]["layers"][0]["name"], "Test fill");
         assert!(read["rehearsal"].is_null());
+
+        board.execute(BoardCommand::SetScript {
+            id: slide.into(),
+            source: String::new(),
+        })?;
+        board.execute(BoardCommand::EditPresentation {
+            id: Some(slide.into()),
+            editor: PresentationEditor::Slide,
+        })?;
+        board.execute(BoardCommand::Toolbar {
+            command: HudCommand::Present,
+        })?;
+        assert!(board.animation.as_ref().is_some_and(|a| a.source.is_none()));
+        board.execute(BoardCommand::RehearseScript {
+            source: format!(
+                "frame {slide_id}\ncamera\nat ms=0 turn=30",
+                slide_id = slide.raw()
+            ),
+        })?;
+        assert!((board.angle.to_degrees() - 30.).abs() < 0.001);
         Ok(())
     }
 }

@@ -261,6 +261,7 @@ impl BoardApi {
         }
         candidate.source = Some(source);
         candidate.clip = clip;
+        candidate.fixed_camera = None;
 
         // Validate the same composition the canvas will use, including live fill drafts.
         let previous = self.animation.replace(candidate);
