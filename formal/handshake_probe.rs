@@ -20,7 +20,10 @@ fn main() {
             Event::Send,
         ] {
             let (next, action) = transition(phase, event);
-            assert_eq!(next.is_ready(), matches!(next, Phase::Viewer | Phase::Writer));
+            assert_eq!(
+                next.is_ready(),
+                matches!(next, Phase::Viewer | Phase::Writer)
+            );
             println!("{phase:?}\t{event:?}\t{next:?}\t{action:?}");
         }
     }

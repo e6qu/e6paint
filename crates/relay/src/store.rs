@@ -221,6 +221,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replay_requires_the_update_dependencies() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("e6relay-{}.db", uuid::Uuid::new_v4()));
+        let conn = open(&path)?;
+        insert_room(&conn, "room", "write", "view")?;
+        let source = LoroDoc::new();
+        source.get_map("board").insert("earlier", 1)?;
+        source.commit();
+        let base = source.oplog_vv();
+        source.get_map("board").insert("later", 2)?;
+        let delta = source.export(loro::ExportMode::updates(&base))?;
+        append(&conn, "room", &delta)?;
+        match restore(&conn, "room") {
+            Err(error) => assert!(error.contains("missing causal dependencies"), "{error}"),
+            Ok(_) => return Err("Missing history was accepted during room replay".into()),
+        }
+        drop(conn);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
     fn room_lifecycle_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         let mut path = std::env::temp_dir();
         path.push(format!(
