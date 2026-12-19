@@ -342,6 +342,7 @@ pub struct BoardView<'a> {
     pub selection: &'a e6_editor::Selection,
     pub selection_rect: Option<Rect>,
     pub people: &'a [String],
+    pub room_save_status: Option<&'a str>,
     pub read_only: bool,
     pub in_room: bool,
     pub temporary_demo: bool,
@@ -837,7 +838,7 @@ impl Chrome {
             );
         }
         self.button_dialog(ctx, view, &mut cmd);
-        if let Some(notice) = &hud.notice {
+        if let Some(notice) = hud.notice.as_deref().or(view.room_save_status) {
             bar(ctx, "notice", Align2::CENTER_BOTTOM, vec2(0., -74.), |ui| {
                 ui.set_max_width((size.x - 96.).clamp(96., 440.));
                 ui.label(notice);

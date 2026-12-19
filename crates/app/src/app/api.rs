@@ -346,6 +346,8 @@ impl BoardApi {
             json!({
                 "id": s.room.room_id, "read_only": s.read_only,
                 "can_share_view": s.room.read_token.is_some(),
+                "commit_acks": s.commit_acks,
+                "unconfirmed_changes": s.has_unconfirmed_edits(&self.doc),
                 "people": s.remote_cursors.iter().map(|peer|&peer.name).collect::<Vec<_>>()
             })
         });

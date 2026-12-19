@@ -79,6 +79,14 @@ struct Welcome {
     read_only: bool,
     #[serde(default)]
     ordered_updates: bool,
+    #[serde(default)]
+    commit_acks: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+struct PendingRoomUpdate {
+    cursor: e6_doc::UpdateCursor,
+    started: Instant,
 }
 
 /// A live collaboration session's client-side state.
@@ -91,6 +99,11 @@ struct CollabSession {
     relay_http_base: String,
     sent: Option<e6_doc::UpdateCursor>,
     ordered_updates: bool,
+    commit_acks: bool,
+    commits: e6_collab::commits::Commits<PendingRoomUpdate>,
+    leave_guard: Option<crate::collab_ws::LeaveGuard>,
+    sync_pending: bool,
+    initial_sync_pending: bool,
     phase: Phase,
     handshake_started: Instant,
     presence_throttle: SendThrottle,
@@ -104,6 +117,28 @@ struct CollabSession {
     last_ping_sent: Option<Instant>,
     last_pong_at: Option<Instant>,
     remote_cursors: Vec<RemoteCursor>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl CollabSession {
+    fn has_unconfirmed_edits(&self, doc: &BoardDoc) -> bool {
+        self.initial_sync_pending
+            || doc.local_revision() > self.commits.confirmed()
+            || doc.has_pending_local_edits()
+    }
+
+    fn save_status(&self, doc: &BoardDoc) -> Option<&'static str> {
+        if self.has_unconfirmed_edits(doc) {
+            Some(match self.phase {
+                Phase::Writer if self.commit_acks => "Saving edits to room…",
+                Phase::Writer => "This relay cannot confirm saved edits",
+                Phase::Viewer => "Unsaved edits · room is view-only",
+                _ => "Unsaved room edits · connecting…",
+            })
+        } else {
+            None
+        }
+    }
 }
 
 /// An animated camera transition.
@@ -2245,6 +2280,9 @@ impl BoardApi {
         if s.read_only {
             return Err("Read-only room".into());
         }
+        if s.commit_acks && s.initial_sync_pending {
+            return Err("The relay is still saving the new room".into());
+        }
         let token = if view {
             s.room
                 .read_token
@@ -2285,7 +2323,9 @@ impl BoardApi {
 
     #[cfg(target_arch = "wasm32")]
     fn start_share(&mut self) {
-        self.collab = None;
+        if self.join_flow.is_some() {
+            return;
+        }
         self.copy_on_join = true;
         self.notify("creating room...");
         self.join_flow = Some(crate::collab_ws::JoinFlow::start(
@@ -2303,6 +2343,7 @@ impl BoardApi {
             self.notify("The relay did not return a room");
             return;
         };
+        let initial_sync_pending = room.read_token.is_some();
         self.collab = Some(CollabSession {
             identity: ClientIdentity {
                 peer: peer.clone(),
@@ -2314,6 +2355,11 @@ impl BoardApi {
             relay_http_base: self.relay_http_base.clone(),
             sent: None,
             ordered_updates: false,
+            commit_acks: false,
+            commits: Default::default(),
+            leave_guard: None,
+            sync_pending: false,
+            initial_sync_pending,
             phase: transition(Phase::Disconnected, SessionEvent::Connect).0,
             handshake_started: Instant::now(),
             presence_throttle: SendThrottle::default(),
@@ -2345,6 +2391,7 @@ impl BoardApi {
                 session.handshake_started = Instant::now();
                 session.sent = None;
                 session.ordered_updates = false;
+                session.commit_acks = false;
                 session.last_ping_sent = None;
                 session.last_pong_at = None;
                 session.reconnect_at = None;
@@ -2362,36 +2409,72 @@ impl BoardApi {
 
     /// The first batch repairs any gap from a previous connection.
     #[cfg(target_arch = "wasm32")]
-    fn flush_sync(&mut self) -> bool {
-        if self.links.waiting_for_room {
-            return false;
-        }
+    fn flush_sync(&mut self) {
         let Some(session) = self.collab.as_mut().filter(|session| {
-            transition(session.phase, SessionEvent::Send).1 == SessionAction::Push
+            session.sync_pending
+                && session.commits.awaiting().is_none()
+                && transition(session.phase, SessionEvent::Send).1 == SessionAction::Push
         }) else {
-            return true;
+            return;
         };
         let Some(transport) = session
             .transport
             .as_ref()
             .filter(|transport| transport.is_open())
         else {
-            return true;
+            return;
         };
         match self.doc.updates_after(session.sent.as_ref()) {
             Ok(Some((batch, version))) => {
-                if let Err(error) = transport.send(frame::wrap(frame::TAG_BATCH, &batch)) {
+                let frame = if session.commit_acks {
+                    let pending = PendingRoomUpdate {
+                        cursor: version,
+                        started: Instant::now(),
+                    };
+                    let id = match session.commits.start(self.doc.local_revision(), pending) {
+                        Ok(id) => id,
+                        Err(error) => {
+                            log::error!("{error}");
+                            self.notify(error);
+                            return;
+                        }
+                    };
+                    let mut frame = Vec::with_capacity(9 + batch.len());
+                    frame.push(frame::TAG_TRACKED_BATCH);
+                    frame.extend_from_slice(&id.to_be_bytes());
+                    frame.extend_from_slice(&batch);
+                    frame
+                } else {
+                    session.sent = session.ordered_updates.then_some(version);
+                    frame::wrap(frame::TAG_BATCH, &batch)
+                };
+                if let Err(error) = transport.send(frame) {
                     self.retry_room(format!("Could not send board changes: {error}"));
-                    return false;
+                    return;
                 }
-                session.sent = session.ordered_updates.then_some(version);
-                true
+                session.sync_pending = false;
             }
-            Ok(None) => true,
+            Ok(None) => session.sync_pending = false,
             Err(error) => {
                 log::error!("update export failed: {error}");
                 self.notify("Could not send board changes. Retrying…");
-                false
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn update_room_leave_guard(&mut self) {
+        let Some(session) = self.collab.as_mut() else {
+            return;
+        };
+        if !session.has_unconfirmed_edits(&self.doc) {
+            session.leave_guard = None;
+        } else if session.leave_guard.is_none() {
+            match crate::collab_ws::LeaveGuard::install() {
+                Ok(guard) => session.leave_guard = Some(guard),
+                Err(error) => {
+                    self.fail(format!("Could not enable the room leave warning: {error}"))
+                }
             }
         }
     }
@@ -2411,6 +2494,7 @@ impl BoardApi {
             return;
         }
         session.phase = transition(session.phase, SessionEvent::Disconnect).0;
+        session.commits.disconnect();
         session.remote_cursors.clear();
         let delay = session.backoff.fail();
         session.reconnect_at = Some(Instant::now() + delay);
@@ -2427,7 +2511,10 @@ impl BoardApi {
     fn handle_ws_event(&mut self, event: crate::collab_ws::WsEvent) {
         use crate::collab_ws::WsEvent;
         match event {
-            WsEvent::Failed(message) => self.notify(format!("Could not join the room: {message}")),
+            WsEvent::Failed(message) => {
+                self.join_flow = None;
+                self.notify(format!("Could not join the room: {message}"));
+            }
             WsEvent::Closed => self.retry_room("Connection to the room closed"),
             WsEvent::Frame(bytes) => {
                 let Some(session) = self
@@ -2488,12 +2575,15 @@ impl BoardApi {
                         }
                         session.read_only = welcome.read_only;
                         session.ordered_updates = welcome.ordered_updates;
-                        self.dirty |= !welcome.read_only;
+                        session.commit_acks = welcome.commit_acks;
+                        session.sync_pending = !welcome.read_only;
                         if self.links.waiting_for_room {
                             self.links.waiting_for_room = false;
                             self.fitted = false;
                         }
-                        let copy = self.copy_on_join && session.room.read_token.is_some();
+                        let copy = self.copy_on_join
+                            && session.room.read_token.is_some()
+                            && !session.commit_acks;
                         self.notify(if welcome.read_only {
                             log::info!("view-only session");
                             "view-only session"
@@ -2503,6 +2593,23 @@ impl BoardApi {
                         if copy {
                             self.copy_on_join = false;
                             self.copy_link(false);
+                        }
+                    }
+                    frame::TAG_COMMITTED if session.commit_acks => {
+                        let Ok(bytes) = <[u8; 8]>::try_from(payload) else {
+                            self.retry_room("The relay sent an invalid commit receipt");
+                            return;
+                        };
+                        let id = u64::from_be_bytes(bytes);
+                        if let Some(update) = session.commits.confirm(id) {
+                            session.sent = session.ordered_updates.then_some(update.cursor);
+                            session.initial_sync_pending = false;
+                            if self.copy_on_join && session.room.read_token.is_some() {
+                                self.copy_on_join = false;
+                                self.copy_link(false);
+                            }
+                        } else {
+                            log::warn!("The relay sent a receipt for an unknown room update");
                         }
                     }
                     frame::TAG_BATCH => {
@@ -2570,6 +2677,13 @@ impl BoardApi {
         if !session.phase.is_ready() {
             return (now.duration_since(session.handshake_started) >= ROOM_TIMEOUT)
                 .then(|| "Timed out waiting for the room snapshot and access grant".into());
+        }
+        if session
+            .commits
+            .awaiting()
+            .is_some_and(|update| now.duration_since(update.started) >= ROOM_TIMEOUT)
+        {
+            return Some("The relay has not confirmed the board changes".into());
         }
         if e6_collab::pong_timed_out(
             session.last_ping_sent,
@@ -4643,6 +4757,8 @@ impl eframe::App for E6App {
             self.api.chrome.system_reduced_motion = preferences::prefers_reduced_motion();
         }
         self.api.board_ui(ui, &self.renderer);
+        #[cfg(target_arch = "wasm32")]
+        self.api.update_room_leave_guard();
         if self.api.in_motion() || self.api.pending_capture.is_some() {
             ui.ctx().request_repaint();
         }
@@ -4776,30 +4892,23 @@ impl BoardApi {
             if due {
                 self.start_reconnect();
             }
-            // Persist + sync local changes: autosave (local sessions only -
-            // room-first content belongs to the room), then the room batch.
-            // `dirty` clears only after both succeeded; flush failures re-flag.
             if self.dirty
-                && (self.room_first || !self.save_inflight.load(Ordering::SeqCst))
-                && self.gesture.drag.is_none()
+                && let Some(session) = self.collab.as_mut()
+            {
+                session.sync_pending = true;
+            }
+            if self.gesture.drag.is_none()
                 && self.gesture.resize.is_none()
                 && !self.nudge_burst
                 && self.gesture.press.is_none()
             {
-                if !self.room_first && !self.demo {
-                    self.autosave();
-                }
-                let mut synced = true;
-                if self.collab.as_ref().is_some_and(|s| {
-                    s.transport
-                        .as_ref()
-                        .is_some_and(|transport| transport.is_open())
-                }) {
-                    synced = self.flush_sync();
-                }
-                if synced {
+                if self.dirty && (self.room_first || !self.save_inflight.load(Ordering::SeqCst)) {
+                    if !self.room_first && !self.demo {
+                        self.autosave();
+                    }
                     self.dirty = false;
                 }
+                self.flush_sync();
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -5144,6 +5253,13 @@ impl BoardApi {
                 selection: &self.selection,
                 selection_rect,
                 people: &people,
+                #[cfg(target_arch = "wasm32")]
+                room_save_status: self
+                    .collab
+                    .as_ref()
+                    .and_then(|session| session.save_status(&self.doc)),
+                #[cfg(not(target_arch = "wasm32"))]
+                room_save_status: None,
                 read_only,
                 in_room,
                 temporary_demo: self.demo,

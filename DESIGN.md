@@ -435,11 +435,22 @@ temporary cursor and participant information outside the document.
   Reset is restricted to local boards. Failed local restore pauses autosave
   until reset or a successful reload.
 - A writer sends full Loro history on its first push after joining or
-  reconnecting. It then exports changes since the last send when the relay
-  advertises ordered updates. Concurrent moves resolve per field for ordinary
-  elements and per shape state for elements that use the compound register.
-  A connection times out if the handshake stalls or a heartbeat goes unanswered.
-  Cursor presence expires after 15 seconds without an update.
+  reconnecting. A relay that advertises `commit_acks` echoes the eight-byte ID
+  of a tracked update after the actor accepts it durably. A writer keeps one
+  tracked update in flight. A matching receipt confirms the local revision
+  covered by the batch and advances the cursor used for ordered updates.
+  Newer edits remain pending. A reconnect drops the in-flight cursor and
+  sends full history. Duplicate batches receive a receipt for their new ID.
+  Legacy relays still use the existing batch format, and the browser displays
+  that their saves cannot be confirmed.
+- The browser shows pending room edits and installs a leave warning while
+  changes await a receipt. The first receipt also releases automatic link
+  copying for a new room. Pending edits can be lost when a browser ends a tab
+  without firing the leave event. A connection times out if the handshake stalls,
+  a commit receipt is missing, or a heartbeat goes unanswered. Cursor presence
+  expires after 15 seconds without an update.
+- Concurrent moves resolve per field for ordinary elements and per shape
+  state for elements that use the compound register.
 - A room actor applies and commits each complete update to the SQLite journal
   before publishing it. A failed import or journal write forces recovery from
   disk before the actor serves another request. A checkpoint replaces the
