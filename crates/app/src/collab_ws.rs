@@ -43,6 +43,39 @@ pub struct Transport {
 }
 
 #[cfg(target_arch = "wasm32")]
+pub struct LeaveGuard {
+    window: web_sys::Window,
+    handler: wasm_bindgen::closure::Closure<dyn FnMut(web_sys::BeforeUnloadEvent)>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl LeaveGuard {
+    pub fn install() -> Result<Self, String> {
+        let window = web_sys::window().ok_or("Missing browser window")?;
+        let handler = wasm_bindgen::closure::Closure::new(|event: web_sys::BeforeUnloadEvent| {
+            event.prevent_default();
+            event.set_return_value("Unsaved room edits");
+        });
+        window
+            .add_event_listener_with_callback("beforeunload", handler.as_ref().unchecked_ref())
+            .map_err(|error| format!("{error:?}"))?;
+        Ok(Self { window, handler })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for LeaveGuard {
+    fn drop(&mut self) {
+        if let Err(error) = self.window.remove_event_listener_with_callback(
+            "beforeunload",
+            self.handler.as_ref().unchecked_ref(),
+        ) {
+            log::error!("Could not remove the room leave warning: {error:?}");
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 /// In-flight join flow: creates a room, then connects.
 pub struct JoinFlow {
     events: Arc<Mutex<Vec<WsEvent>>>,

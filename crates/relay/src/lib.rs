@@ -22,8 +22,8 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use room::{
-    PeerId, RoomHandles, RoomMsg, TAG_BATCH, TAG_PING, TAG_PONG, TAG_PRESENCE, TAG_SNAPSHOT,
-    TAG_WELCOME,
+    PeerId, RoomHandles, RoomMsg, TAG_BATCH, TAG_COMMITTED, TAG_PING, TAG_PONG, TAG_PRESENCE,
+    TAG_SNAPSHOT, TAG_TRACKED_BATCH, TAG_WELCOME,
 };
 
 pub(crate) type RoomRegistry = Mutex<HashMap<String, Arc<RoomHandles>>>;
@@ -226,7 +226,7 @@ async fn run_connection(
     // silently dropping its edits on the floor.
     let welcome = wrap(
         TAG_WELCOME,
-        json!({ "read_only": read_only, "ordered_updates": true })
+        json!({ "read_only": read_only, "ordered_updates": true, "commit_acks": true })
             .to_string()
             .as_bytes(),
     );
@@ -283,21 +283,38 @@ async fn run_connection(
             let Ok(message) = message else { break };
             match message {
                 Message::Binary(bytes) if !bytes.is_empty() => match bytes[0] {
-                    TAG_BATCH => {
+                    TAG_BATCH | TAG_TRACKED_BATCH => {
                         if read_only {
                             log::warn!("peer {peer:?} attempted to edit a read-only room");
                             continue;
                         }
+                        let (ack, batch) = if bytes[0] == TAG_TRACKED_BATCH {
+                            let Some((id, batch)) = bytes[1..].split_at_checked(8) else {
+                                log::warn!("peer {peer:?} sent a tracked batch without its ID");
+                                break;
+                            };
+                            (Some(id), batch)
+                        } else {
+                            (None, &bytes[1..])
+                        };
                         let (reply, result) = oneshot::channel();
                         if ingest
                             .send(RoomMsg::Batch {
                                 peer: peer.clone(),
-                                bytes: bytes[1..].to_vec(),
+                                bytes: batch.to_vec(),
                                 reply,
                             })
                             .await
                             .is_err()
                             || !matches!(result.await, Ok(Ok(())))
+                        {
+                            break;
+                        }
+                        if let Some(id) = ack
+                            && local_out_tx
+                                .send(Message::Binary(wrap(TAG_COMMITTED, id).into()))
+                                .await
+                                .is_err()
                         {
                             break;
                         }
@@ -589,6 +606,38 @@ mod ws_e2e_tests {
     }
 
     #[tokio::test]
+    async fn rejected_write_does_not_send_a_commit_receipt()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (addr, state) = spawn_server().await?;
+        let (room, token, _) = create_room(&state, addr).await?;
+        state
+            .db
+            .run(|db| {
+                db.execute_batch(
+                    "CREATE TRIGGER reject_batch BEFORE INSERT ON room_updates
+                BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;",
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await?;
+        let (mut tx, mut rx) = connect(addr, &room, &token).await?;
+        assert_eq!(next_binary(&mut rx).await?[0], TAG_SNAPSHOT);
+        assert_eq!(next_binary(&mut rx).await?[0], TAG_WELCOME);
+        let mut tracked = 1_u64.to_be_bytes().to_vec();
+        tracked.extend_from_slice(&sample_batch("not-stored")?);
+        tx.send(Message::Binary(wrap(TAG_TRACKED_BATCH, &tracked).into()))
+            .await?;
+        if let Some(Ok(frame)) = tokio::time::timeout(Duration::from_secs(5), rx.next()).await? {
+            assert!(matches!(frame, Message::Close(_)), "{frame:?}");
+        }
+        let (_, snapshot, _) = join_room(&state, &room).await?;
+        let mirror = LoroDoc::new();
+        mirror.import(&snapshot[1..])?;
+        assert!(mirror.get_map("proof").get("not-stored").is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn two_peers_exchange_snapshot_batches_and_presence()
     -> Result<(), Box<dyn std::error::Error>> {
         let (addr, state) = spawn_server().await?;
@@ -634,19 +683,31 @@ mod ws_e2e_tests {
             "snapshot carries A's marker"
         );
 
-        // B pushes its own batch; A receives it fanned out.
-        b_tx.send(Message::Binary(
-            wrap(TAG_BATCH, &sample_batch("from-b")?).into(),
-        ))
-        .await?;
-        let fanout = next_binary(&mut a_rx).await?;
-        assert_eq!(fanout[0], TAG_BATCH);
-        assert!(String::from_utf8_lossy(&fanout[1..]).contains("from-b"));
-
+        let b_batch = sample_batch("from-b")?;
+        let mut tracked = 1_u64.to_be_bytes().to_vec();
+        tracked.extend_from_slice(&b_batch);
+        b_tx.send(Message::Binary(wrap(TAG_TRACKED_BATCH, &tracked).into()))
+            .await?;
+        assert_eq!(
+            next_binary(&mut b_rx).await?,
+            wrap(TAG_COMMITTED, &1_u64.to_be_bytes())
+        );
         let disk = store::Connection::open(state.db_path())?;
         let (recovered, _) = store::restore(&disk, &room_id)?;
         assert!(recovered.get_map("proof").get("from-a").is_some());
         assert!(recovered.get_map("proof").get("from-b").is_some());
+
+        let fanout = next_binary(&mut a_rx).await?;
+        assert_eq!(fanout, wrap(TAG_BATCH, &b_batch));
+
+        // Reconnecting can repeat a committed batch whose previous receipt was lost.
+        tracked[..8].copy_from_slice(&2_u64.to_be_bytes());
+        b_tx.send(Message::Binary(wrap(TAG_TRACKED_BATCH, &tracked).into()))
+            .await?;
+        assert_eq!(
+            next_binary(&mut b_rx).await?,
+            wrap(TAG_COMMITTED, &2_u64.to_be_bytes())
+        );
 
         // Presence is forwarded to the other peer only.
         a_tx.send(Message::Binary(

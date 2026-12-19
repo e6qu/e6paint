@@ -273,7 +273,7 @@ test("reconnect holds offline edits until the new write grant", async ({ page, c
     const upstream = socket.connectToServer();
     if (reconnect) {
       socket.onMessage(message => {
-        if (typeof message !== "string" && message[0] === 1 && releaseWelcome) earlyBatches++;
+        if (typeof message !== "string" && [1, 7].includes(message[0]) && releaseWelcome) earlyBatches++;
         upstream.send(message);
       });
       upstream.onMessage(message => {
@@ -317,5 +317,76 @@ test("reconnect holds offline edits until the new write grant", async ({ page, c
   expect((await read(peer)).elements.some(element => element.id === id)).toBe(false);
   releaseWelcome();
   await expect.poll(async () => (await read(peer)).elements.some(element => element.id === id)).toBe(true);
+  await peer.close();
+});
+
+test("only the matching commit receipt clears pending room edits", async ({ page, context, request }) => {
+  const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  const url = `/?room=${room.room_id}&token=${room.token}`;
+  let held = false;
+  let receivedInitial = false;
+  const receipts = [];
+  await page.routeWebSocket(/\/ws\//, socket => {
+    const upstream = socket.connectToServer();
+    upstream.onMessage(message => {
+      if (held && typeof message !== "string" && message[0] === 8) {
+        receipts.push({ socket, message });
+      } else {
+        if (typeof message !== "string" && message[0] === 8) receivedInitial = true;
+        socket.send(message);
+      }
+    });
+  });
+  const send = (target, command) => target.evaluate(cmd => window.e6paint.command(cmd), command);
+  const read = target => send(target, { op: "read" });
+  const pending = async () => (await read(page)).room?.unconfirmed_changes;
+  const closeWouldWarn = () => page.evaluate(() =>
+    !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  const open = async target => {
+    const log = collector(target);
+    await target.goto(url);
+    await waitPainted(target, log);
+    await expect.poll(async () => {
+      try { return (await read(target)).room?.read_only; }
+      catch (error) {
+        if (!error.message.includes("Board is loading")) throw error;
+      }
+    }).toBe(false);
+  };
+  await open(page);
+  const peer = await context.newPage();
+  await open(peer);
+  expect((await read(page)).room.commit_acks).toBe(true);
+  await expect.poll(pending).toBe(false);
+  await expect.poll(() => receivedInitial).toBe(true);
+
+  const rect = x => ({
+    op: "create", kind: "Rect", bounds: { min: { x, y: 20 }, max: { x: x + 60, y: 70 } },
+  });
+  held = true;
+  const first = await send(page, rect(40));
+  await expect.poll(() => receipts.length).toBe(1);
+  await expect.poll(pending).toBe(true);
+  await expect.poll(closeWouldWarn).toBe(true);
+  await expect.poll(async () => (await read(peer)).elements.some(e => e.id === first.id)).toBe(true);
+
+  const second = await send(page, rect(140));
+  const { socket, message } = receipts[0];
+  const unrelated = Buffer.from(message);
+  unrelated[8] ^= 128;
+  socket.send(unrelated);
+  await waitForFrame(page);
+  expect(await pending()).toBe(true);
+  expect((await read(peer)).elements.some(e => e.id === second.id)).toBe(false);
+  socket.send(message);
+  await expect.poll(() => receipts.length).toBe(2);
+  expect(await pending()).toBe(true);
+  await expect.poll(async () => (await read(peer)).elements.some(e => e.id === second.id)).toBe(true);
+
+  held = false;
+  // Drop the second receipt and reconnect. The relay can confirm the duplicate.
+  await receipts[1].socket.close();
+  await expect.poll(pending).toBe(false);
+  await expect.poll(closeWouldWarn).toBe(false);
   await peer.close();
 });

@@ -76,6 +76,7 @@ mod tests {
     }
 }
 
+pub mod commits;
 pub mod session;
 
 /// WS binary frame tags — wire-compatible with the relay protocol.
@@ -92,6 +93,11 @@ pub mod frame {
     pub const TAG_PING: u8 = 5;
     /// Server -> client, echo of TAG_PING with identical payload.
     pub const TAG_PONG: u8 = 6;
+
+    /// Update prefixed with its big-endian connection-local acknowledgment ID.
+    pub const TAG_TRACKED_BATCH: u8 = 7;
+    /// Relay confirmation carrying the eight-byte ID of the committed batch.
+    pub const TAG_COMMITTED: u8 = 8;
 
     /// Wrap a payload in its tag.
     pub fn wrap(tag: u8, payload: &[u8]) -> Vec<u8> {

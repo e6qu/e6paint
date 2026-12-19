@@ -3,8 +3,8 @@
 
 import hashlib
 import os
+import re
 from pathlib import Path
-import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
@@ -69,6 +69,30 @@ def check_counterexample(command, work, invariant):
     print(f"TLC rejected a violation of {invariant}", flush=True)
 
 
+def check_axiom_audit(work, lean, lean_dir):
+    negative = work / "axiom-mutation"
+    negative.mkdir()
+    original = (lean_dir / "Receipt.lean").read_text()
+    assumed, count = re.subn(
+        r"(?m)^theorem (no_pending_receipt[^:]*: Nat\)[^\n]*\n[^\n]*?) := rfl\n",
+        lambda match: "axiom " + match[1] + chr(10),
+        original,
+    )
+    if count != 1:
+        raise SystemExit("Could not inject the receipt axiom used to test the audit")
+    (negative / "Receipt.lean").write_text(assumed)
+    env = dict(os.environ, LEAN_PATH=str(negative))
+    subprocess.run(lean + ["-o", "Receipt.olean", "Receipt.lean"],
+                   cwd=negative, env=env, check=True)
+    result = subprocess.run(lean + ["ReceiptAudit.lean"], cwd=lean_dir, env=env,
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    expected = "depends on axioms: [Receipt.no_pending_receipt]"
+    if result.returncode == 0 or expected not in result.stdout:
+        print(result.stdout)
+        raise SystemExit("The Lean audit did not reject replacing a receipt theorem with its axiom")
+    print("Lean audit rejected a theorem restated as a custom axiom", flush=True)
+
+
 def check_policy(work, jar, name, audit, lean_probe, rust_probe, mutation, invariant):
     lean_dir = FORMAL / "lean"
     toolchain = (lean_dir / "lean-toolchain").read_text().strip()
@@ -77,6 +101,8 @@ def check_policy(work, jar, name, audit, lean_probe, rust_probe, mutation, invar
     subprocess.run(lean + ["-o", str(work / f"{name}.olean"), f"{name}.lean"],
                    cwd=lean_dir, env=env, check=True)
     subprocess.run(lean + [audit], cwd=lean_dir, env=env, check=True)
+    if name == "Receipt":
+        check_axiom_audit(work, lean, lean_dir)
     expected = rows(subprocess.check_output(
         lean + ["--run", lean_probe], cwd=lean_dir, env=env, text=True))
     probe = work / f"{name}-probe"
@@ -106,7 +132,14 @@ def check_policy(work, jar, name, audit, lean_probe, rust_probe, mutation, invar
 def copy_model(work, name):
     for suffix in ("tla", "cfg"):
         filename = f"{name}.{suffix}"
-        shutil.copyfile(FORMAL / "tla" / filename, work / filename)
+        source = (FORMAL / "tla" / filename).read_text()
+        forbidden = (
+            r"(?m)^\s*(?:CONSTRAINTS?|ACTION_CONSTRAINTS?|SYMMETRY|VIEW)\b"
+            if suffix == "cfg" else r"(?m)^\s*(?:ASSUMES?|AXIOMS?)\b"
+        )
+        if re.search(forbidden, source):
+            raise SystemExit(f"{filename} contains a model assumption or state-space filter")
+        (work / filename).write_text(source)
 
 
 def main():
@@ -121,14 +154,25 @@ def main():
                      "handshake_probe.rs", (("AwaitWelcome", "Send"), ("AwaitWelcome", "Push")),
                      "SendsRequireCurrentWriteGrant")
 
+        check_policy(work, jar, "Receipt", "ReceiptAudit.lean", "ReceiptProbe.lean",
+                     "receipt_probe.rs", (("Replay", "One"), ("First", "Confirm")),
+                     "OnlyMatchingReceiptConfirms")
+
         copy_model(work, "RoomJournal")
         journal_config = work / "RoomJournal.cfg"
         config = journal_config.read_text()
         command = tlc_command(jar, "RoomJournal")
         subprocess.run(command, cwd=work, check=True)
-        for setting in ("EarlyBroadcast", "TornCheckpoint"):
+        for witness in ("NoPendingWriteAfterAReceipt", "NoCheckpointAfterAReceipt"):
+            journal_config.write_text(config + f"\nINVARIANT {witness}\n")
+            check_counterexample(command, work, witness)
+        for setting, invariant in (
+            ("EarlyBroadcast", "PublishedSurvivesRestart"),
+            ("TornCheckpoint", "PublishedSurvivesRestart"),
+            ("EarlyReceipt", "ConfirmedSurvivesRestart"),
+        ):
             journal_config.write_text(config.replace(f"{setting} = FALSE", f"{setting} = TRUE"))
-            check_counterexample(command, work, "PublishedSurvivesRestart")
+            check_counterexample(command, work, invariant)
 
 
 if __name__ == "__main__":

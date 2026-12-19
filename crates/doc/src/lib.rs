@@ -666,6 +666,18 @@ impl BoardDoc {
             .map_err(|err| DocError::Loro(err.to_string()))
     }
 
+    /// Count authored operations independently of imported remote changes.
+    pub fn local_revision(&self) -> u64 {
+        let peer = self.doc.peer_id();
+        self.doc
+            .with_oplog(|log| log.dag().vv().get(&peer).copied().unwrap_or_default()) as u64
+    }
+
+    /// Whether a local gesture still has operations in its open Loro transaction.
+    pub fn has_pending_local_edits(&self) -> bool {
+        self.doc.get_pending_txn_len() > 0
+    }
+
     /// The first send includes full history. Subsequent sends contain changes
     /// after the last successfully sent version on this connection.
     pub fn updates_after(
@@ -2862,6 +2874,23 @@ mod tests {
             BoardDoc::new().insert_image(vec![0xFF, 0xD8, 0xDE, 0xAD]),
             Err(DocError::Corrupt(_))
         ));
+    }
+
+    #[test]
+    fn local_revision_distinguishes_authored_and_received_changes() -> Result<(), DocError> {
+        let author = BoardDoc::new();
+        let receiver = BoardDoc::room_replica();
+        receiver.merge_snapshot(&author.snapshot()?)?;
+        assert_eq!(receiver.local_revision(), 0);
+        assert!(!receiver.has_pending_local_edits());
+        receiver.set_title("Edited title")?;
+        assert!(receiver.has_pending_local_edits());
+        let revision = receiver.local_revision();
+        assert_eq!(revision, 1);
+        receiver.commit();
+        assert_eq!(receiver.local_revision(), revision);
+        assert!(!receiver.has_pending_local_edits());
+        Ok(())
     }
 
     #[test]

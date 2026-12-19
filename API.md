@@ -174,6 +174,11 @@ Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
 data. Browser PNG exports use the raster worker.
 
+In a browser room, `read.room.commit_acks` reports whether the current relay
+connection supports commit receipts. `read.room.unconfirmed_changes` reports
+whether this browser still has local changes awaiting confirmation. For a new
+room it also covers the initial board upload.
+
 ## Project from the website
 
 Use `projection` or `board_projection` with `action` set to `status`, `choose`
