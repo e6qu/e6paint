@@ -2,11 +2,13 @@
 
 use std::{
     fs::{self, File, OpenOptions},
-    path::Path,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use loro::{EncodedBlobMode, LoroDoc};
+use rusqlite::OpenFlags;
+use tokio::sync::Mutex;
 
 pub use rusqlite::Connection;
 
@@ -89,7 +91,9 @@ pub fn load_room(conn: &Connection, id: &str) -> Result<Option<RoomRow>, String>
 pub(crate) struct Database(Arc<DatabaseFile>);
 
 struct DatabaseFile {
-    connection: Mutex<Connection>,
+    path: PathBuf,
+    writer: Arc<Mutex<Connection>>,
+    access: Arc<Mutex<Connection>>,
     _lease: File,
 }
 
@@ -119,8 +123,23 @@ impl Database {
         lease
             .try_lock()
             .map_err(|error| format!("Could not exclusively claim room database: {error}"))?;
+        let writer = open(&canonical)?;
+        let mode: String = writer
+            .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+            .map_err(|error| format!("Could not enable room database WAL: {error}"))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(format!(
+                "Room database requires WAL mode, SQLite selected {mode}"
+            ));
+        }
+        writer
+            .pragma_update(None, "synchronous", "FULL")
+            .map_err(|error| error.to_string())?;
+        let access = open_reader(&canonical)?;
         Ok(Self(Arc::new(DatabaseFile {
-            connection: Mutex::new(open(&canonical)?),
+            path: canonical,
+            writer: Arc::new(Mutex::new(writer)),
+            access: Arc::new(Mutex::new(access)),
             _lease: lease,
         })))
     }
@@ -129,17 +148,41 @@ impl Database {
         &self,
         operation: impl FnOnce(&mut Connection) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
-        let connection = self.0.clone();
+        self.with_connection(&self.0.writer, operation).await
+    }
+
+    pub(crate) async fn access(&self, room: String) -> Result<Option<RoomRow>, String> {
+        self.with_connection(&self.0.access, move |conn| load_room(conn, &room))
+            .await
+    }
+
+    /// The caller runs recovery on a blocking worker, with its own WAL read view.
+    pub(crate) fn restore_room(&self, room: &str) -> Result<(LoroDoc, bool), String> {
+        restore(&open_reader(&self.0.path)?, room)
+    }
+
+    async fn with_connection<T: Send + 'static>(
+        &self,
+        connection: &Arc<Mutex<Connection>>,
+        operation: impl FnOnce(&mut Connection) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        // Waiting for SQLite should not consume a blocking worker. The lease
+        // stays with the running operation even if its async caller leaves.
+        let connection = connection.clone().lock_owned().await;
+        let file = self.0.clone();
         tokio::task::spawn_blocking(move || {
-            let mut connection = connection
-                .connection
-                .lock()
-                .map_err(|_| "Room database mutex poisoned")?;
+            let _lease = file;
+            let mut connection = connection;
             operation(&mut connection)
         })
         .await
         .map_err(|error| error.to_string())?
     }
+}
+
+fn open_reader(path: &Path) -> Result<Connection, String> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("Could not open a room database reader: {error}"))
 }
 
 pub(crate) fn append(conn: &Connection, room: &str, batch: &[u8]) -> Result<(), String> {
@@ -183,6 +226,12 @@ pub(crate) fn restore(conn: &Connection, room: &str) -> Result<(LoroDoc, bool), 
     let read = conn
         .unchecked_transaction()
         .map_err(|error| error.to_string())?;
+    let recovered = replay(&read, room)?;
+    read.commit().map_err(|error| error.to_string())?;
+    Ok(recovered)
+}
+
+fn replay(read: &Connection, room: &str) -> Result<(LoroDoc, bool), String> {
     let snapshot: Option<Vec<u8>> = read
         .query_row("SELECT snapshot FROM rooms WHERE id = ?1", [room], |row| {
             row.get(0)
@@ -210,15 +259,123 @@ pub(crate) fn restore(conn: &Connection, room: &str) -> Result<(LoroDoc, bool), 
         import_complete(&doc, &batch)?;
         journal = true;
     }
-    drop(rows);
-    drop(statement);
-    read.commit().map_err(|error| error.to_string())?;
     Ok((doc, journal))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wal_recovery_keeps_its_view_while_rooms_write() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("e6relay-wal-{}.db", uuid::Uuid::new_v4()));
+        let mut legacy = open(&path)?;
+        insert_room(&legacy, "recovering", "write", "view")?;
+        insert_room(&legacy, "other", "other-write", "other-view")?;
+
+        let author = LoroDoc::new();
+        author.get_map("board").insert("before", 1)?;
+        let initial = author.export(loro::ExportMode::Snapshot)?;
+        checkpoint(&mut legacy, "recovering", &initial)?;
+        let checkpoint_version = author.oplog_vv();
+        author.get_map("board").insert("journaled", 2)?;
+        append(
+            &legacy,
+            "recovering",
+            &author.export(loro::ExportMode::updates(&checkpoint_version))?,
+        )?;
+
+        drop(legacy);
+        let relay = Database::claim(&path)?;
+        let mut writer = Connection::open(&path)?;
+        writer.busy_timeout(std::time::Duration::ZERO)?;
+        let journal_mode: String = writer.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        assert_eq!(journal_mode, "wal");
+
+        let reader = open_reader(&path)?;
+        let view = reader.unchecked_transaction()?;
+        let captured: Vec<u8> = view.query_row(
+            "SELECT snapshot FROM rooms WHERE id = 'recovering'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(captured, initial);
+
+        // A later checkpoint prunes the rows this reader still needs, while another
+        // room writes and a new edit arrives in the room being replayed.
+        checkpoint(
+            &mut writer,
+            "recovering",
+            &author.export(loro::ExportMode::Snapshot)?,
+        )?;
+        let end = author.oplog_vv();
+        author.get_map("board").insert("later", 3)?;
+        append(
+            &writer,
+            "recovering",
+            &author.export(loro::ExportMode::updates(&end))?,
+        )?;
+        let other = LoroDoc::new();
+        other.get_map("board").insert("independent", true)?;
+        append(
+            &writer,
+            "other",
+            &other.export(loro::ExportMode::all_updates())?,
+        )?;
+
+        let (pinned, journal) = replay(&view, "recovering")?;
+        assert!(journal);
+        assert!(pinned.get_map("board").get("before").is_some());
+        assert!(pinned.get_map("board").get("journaled").is_some());
+        assert!(pinned.get_map("board").get("later").is_none());
+        view.commit()?;
+        let (latest, _) = relay.restore_room("recovering")?;
+        assert_eq!(latest.get_deep_value(), author.get_deep_value());
+        let (other_room, _) = relay.restore_room("other")?;
+        assert_eq!(other_room.get_deep_value(), other.get_deep_value());
+
+        {
+            let relay_writer = relay.0.writer.try_lock()?;
+            let sync: i64 = relay_writer.query_row("PRAGMA synchronous", [], |row| row.get(0))?;
+            assert_eq!(sync, 2, "relay commits use synchronous FULL");
+        }
+        drop(reader);
+        drop(writer);
+        drop(relay);
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn credential_reads_run_even_while_a_write_waits_for_sqlite()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("e6relay-access-{}.db", uuid::Uuid::new_v4()));
+        let relay = Database::claim(&path)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()?;
+        runtime.block_on(async {
+            let writer = relay.0.writer.lock().await;
+            insert_room(&writer, "active", "write", "view")?;
+            let waiting = relay.run(|conn| insert_room(conn, "waiting", "write-two", "view-two"));
+            tokio::pin!(waiting);
+            assert!(futures_util::poll!(&mut waiting).is_pending());
+
+            let access = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                relay.access("active".into()),
+            )
+            .await;
+            drop(writer);
+            assert_eq!(access??.ok_or("Missing room")?.token, "write");
+            waiting.await?;
+            Ok::<(), Box<dyn std::error::Error>>(())
+        })?;
+        drop(relay);
+        fs::remove_file(path)?;
+        Ok(())
+    }
 
     #[test]
     fn replay_requires_the_update_dependencies() -> Result<(), Box<dyn std::error::Error>> {

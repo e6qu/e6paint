@@ -11,6 +11,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use super::{
     RoomRegistry,
+    room_work::{RoomWork, Work},
     store::{self, Database},
     wrap,
 };
@@ -71,12 +72,13 @@ pub(crate) fn spawn(
     mut ingest: mpsc::Receiver<RoomMsg>,
     updates: broadcast::Sender<(PeerId, Bytes)>,
     database: Database,
+    workers: RoomWork,
     registry: Weak<RoomRegistry>,
     compact_every: usize,
     room_id: String,
 ) {
     tokio::spawn(async move {
-        let (mut doc, mut journal_dirty) = match restore(&database, &room_id).await {
+        let (mut doc, mut journal_dirty) = match restore(&workers, &database, &room_id).await {
             Ok(restored) => restored,
             Err(error) => {
                 refuse_room(&mut ingest, &room_id, &error).await;
@@ -84,6 +86,7 @@ pub(crate) fn spawn(
                 return;
             }
         };
+        let mut snapshot = None;
         let mut batches = 0usize;
         let mut ticker = tokio::time::interval(Duration::from_secs(30));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -92,9 +95,10 @@ pub(crate) fn spawn(
                 msg = ingest.recv() => {
                     match msg {
                         Some(RoomMsg::Batch { peer, bytes, reply }) => {
-                            match accept(&database, &room_id, &doc, bytes).await {
+                            match accept(&workers, &database, &room_id, &doc, bytes).await {
                                 Ok(Some(bytes)) => {
                                     journal_dirty = true;
+                                    snapshot = None;
                                     batches += 1;
                                     log::info!("batch from {} committed; broadcasting", peer.0);
                                     log::debug!(
@@ -112,9 +116,10 @@ pub(crate) fn spawn(
                                     let _ = reply.send(Err(error));
                                     // An import can apply part of a batch before reporting missing
                                     // dependencies. Only the durable past may serve the next request.
-                                    match restore(&database, &room_id).await {
+                                    match restore(&workers, &database, &room_id).await {
                                         Ok((restored, dirty)) => {
                                             doc = restored;
+                                            snapshot = None;
                                             journal_dirty = dirty;
                                         }
                                         Err(error) => {
@@ -127,13 +132,13 @@ pub(crate) fn spawn(
                             }
                         }
                         Some(RoomMsg::Snapshot { reply }) => {
-                            let snapshot = export_snapshot(&doc).map(|bytes| RoomSnapshot {
-                                frame: wrap(TAG_SNAPSHOT, &bytes).into(),
+                            let join = snapshot_frame(&workers, &doc, &mut snapshot).await.map(|frame| RoomSnapshot {
+                                frame,
                                 // The actor alone publishes updates, so the subscriber starts
                                 // immediately after the document captured in the snapshot.
                                 updates: updates.subscribe(),
                             });
-                            let _ = reply.send(snapshot);
+                            let _ = reply.send(join);
                         }
                         None => break,
                     }
@@ -142,7 +147,7 @@ pub(crate) fn spawn(
                 _ = ticker.tick() => true,
             };
             if journal_dirty && (checkpoint_due || batches >= compact_every.max(1)) {
-                match checkpoint(&database, &room_id, &doc).await {
+                match checkpoint(&workers, &database, &room_id, &doc, &mut snapshot).await {
                     Ok(()) => {
                         journal_dirty = false;
                         batches = 0;
@@ -221,28 +226,43 @@ fn evict_idle(
     Ok(false)
 }
 
-async fn restore(database: &Database, room: &str) -> Result<(LoroDoc, bool), String> {
+async fn restore(
+    workers: &RoomWork,
+    database: &Database,
+    room: &str,
+) -> Result<(LoroDoc, bool), String> {
     let room = room.to_owned();
-    database.run(move |conn| store::restore(conn, &room)).await
+    let database = database.clone();
+    workers
+        .run(Work::Restore, move || database.restore_room(&room))
+        .await
 }
 
 async fn accept(
+    workers: &RoomWork,
     database: &Database,
     room: &str,
     doc: &LoroDoc,
     bytes: Bytes,
 ) -> Result<Option<Bytes>, String> {
-    let metadata =
-        LoroDoc::decode_import_blob_meta(&bytes, false).map_err(|error| error.to_string())?;
-    if !matches!(
-        metadata.mode,
-        loro::EncodedBlobMode::Updates | loro::EncodedBlobMode::OutdatedRle
-    ) {
-        return Err("Expected a Loro update batch".into());
-    }
-    if !store::import_complete(doc, &bytes)? {
+    // The actor waits for this job before serving any more requests for the document.
+    let doc = doc.clone();
+    let accepted = workers
+        .run(Work::Edit, move || {
+            let metadata = LoroDoc::decode_import_blob_meta(&bytes, false)
+                .map_err(|error| error.to_string())?;
+            if !matches!(
+                metadata.mode,
+                loro::EncodedBlobMode::Updates | loro::EncodedBlobMode::OutdatedRle
+            ) {
+                return Err("Expected a Loro update batch".into());
+            }
+            Ok(store::import_complete(&doc, &bytes)?.then_some(bytes))
+        })
+        .await?;
+    let Some(bytes) = accepted else {
         return Ok(None);
-    }
+    };
     let room = room.to_owned();
     database
         .run(move |conn| {
@@ -252,11 +272,35 @@ async fn accept(
         .await
 }
 
-async fn checkpoint(database: &Database, room: &str, doc: &LoroDoc) -> Result<(), String> {
+async fn snapshot_frame(
+    workers: &RoomWork,
+    doc: &LoroDoc,
+    cached: &mut Option<Bytes>,
+) -> Result<Bytes, String> {
+    if let Some(frame) = cached {
+        return Ok(frame.clone());
+    }
+    let doc = doc.clone();
+    let frame = workers
+        .run(Work::Snapshot, move || {
+            export_snapshot(&doc).map(|bytes| Bytes::from(wrap(TAG_SNAPSHOT, &bytes)))
+        })
+        .await?;
+    *cached = Some(frame.clone());
+    Ok(frame)
+}
+
+async fn checkpoint(
+    workers: &RoomWork,
+    database: &Database,
+    room: &str,
+    doc: &LoroDoc,
+    cached: &mut Option<Bytes>,
+) -> Result<(), String> {
     let room = room.to_owned();
-    let snapshot = export_snapshot(doc)?;
+    let snapshot = snapshot_frame(workers, doc, cached).await?;
     database
-        .run(move |conn| store::checkpoint(conn, &room, &snapshot))
+        .run(move |conn| store::checkpoint(conn, &room, &snapshot[1..]))
         .await
 }
 

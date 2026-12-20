@@ -9,6 +9,7 @@
 mod delivery;
 mod outbound;
 pub mod room;
+mod room_work;
 pub mod store;
 
 use std::collections::HashMap;
@@ -38,6 +39,7 @@ pub struct RelayState {
     db_path: PathBuf,
     db: store::Database,
     rooms: Arc<RoomRegistry>,
+    room_work: room_work::RoomWork,
     compact_every: usize,
 }
 
@@ -45,11 +47,13 @@ impl RelayState {
     /// Opens (creating) the database at `db_path`; `compact_every` is the room-doc
     /// journal checkpoint cadence handed to every room actor this state spawns.
     pub fn open(db_path: PathBuf, compact_every: usize) -> Result<Self, String> {
+        let room_work = room_work::RoomWork::new()?;
         let db = store::Database::claim(&db_path)?;
         Ok(Self {
             db_path,
             db,
             rooms: Arc::new(Mutex::new(HashMap::new())),
+            room_work,
             compact_every,
         })
     }
@@ -127,10 +131,9 @@ async fn ws_upgrade(
     upgrade: WebSocketUpgrade,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     // Auth: the write token grants edits, the read-only token grants presence only.
-    let requested_room = room_id.clone();
     let row = state
         .db
-        .run(move |db| store::load_room(db, &requested_room))
+        .access(room_id.clone())
         .await
         .map_err(|error| internal(&error))?
         .ok_or_else(|| {
@@ -182,6 +185,7 @@ async fn join_room(
                 ingest_rx,
                 updates,
                 state.db.clone(),
+                state.room_work.clone(),
                 Arc::downgrade(&state.rooms),
                 state.compact_every,
                 room_id.to_owned(),
@@ -707,6 +711,44 @@ mod ws_e2e_tests {
         assert_eq!(&future[..], &wrap(TAG_BATCH, &next));
         mirror.import(&future[1..])?;
         assert!(mirror.get_map("proof").get("after-snapshot").is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn snapshot_frames_are_shared_until_new_history_commits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let state = test_state()?;
+        state
+            .db
+            .run(|db| store::insert_room(db, "cache", "write", "view"))
+            .await?;
+        let (room, first, _) = join_room(&state, "cache").await?;
+        let (_, same, _) = join_room(&state, "cache").await?;
+        assert_eq!(first.as_ptr(), same.as_ptr());
+
+        let change = sample_batch("cached revision")?;
+        let append = |bytes: Vec<u8>| async {
+            let (reply, result) = oneshot::channel();
+            room.ingest
+                .send(RoomMsg::Batch {
+                    peer: PeerId::mint(),
+                    bytes: bytes.into(),
+                    reply,
+                })
+                .await?;
+            result.await??;
+            Ok::<(), Box<dyn std::error::Error>>(())
+        };
+        append(change.clone()).await?;
+        let (_, changed, _) = join_room(&state, "cache").await?;
+        assert_ne!(first.as_ptr(), changed.as_ptr());
+        let restored = LoroDoc::new();
+        restored.import(&changed[1..])?;
+        assert!(restored.get_map("proof").get("cached revision").is_some());
+
+        append(change).await?;
+        let (_, unchanged, _) = join_room(&state, "cache").await?;
+        assert_eq!(changed.as_ptr(), unchanged.as_ptr());
         Ok(())
     }
 
