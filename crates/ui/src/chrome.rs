@@ -984,7 +984,11 @@ impl Chrome {
                 });
             });
             if !view.in_room {
-                ui.label("Share this board to work together.");
+                ui.label(if cfg!(target_arch = "wasm32") {
+                    "Share this board to work together."
+                } else {
+                    "Live rooms are available in the web app."
+                });
                 return;
             }
             ui.label(format!("You · {}", view.role));
