@@ -218,8 +218,17 @@ holds the checkpoint worker busy while edits commit and another room joins
 by replaying its journal. The worker test checks the capacity limits at the
 minimum pool size. Acquire the narrowest limit first so jobs waiting for a
 checkpoint slot cannot hold permits for other work.
-The [relay operations section](DESIGN.md#9-collaboration) describes WAL
-sidecars and live backups.
+For backup and restore, start in [maintenance.rs](crates/relay/src/store/maintenance.rs).
+Restore uses the same database lease and replay code as the running relay.
+The Rust tests check an online backup taken with committed and uncommitted WAL
+entries, retained grants, stale sidecars, and rejection of an invalid room
+journal before publication. The [image smoke test](deploy/images/smoke.sh)
+starts a relay on a fresh volume using a backup and joins it with the original
+grant. The Lean and TLC checks cover the underlying recovery policy,
+checkpoint ordering and replay boundaries. The maintenance path relies on
+SQLite's snapshot and integrity checks and the local filesystem's publication
+and sync semantics. The Rust and deployment tests exercise those boundaries
+through the actual commands and storage operations.
 
 #### Assumptions and limits
 

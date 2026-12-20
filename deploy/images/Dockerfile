@@ -15,7 +15,9 @@ RUN apt-get update \
     && install -d -o 10001 -g 10001 -m 0770 /var/lib/e6paint
 COPY --from=relay-bin --chmod=755 /e6-relay /usr/local/bin/e6-relay
 COPY --chmod=755 relay-entrypoint.sh /usr/local/bin/e6paint-relay
-ENV E6PAINT_RELAY_ADDR=0.0.0.0:8480
+ENV E6PAINT_RELAY_ADDR=0.0.0.0:8480 \
+    E6PAINT_RELAY_DB=/var/lib/e6paint/relay.db \
+    SQLITE_TMPDIR=/var/lib/e6paint
 USER 10001:10001
 EXPOSE 8480
 ENTRYPOINT ["/usr/local/bin/e6paint-relay"]
