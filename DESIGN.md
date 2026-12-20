@@ -533,16 +533,20 @@ checks for pending checkpoints and idle rooms every 30 seconds. Use one relay
 process per SQLite database on a local filesystem. The relay holds a lock on
 the adjacent `.relay-lock` file for as long as it uses the database. Leave
 that file in place while serving rooms. Keep SQLite's `-wal` and `-shm`
-sidecars alongside the active database. Take live backups with SQLite's
-`.backup` command, and stop the relay before replacing a database. SQLite
-manages its WAL checkpoints separately from `E6PAINT_COMPACT_EVERY`.
+sidecars alongside the active database. `e6-relay backup` stages a standalone
+SQLite snapshot of committed room data. `e6-relay restore` uses the relay's
+database lock, applies migrations to a staged copy, and checks SQLite integrity
+and production room replay before installation. Both publish only completed
+files and refuse to overwrite existing files. SQLite manages its WAL
+checkpoints separately from `E6PAINT_COMPACT_EVERY`.
 The relay adds checkpoint sequences to existing databases at startup.
 Take a backup before upgrading. An older relay can reuse journal IDs that
 the current relay has already compacted. If rolling back the binary, restore
 the pre-upgrade backup before opening it with that binary.
 Configure a hosted relay with `?relay=https://…` and terminate TLS at a
-trusted proxy. [SQLite WAL](https://www.sqlite.org/wal.html),
-[SQLite online backups](https://www.sqlite.org/backup.html)
+trusted proxy. [Backup and restore commands](deploy/README.md#back-up-and-verify),
+[SQLite WAL](https://www.sqlite.org/wal.html),
+[SQLite online snapshots](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
 
 ## 10. Performance targets
 

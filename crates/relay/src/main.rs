@@ -3,19 +3,41 @@
 //! every `E6PAINT_COMPACT_EVERY` committed batches (default 500), and logs to stderr
 //! (`RUST_LOG`, default `warn` per env_logger).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+const USAGE: &str = "Usage: e6-relay [backup NEW_FILE | restore BACKUP_FILE]\n\
+    Set E6PAINT_RELAY_DB to select the relay database (default ./e6paint-relay.db).\n\
+    Restore requires a new database path in an existing directory.";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let db_path = std::env::var_os("E6PAINT_RELAY_DB")
+        .map_or_else(|| PathBuf::from("e6paint-relay.db"), PathBuf::from);
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [] => serve(db_path),
+        [cmd] if cmd == "--help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        [cmd, output] if cmd == "backup" => {
+            e6_relay::store::backup(&db_path, Path::new(output))?;
+            Ok(())
+        }
+        [cmd, input] if cmd == "restore" => {
+            e6_relay::store::restore_backup(Path::new(input), &db_path)?;
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn serve(db_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
     let addr: std::net::SocketAddr = match std::env::var("E6PAINT_RELAY_ADDR") {
         Ok(raw) => raw.parse()?,
         Err(_) => std::net::SocketAddr::from(([127, 0, 0, 1], 8480)),
-    };
-    let db_path = match std::env::var("E6PAINT_RELAY_DB") {
-        Ok(raw) => PathBuf::from(raw),
-        Err(_) => PathBuf::from("e6paint-relay.db"),
     };
     let compact_every = match std::env::var("E6PAINT_COMPACT_EVERY") {
         Ok(raw) => raw.parse::<usize>()?,

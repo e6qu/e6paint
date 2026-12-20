@@ -143,6 +143,28 @@ The default VM data root is `/var/lib/e6paint`. Set `e6paint_data_root` in inven
 
 ## Back up and verify
 
-- Use SQLite's online backup command from the relay container, for example `sqlite3 /var/lib/e6paint/relay.db '.timeout 5000' ".backup '/var/lib/e6paint/relay.backup'"`. Copy the backup out of the volume. It contains private room credentials and documents. [SQLite backups](https://www.sqlite.org/backup.html)
-- To restore, stop the relay and restore the backup into a clean persistent data directory with ownership for UID 10001. Retain the original directory and sidecars until the restored service is verified. For the ECS deployment, create the volume marker on the replacement mount before starting the task.
-- The [deployment workflow](../.github/workflows/deployment.yml) validates the Terraform modules with mocked plans, lints the chart, checks Ansible syntax, and exercises the built images through a WebSocket join before and after a relay restart. Cloud resources are outside that verification.
+Run `e6-relay backup NEW_FILE` while the relay serves rooms. SQLite takes a consistent snapshot of committed edits, including edits still in the WAL. Choose a new filename for each backup and copy it to separate private storage. Room credentials and documents are in the backup. [SQLite live snapshots](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
+
+On the Ansible VM, this command uses the default data root.
+
+```sh
+sudo podman exec e6paint-relay e6-relay backup /var/lib/e6paint/rooms-2026-12-20.db
+```
+
+The host file is `/var/lib/e6paint/rooms/rooms-2026-12-20.db`. On Kubernetes, run the same `e6-relay backup` command via `kubectl exec` in the relay container, then export the backup from the PVC. With a native relay binary, set `E6PAINT_RELAY_DB` to the live database path.
+
+Run `e6-relay restore BACKUP_FILE` with a fresh target data directory. Restore checks SQLite integrity, room references, and recoverability of each board before installing the database. It refuses to overwrite a database or to reuse a path with SQLite sidecars. Keep the original data directory, including its sidecars, until rooms have been verified on the replacement.
+
+For this example, stage the backup at `/srv/e6paint/backup/rooms.db` in a private host directory readable by container UID 10001. The command restores to a fresh Docker volume.
+
+```sh
+docker volume create e6paint-recovered
+docker run --rm \
+  --mount type=volume,source=e6paint-recovered,target=/var/lib/e6paint \
+  --mount type=bind,source=/srv/e6paint/backup,target=/backup,readonly \
+  registry.example.com/e6paint-relay:1.0.0 restore /backup/rooms.db
+```
+
+Start the replacement relay with the recovered volume and verify a board using its original share link. Stop the old relay before diverting public traffic to the replacement. For ECS, keep the deployment's `.e6paint-volume` marker on the replacement mount. For Helm, run the restore command in a one-off pod on a fresh claim, remove that pod, and use that claim for the relay.
+
+The [deployment workflow](../.github/workflows/deployment.yml) validates the Terraform modules with mocked plans, lints the chart, and checks Ansible syntax. Its image smoke test joins a room over WebSocket, restarts the original relay, and then joins the same room on a separate relay restored from a live backup.

@@ -12,6 +12,9 @@ use tokio::sync::Mutex;
 
 use crate::access::Role;
 
+mod maintenance;
+
+pub use maintenance::{backup, restore_backup};
 pub use rusqlite::Connection;
 
 /// Opens (creating) the relay database and ensures the schema.
@@ -196,17 +199,7 @@ impl Database {
                 .join(name),
             Err(error) => return Err(error.to_string()),
         };
-        let mut lease_path = canonical.as_os_str().to_os_string();
-        lease_path.push(".relay-lock");
-        let lease = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lease_path)
-            .map_err(|error| format!("Could not open room database lease: {error}"))?;
-        lease
-            .try_lock()
-            .map_err(|error| format!("Could not exclusively claim room database: {error}"))?;
+        let lease = claim_lease(&canonical)?;
         let writer = open(&canonical)?;
         let mode: String = writer
             .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
@@ -270,6 +263,25 @@ impl Database {
         .await
         .map_err(|error| error.to_string())?
     }
+}
+
+fn companion_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    name.into()
+}
+
+fn claim_lease(path: &Path) -> Result<File, String> {
+    let lease = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(companion_path(path, ".relay-lock"))
+        .map_err(|error| format!("Could not open room database lease: {error}"))?;
+    lease
+        .try_lock()
+        .map_err(|error| format!("Could not exclusively claim room database: {error}"))?;
+    Ok(lease)
 }
 
 fn open_reader(path: &Path) -> Result<Connection, String> {

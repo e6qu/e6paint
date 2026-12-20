@@ -12,9 +12,10 @@ engine="${E6PAINT_CONTAINER_ENGINE:-docker}"
 prefix="e6paint-smoke-$$"
 
 cleanup() {
-    "$engine" rm -f "$prefix-web" "$prefix-external" "$prefix-relay" "$prefix-invalid" >/dev/null 2>&1 || true
+    "$engine" rm -f "$prefix-web" "$prefix-external" "$prefix-relay" "$prefix-invalid" \
+        "$prefix-restored-web" "$prefix-restored-relay" >/dev/null 2>&1 || true
     "$engine" network rm "$prefix" >/dev/null 2>&1 || true
-    "$engine" volume rm "$prefix" >/dev/null 2>&1 || true
+    "$engine" volume rm "$prefix" "$prefix-restored" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -81,7 +82,7 @@ room_id=$(printf '%s' "$room" | python3 -c 'import json,sys; print(json.load(sys
 token=$(printf '%s' "$room" | python3 -c 'import json,sys; print(json.load(sys.stdin)["read_token"])')
 
 websocket() {
-    python3 - "$port" "$room_id" "$token" <<'PY'
+    python3 - "$1" "$room_id" "$token" <<'PY'
 import base64
 import os
 import socket
@@ -118,12 +119,30 @@ with socket.create_connection(("127.0.0.1", int(port)), timeout=3) as sock:
 PY
 }
 
-websocket
+wait_websocket() {
+    attempt=0
+    until websocket "$1"; do
+        attempt=$((attempt + 1))
+        [ "$attempt" -lt 10 ] || return 1
+        sleep 1
+    done
+}
+
+websocket "$port"
+"$engine" exec "$prefix-relay" e6-relay backup /var/lib/e6paint/rooms.backup
 "$engine" restart "$prefix-relay" >/dev/null
-attempt=0
-until websocket; do
-    attempt=$((attempt + 1))
-    [ "$attempt" -lt 10 ] || exit 1
-    sleep 1
-done
-printf 'Web configuration, WebSocket upgrade and room persistence passed.\n'
+wait_websocket "$port"
+
+"$engine" volume create "$prefix-restored" >/dev/null
+"$engine" run --rm \
+    --mount "type=volume,source=$prefix-restored,target=/var/lib/e6paint" \
+    --mount "type=volume,source=$prefix,target=/backup,readonly" \
+    "$relay_image" restore /backup/rooms.backup
+"$engine" run -d --name "$prefix-restored-relay" --network "$prefix" --network-alias restored-relay \
+    --mount "type=volume,source=$prefix-restored,target=/var/lib/e6paint" "$relay_image" >/dev/null
+"$engine" run -d --name "$prefix-restored-web" --network "$prefix" -p 127.0.0.1::8080 \
+    -e E6PAINT_PUBLIC_RELAY_URL=self -e E6PAINT_RELAY_UPSTREAM=http://restored-relay:8480 "$web_image" >/dev/null
+restored_port=$("$engine" port "$prefix-restored-web" 8080/tcp | cut -d: -f2)
+wait_http "http://127.0.0.1:$restored_port"
+wait_websocket "$restored_port"
+printf 'Web configuration, WebSocket upgrade, relay restart and backup recovery passed.\n'

@@ -21,4 +21,4 @@ fi
 
 export E6PAINT_RELAY_DB="$data/relay.db"
 export SQLITE_TMPDIR="$data"
-exec e6-relay
+exec e6-relay "$@"
