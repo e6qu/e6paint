@@ -195,8 +195,7 @@ test("share-link peers join, edits sync, and the room persists", async ({
   expectNoProblems(consoleC, "page C");
   await c.close();
 
-  // Leaving drains the room actor, which persists a snapshot before exiting.
-  // The read-only peer's rejected batches must not be part of it.
+  // The actor's periodic checkpoint should persist the remaining room history.
   await b.close();
   await page.close();
   await expect
@@ -204,7 +203,7 @@ test("share-link peers join, edits sync, and the room persists", async ({
       () => {
         try {
           const out = require("child_process").execSync(
-            `sqlite3 ${RELAY_DB} "SELECT length(snapshot) FROM rooms WHERE id='${room.room_id}'"`
+            `sqlite3 ${RELAY_DB} "SELECT length(snapshot) FROM rooms WHERE id='${room.room_id}' AND checkpoint_sequence > 0"`
           );
           return Number(out.toString().trim()) > 0;
         } catch {

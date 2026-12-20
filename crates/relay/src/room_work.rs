@@ -25,7 +25,7 @@ impl RoomWork {
         Ok(Self::with_slots(parallelism.get().max(3)))
     }
 
-    fn with_slots(slots: usize) -> Self {
+    pub(crate) fn with_slots(slots: usize) -> Self {
         Self {
             workers: Arc::new(Semaphore::new(slots)),
             // Reserve capacity for edits and keep restores from filling every snapshot slot.

@@ -7,12 +7,15 @@ use std::{
 
 use axum::body::Bytes;
 use loro::LoroDoc;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::{
+    sync::{broadcast, mpsc, oneshot},
+    task::JoinHandle,
+};
 
 use super::{
     RoomRegistry,
     room_work::{RoomWork, Work},
-    store::{self, Database},
+    store::{self, Database, Sequence},
     wrap,
 };
 
@@ -78,7 +81,7 @@ pub(crate) fn spawn(
     room_id: String,
 ) {
     tokio::spawn(async move {
-        let (mut doc, mut journal_dirty) = match restore(&workers, &database, &room_id).await {
+        let (mut doc, mut journal) = match restore(&workers, &database, &room_id).await {
             Ok(restored) => restored,
             Err(error) => {
                 refuse_room(&mut ingest, &room_id, &error).await;
@@ -87,17 +90,18 @@ pub(crate) fn spawn(
             }
         };
         let mut snapshot = None;
+        let mut checkpoint_job = None;
         let mut batches = 0usize;
         let mut ticker = tokio::time::interval(Duration::from_secs(30));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let checkpoint_due = tokio::select! {
+            let (tick, checkpoint_finished) = tokio::select! {
                 msg = ingest.recv() => {
                     match msg {
                         Some(RoomMsg::Batch { peer, bytes, reply }) => {
                             match accept(&workers, &database, &room_id, &doc, bytes).await {
-                                Ok(Some(bytes)) => {
-                                    journal_dirty = true;
+                                Ok(Some((bytes, sequence))) => {
+                                    journal = Some(sequence);
                                     snapshot = None;
                                     batches += 1;
                                     log::info!("batch from {} committed; broadcasting", peer.0);
@@ -117,10 +121,10 @@ pub(crate) fn spawn(
                                     // An import can apply part of a batch before reporting missing
                                     // dependencies. Only the durable past may serve the next request.
                                     match restore(&workers, &database, &room_id).await {
-                                        Ok((restored, dirty)) => {
+                                        Ok((restored, restored_journal)) => {
                                             doc = restored;
                                             snapshot = None;
-                                            journal_dirty = dirty;
+                                            journal = restored_journal;
                                         }
                                         Err(error) => {
                                             refuse_room(&mut ingest, &room_id, &error).await;
@@ -142,24 +146,43 @@ pub(crate) fn spawn(
                         }
                         None => break,
                     }
-                    false
+                    (false, false)
                 },
-                _ = ticker.tick() => true,
-            };
-            if journal_dirty && (checkpoint_due || batches >= compact_every.max(1)) {
-                match checkpoint(&workers, &database, &room_id, &doc, &mut snapshot).await {
-                    Ok(()) => {
-                        journal_dirty = false;
-                        batches = 0;
+                _ = ticker.tick() => (true, false),
+                result = wait_checkpoint(&mut checkpoint_job) => {
+                    checkpoint_job = None;
+                    match result {
+                        Ok(CheckpointDone { through, frame }) => {
+                            if journal.is_some_and(|latest| latest <= through) {
+                                if journal == Some(through) && snapshot.is_none() {
+                                    snapshot = frame;
+                                }
+                                journal = None;
+                            }
+                        }
+                        Err(error) => {
+                            log::error!("Room {room_id} checkpoint failed: {error}");
+                            // A retry can use the next tick. The durable journal stays intact.
+                            batches = 0;
+                        }
                     }
-                    Err(error) => {
-                        log::error!("Room {room_id} checkpoint failed: {error}");
-                        // Reattempt on the next timer tick. The committed journal stays intact.
-                        batches = 0;
-                    }
+                    (false, true)
                 }
+            };
+            if checkpoint_job.is_none()
+                && (tick || batches >= compact_every.max(1))
+                && let Some(through) = journal
+            {
+                checkpoint_job = Some(start_checkpoint(
+                    workers.clone(),
+                    database.clone(),
+                    room_id.clone(),
+                    through,
+                    snapshot.clone(),
+                ));
+                batches = 0;
             }
-            if checkpoint_due {
+            if (tick || checkpoint_finished) && checkpoint_job.is_none() {
                 match evict_idle(&registry, &room_id, &ingest) {
                     Ok(true) => break,
                     Ok(false) => {}
@@ -230,7 +253,7 @@ async fn restore(
     workers: &RoomWork,
     database: &Database,
     room: &str,
-) -> Result<(LoroDoc, bool), String> {
+) -> Result<(LoroDoc, Option<Sequence>), String> {
     let room = room.to_owned();
     let database = database.clone();
     workers
@@ -244,7 +267,7 @@ async fn accept(
     room: &str,
     doc: &LoroDoc,
     bytes: Bytes,
-) -> Result<Option<Bytes>, String> {
+) -> Result<Option<(Bytes, Sequence)>, String> {
     // The actor waits for this job before serving any more requests for the document.
     let doc = doc.clone();
     let accepted = workers
@@ -266,8 +289,8 @@ async fn accept(
     let room = room.to_owned();
     database
         .run(move |conn| {
-            store::append(conn, &room, &bytes)?;
-            Ok(Some(bytes))
+            let sequence = store::append(conn, &room, &bytes)?;
+            Ok(Some((bytes, sequence)))
         })
         .await
 }
@@ -290,18 +313,65 @@ async fn snapshot_frame(
     Ok(frame)
 }
 
-async fn checkpoint(
-    workers: &RoomWork,
-    database: &Database,
-    room: &str,
-    doc: &LoroDoc,
-    cached: &mut Option<Bytes>,
-) -> Result<(), String> {
-    let room = room.to_owned();
-    let snapshot = snapshot_frame(workers, doc, cached).await?;
-    database
-        .run(move |conn| store::checkpoint(conn, &room, &snapshot[1..]))
-        .await
+struct CheckpointDone {
+    through: Sequence,
+    frame: Option<Bytes>,
+}
+
+async fn wait_checkpoint(
+    job: &mut Option<JoinHandle<Result<CheckpointDone, String>>>,
+) -> Result<CheckpointDone, String> {
+    match job {
+        Some(job) => job.await.map_err(|error| error.to_string())?,
+        None => std::future::pending().await,
+    }
+}
+
+fn start_checkpoint(
+    workers: RoomWork,
+    database: Database,
+    room: String,
+    through: Sequence,
+    cached: Option<Bytes>,
+) -> JoinHandle<Result<CheckpointDone, String>> {
+    tokio::spawn(async move {
+        // Encoding a clone of the live document would share its locks. Replay the
+        // fixed durable prefix on an independent document when no frame is cached.
+        let frame = match cached {
+            Some(frame) => Some(frame),
+            None => {
+                let reader = database.clone();
+                let room = room.clone();
+                workers
+                    .run(Work::Restore, move || {
+                        reader
+                            .checkpoint_source(&room, through)?
+                            .map(|doc| {
+                                export_snapshot(&doc)
+                                    .map(|bytes| Bytes::from(wrap(TAG_SNAPSHOT, &bytes)))
+                            })
+                            .transpose()
+                    })
+                    .await?
+            }
+        };
+        let Some(frame) = frame else {
+            return Ok(CheckpointDone {
+                through,
+                frame: None,
+            });
+        };
+        let result = database
+            .run(move |conn| {
+                let installed = store::checkpoint(conn, &room, through, &frame[1..])?;
+                Ok(installed.then_some(frame))
+            })
+            .await?;
+        Ok(CheckpointDone {
+            through,
+            frame: result,
+        })
+    })
 }
 
 /// Browser drag tests need numeric bounds. Never log the full document,
