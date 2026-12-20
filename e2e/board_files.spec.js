@@ -20,7 +20,14 @@ test("upload a large image and round-trip an editable board file", async ({ page
   const menuX = compact ? 81 : 202;
   const click = test.info().project.use.hasTouch
     ? (x, y) => page.touchscreen.tap(x, y)
-    : (x, y) => page.mouse.click(x, y);
+    : async (x, y) => {
+      await page.mouse.move(x, y);
+      await waitForFrame(page);
+      await page.mouse.down();
+      await waitForFrame(page);
+      await page.mouse.up();
+      await waitForFrame(page);
+    };
   const pickAction = async y => {
     await click(menuX, 36);
     await waitForFrame(page);
