@@ -2,9 +2,12 @@
 //!
 //! Clients exchange tagged binary frames (see [`room`]) and ephemeral presence JSON.
 //! The relay holds a live [`loro::LoroDoc`] per active room: incoming batches are
-//! committed to SQLite before fanout and folded into periodic snapshots. Joiners receive the current snapshot first. The wire protocol
-//! is the only coupling to the app.
+//! committed to SQLite before fanout and folded into periodic snapshots. Joiners
+//! receive a snapshot followed by later updates. The wire protocol is the only
+//! coupling to the app.
 
+mod delivery;
+mod outbound;
 pub mod room;
 pub mod store;
 
@@ -12,6 +15,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -19,8 +23,9 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
+use outbound::{Outgoing, SEND_DEADLINE};
 use room::{
     PeerId, RoomHandles, RoomMsg, TAG_BATCH, TAG_COMMITTED, TAG_PING, TAG_PONG, TAG_PRESENCE,
     TAG_SNAPSHOT, TAG_TRACKED_BATCH, TAG_WELCOME,
@@ -144,12 +149,12 @@ async fn ws_upgrade(
             Json(json!({ "error": "bad room token" })),
         ));
     };
-    let (handles, snapshot, broadcast_rx) = join_room(&state, &room_id)
+    let (handles, snapshot, updates) = join_room(&state, &room_id)
         .await
         .map_err(|err| internal(&err))?;
     let peer = PeerId::mint();
     Ok(upgrade.on_upgrade(move |socket| {
-        run_connection(socket, handles, peer, snapshot, broadcast_rx, read_only)
+        run_connection(socket, handles, peer, snapshot, updates, read_only)
     }))
 }
 
@@ -159,7 +164,7 @@ async fn ws_upgrade(
 async fn join_room(
     state: &RelayState,
     room_id: &str,
-) -> Result<(Arc<RoomHandles>, Vec<u8>, room::RoomBroadcast), String> {
+) -> Result<(Arc<RoomHandles>, Bytes, room::RoomBroadcast), String> {
     let handles = {
         let mut rooms = state.rooms.lock().map_err(|_| "room registry poisoned")?;
         if let Some(handles) = rooms
@@ -169,15 +174,13 @@ async fn join_room(
             handles.clone()
         } else {
             let (ingest, ingest_rx) = mpsc::channel::<RoomMsg>(64);
-            let (broadcast, _) = tokio::sync::broadcast::channel::<(PeerId, u8, Vec<u8>)>(128);
-            let handles = Arc::new(RoomHandles {
-                ingest,
-                broadcast: broadcast.clone(),
-            });
+            let (updates, _) = broadcast::channel(128);
+            let (presence, _) = broadcast::channel(64);
+            let handles = Arc::new(RoomHandles { ingest, presence });
             rooms.insert(room_id.to_owned(), handles.clone());
             room::spawn(
                 ingest_rx,
-                broadcast,
+                updates,
                 state.db.clone(),
                 Arc::downgrade(&state.rooms),
                 state.compact_every,
@@ -187,9 +190,6 @@ async fn join_room(
         }
     };
 
-    // Subscribe before the snapshot request so changes during the handshake
-    // are either already in the snapshot or delivered over this subscription.
-    let broadcast_rx = handles.broadcast.subscribe();
     let (reply, receiver) = oneshot::channel();
     handles
         .ingest
@@ -199,7 +199,7 @@ async fn join_room(
     let snapshot = receiver
         .await
         .map_err(|_| "room closed during join".to_string())??;
-    Ok((handles, snapshot, broadcast_rx))
+    Ok((handles, snapshot.frame, snapshot.updates))
 }
 
 /// One connected peer: reader + writer halves over the tagged-frame protocol.
@@ -207,18 +207,19 @@ async fn run_connection(
     socket: WebSocket,
     handles: Arc<RoomHandles>,
     peer: PeerId,
-    snapshot: Vec<u8>,
-    mut broadcast_rx: room::RoomBroadcast,
+    snapshot: Bytes,
+    mut updates: room::RoomBroadcast,
     read_only: bool,
 ) {
-    use futures_util::{SinkExt, StreamExt};
+    use futures_util::StreamExt;
 
     let (mut sink, mut stream) = socket.split();
     log::info!("peer {peer:?} connected");
 
     // Joining peer receives the current snapshot first. The actor's reply is already a
     // tagged frame.
-    if sink.send(Message::Binary(snapshot.into())).await.is_err() {
+    if let Err(error) = outbound::send(&mut sink, Message::Binary(snapshot), SEND_DEADLINE).await {
+        log::warn!("peer {peer:?} could not receive the room snapshot: {error}");
         return;
     }
 
@@ -230,49 +231,45 @@ async fn run_connection(
             .to_string()
             .as_bytes(),
     );
-    if sink.send(Message::Binary(welcome.into())).await.is_err() {
+    if let Err(error) =
+        outbound::send(&mut sink, Message::Binary(welcome.into()), SEND_DEADLINE).await
+    {
+        log::warn!("peer {peer:?} could not receive its room grant: {error}");
         return;
     }
 
     let writer_peer = peer.clone();
-    // Connection-local outbound lane: pings echo here without touching the room
-    // actor, so liveness works even while a peer is idle.
+    let mut presence = handles.presence.subscribe();
     let (local_out_tx, mut local_out_rx) = mpsc::channel::<Message>(16);
     let writer = async move {
         loop {
-            tokio::select! {
-                outcome = broadcast_rx.recv() => {
-                    match outcome {
-                        Ok((sender, tag, payload)) => {
-                            if sender == writer_peer {
-                                continue;
-                            }
-                            if sink
-                                .send(Message::Binary(wrap(tag, &payload).into()))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => {
-                            log::warn!("peer lagged behind {count} frames; reconnecting for a snapshot");
-                            let _ = sink.send(Message::Close(None)).await;
-                            break;
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            let frame = match outbound::next(
+                &writer_peer,
+                &mut updates,
+                &mut presence,
+                &mut local_out_rx,
+            )
+            .await
+            {
+                Outgoing::Frame(frame) => frame,
+                Outgoing::Rejoin(count) => {
+                    log::warn!(
+                        "peer {writer_peer:?} missed {count} committed updates and needs a snapshot"
+                    );
+                    if let Err(error) =
+                        outbound::send(&mut sink, Message::Close(None), SEND_DEADLINE).await
+                    {
+                        log::warn!(
+                            "peer {writer_peer:?} could not receive the room close: {error}"
+                        );
                     }
+                    break;
                 }
-                message = local_out_rx.recv() => {
-                    match message {
-                        Some(message) => {
-                            if sink.send(message).await.is_err() {
-                                break;
-                            }
-                        }
-                        None => break,
-                    }
-                }
+                Outgoing::End => break,
+            };
+            if let Err(error) = outbound::send(&mut sink, frame, SEND_DEADLINE).await {
+                log::warn!("peer {writer_peer:?} could not receive a room frame: {error}");
+                break;
             }
         }
     };
@@ -288,20 +285,20 @@ async fn run_connection(
                             log::warn!("peer {peer:?} attempted to edit a read-only room");
                             continue;
                         }
-                        let (ack, batch) = if bytes[0] == TAG_TRACKED_BATCH {
-                            let Some((id, batch)) = bytes[1..].split_at_checked(8) else {
+                        let (ack, start) = if bytes[0] == TAG_TRACKED_BATCH {
+                            let Some(id) = bytes.get(1..9) else {
                                 log::warn!("peer {peer:?} sent a tracked batch without its ID");
                                 break;
                             };
-                            (Some(id), batch)
+                            (Some(id), 9)
                         } else {
-                            (None, &bytes[1..])
+                            (None, 1)
                         };
                         let (reply, result) = oneshot::channel();
                         if ingest
                             .send(RoomMsg::Batch {
                                 peer: peer.clone(),
-                                bytes: batch.to_vec(),
+                                bytes: bytes.slice(start..),
                                 reply,
                             })
                             .await
@@ -320,17 +317,11 @@ async fn run_connection(
                         }
                     }
                     TAG_PRESENCE => {
-                        let Ok(json) = String::from_utf8(bytes[1..].to_vec()) else {
+                        if std::str::from_utf8(&bytes[1..]).is_err() {
                             log::warn!("peer {peer:?} sent presence with invalid UTF-8");
                             continue;
-                        };
-                        let send = ingest.send(RoomMsg::Presence {
-                            peer: peer.clone(),
-                            json,
-                        });
-                        if send.await.is_err() {
-                            break;
                         }
+                        let _ = handles.presence.send((peer.clone(), bytes));
                     }
                     TAG_SNAPSHOT => {
                         log::warn!("peer {peer:?} sent a snapshot frame; ignored");
@@ -586,7 +577,7 @@ mod ws_e2e_tests {
             .ingest
             .send(RoomMsg::Batch {
                 peer: PeerId::mint(),
-                bytes: sample_batch("uncommitted")?,
+                bytes: sample_batch("uncommitted")?.into(),
                 reply,
             })
             .await?;
@@ -634,6 +625,60 @@ mod ws_e2e_tests {
         let mirror = LoroDoc::new();
         mirror.import(&snapshot[1..])?;
         assert!(mirror.get_map("proof").get("not-stored").is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cursor_backlog_never_enters_the_committed_stream()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use tokio::sync::broadcast::error::TryRecvError;
+
+        let (addr, state) = spawn_server().await?;
+        let (room, token, _) = create_room(&state, addr).await?;
+        let (handles, _, mut board) = join_room(&state, &room).await?;
+        let mut presence = handles.presence.subscribe();
+        let (mut tx, mut rx) = connect(addr, &room, &token).await?;
+        assert_eq!(next_binary(&mut rx).await?[0], TAG_SNAPSHOT);
+        assert_eq!(next_binary(&mut rx).await?[0], TAG_WELCOME);
+
+        for x in 0..96 {
+            let frame = wrap(
+                TAG_PRESENCE,
+                format!(r#"{{"peer":"cursor","x":{x}}}"#).as_bytes(),
+            );
+            tx.send(Message::Binary(frame.into())).await?;
+        }
+        tx.send(Message::Binary(vec![TAG_PING].into())).await?;
+        assert_eq!(next_binary(&mut rx).await?, vec![TAG_PONG]);
+        assert!(matches!(presence.try_recv(), Err(TryRecvError::Lagged(_))));
+        assert!(matches!(board.try_recv(), Err(TryRecvError::Empty)));
+
+        let first = sample_batch("before-snapshot")?;
+        tx.send(Message::Binary(wrap(TAG_BATCH, &first).into()))
+            .await?;
+        tx.send(Message::Binary(vec![TAG_PING].into())).await?;
+        assert_eq!(next_binary(&mut rx).await?, vec![TAG_PONG]);
+        let (_, delivered) = board.try_recv()?;
+        assert_eq!(&delivered[..], &wrap(TAG_BATCH, &first));
+
+        let (_, snapshot, mut after_snapshot) = join_room(&state, &room).await?;
+        let mirror = LoroDoc::new();
+        mirror.import(&snapshot[1..])?;
+        assert!(mirror.get_map("proof").get("before-snapshot").is_some());
+        assert!(matches!(
+            after_snapshot.try_recv(),
+            Err(TryRecvError::Empty)
+        ));
+
+        let next = sample_batch("after-snapshot")?;
+        tx.send(Message::Binary(wrap(TAG_BATCH, &next).into()))
+            .await?;
+        tx.send(Message::Binary(vec![TAG_PING].into())).await?;
+        assert_eq!(next_binary(&mut rx).await?, vec![TAG_PONG]);
+        let (_, future) = after_snapshot.try_recv()?;
+        assert_eq!(&future[..], &wrap(TAG_BATCH, &next));
+        mirror.import(&future[1..])?;
+        assert!(mirror.get_map("proof").get("after-snapshot").is_some());
         Ok(())
     }
 

@@ -5,12 +5,14 @@ use std::{
     time::Duration,
 };
 
+use axum::body::Bytes;
 use loro::LoroDoc;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 use super::{
     RoomRegistry,
     store::{self, Database},
+    wrap,
 };
 
 /// WS binary payloads carry a one-byte tag: `1` = board update batch (Loro updates),
@@ -35,37 +37,39 @@ impl PeerId {
 }
 
 /// Messages the connection tasks send into the room actor.
-pub enum RoomMsg {
+pub(crate) enum RoomMsg {
     /// The connection has already checked write access.
     Batch {
         peer: PeerId,
-        bytes: Vec<u8>,
+        bytes: Bytes,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// A peer sent ephemeral presence JSON.
-    Presence { peer: PeerId, json: String },
-    /// A joining peer requests the current snapshot.
+    /// Hand off a snapshot with its matching live update stream.
     Snapshot {
-        reply: oneshot::Sender<Result<Vec<u8>, String>>,
+        reply: oneshot::Sender<Result<RoomSnapshot, String>>,
     },
 }
 
 /// Default number of committed batches between periodic checkpoints.
 pub const DEFAULT_COMPACT_EVERY_BATCHES: usize = 500;
 
-pub type RoomBroadcast = tokio::sync::broadcast::Receiver<(PeerId, u8, Vec<u8>)>;
+pub(crate) type RoomBroadcast = broadcast::Receiver<(PeerId, Bytes)>;
 
-/// Handles a connection task holds to talk to the room actor and hear broadcasts.
-#[derive(Clone)]
-pub struct RoomHandles {
+pub(crate) struct RoomSnapshot {
+    pub frame: Bytes,
+    pub updates: RoomBroadcast,
+}
+
+/// Live sockets own a handle until they leave the room.
+pub(crate) struct RoomHandles {
     pub ingest: mpsc::Sender<RoomMsg>,
-    pub broadcast: tokio::sync::broadcast::Sender<(PeerId, u8, Vec<u8>)>,
+    pub presence: broadcast::Sender<(PeerId, Bytes)>,
 }
 
 /// A room actor owns the current document and is the only writer for its room.
 pub(crate) fn spawn(
     mut ingest: mpsc::Receiver<RoomMsg>,
-    broadcast: tokio::sync::broadcast::Sender<(PeerId, u8, Vec<u8>)>,
+    updates: broadcast::Sender<(PeerId, Bytes)>,
     database: Database,
     registry: Weak<RoomRegistry>,
     compact_every: usize,
@@ -99,7 +103,7 @@ pub(crate) fn spawn(
                                         room_id,
                                         rectangle_bounds(&doc)
                                     );
-                                    let _ = broadcast.send((peer, TAG_BATCH, bytes));
+                                    let _ = updates.send((peer, wrap(TAG_BATCH, &bytes).into()));
                                     let _ = reply.send(Ok(()));
                                 }
                                 Ok(None) => { let _ = reply.send(Ok(())); }
@@ -122,11 +126,13 @@ pub(crate) fn spawn(
                                 }
                             }
                         }
-                        Some(RoomMsg::Presence { peer, json }) => {
-                            let _ = broadcast.send((peer, TAG_PRESENCE, json.into_bytes()));
-                        }
                         Some(RoomMsg::Snapshot { reply }) => {
-                            let snapshot = export_snapshot(&doc).map(|bytes| wrap(TAG_SNAPSHOT, &bytes));
+                            let snapshot = export_snapshot(&doc).map(|bytes| RoomSnapshot {
+                                frame: wrap(TAG_SNAPSHOT, &bytes).into(),
+                                // The actor alone publishes updates, so the subscriber starts
+                                // immediately after the document captured in the snapshot.
+                                updates: updates.subscribe(),
+                            });
                             let _ = reply.send(snapshot);
                         }
                         None => break,
@@ -173,7 +179,6 @@ async fn refuse_room(ingest: &mut mpsc::Receiver<RoomMsg>, room: &str, error: &s
             RoomMsg::Batch { reply, .. } => {
                 let _ = reply.send(Err(message.clone()));
             }
-            RoomMsg::Presence { .. } => {}
         }
     }
 }
@@ -225,8 +230,8 @@ async fn accept(
     database: &Database,
     room: &str,
     doc: &LoroDoc,
-    bytes: Vec<u8>,
-) -> Result<Option<Vec<u8>>, String> {
+    bytes: Bytes,
+) -> Result<Option<Bytes>, String> {
     let metadata =
         LoroDoc::decode_import_blob_meta(&bytes, false).map_err(|error| error.to_string())?;
     if !matches!(
@@ -282,13 +287,6 @@ fn rectangle_bounds(doc: &LoroDoc) -> serde_json::Value {
 fn export_snapshot(doc: &LoroDoc) -> Result<Vec<u8>, String> {
     doc.export(loro::ExportMode::Snapshot)
         .map_err(|err| err.to_string())
-}
-
-fn wrap(tag: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(payload.len() + 1);
-    out.push(tag);
-    out.extend_from_slice(payload);
-    out
 }
 
 #[cfg(test)]

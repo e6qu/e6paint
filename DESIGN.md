@@ -466,11 +466,18 @@ temporary cursor and participant information outside the document.
   before publishing it. A failed import or journal write forces recovery from
   disk before the actor serves another request. A checkpoint replaces the
   full snapshot and prunes the room's journal in one transaction. If a
-  checkpoint fails, the journal remains available for replay. A joining
-  participant receives the live snapshot before its access grant. The relay
-  subscribes it before taking the snapshot, and a connection that falls behind
-  the broadcast queue rejoins with a fresh snapshot. Recovery refuses joins
-  if the checkpoint or journal cannot be read and replayed.
+  checkpoint fails, the journal remains available for replay. Recovery refuses
+  joins if the checkpoint or journal cannot be read and replayed.
+- The actor captures the join snapshot and starts its edit subscription in
+  the same turn. The socket receives the snapshot, its access grant, and
+  subsequent commits in order. A subscriber that misses a committed change
+  reconnects for a fresh snapshot.
+- Cursor messages bypass the room actor and travel through a separate bounded
+  queue. The socket sends ready edits and connection replies before cursors.
+  A lagging cursor subscriber skips expired frames and continues. All socket
+  writes have a 30-second deadline so a stalled connection releases its room
+  handle. The relay prepares each broadcast frame once and shares its bytes
+  across subscribers.
 
 The [relay binary](crates/relay/src/main.rs) reads `E6PAINT_RELAY_ADDR`
 (default `127.0.0.1:8480`), `E6PAINT_RELAY_DB` (default `./e6paint-relay.db`)
