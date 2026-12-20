@@ -653,29 +653,57 @@ mod ws_e2e_tests {
         assert!(matches!(presence.try_recv(), Err(TryRecvError::Lagged(_))));
         assert!(matches!(board.try_recv(), Err(TryRecvError::Empty)));
 
-        let first = sample_batch("before-snapshot")?;
-        tx.send(Message::Binary(wrap(TAG_BATCH, &first).into()))
+        let edit = sample_batch("while-presence-lagged")?;
+        tx.send(Message::Binary(wrap(TAG_BATCH, &edit).into()))
             .await?;
         tx.send(Message::Binary(vec![TAG_PING].into())).await?;
         assert_eq!(next_binary(&mut rx).await?, vec![TAG_PONG]);
         let (_, delivered) = board.try_recv()?;
-        assert_eq!(&delivered[..], &wrap(TAG_BATCH, &first));
+        assert_eq!(&delivered[..], &wrap(TAG_BATCH, &edit));
+        Ok(())
+    }
 
-        let (_, snapshot, mut after_snapshot) = join_room(&state, &room).await?;
+    #[tokio::test(flavor = "current_thread")]
+    async fn snapshot_subscription_starts_after_queued_commits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use tokio::sync::broadcast::error::TryRecvError;
+
+        let state = test_state()?;
+        state
+            .db
+            .run(|db| store::insert_room(db, "queued", "write", "view"))
+            .await?;
+        let (handles, _, _) = join_room(&state, "queued").await?;
+
+        let (reply, committed) = oneshot::channel();
+        handles.ingest.try_send(RoomMsg::Batch {
+            peer: PeerId::mint(),
+            bytes: sample_batch("before-snapshot")?.into(),
+            reply,
+        })?;
+        // On this current-thread test runtime, queue the join behind the batch
+        // before letting the actor run. Neither enqueue waits for buffer space.
+        let (_, snapshot, mut updates) =
+            tokio::task::unconstrained(join_room(&state, "queued")).await?;
+        committed.await??;
+
         let mirror = LoroDoc::new();
         mirror.import(&snapshot[1..])?;
         assert!(mirror.get_map("proof").get("before-snapshot").is_some());
-        assert!(matches!(
-            after_snapshot.try_recv(),
-            Err(TryRecvError::Empty)
-        ));
+        assert!(matches!(updates.try_recv(), Err(TryRecvError::Empty)));
 
         let next = sample_batch("after-snapshot")?;
-        tx.send(Message::Binary(wrap(TAG_BATCH, &next).into()))
+        let (reply, committed) = oneshot::channel();
+        handles
+            .ingest
+            .send(RoomMsg::Batch {
+                peer: PeerId::mint(),
+                bytes: next.clone().into(),
+                reply,
+            })
             .await?;
-        tx.send(Message::Binary(vec![TAG_PING].into())).await?;
-        assert_eq!(next_binary(&mut rx).await?, vec![TAG_PONG]);
-        let (_, future) = after_snapshot.try_recv()?;
+        committed.await??;
+        let (_, future) = updates.try_recv()?;
         assert_eq!(&future[..], &wrap(TAG_BATCH, &next));
         mirror.import(&future[1..])?;
         assert!(mirror.get_map("proof").get("after-snapshot").is_some());
