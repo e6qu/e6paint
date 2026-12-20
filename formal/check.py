@@ -158,6 +158,10 @@ def main():
                      "receipt_probe.rs", (("Replay", "One"), ("First", "Confirm")),
                      "OnlyMatchingReceiptConfirms")
 
+        check_policy(work, jar, "Outbox", "OutboxAudit.lean", "OutboxProbe.lean",
+                     "outbox_probe.rs", (("FirstInFlight", "First"), ("None", "PruneBoth")),
+                     "OnlyCoveredRecordsCanBePruned")
+
         copy_model(work, "RoomJournal")
         journal_config = work / "RoomJournal.cfg"
         config = journal_config.read_text()

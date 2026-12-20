@@ -26,7 +26,7 @@ use e6_scene::{
     Aabb, CameraStep, Diagram, Element, ElementId, ElementKind, ImageAsset, Point, ResizeOrigin,
     Size, appearance::Appearance,
 };
-use loro::{EncodedBlobMode, ExportMode, LoroDoc, LoroMap, LoroValue, UndoManager};
+use loro::{EncodedBlobMode, ExportMode, IdSpan, LoroDoc, LoroMap, LoroValue, UndoManager};
 
 /// A successfully sent update version on one ordered connection.
 pub struct UpdateCursor(loro::VersionVector);
@@ -676,6 +676,51 @@ impl BoardDoc {
     /// Whether a local gesture still has operations in its open Loro transaction.
     pub fn has_pending_local_edits(&self) -> bool {
         self.doc.get_pending_txn_len() > 0
+    }
+
+    /// Export the current author's operations from `start` up to the returned revision.
+    /// The recipient needs the relevant remote history as a causal base.
+    pub fn authored_updates_since(&self, start: u64) -> Result<Option<(u64, Vec<u8>)>, DocError> {
+        self.doc.commit();
+        let end = self.local_revision();
+        if start >= end {
+            return Ok(None);
+        }
+        let start =
+            loro::Counter::try_from(start).map_err(|error| DocError::Corrupt(error.to_string()))?;
+        let limit =
+            loro::Counter::try_from(end).map_err(|error| DocError::Corrupt(error.to_string()))?;
+        let span = IdSpan::new(self.doc.peer_id(), start, limit);
+        let bytes = self
+            .doc
+            .export(ExportMode::updates_in_range(vec![span]))
+            .map_err(|error| DocError::Loro(error.to_string()))?;
+        Ok(Some((end, bytes)))
+    }
+
+    /// Check the entire local journal against the current board before merging any of it.
+    /// Returns `false` if the relay still needs to supply causal history.
+    pub fn restore_room_updates(&self, batches: &[Vec<u8>]) -> Result<bool, DocError> {
+        if batches.is_empty() {
+            return Ok(true);
+        }
+        let staged = Self::from_snapshot(&self.snapshot()?)?;
+        if !staged.merge_room_updates(batches)? {
+            return Ok(false);
+        }
+        self.merge_room_updates(batches)
+    }
+
+    fn merge_room_updates(&self, batches: &[Vec<u8>]) -> Result<bool, DocError> {
+        let result = self.doc.import_batch(batches)?;
+        if result
+            .pending
+            .is_some_and(|ranges| ranges.iter().next().is_some())
+        {
+            return Ok(false);
+        }
+        self.refresh()?;
+        Ok(true)
     }
 
     /// The first send includes full history. Subsequent sends contain changes
@@ -2874,6 +2919,35 @@ mod tests {
             BoardDoc::new().insert_image(vec![0xFF, 0xD8, 0xDE, 0xAD]),
             Err(DocError::Corrupt(_))
         ));
+    }
+
+    #[test]
+    fn room_journal_replays_authored_ranges_against_the_room_snapshot() -> Result<(), DocError> {
+        let relay = BoardDoc::new();
+        relay.set_title("Shared title")?;
+        let snapshot = relay.snapshot()?;
+        let author = BoardDoc::room_replica();
+        author.merge_snapshot(&snapshot)?;
+        author.set_title("First offline edit")?;
+        let (revision, first) = author
+            .authored_updates_since(0)?
+            .ok_or_else(|| DocError::Corrupt("No first edit was exported".into()))?;
+        author.set_title("Second offline edit")?;
+        let (_, second) = author
+            .authored_updates_since(revision)?
+            .ok_or_else(|| DocError::Corrupt("No second edit was exported".into()))?;
+
+        let blank = BoardDoc::room_replica();
+        assert!(!blank.restore_room_updates(std::slice::from_ref(&first))?);
+
+        let restored = BoardDoc::room_replica();
+        restored.merge_snapshot(&snapshot)?;
+        assert!(!restored.restore_room_updates(std::slice::from_ref(&second))?);
+        assert_eq!(restored.title(), "Shared title");
+        assert!(restored.restore_room_updates(&[second, first])?);
+        assert_eq!(restored.title(), "Second offline edit");
+        assert_eq!(restored.local_revision(), 0);
+        Ok(())
     }
 
     #[test]

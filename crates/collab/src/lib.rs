@@ -77,6 +77,7 @@ mod tests {
 }
 
 pub mod commits;
+pub mod outbox;
 pub mod session;
 
 /// WS binary frame tags — wire-compatible with the relay protocol.

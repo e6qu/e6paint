@@ -348,6 +348,8 @@ impl BoardApi {
                 "can_share_view": s.room.read_token.is_some(),
                 "commit_acks": s.commit_acks,
                 "unconfirmed_changes": s.has_unconfirmed_edits(&self.doc),
+                "unprotected_changes": s.unprotected_changes(&self.doc),
+                "local_recovery_failed": s.outbox.recovery_failed,
                 "people": s.remote_cursors.iter().map(|peer|&peer.name).collect::<Vec<_>>()
             })
         });

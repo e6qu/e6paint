@@ -443,12 +443,23 @@ temporary cursor and participant information outside the document.
   sends full history. Duplicate batches receive a receipt for their new ID.
   Legacy relays still use the existing batch format, and the browser displays
   that their saves cannot be confirmed.
-- The browser shows pending room edits and installs a leave warning while
-  changes await a receipt. The first receipt also releases automatic link
-  copying for a new room. Pending edits can be lost when a browser ends a tab
-  without firing the leave event. A connection times out if the handshake stalls,
-  a commit receipt is missing, or a heartbeat goes unanswered. Cursor presence
-  expires after 15 seconds without an update.
+- The browser journals pending changes in IndexedDB by relay and room.
+  Each entry has an immutable author-and-revision key. A writer restores
+  complete local changes after applying the relay snapshot and receiving a new
+  write grant. Restore preflights all local records together before applying them.
+  Once a matching receipt covers a batch, the browser deletes the exact entries
+  captured when it sent that batch. A concurrent tab can add later entries
+  independently. Initial room creation journals the full board. Later writes
+  journal only the local author's new operations.
+- The browser shows when edits are saved locally and warns before leaving while
+  changes have neither a local commit nor a relay receipt. The first receipt
+  releases automatic link copying for a new room. Failed local storage is
+  surfaced, and a connected relay can still save the edit. The browser uses
+  strict IndexedDB transactions and treats the completion event as its device
+  save boundary. Clearing or evicting site data can discard a local draft.
+  A connection times out if the handshake stalls, a commit receipt is missing,
+  or a heartbeat goes unanswered. Cursor presence expires after 15 seconds
+  without an update.
 - Concurrent moves resolve per field for ordinary elements and per shape
   state for elements that use the compound register.
 - A room actor applies and commits each complete update to the SQLite journal

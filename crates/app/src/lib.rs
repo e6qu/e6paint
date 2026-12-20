@@ -10,6 +10,8 @@ pub mod app;
 pub mod collab_ws;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gfx;
+#[cfg(target_arch = "wasm32")]
+mod room_outbox;
 pub mod storage;
 
 pub use app::{
