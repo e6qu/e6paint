@@ -1,0 +1,10 @@
+{{- if .Values.ingress.enabled }}
+Open https://{{ .Values.ingress.host }} after DNS and the TLS secret are ready.
+{{- else }}
+For local access, run:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "e6paint.name" . }}-web 8080:8080
+Then open http://localhost:8080.
+{{- end }}
+{{- if and .Values.relay.enabled (not .Values.relay.persistence.existingClaim) }}
+The chart keeps the room-data PVC on uninstall. Back it up before replacing it.
+{{- end }}

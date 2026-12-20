@@ -14,6 +14,18 @@ use wasm_bindgen::prelude::JsCast;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_futures::JsFuture;
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function deployedRelay() {
+    const relay = window.e6paintDeployment?.relay;
+    return relay === "self" ? location.origin : relay || undefined;
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen::prelude::wasm_bindgen(js_name = deployedRelay)]
+    pub fn deployed_relay() -> Option<String>;
+}
+
 /// A room's connection credential is separate from all links we may share.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomConnection {

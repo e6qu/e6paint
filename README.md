@@ -124,6 +124,12 @@ Named tools take the fields without `op`. In a running browser tab, try
 `await window.e6paint.command({op:"read"})` in the developer console.
 [API reference](API.md) · [Example MCP tool calls](MCP.md#verify-the-connection) · [Animation guide](ANIMATION.md)
 
+## Self-hosting
+
+Deploy the web editor to ECS, Cloud Run, or Azure Container Apps with
+Terraform. Use the Helm chart or Ansible playbook to run the editor and a
+durable multiplayer relay together. [Deployment instructions](deploy/README.md)
+
 ## Development
 
 [Contributing and local setup](CONTRIBUTING.md) · [Architecture](DESIGN.md) · [Security and reporting](SECURITY.md)

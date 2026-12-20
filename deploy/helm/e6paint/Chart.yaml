@@ -1,0 +1,7 @@
+apiVersion: v2
+name: e6paint
+description: e6paint web editor with a single durable multiplayer relay
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.29.0-0"

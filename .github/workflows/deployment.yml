@@ -1,0 +1,72 @@
+name: Deployment checks
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/**'
+      - '.github/workflows/deployment.yml'
+      - 'crates/app/index.html'
+      - 'crates/app/deployment.js'
+      - 'crates/app/src/app.rs'
+      - 'crates/app/src/collab_ws.rs'
+      - 'crates/relay/**'
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  templates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.8
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ansible-core==2.19.0
+      - run: terraform fmt -check -recursive deploy/terraform
+      - name: Validate modules and run mocked plans
+        run: |
+          set -eu
+          for module in deploy/terraform/*; do
+            terraform -chdir="$module" init -backend=false -input=false
+            terraform -chdir="$module" validate
+            terraform -chdir="$module" test
+          done
+      - name: Lint both Helm deployment modes
+        run: |
+          helm lint deploy/helm/e6paint --strict -f deploy/helm/values-check.yaml
+          helm lint deploy/helm/e6paint --strict --set web.image=example.com/e6paint-web:check \
+            --set relay.enabled=false --set relay.externalUrl=https://relay.example.com
+      - run: ansible-playbook -i deploy/ansible/inventory/example.yml deploy/ansible/site.yml --syntax-check
+
+  images:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install web build tools
+        run: |
+          cargo install --locked trunk --version 0.21.14
+          cargo install --locked wasm-bindgen-cli --version 0.2.129
+      - run: trunk build --release --public-url /
+        working-directory: crates/app
+      - run: cargo build --locked --release -p e6-relay
+      - name: Build and verify the images
+        run: |
+          deploy/images/build.sh e6paint-web:check e6paint-relay:check
+          deploy/images/smoke.sh e6paint-web:check e6paint-relay:check

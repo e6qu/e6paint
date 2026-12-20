@@ -1,0 +1,71 @@
+{{- if .Values.relay.enabled }}
+{{- if .Values.relay.externalUrl }}
+{{- fail "relay.externalUrl requires relay.enabled=false" }}
+{{- end }}
+{{- else if not (regexMatch "^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$" .Values.relay.externalUrl) }}
+{{- fail "relay.externalUrl must be an HTTPS origin when the bundled relay is disabled" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "e6paint.name" . }}-web
+  labels:
+    {{- include "e6paint.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      {{- include "e6paint.labels" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        {{- include "e6paint.labels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: web
+          image: {{ required "web.image is required" .Values.web.image | quote }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: E6PAINT_PUBLIC_RELAY_URL
+              value: {{ ternary "self" .Values.relay.externalUrl .Values.relay.enabled | quote }}
+            {{- if .Values.relay.enabled }}
+            - name: E6PAINT_RELAY_UPSTREAM
+              value: {{ printf "http://%s-relay:8480" (include "e6paint.name" .) | quote }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "e6paint.name" . }}-web
+  labels:
+    {{- include "e6paint.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "e6paint.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

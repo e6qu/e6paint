@@ -556,8 +556,9 @@ impl BoardApi {
                 .split('&')
                 .any(|p| p == "demo=1")
                 || hash.is_some_and(|s| s.starts_with("#demo/")) && !links::localEntry());
-        self.relay_http_base =
-            Self::relay_base_override(&search).unwrap_or(RELAY_HTTP_BASE.to_owned());
+        self.relay_http_base = Self::relay_base_override(&search)
+            .or_else(crate::collab_ws::deployed_relay)
+            .unwrap_or_else(|| RELAY_HTTP_BASE.to_owned());
         if let Some(room) = managed {
             match multiplayer::owner_credential(&self.relay_http_base, &room) {
                 Ok(Some(token)) => {
