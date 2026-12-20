@@ -616,12 +616,23 @@ const disconnect = await window.e6paint.attach(7456, prompt("API token"))
 
 The CLI, HTTP and MCP target the attached tab. Only one tab can attach. Call
 `disconnect()` to end the connection. Closing the tab also disconnects it.
-The bridge grants clients the tab's board access, including the ability to
-obtain room links from an editing session. Protect the token like an edit link.
+The bridge grants clients the tab's board access, including any invitation
+permissions available to its role. Protect the token like a room credential.
 The web relay handles collaboration. Use `{"op":"toolbar","command":"ShareEdit"}`
-to start sharing and wait for `read.room` to report a writable room. Use
-`{"op":"room_link","view":true}` for the creator's viewer URL or `view:false`
-for the edit URL. View-only sessions reject mutations and link requests.
+to start sharing and wait for `read.room` to report the current role.
+
+| Operation | Behavior |
+| --- | --- |
+| `{"op":"room_profile","name":"Ada"}` | Saves the browser's display name and updates the live roster. |
+| `{"op":"room_invite","role":"viewer"}` | Returns an invitation URL. Owners and admins can request viewer or editor links. Only owners can request admin links. |
+| `{"op":"room_link","view":true}` | Requests a viewer link. Use `view:false` for an editor link. |
+| `{"op":"room_locate","peer":"…"}` | Centers the current board view on a visible pointer from `read.room.pointers`. |
+
+`read.room.participants` lists connected people with their relay-assigned
+connection IDs, names, and roles. `read.room.pointers` contains current
+world coordinates. Display name and pointer state stay outside the board
+document. Opening the owner address on the originating browser uses its
+stored owner credential. The shared API never returns that credential.
 
 ## Stateless MCP
 

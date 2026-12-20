@@ -29,6 +29,8 @@ pub const TAG_PING: u8 = 5;
 pub const TAG_PONG: u8 = 6;
 pub const TAG_TRACKED_BATCH: u8 = 7;
 pub const TAG_COMMITTED: u8 = 8;
+pub const TAG_ROSTER: u8 = 9;
+pub const TAG_PROFILE: u8 = 10;
 
 /// Opaque per-connection identity (uuid v4 minted by the WS handler).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -68,6 +70,7 @@ pub(crate) struct RoomSnapshot {
 pub(crate) struct RoomHandles {
     pub ingest: mpsc::Sender<RoomMsg>,
     pub presence: broadcast::Sender<(PeerId, Bytes)>,
+    pub people: crate::people::Roster,
 }
 
 /// A room actor owns the current document and is the only writer for its room.

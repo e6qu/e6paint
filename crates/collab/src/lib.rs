@@ -99,6 +99,10 @@ pub mod frame {
     pub const TAG_TRACKED_BATCH: u8 = 7;
     /// Relay confirmation carrying the eight-byte ID of the committed batch.
     pub const TAG_COMMITTED: u8 = 8;
+    /// Relay snapshot of connected people, independent of cursor traffic.
+    pub const TAG_ROSTER: u8 = 9;
+    /// Client sets its display name. Relay supplies identity and role.
+    pub const TAG_PROFILE: u8 = 10;
 
     /// Wrap a payload in its tag.
     pub fn wrap(tag: u8, payload: &[u8]) -> Vec<u8> {
@@ -112,6 +116,34 @@ pub mod frame {
     pub fn unwrap(frame: &[u8]) -> Option<(u8, &[u8])> {
         frame.split_first().map(|(tag, rest)| (*tag, rest))
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomRole {
+    Viewer,
+    Editor,
+    Admin,
+    Owner,
+}
+
+impl RoomRole {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Viewer => "Viewer",
+            Self::Editor => "Editor",
+            Self::Admin => "Admin",
+            Self::Owner => "Owner",
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RoomPerson {
+    pub peer: String,
+    pub name: String,
+    pub color: String,
+    pub role: RoomRole,
 }
 
 /// This client's identity on a board.
@@ -345,6 +377,13 @@ pub fn parse_share_query(query: &str) -> Option<ShareLink> {
         room: query_param(query, "room")?,
         token: query_param(query, "token")?,
     })
+}
+
+/// An owner page uses a device-stored credential instead of a share token in the URL.
+pub fn owner_room_query(query: &str) -> Option<String> {
+    (query_param(query, "manage").as_deref() == Some("1") && query_param(query, "token").is_none())
+        .then(|| query_param(query, "room"))
+        .flatten()
 }
 
 /// The `?relay=` override from a query string, if present and non-empty. Scheme

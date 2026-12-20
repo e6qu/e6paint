@@ -437,8 +437,19 @@ The web app connects to [e6-relay](crates/relay/src/lib.rs) over WebSocket.
 Binary frames carry document updates and snapshots. Presence messages carry
 temporary cursor and participant information outside the document.
 
-- Creating a room returns an edit token and a view token. The relay checks
-  write access per connection. The browser enables sync only after it applies a
+- Creating a room gives the browser a private owner credential and creates
+  separate viewer, editor and admin invitations. The relay persists these
+  grants in SQLite and derives each connection's role from its credential.
+  Viewers can read and use presence. Editors can also write. Admins can
+  distribute editor and viewer links, and owners can also distribute admin
+  links. The creator's browser stores the owner credential and presents it
+  to the relay when opening the owner address. Copied invitations carry
+  their own credentials. The owner address uses `?room=…&manage=1` to
+  reopen the document using that credential. The relay saves the owner's
+  display name so other connections can see ownership while the owner is away.
+- Existing rooms keep their edit and view credentials. Rooms created before
+  the owner and admin roles have no owner or admin credential.
+- The browser enables sync only after it applies a
   full snapshot and receives a write grant on that connection. A participant who
   already had write access can keep editing in the current tab while offline.
   Only the initial room join fits the working camera.
@@ -501,6 +512,13 @@ temporary cursor and participant information outside the document.
   the same turn. The socket receives the snapshot, its access grant, and
   subsequent commits in order. A subscriber that misses a committed change
   reconnects for a fresh snapshot.
+- The relay assigns the connection ID and role used by the roster. This ID
+  has a separate lifetime from the browser's CRDT author ID. A browser
+  profile supplies its display name. Names are chosen by participants. The
+  roster contains idle connections and removes a person when their connection
+  closes. Clients with `people=true` receive the latest roster and can update
+  their own display name. Clients receive pointer positions in world coordinates
+  with connection identity supplied by the relay.
 - Cursor messages bypass the room actor and travel through a separate bounded
   queue. The socket sends ready edits and connection replies before cursors.
   A lagging cursor subscriber skips expired frames and continues. All socket

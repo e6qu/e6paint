@@ -81,6 +81,11 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                             egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(100.))
                         }),
                         people: &[],
+                        local_name: "",
+                        role: "",
+                        can_share_edit: false,
+                        can_share_admin: false,
+                        owner_name: None,
                         room_save_status: None,
                         read_only: state.read_only,
                         in_room: false,

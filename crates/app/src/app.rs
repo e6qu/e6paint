@@ -11,7 +11,9 @@ use web_time::{Duration, Instant};
 #[cfg(target_arch = "wasm32")]
 use e6_collab::session::{Action as SessionAction, Event as SessionEvent, Phase, transition};
 #[cfg(target_arch = "wasm32")]
-use e6_collab::{self, Backoff, ClientIdentity, SendThrottle, frame, presence_json};
+use e6_collab::{
+    self, Backoff, ClientIdentity, RoomPerson, RoomRole, SendThrottle, frame, presence_json,
+};
 use e6_doc::{BoardDoc, ElementSpec};
 use e6_editor::{Selection, Tool, gesture, resize};
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +39,8 @@ mod decks;
 mod files;
 #[cfg(target_arch = "wasm32")]
 mod links;
+#[cfg(target_arch = "wasm32")]
+mod multiplayer;
 mod preferences;
 mod projection;
 mod story;
@@ -82,6 +86,10 @@ struct Welcome {
     ordered_updates: bool,
     #[serde(default)]
     commit_acks: bool,
+    role: Option<RoomRole>,
+    peer: Option<String>,
+    share: Option<multiplayer::ShareLinks>,
+    owner_name: Option<String>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -120,6 +128,12 @@ struct CollabSession {
     last_ping_sent: Option<Instant>,
     last_pong_at: Option<Instant>,
     remote_cursors: Vec<RemoteCursor>,
+    connection_peer: Option<String>,
+    people: Vec<RoomPerson>,
+    role: RoomRole,
+    share: multiplayer::ShareLinks,
+    owner_saved: bool,
+    owner_name: Option<String>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -529,9 +543,13 @@ impl BoardApi {
             return false;
         };
         let hash = web_sys::window().and_then(|w| w.location().hash().ok());
+        let managed = e6_collab::owner_room_query(&search);
         let share = e6_collab::parse_share_query(&search);
-        self.local_copy = share.is_none().then(links::copy_in_address).flatten();
+        self.local_copy = (share.is_none() && managed.is_none())
+            .then(links::copy_in_address)
+            .flatten();
         self.demo = share.is_none()
+            && managed.is_none()
             && self.local_copy.is_none()
             && (search
                 .trim_start_matches('?')
@@ -540,6 +558,19 @@ impl BoardApi {
                 || hash.is_some_and(|s| s.starts_with("#demo/")) && !links::localEntry());
         self.relay_http_base =
             Self::relay_base_override(&search).unwrap_or(RELAY_HTTP_BASE.to_owned());
+        if let Some(room) = managed {
+            match multiplayer::owner_credential(&self.relay_http_base, &room) {
+                Ok(Some(token)) => {
+                    self.notify("Opening your shared board…");
+                    self.join_flow = Some(crate::collab_ws::JoinFlow::connect_to(
+                        &self.relay_http_base, &room, &token,
+                    ));
+                }
+                Ok(None) => self.fail("This device does not have the owner's credential. Open a shared invitation link."),
+                Err(error) => self.fail(error),
+            }
+            return true;
+        }
         if let Some(link) = share {
             log::info!("share link detected; joining room {}", link.room);
             self.notify("joining room...");
@@ -1774,13 +1805,29 @@ impl BoardApi {
                 self.doc.commit();
                 self.dirty = true;
             }
-            HudCommand::ShareEdit | HudCommand::ShareView =>
-            {
+            HudCommand::ShareEdit | HudCommand::ShareView | HudCommand::ShareAdmin => {
                 #[cfg(target_arch = "wasm32")]
                 if self.collab.is_some() {
-                    self.copy_link(command == HudCommand::ShareView);
+                    match command {
+                        HudCommand::ShareAdmin => self.copy_invite("admin"),
+                        _ => self.copy_link(command == HudCommand::ShareView),
+                    }
                 } else {
                     self.start_share();
+                }
+            }
+            HudCommand::RenameProfile => {
+                #[cfg(target_arch = "wasm32")]
+                if let Err(error) = self.change_display_name(&self.chrome.profile_name.clone()) {
+                    self.fail(error);
+                }
+            }
+            HudCommand::FindPointer => {
+                #[cfg(target_arch = "wasm32")]
+                if let Some(peer) = self.chrome.pointer_target.take()
+                    && let Err(error) = self.find_pointer(&peer)
+                {
+                    self.fail(error);
                 }
             }
             HudCommand::ToggleSketch => {
@@ -2182,52 +2229,14 @@ impl BoardApi {
         }
     }
 
-    /// Web-only: kick off room creation + socket join.
     #[cfg(target_arch = "wasm32")]
     fn room_link(&self, view: bool) -> Result<String, String> {
-        let s = self.collab.as_ref().ok_or("No room connected")?;
-        if s.read_only {
-            return Err("Read-only room".into());
-        }
-        if s.commit_acks && s.initial_sync_pending {
-            return Err("The relay is still saving the new room".into());
-        }
-        let token = if view {
-            s.room
-                .read_token
-                .as_ref()
-                .ok_or("Only the room creator can copy a view link")?
-        } else {
-            &s.room.token
-        };
-        let url = web_sys::window()
-            .ok_or("Cannot read the board address")?
-            .location()
-            .href()
-            .map_err(|err| format!("Cannot read the board address — {err:?}"))?;
-        let base = url.split(['?', '#']).next().unwrap_or(&url);
-        let mut link = format!("{base}?room={}&token={token}", s.room.room_id);
-        if self.relay_http_base != RELAY_HTTP_BASE {
-            link.push_str("&relay=");
-            link.push_str(&self.relay_http_base);
-        }
-        link.push_str(&self.document_fragment());
-        Ok(link)
+        self.invite_link(if view { "viewer" } else { "editor" })
     }
 
     #[cfg(target_arch = "wasm32")]
     fn copy_link(&mut self, view: bool) {
-        let link = match self.room_link(view) {
-            Ok(link) => link,
-            Err(err) => return self.fail(err),
-        };
-        let inbox = self.clipboard_result.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            let result = storage::web::copy_to_clipboard(&link).await;
-            if let Ok(mut slot) = inbox.lock() {
-                *slot = Some(result);
-            }
-        });
+        self.copy_invite(if view { "viewer" } else { "editor" });
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -2252,12 +2261,33 @@ impl BoardApi {
             self.notify("The relay did not return a room");
             return;
         };
-        let initial_sync_pending = room.read_token.is_some();
+        let initial_sync_pending = room.created;
+        let owner_saved = if room.created
+            && room.editor_token.as_deref() != Some(room.token.as_str())
+        {
+            match multiplayer::remember_owner(&self.relay_http_base, &room.room_id, &room.token) {
+                Ok(()) => true,
+                Err(error) => {
+                    self.fail(error);
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        let guest = format!("Guest {}", &peer[1..7]);
+        let name = match multiplayer::profile_name(&guest) {
+            Ok(name) => name,
+            Err(error) => {
+                self.fail(error);
+                guest
+            }
+        };
         let outbox = crate::room_outbox::Outbox::new(&self.relay_http_base, &room.room_id);
         self.collab = Some(CollabSession {
             identity: ClientIdentity {
                 peer: peer.clone(),
-                name: format!("guest-{}", &peer[1..6]),
+                name,
                 color: 0xFF00_0000 | 0x00_8888 | (tint_byte << 16),
             },
             room,
@@ -2280,6 +2310,12 @@ impl BoardApi {
             last_ping_sent: None,
             last_pong_at: None,
             remote_cursors: Vec::new(),
+            connection_peer: None,
+            people: Vec::new(),
+            role: RoomRole::Viewer,
+            share: Default::default(),
+            owner_saved,
+            owner_name: None,
         });
     }
 
@@ -2448,6 +2484,8 @@ impl BoardApi {
         session.phase = transition(session.phase, SessionEvent::Disconnect).0;
         session.commits.disconnect();
         session.remote_cursors.clear();
+        session.people.clear();
+        session.connection_peer = None;
         let delay = session.backoff.fail();
         session.reconnect_at = Some(Instant::now() + delay);
         let message = message.into();
@@ -2539,15 +2577,19 @@ impl BoardApi {
                             self.links.waiting_for_room = false;
                             self.fitted = false;
                         }
-                        let copy = self.copy_on_join
-                            && session.room.read_token.is_some()
-                            && !session.commit_acks;
-                        self.notify(if welcome.read_only {
+                        let copy =
+                            self.copy_on_join && session.room.created && !session.commit_acks;
+                        let view_only = welcome.read_only;
+                        let profile = session.apply_welcome_people(welcome);
+                        self.notify(if view_only {
                             log::info!("view-only session");
                             "view-only session"
                         } else {
                             "connected to the room"
                         });
+                        if let Err(error) = profile {
+                            self.fail(error);
+                        }
                         if copy {
                             self.copy_on_join = false;
                             self.copy_link(false);
@@ -2563,9 +2605,16 @@ impl BoardApi {
                             session.sent = session.ordered_updates.then_some(update.cursor);
                             session.outbox.records.confirm(update.records);
                             session.initial_sync_pending = false;
-                            if self.copy_on_join && session.room.read_token.is_some() {
+                            if self.copy_on_join && session.room.created {
+                                let owner_room =
+                                    session.owner_saved.then(|| session.room.room_id.clone());
                                 self.copy_on_join = false;
                                 self.copy_link(false);
+                                if let Some(room) = owner_room
+                                    && let Err(error) = self.open_owner_address(&room)
+                                {
+                                    self.fail(error);
+                                }
                             }
                         } else {
                             log::warn!("The relay sent a receipt for an unknown room update");
@@ -2588,6 +2637,25 @@ impl BoardApi {
                             log::info!("remote board update applied ({} bytes)", payload.len());
                         }
                     }
+                    frame::TAG_ROSTER if session.phase.is_ready() => {
+                        match serde_json::from_slice::<Vec<RoomPerson>>(payload) {
+                            Ok(roster) => {
+                                if let Some(owner) =
+                                    roster.iter().find(|person| person.role == RoomRole::Owner)
+                                {
+                                    session.owner_name = Some(owner.name.clone());
+                                }
+                                session.people = roster;
+                                session.remote_cursors.retain(|cursor| {
+                                    session
+                                        .people
+                                        .iter()
+                                        .any(|person| person.peer == cursor.peer)
+                                });
+                            }
+                            Err(error) => log::error!("Could not read the room roster: {error}"),
+                        }
+                    }
                     frame::TAG_PRESENCE if session.phase.is_ready() => {
                         match e6_collab::presence_from_json(payload) {
                             Ok(update) => {
@@ -2596,7 +2664,14 @@ impl BoardApi {
                                 let at = update.cursor;
                                 let color = update.identity.color;
                                 let seen = Instant::now();
-                                if session.identity.peer == peer {
+                                if session.identity.peer == peer
+                                    || session.connection_peer.as_deref() == Some(peer.as_str())
+                                {
+                                    return;
+                                }
+                                if session.connection_peer.is_some()
+                                    && !session.people.iter().any(|person| person.peer == peer)
+                                {
                                     return;
                                 }
                                 let cursors = &mut session.remote_cursors;
@@ -4452,13 +4527,36 @@ impl BoardApi {
                     (cursor.color & 0xFF) as u8,
                     255,
                 );
-                painter.circle_filled(pos, 5.0, tint);
+                if !viewport.rect.contains(pos) {
+                    continue;
+                }
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        pos,
+                        pos + egui::vec2(4., 15.),
+                        pos + egui::vec2(7., 8.),
+                        pos + egui::vec2(14., 6.),
+                    ],
+                    tint,
+                    egui::Stroke::new(1., egui::Color32::WHITE),
+                ));
+                let label = painter.layout_no_wrap(
+                    cursor.name.clone(),
+                    egui::FontId::proportional(12.),
+                    egui::Color32::WHITE,
+                );
+                let origin = pos + egui::vec2(13., 15.);
+                painter.rect_filled(
+                    egui::Rect::from_min_size(origin, label.size() + egui::vec2(10., 4.)),
+                    4.,
+                    tint,
+                );
                 painter.text(
-                    pos + egui::vec2(8.0, -2.0),
+                    origin + egui::vec2(5., 2.),
                     egui::Align2::LEFT_TOP,
                     cursor.name.as_str(),
                     egui::FontId::proportional(12.0),
-                    tint,
+                    egui::Color32::WHITE,
                 );
             }
         }
@@ -5121,21 +5219,6 @@ impl BoardApi {
         if !self.fitted {
             self.fit_camera(viewport.size());
         }
-        #[cfg(target_arch = "wasm32")]
-        let (people, can_share_view, in_room) = if let Some(s) = self.collab.as_ref() {
-            (
-                s.remote_cursors
-                    .iter()
-                    .map(|c| c.name.clone())
-                    .collect::<Vec<_>>(),
-                s.room.read_token.is_some(),
-                true,
-            )
-        } else {
-            (Vec::new(), false, self.room_first)
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let (people, can_share_view, in_room) = (Vec::new(), false, false);
         let read_only = !self.can_author();
         self.hud.title = if self.demo {
             "Demo · temporary board".into()
@@ -5157,6 +5240,39 @@ impl BoardApi {
             });
             self.chrome.focus_search = true;
         }
+        #[cfg(target_arch = "wasm32")]
+        let (people, local_name, role, can_share_edit, can_share_view, can_share_admin, in_room) =
+            if let Some(s) = self.collab.as_ref() {
+                (
+                    s.people_view(),
+                    s.identity.name.as_str(),
+                    s.role.label(),
+                    s.can_share_edit(),
+                    s.can_share_view(),
+                    s.share.admin.is_some(),
+                    true,
+                )
+            } else {
+                (
+                    Vec::new(),
+                    "",
+                    "Connecting",
+                    false,
+                    false,
+                    false,
+                    self.room_first,
+                )
+            };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (people, local_name, role, can_share_edit, can_share_view, can_share_admin, in_room) =
+            (Vec::new(), "", "", false, false, false, false);
+        #[cfg(target_arch = "wasm32")]
+        let owner_name = self
+            .collab
+            .as_ref()
+            .and_then(|session| session.owner_name.as_deref());
+        #[cfg(not(target_arch = "wasm32"))]
+        let owner_name = None;
         let available = HudAvailability {
             can_undo: self.doc.can_undo(),
             can_redo: self.doc.can_redo(),
@@ -5220,6 +5336,11 @@ impl BoardApi {
                 selection: &self.selection,
                 selection_rect,
                 people: &people,
+                local_name,
+                role,
+                can_share_edit,
+                can_share_admin,
+                owner_name,
                 #[cfg(target_arch = "wasm32")]
                 room_save_status: self
                     .collab

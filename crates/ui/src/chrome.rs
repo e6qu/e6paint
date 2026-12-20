@@ -309,6 +309,9 @@ pub struct Chrome {
     pub controls: Controls,
     pub dropped_at: Option<egui::Pos2>,
     pub new_title: String,
+    pub profile_name: String,
+    pub pointer_target: Option<String>,
+    people_open: bool,
     pub code: CodePanelState,
     renaming: bool,
     confirm_reset: Option<HudCommand>,
@@ -334,6 +337,13 @@ impl std::ops::DerefMut for Chrome {
     }
 }
 
+pub struct PersonView {
+    pub peer: String,
+    pub name: String,
+    pub role: &'static str,
+    pub has_pointer: bool,
+}
+
 pub struct BoardView<'a> {
     pub hud: &'a HudState,
     pub available: &'a HudAvailability,
@@ -341,7 +351,12 @@ pub struct BoardView<'a> {
     pub elements: &'a [Element],
     pub selection: &'a e6_editor::Selection,
     pub selection_rect: Option<Rect>,
-    pub people: &'a [String],
+    pub people: &'a [PersonView],
+    pub local_name: &'a str,
+    pub role: &'a str,
+    pub can_share_edit: bool,
+    pub can_share_admin: bool,
+    pub owner_name: Option<&'a str>,
     pub room_save_status: Option<&'a str>,
     pub read_only: bool,
     pub in_room: bool,
@@ -371,6 +386,7 @@ impl Chrome {
         self.renaming
             || (self.panel == Some(DrawerTab::Presentations) && self.navigator.rename.is_some())
             || self.confirm_reset.is_some()
+            || self.people_open
             || self.panel == Some(DrawerTab::Library)
             || self.button_editor.is_some()
     }
@@ -706,17 +722,18 @@ impl Chrome {
                         {
                             self.toggle(DrawerTab::Comments);
                         }
-                        let people = glyph(ui, Icon::People, "People on this board", false, 34.);
-                        egui::Popup::menu(&people).show(|ui| {
-                            ui.strong(if view.read_only {
-                                "You · View only"
-                            } else {
-                                "You · Editor"
-                            });
-                            for name in view.people {
-                                ui.label(name);
-                            }
-                        });
+                        if glyph(
+                            ui,
+                            Icon::People,
+                            "People on this board",
+                            self.people_open,
+                            34.,
+                        )
+                        .clicked()
+                        {
+                            self.people_open = true;
+                            self.profile_name = view.local_name.to_owned();
+                        }
                         ui.separator();
                     }
                     ui.add_enabled_ui(a.can_present, |ui| {
@@ -736,7 +753,8 @@ impl Chrome {
                     egui::Popup::menu(&share).show(|ui| {
                         ui.set_min_width(164.);
                         if cfg!(target_arch = "wasm32") {
-                            if !view.read_only
+                            if (!view.in_room || view.can_share_edit)
+                                && !view.read_only
                                 && ui
                                     .button("Share edit link")
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -751,8 +769,19 @@ impl Chrome {
                             {
                                 cmd = HudCommand::ShareView;
                             }
-                            if !a.can_share_view {
-                                ui.label("Only room creators can copy a view link.");
+                            if view.can_share_admin && ui.button("Share admin link").clicked() {
+                                cmd = HudCommand::ShareAdmin;
+                            }
+                            if view.in_room {
+                                ui.label(format!("Your access · {}", view.role));
+                                if let Some(name) = view.owner_name {
+                                    ui.label(format!("Owned by {name}"));
+                                }
+                                if ui.button("People on this board").clicked() {
+                                    self.people_open = true;
+                                    self.profile_name = view.local_name.to_owned();
+                                    ui.close();
+                                }
                             }
                             ui.separator();
                             if ui
@@ -866,6 +895,7 @@ impl Chrome {
             );
         }
         self.button_dialog(ctx, view, &mut cmd);
+        self.draw_people(ctx, view, &mut cmd);
         if let Some(notice) = hud.notice.as_deref().or(view.room_save_status) {
             bar(ctx, "notice", Align2::CENTER_BOTTOM, vec2(0., -74.), |ui| {
                 ui.set_max_width((size.x - 96.).clamp(96., 440.));
@@ -937,6 +967,68 @@ impl Chrome {
             *cmd = HudCommand::ToggleMinimap;
         }
         ui.checkbox(&mut self.reduced_motion, "Reduce motion");
+    }
+
+    fn draw_people(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
+        if !self.people_open {
+            return;
+        }
+        let modal = egui::Modal::new(egui::Id::unique("board people")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 52.).clamp(170., 340.));
+            ui.horizontal(|ui| {
+                ui.heading("People on this board");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Done").clicked() {
+                        self.people_open = false;
+                    }
+                });
+            });
+            if !view.in_room {
+                ui.label("Share this board to work together.");
+                return;
+            }
+            ui.label(format!("You · {}", view.role));
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.profile_name)
+                        .hint_text("Display name")
+                        .char_limit(40)
+                        .desired_width(160.),
+                );
+                if ui
+                    .add_enabled(
+                        !self.profile_name.trim().is_empty()
+                            && self.profile_name.trim() != view.local_name,
+                        egui::Button::new("Save name"),
+                    )
+                    .clicked()
+                {
+                    *cmd = HudCommand::RenameProfile;
+                }
+            });
+            ui.separator();
+            if view.people.is_empty() {
+                ui.label("No one else is on this board.");
+            }
+            egui::ScrollArea::vertical()
+                .max_height(240.)
+                .show(ui, |ui| {
+                    for person in view.people {
+                        ui.horizontal(|ui| {
+                            ui.label(&person.name);
+                            ui.weak(person.role);
+                            if person.has_pointer && ui.small_button("Find pointer").clicked() {
+                                self.pointer_target = Some(person.peer.clone());
+                                self.people_open = false;
+                                *cmd = HudCommand::FindPointer;
+                            }
+                        });
+                    }
+                });
+        });
+        if modal.should_close() {
+            self.people_open = false;
+        }
     }
 
     fn rail(

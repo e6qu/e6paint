@@ -92,6 +92,7 @@ web-sys = { version = "0.3", features = [
     "FileSystemGetFileOptions",
     "FileSystemWritableFileStream",
     "HtmlAnchorElement",
+    "History",
     "MessageEvent",
     "Request",
     "RequestInit",

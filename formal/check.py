@@ -178,6 +178,12 @@ def main():
                      (("Updates", "Lagged"), ("Updates", "Continue"), "EveryDeliveredEditIsNext"),
                      (("Presence", "Lagged"), ("Presence", "Rejoin"), "PresenceLagKeepsSocket"))
 
+        check_policy(work, jar, "RoomAccess", "RoomAccessAudit.lean", "RoomAccessProbe.lean",
+                     "access_probe.rs",
+                     (("Viewer", "Edit"), ("Viewer", "Allow"), "OnlyWritersEdit"),
+                     (("Admin", "Admin"), ("Admin", "Allow"), "OnlyOwnersInviteAdmins"),
+                     (("Owner", "Owner"), ("Owner", "Allow"), "OwnerAccessStaysPrivate"))
+
         check_storage_model(work, jar, "RoomJournal", (
             "NoPendingWriteAfterAReceipt", "NoCheckpointAfterAReceipt",
             "NoCheckpointWithAQueuedReceipt", "NoNextWriteWithAQueuedReceipt",

@@ -20,12 +20,16 @@ before public disclosure.
 - **Local storage.** The web editor saves your board in the browser's
   origin private file system. Clearing site data can remove your work.
   Protect desktop board directories and exported files as private data.
-- **Room links.** Anyone with an edit link can change the room. A viewer
-  can read the board and participate in presence. Protect both links as
-  secrets. The [relay](DESIGN.md#9-collaboration) stores unencrypted
-  snapshots in SQLite. Host it on infrastructure you trust and use TLS
+- **Room credentials.** Invitations grant the viewer, editor or admin role
+  to anyone holding the link. Treat them as secrets. The browser stores a
+  separate owner credential for new rooms. The owner address needs that
+  local credential, so clearing site data removes owner access from that
+  browser. The [relay](DESIGN.md#9-collaboration) stores credentials and
+  unencrypted snapshots in SQLite. Host it on infrastructure you trust and use TLS
   through a reverse proxy for remote access. The default development relay
   is `http://127.0.0.1:8480`.
+  The relay checks board-update messages against the authenticated role.
+  [OWASP WebSocket authorization guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html#message-level-authorization)
 - **API and MCP.** Only authorize trusted clients. They can read board
   content, capture screenshots, export data and make destructive changes.
   Keep the [API listener](API.md#choose-a-host) on loopback. Without a token,

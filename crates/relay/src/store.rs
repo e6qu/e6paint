@@ -10,6 +10,8 @@ use loro::{EncodedBlobMode, LoroDoc};
 use rusqlite::OpenFlags;
 use tokio::sync::Mutex;
 
+use crate::access::Role;
+
 pub use rusqlite::Connection;
 
 /// Opens (creating) the relay database and ensures the schema.
@@ -25,6 +27,9 @@ pub fn open(path: &Path) -> Result<Connection, String> {
             id       TEXT PRIMARY KEY,
             token    TEXT NOT NULL,
             read_token TEXT,
+            admin_token TEXT,
+            owner_token TEXT,
+            owner_name TEXT,
             snapshot BLOB,
             checkpoint_sequence INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0
@@ -39,6 +44,15 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     .map_err(|err| err.to_string())?;
     for (column, migration) in [
         ("read_token", "ALTER TABLE rooms ADD COLUMN read_token TEXT"),
+        (
+            "admin_token",
+            "ALTER TABLE rooms ADD COLUMN admin_token TEXT",
+        ),
+        (
+            "owner_token",
+            "ALTER TABLE rooms ADD COLUMN owner_token TEXT",
+        ),
+        ("owner_name", "ALTER TABLE rooms ADD COLUMN owner_name TEXT"),
         (
             "checkpoint_sequence",
             "ALTER TABLE rooms ADD COLUMN checkpoint_sequence INTEGER NOT NULL DEFAULT 0",
@@ -70,6 +84,50 @@ pub struct RoomRow {
     pub id: String,
     pub token: String,
     pub read_token: Option<String>,
+    pub admin_token: Option<String>,
+    pub owner_token: Option<String>,
+    pub owner_name: Option<String>,
+}
+
+impl RoomRow {
+    pub(crate) fn role(&self, token: &str) -> Option<Role> {
+        if self.owner_token.as_deref() == Some(token) {
+            Some(Role::Owner)
+        } else if self.admin_token.as_deref() == Some(token) {
+            Some(Role::Admin)
+        } else if self.token == token {
+            Some(Role::Editor)
+        } else if self.read_token.as_deref() == Some(token) {
+            Some(Role::Viewer)
+        } else {
+            None
+        }
+    }
+}
+
+pub(crate) fn create_managed_room(conn: &Connection) -> Result<RoomRow, String> {
+    let mint = || uuid::Uuid::new_v4().to_string();
+    let room = RoomRow {
+        id: mint(),
+        token: mint(),
+        read_token: Some(mint()),
+        admin_token: Some(mint()),
+        owner_token: Some(mint()),
+        owner_name: None,
+    };
+    conn.execute(
+        "INSERT INTO rooms (id, token, read_token, admin_token, owner_token, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, unixepoch())",
+        rusqlite::params![
+            room.id,
+            room.token,
+            room.read_token,
+            room.admin_token,
+            room.owner_token
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(room)
 }
 
 pub fn insert_room(
@@ -88,7 +146,7 @@ pub fn insert_room(
 
 pub fn load_room(conn: &Connection, id: &str) -> Result<Option<RoomRow>, String> {
     let mut statement = conn
-        .prepare("SELECT id, token, read_token FROM rooms WHERE id = ?1")
+        .prepare("SELECT id, token, read_token, admin_token, owner_token, owner_name FROM rooms WHERE id = ?1")
         .map_err(|err| err.to_string())?;
     let mut rows = statement.query([id]).map_err(|err| err.to_string())?;
     match rows.next().map_err(|err| err.to_string())? {
@@ -96,9 +154,21 @@ pub fn load_room(conn: &Connection, id: &str) -> Result<Option<RoomRow>, String>
             id: row.get(0).map_err(|err| err.to_string())?,
             token: row.get(1).map_err(|err| err.to_string())?,
             read_token: row.get(2).map_err(|err| err.to_string())?,
+            admin_token: row.get(3).map_err(|err| err.to_string())?,
+            owner_token: row.get(4).map_err(|err| err.to_string())?,
+            owner_name: row.get(5).map_err(|err| err.to_string())?,
         })),
         None => Ok(None),
     }
+}
+
+pub(crate) fn set_owner_name(conn: &Connection, room: &str, name: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE rooms SET owner_name = ?2 WHERE id = ?1 AND owner_name IS NOT ?2",
+        rusqlite::params![room, name],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[derive(Clone)]
