@@ -303,7 +303,18 @@ desktop cache. On desktop, set `E6PAINT_BOARD_DIR` to choose a folder for
 pauses to protect the original. Export new work before closing. A confirmed
 local reset replaces the board.
 
-Use the three-dot menu to export SVG, PNG or JSON. SVG and PNG include
+Open the **Main menu** beside the board title on desktop or mobile. Choose
+**Save board file** for an editable `.e6p` with the board’s objects, images,
+presentations, and saved scripts. From a local board, choose **Open board
+file**, confirm the replacement, then select an `.e6p` file. Opening an
+unreadable file keeps the current board intact. To open a file while using
+a shared room, start from a local board in another tab.
+
+Choose **Upload image** to place a PNG or JPEG in the center of the view.
+Uploads above 2,048 pixels on either side are resized proportionally before
+they become part of the board. PNG transparency is preserved.
+
+Use the **Export** submenu for SVG, PNG or JSON. SVG and PNG include
 uploaded images. Use SVG for widely spaced objects. The browser PNG worker
 limits the output buffer to 256 MiB, or 8192 × 8192 pixels for a square.
 

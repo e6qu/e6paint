@@ -329,6 +329,15 @@ fn save_screenshot(path: &str, scope: Option<&str>) -> Result<(), String> {
     }
 }
 
+fn save_board(path: &str) -> Result<(), String> {
+    let result = call(json!({"op":"export","format":"snapshot"}))?;
+    let bytes = STANDARD
+        .decode(result["base64"].as_str().ok_or("Missing board file data")?)
+        .map_err(|error| error.to_string())?;
+    crate::storage::native::save(std::path::Path::new(path), &bytes)
+        .map_err(|error| format!("{path}: {error}"))
+}
+
 pub fn cli(args: &[String]) -> Result<(), String> {
     match args {
         [cmd, name] if cmd == "guide" => {
@@ -388,6 +397,15 @@ Setup and sample client configuration are in MCP.md.");
         {
             save_screenshot(path, flag.strip_prefix("--"))
         }
+        [cmd, path] if cmd == "save-board" => save_board(path),
+        [cmd, flag, path] if cmd == "open-board" && flag == "--replace" => {
+            let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+            println!(
+                "{}",
+                call(json!({"op":"open_board","confirm":true,"base64":STANDARD.encode(bytes)}))?
+            );
+            Ok(())
+        }
         [cmd] if cmd == "--help" || cmd == "-h" => {
             println!(
                 "e6-app [--api | serve | bridge | schema | tools | call JSON | call -]
@@ -396,6 +414,8 @@ e6-app mcp                      run a private MCP board on stdin/stdout
 e6-app mcp --connect            forward MCP to a running e6paint host
 e6-app OPERATION [JSON | -]     omit op from the JSON fields
 e6-app screenshot [--editor | --viewport] FILE     use - for PNG on stdout
+e6-app save-board FILE.e6p      write an editable board file
+e6-app open-board --replace FILE.e6p     replace the current local board
 Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
             );
             for t in tools::catalog(&schema())?.iter().skip(1) {

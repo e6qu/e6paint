@@ -115,6 +115,11 @@ to commit edits. For an attached temporary browser demo, editing a
 presentation or calling `board_keep_demo_copy` creates a persistent copy
 on that device. [Presentation operations](API.md#edit-a-running-presentation)
 
+To move an editable board between hosts, call `board_export` with
+`{"format":"snapshot"}`. Pass its base64 data to `board_open_board` with
+`"confirm":true` to replace the destination's local board. Use `board_image`
+with base64 PNG or JPEG data to add a picture. [Board commands](API.md#draw-and-present)
+
 ## Verify the connection
 
 Try this prompt on a private board.

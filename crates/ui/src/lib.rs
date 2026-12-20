@@ -252,6 +252,10 @@ pub enum HudCommand {
     ToggleLock,
     ToggleSketch,
     InsertImage,
+    #[serde(skip)]
+    OpenBoardFile,
+    #[serde(skip)]
+    SaveBoardFile,
     Present,
     ShareEdit,
     ShareView,

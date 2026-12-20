@@ -167,12 +167,14 @@ await send({op: "toolbar", command: "Fit"})
 | Step through a presentation | `{"op":"navigate","direction":"next"}` also accepts `parent`, `previous`, `first` and `last` |
 | Reorder a frame | `{"op":"toolbar","command":{"OrderFrame":[7,-1]}}` moves frame ID 7 one step earlier |
 | Present | Create elements of kind `Frame`. Use `{"op":"toolbar","command":{"BeginPresentation":0}}` with a zero-based path index. String commands include `Overview`, `AutoPlay`, `PreviousSlide` and `ExitPresentation`. `PreviousSlide` and `previous` rewind scripted camera moves before stepping through the slide path. |
-| Import | Send `image` with `base64` PNG or JPEG bytes, or `code` with `source`, `mermaid` and `expand` |
+| Import | Send `image` with `base64` PNG or JPEG bytes, or `code` with `source`, `mermaid` and `expand`. Images larger than 2,048 pixels per side are resized proportionally. |
+| Open an editable board file | `{"op":"open_board","base64":"…","confirm":true}` replaces the current local board after validating the snapshot. Use `e6-app open-board --replace FILE.e6p` or MCP tool `board_open_board`. |
 | Export | `{"op":"export","format":"svg"}` returns `svg`. Formats `png` and `snapshot` return `base64`. Format `json` returns the document dump. |
 
 Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
-data. Browser PNG exports use the raster worker.
+data. Use `e6-app save-board FILE.e6p` to write the snapshot bytes from the
+running host to a file. Browser PNG exports use the raster worker.
 
 In a browser room, `read.room.commit_acks` reports whether the current relay
 connection supports commit receipts. `read.room.unconfirmed_changes` reports

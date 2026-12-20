@@ -1509,10 +1509,10 @@ impl BoardDoc {
     }
 
     /// Decode an encoded image (PNG/JPEG) and place it as a new element, sized to fit
-    /// within [`MAX_IMAGE_SIDE`] world units with the aspect ratio preserved. The
-    /// original bytes are stored in the document for snapshot fidelity. No commit.
+    /// within [`MAX_IMAGE_SIDE`] world units with the aspect ratio preserved.
+    /// Large uploads are resized before their bytes go into the snapshot. No commit.
     pub fn insert_image(&self, encoded: Vec<u8>) -> Result<ElementId, DocError> {
-        let asset = decode_image(&encoded)?;
+        let asset = prepare_image(encoded)?;
         let longest = asset.width.max(asset.height).max(1) as f32;
         // Downscale-only to fit MAX_IMAGE_SIDE, but keep tiny images grabbable (min 40
         // units on the longest side) — both bounds scale uniformly, aspect preserved.
@@ -1956,18 +1956,78 @@ impl BoardDoc {
 /// Longest allowed image side in world units at placement.
 pub const MAX_IMAGE_SIDE: f32 = 480.0;
 
-/// Decode an encoded image into the scene payload (straight-alpha RGBA8).
-pub fn decode_image(encoded: &[u8]) -> Result<ImageAsset, DocError> {
-    let decoded = image::load_from_memory(encoded)
-        .map_err(|err| DocError::Corrupt(format!("image decode failed: {err}")))?;
-    let rgba = decoded.to_rgba8();
+/// Longest pixel side kept for new image uploads.
+pub const MAX_IMAGE_PIXELS_PER_SIDE: u32 = 2048;
+
+fn image_error(error: impl fmt::Display) -> DocError {
+    DocError::Corrupt(format!("image processing failed: {error}"))
+}
+
+fn image_asset(encoded: Vec<u8>, rgba: image::RgbaImage) -> ImageAsset {
     let (width, height) = rgba.dimensions();
-    Ok(ImageAsset {
-        encoded: Arc::new(encoded.to_vec()),
+    ImageAsset {
+        encoded: Arc::new(encoded),
         width,
         height,
         rgba: Arc::new(rgba.into_raw()),
-    })
+    }
+}
+
+fn prepare_image(encoded: Vec<u8>) -> Result<ImageAsset, DocError> {
+    use image::{DynamicImage, ImageDecoder, ImageFormat, metadata::Orientation};
+
+    let format = image::guess_format(&encoded).map_err(image_error)?;
+    if !matches!(format, ImageFormat::Jpeg | ImageFormat::Png) {
+        return Err(image_error("choose a PNG or JPEG"));
+    }
+    let mut limits = image::Limits::default();
+    let allocation_limit = 256 * 1024 * 1024;
+    limits.max_alloc = Some(allocation_limit);
+    limits.max_image_width = Some(32768);
+    limits.max_image_height = Some(32768);
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&encoded), format);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(image_error)?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > 64_000_000 || decoder.total_bytes() > allocation_limit
+    {
+        return Err(image_error(
+            "choose an image under 64 megapixels and 256 MiB decoded",
+        ));
+    }
+    let orientation = decoder.orientation().map_err(image_error)?;
+    let mut decoded = DynamicImage::from_decoder(decoder).map_err(image_error)?;
+    let side = MAX_IMAGE_PIXELS_PER_SIDE;
+    let needs_resize = width.max(height) > side;
+    if needs_resize {
+        decoded = decoded.resize(side, side, image::imageops::FilterType::Lanczos3);
+    }
+    decoded.apply_orientation(orientation);
+    if needs_resize || orientation != Orientation::NoTransforms {
+        let mut output = std::io::Cursor::new(Vec::new());
+        match format {
+            ImageFormat::Jpeg => {
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, 88)
+                    .encode_image(&decoded)
+                    .map_err(image_error)?
+            }
+            _ => decoded
+                .write_to(&mut output, ImageFormat::Png)
+                .map_err(image_error)?,
+        }
+        return decode_owned_image(output.into_inner());
+    }
+    Ok(image_asset(encoded, decoded.into_rgba8()))
+}
+
+/// Decode an encoded image into the scene payload (straight-alpha RGBA8).
+pub fn decode_image(encoded: &[u8]) -> Result<ImageAsset, DocError> {
+    decode_owned_image(encoded.to_vec())
+}
+
+fn decode_owned_image(encoded: Vec<u8>) -> Result<ImageAsset, DocError> {
+    let decoded = image::load_from_memory(&encoded).map_err(image_error)?;
+    Ok(image_asset(encoded, decoded.into_rgba8()))
 }
 
 fn read_shape_state(
@@ -2551,6 +2611,32 @@ mod tests {
         let mut cursor = std::io::Cursor::new(Vec::new());
         image.write_to(&mut cursor, image::ImageFormat::Png)?;
         Ok(cursor.into_inner())
+    }
+
+    #[test]
+    fn large_image_round_trip_keeps_normalized_pixels_and_aspect()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let board = BoardDoc::new();
+        let image = image::RgbaImage::from_pixel(3072, 1536, image::Rgba([39, 81, 137, 112]));
+        let mut input = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut input, image::ImageFormat::Png)?;
+        let id = board.insert_image(input.into_inner())?;
+        let added = board.elements().into_iter().next().ok_or("missing image")?;
+        assert_eq!(added.id, id);
+        assert_eq!(added.bounds.size(), Size::new(480., 240.));
+        let asset = added.image.ok_or("missing asset")?;
+        assert_eq!((asset.width, asset.height), (2048, 1024));
+        assert_eq!(&asset.rgba[..4], &[39, 81, 137, 112]);
+
+        let restored = BoardDoc::from_snapshot(&board.snapshot()?)?;
+        let asset_after = restored
+            .elements()
+            .into_iter()
+            .next()
+            .and_then(|element| element.image)
+            .ok_or("missing restored asset")?;
+        assert_eq!(asset_after, asset);
+        Ok(())
     }
 
     fn ids(board: &BoardDoc) -> Vec<u64> {

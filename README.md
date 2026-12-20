@@ -35,8 +35,11 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
   make it move. Pause the example and drag a shape to set a position key in your script.
   [Follow the lessons](TUTORIAL.md) or [look up an instruction](ANIMATION.md#reference).
 
-The editor saves your local board on this device. Export a copy before clearing
-site data or resetting the board. To work together, [create a room](UX.md#share-a-board-or-a-view).
+The editor saves your local board on this device. Use **Main menu → Save board
+file** for an editable `.e6p` copy, **Open board file** to load it, or **Upload
+image** to add a PNG or JPEG. [Board files and images](UX.md#save-and-export)
+
+To work together, [create a room](UX.md#share-a-board-or-a-view).
 
 ## Board API, CLI and MCP
 

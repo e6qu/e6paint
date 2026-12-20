@@ -34,6 +34,7 @@ mod appearance;
 mod authoring;
 mod capture;
 mod decks;
+mod files;
 #[cfg(target_arch = "wasm32")]
 mod links;
 mod preferences;
@@ -337,15 +338,10 @@ pub struct BoardApi {
     /// `Empty` is distinct from an error: only an empty store seeds the demo.
     #[cfg(target_arch = "wasm32")]
     pending_restore: Arc<Mutex<Option<RestoreOutcome>>>,
-    /// Web-only: bytes of the image the file picker handed us, drained each frame.
     #[cfg(target_arch = "wasm32")]
-    pending_image: Arc<Mutex<Option<Vec<u8>>>>,
-    /// Web-only: persistent hidden `<input type=file>`; the closure lives as long as it.
+    image_picker: Option<files::Picker>,
     #[cfg(target_arch = "wasm32")]
-    file_input: Option<web_sys::HtmlInputElement>,
-    #[cfg(target_arch = "wasm32")]
-    #[allow(dead_code)]
-    file_closure: Option<wasm_bindgen::closure::Closure<dyn FnMut()>>,
+    board_picker: Option<files::Picker>,
 }
 
 impl E6App {
@@ -398,7 +394,7 @@ impl E6App {
             app.restore_web();
         }
         #[cfg(target_arch = "wasm32")]
-        app.setup_file_picker();
+        app.setup_file_pickers(&cc.egui_ctx);
         Ok(Self {
             api: app,
             #[cfg(target_arch = "wasm32")]
@@ -515,11 +511,9 @@ impl BoardApi {
             #[cfg(target_arch = "wasm32")]
             pending_restore: Arc::new(Mutex::new(None)),
             #[cfg(target_arch = "wasm32")]
-            pending_image: Arc::new(Mutex::new(None)),
+            image_picker: None,
             #[cfg(target_arch = "wasm32")]
-            file_input: None,
-            #[cfg(target_arch = "wasm32")]
-            file_closure: None,
+            board_picker: None,
         }
     }
 
@@ -573,110 +567,17 @@ impl BoardApi {
         }
     }
 
-    /// Creates the hidden file input once and wires its change handler to the inbox.
     #[cfg(target_arch = "wasm32")]
-    fn setup_file_picker(&mut self) {
-        use wasm_bindgen::JsCast;
-
-        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-            log::error!("no document; image picking is unavailable");
-            return;
-        };
-        let input = match document
-            .create_element("input")
-            .map_err(|err| format!("{err:?}"))
-            .and_then(|element| {
-                element
-                    .dyn_into::<web_sys::HtmlInputElement>()
-                    .map_err(|_| "input is not an HtmlInputElement".to_string())
-            }) {
-            Ok(input) => input,
-            Err(err) => {
-                log::error!("file picker setup failed: {err}");
-                return;
-            }
-        };
-        input.set_type("file");
-        input.set_accept("image/png,image/jpeg");
-        if let Err(err) = input.style().set_property("display", "none") {
-            log::error!("hiding the file input failed: {err:?}");
+    fn setup_file_pickers(&mut self, ctx: &egui::Context) {
+        let create = |id, accept| files::Picker::new(id, accept, ctx.clone());
+        match create("e6_file_input", "image/png,image/jpeg") {
+            Ok(picker) => self.image_picker = Some(picker),
+            Err(error) => log::error!("Image picker unavailable. {error}"),
         }
-
-        let inbox = self.pending_image.clone();
-        let closure = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-            let files = web_sys::window()
-                .and_then(|window| window.document())
-                .and_then(|document| document.get_element_by_id("e6_file_input"))
-                .and_then(|element| element.dyn_into::<web_sys::HtmlInputElement>().ok())
-                .and_then(|input| input.files())
-                .and_then(|files| files.get(0));
-            let Some(file) = files else { return };
-            let inbox = inbox.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                // Blob::array_buffer()'s promise has been observed to never
-                // settle in this setup; FileReader's event pipeline is the
-                // reliable read path.
-                let reader = web_sys::FileReader::new()
-                    .map_err(|err| log::error!("FileReader creation failed: {err:?}"));
-                let Ok(reader) = reader else { return };
-                let reader = std::rc::Rc::new(reader);
-                let buffer: js_sys::Promise = js_sys::Promise::new(
-                    &mut |resolve: js_sys::Function, reject: js_sys::Function| {
-                        let reader_for_load = reader.clone();
-                        let reject_for_error = reject.clone();
-                        let reject_for_load = reject.clone();
-                        let onload =
-                            wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-                                // FileReader::result() yields Result<JsValue, JsValue>;
-                                // on `load` it is Ok(ArrayBuffer-as-JsValue).
-                                match reader_for_load.result() {
-                                    Ok(buffer) => {
-                                        let _ =
-                                            resolve.call1(&wasm_bindgen::JsValue::NULL, &buffer);
-                                    }
-                                    Err(err) => {
-                                        let _ = reject_for_load.call0(&wasm_bindgen::JsValue::NULL);
-                                        log::error!("FileReader result error: {err:?}");
-                                    }
-                                }
-                            });
-                        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-                        // The closure owns a reader clone for as long as the
-                        // browser holds the handler.
-                        std::mem::forget(onload);
-                        let onerror =
-                            wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-                                let _ = reject_for_error.call0(&wasm_bindgen::JsValue::NULL);
-                            });
-                        reader.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-                        std::mem::forget(onerror);
-                        if let Err(err) = reader.read_as_array_buffer(&file) {
-                            log::error!("FileReader read failed: {err:?}");
-                        }
-                    },
-                );
-                match wasm_bindgen_futures::JsFuture::from(buffer).await {
-                    Ok(buffer) => {
-                        log::info!("file picker: bytes read");
-                        let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
-                        if let Ok(mut slot) = inbox.lock() {
-                            *slot = Some(bytes);
-                        }
-                    }
-                    Err(err) => log::error!("reading the picked image failed: {err:?}"),
-                }
-            });
-        });
-        input.set_onchange(Some(closure.as_ref().unchecked_ref()));
-        if let Some(body) = document.body()
-            && let Err(err) = body.append_child(&input)
-        {
-            log::error!("attaching the file input failed: {err:?}");
+        match create("e6_board_input", ".e6p") {
+            Ok(picker) => self.board_picker = Some(picker),
+            Err(error) => log::error!("Board file picker unavailable. {error}"),
         }
-        // The element carries a stable id so the closure can re-find it without a cycle.
-        input.set_id("e6_file_input");
-        self.file_input = Some(input);
-        self.file_closure = Some(closure);
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -702,6 +603,10 @@ impl BoardApi {
 
     /// Decode + place picked image bytes; the single entry point for both platforms.
     fn insert_image_bytes(&mut self, bytes: Vec<u8>) {
+        if !self.can_author() {
+            self.fail("This board is not editable");
+            return;
+        }
         match self.doc.insert_image(bytes) {
             Ok(id) => {
                 if let Some(bounds) = self
@@ -1886,23 +1791,14 @@ impl BoardApi {
                 self.doc.commit();
                 self.dirty = true;
             }
-            HudCommand::InsertImage => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Images", &["png", "jpg", "jpeg"])
-                        .pick_file()
-                    else {
-                        return;
-                    };
-                    match std::fs::read(&path) {
-                        Ok(bytes) => self.insert_image_bytes(bytes),
-                        Err(err) => log::error!("reading {} failed: {err}", path.display()),
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                if let Some(input) = self.file_input.as_ref() {
-                    input.click();
+            HudCommand::OpenBoardFile | HudCommand::SaveBoardFile | HudCommand::InsertImage => {
+                let result = match command {
+                    HudCommand::OpenBoardFile => self.pick_board_file(),
+                    HudCommand::SaveBoardFile => self.save_board_file(),
+                    _ => self.pick_image_file(),
+                };
+                if let Err(error) = result {
+                    self.fail(error);
                 }
             }
         }
@@ -4875,7 +4771,7 @@ impl BoardApi {
         }
 
         self.tick();
-        // Drain the async web restore, the picked image, then flush a pending autosave.
+        // Apply completed file reads before scheduling another autosave.
         #[cfg(target_arch = "wasm32")]
         {
             let restored = self
@@ -4901,13 +4797,18 @@ impl BoardApi {
                     self.notify(format!("Could not save your board. {err}"));
                 }
             }
-            let picked = self
-                .pending_image
-                .lock()
-                .ok()
-                .and_then(|mut slot| slot.take());
-            if let Some(bytes) = picked {
-                self.insert_image_bytes(bytes);
+            if let Some(result) = self.board_picker.as_ref().and_then(files::Picker::take) {
+                if let Err(error) = result.and_then(|bytes| self.open_board_bytes(&bytes)) {
+                    self.fail(error);
+                }
+                self.refocus_canvas();
+            }
+            if let Some(result) = self.image_picker.as_ref().and_then(files::Picker::take) {
+                match result {
+                    Ok(bytes) => self.insert_image_bytes(bytes),
+                    Err(error) => self.fail(error),
+                }
+                self.refocus_canvas();
             }
         }
         // Collaboration drain: join flow completion, socket events, sync + presence.
