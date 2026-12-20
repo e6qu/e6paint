@@ -20,3 +20,9 @@ crates/app/static/worker/render_worker_bg.wasm
 crates/app/static/worker/render_worker_bg.wasm.d.ts
 crates/app/target/
 crates/app/static/worker/render_worker.d.ts
+
+# Local deployment state
+/deploy/terraform/**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan

@@ -1,0 +1,24 @@
+[Unit]
+Description=e6paint HTTPS web editor
+Requires=e6paint-relay.service
+After=e6paint-relay.service
+
+[Container]
+Image={{ e6paint_web_image }}
+ContainerName=e6paint-web
+User=0
+Network=e6paint.network
+PublishPort=80:80
+PublishPort=443:443
+Environment=E6PAINT_SITE_ADDRESS={{ e6paint_domain }}
+Environment=E6PAINT_PUBLIC_RELAY_URL=self
+Environment=E6PAINT_RELAY_UPSTREAM=http://relay:8480
+Volume={{ e6paint_data_path }}/caddy-data:/data:rw,Z
+Volume={{ e6paint_data_path }}/caddy-config:/config:rw,Z
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

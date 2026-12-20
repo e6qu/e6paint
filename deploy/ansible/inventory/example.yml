@@ -1,0 +1,11 @@
+---
+all:
+  children:
+    e6paint:
+      hosts:
+        board-vm:
+          ansible_host: board.example.com
+          ansible_user: ubuntu
+          e6paint_domain: board.example.com
+          e6paint_web_image: registry.example.com/e6paint-web:1.0.0
+          e6paint_relay_image: registry.example.com/e6paint-relay:1.0.0

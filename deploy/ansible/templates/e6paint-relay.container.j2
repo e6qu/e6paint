@@ -1,0 +1,17 @@
+[Unit]
+Description=e6paint collaboration relay
+
+[Container]
+Image={{ e6paint_relay_image }}
+ContainerName=e6paint-relay
+Network=e6paint.network
+NetworkAlias=relay
+Volume={{ e6paint_data_path }}/rooms:/var/lib/e6paint:rw,Z
+ReadOnly=true
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

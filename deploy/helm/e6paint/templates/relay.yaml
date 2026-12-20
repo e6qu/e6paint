@@ -1,0 +1,96 @@
+{{- if .Values.relay.enabled }}
+{{- $name := include "e6paint.name" . }}
+{{- $storage := .Values.relay.persistence }}
+{{- $claim := default (printf "%s-rooms" $name) $storage.existingClaim }}
+{{- if not $storage.existingClaim }}
+{{- if not (has $storage.accessMode (list "ReadWriteOncePod" "ReadWriteOnce")) }}
+{{- fail "relay.persistence.accessMode must be ReadWriteOncePod or ReadWriteOnce" }}
+{{- end }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  labels:
+    {{- include "e6paint.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  storageClassName: {{ required "Choose a local/block storage class or supply relay.persistence.existingClaim" $storage.storageClass | quote }}
+  accessModes:
+    - {{ $storage.accessMode }}
+  resources:
+    requests:
+      storage: {{ $storage.size | quote }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-relay
+  labels:
+    {{- include "e6paint.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "e6paint.labels" . | nindent 6 }}
+      app.kubernetes.io/component: relay
+  template:
+    metadata:
+      labels:
+        {{- include "e6paint.labels" . | nindent 8 }}
+        app.kubernetes.io/component: relay
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: relay
+          image: {{ required "relay.image is required" .Values.relay.image | quote }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8480
+          volumeMounts:
+            - name: room-data
+              mountPath: /var/lib/e6paint
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.relay.resources | nindent 12 }}
+      volumes:
+        - name: room-data
+          persistentVolumeClaim:
+            claimName: {{ $claim }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-relay
+  labels:
+    {{- include "e6paint.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "e6paint.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+  ports:
+    - name: http
+      port: 8480
+      targetPort: http
+{{- end }}

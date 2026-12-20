@@ -1,0 +1,10 @@
+web:
+  image: example.com/e6paint-web:check
+relay:
+  image: example.com/e6paint-relay:check
+  persistence:
+    storageClass: block-storage
+ingress:
+  enabled: true
+  host: board.example.com
+  tlsSecretName: board-tls

@@ -1,0 +1,34 @@
+web:
+  image: ""
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+relay:
+  enabled: true
+  image: ""
+  externalUrl: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 1Gi
+  persistence:
+    existingClaim: ""
+    storageClass: ""
+    accessMode: ReadWriteOncePod
+    size: 10Gi
+
+imagePullSecrets: []
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tlsSecretName: ""

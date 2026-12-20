@@ -1,0 +1,25 @@
+{
+	admin off
+}
+
+{$E6PAINT_SITE_ADDRESS} {
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	handle /deployment.js {
+		root * /run/e6paint
+		header Cache-Control "no-store"
+		file_server
+	}
+
+	import /run/e6paint/relay.caddy
+
+	handle {
+		root * /srv/e6paint
+		encode gzip
+		@entry path / /index.html
+		header @entry Cache-Control "no-cache"
+		file_server
+	}
+}

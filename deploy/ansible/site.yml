@@ -1,0 +1,110 @@
+---
+- name: Deploy e6paint to a Linux VM
+  hosts: e6paint
+  become: true
+  vars:
+    e6paint_data_path: "{{ e6paint_data_root | default('/var/lib/e6paint') }}"
+
+  tasks:
+    - name: Validate the platform and deployment settings
+      ansible.builtin.assert:
+        that:
+          - >
+            (ansible_facts.distribution == 'Ubuntu' and
+            ansible_facts.distribution_version is version('24.04', '>=')) or
+            (ansible_facts.distribution == 'Debian' and
+            ansible_facts.distribution_major_version | int >= 13)
+          - e6paint_domain is defined
+          - e6paint_domain is match('^[a-zA-Z0-9-]+([.][a-zA-Z0-9-]+)+$')
+          - e6paint_web_image is defined
+          - e6paint_web_image is match('^[a-zA-Z0-9][a-zA-Z0-9._:/@-]+$')
+          - e6paint_relay_image is defined
+          - e6paint_relay_image is match('^[a-zA-Z0-9][a-zA-Z0-9._:/@-]+$')
+          - e6paint_data_path is match('^/[a-zA-Z0-9._/-]+$')
+        fail_msg: Supply a public DNS name, image references, and a supported systemd VM.
+
+    - name: Install Podman and certificate roots
+      ansible.builtin.apt:
+        name:
+          - podman
+          - ca-certificates
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the Quadlet directory
+      ansible.builtin.file:
+        path: /etc/containers/systemd
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create the service directories on persistent VM storage
+      ansible.builtin.file:
+        path: "{{ e6paint_data_path }}/{{ item.directory }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "0750"
+      loop:
+        - directory: rooms
+          owner: "10001"
+        - directory: caddy-data
+          owner: root
+        - directory: caddy-config
+          owner: root
+
+    - name: Install the network and container units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/containers/systemd/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart e6paint units
+      loop:
+        - e6paint.network
+        - e6paint-relay.container
+        - e6paint-web.container
+
+    - name: Apply changed systemd units
+      ansible.builtin.meta: flush_handlers
+
+    - name: Ensure the relay and web services are running
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+      loop:
+        - e6paint-relay.service
+        - e6paint-web.service
+
+    - name: Verify the relay opened its persistent database in WAL mode
+      ansible.builtin.command:
+        argv: [podman, exec, e6paint-relay, sqlite3, -readonly, /var/lib/e6paint/relay.db, "PRAGMA journal_mode;"]
+      register: e6paint_relay_health
+      changed_when: false
+      until: e6paint_relay_health.rc == 0 and e6paint_relay_health.stdout | trim == 'wal'
+      retries: 10
+      delay: 2
+      when: not ansible_check_mode
+
+    - name: Verify the public HTTPS endpoint
+      ansible.builtin.uri:
+        url: "https://{{ e6paint_domain }}/healthz"
+        status_code: 200
+      register: e6paint_web_health
+      until: e6paint_web_health.status == 200
+      retries: 30
+      delay: 2
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Restart e6paint units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        name: "{{ item }}"
+        state: restarted
+      loop:
+        - e6paint-relay.service
+        - e6paint-web.service

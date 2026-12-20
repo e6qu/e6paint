@@ -567,6 +567,12 @@ gzip budgets of 5 MiB for the app and 2 MiB for the worker.
 `/e6paint/`. The relay and automation hosts run separately.
 [Build and deployment instructions](CONTRIBUTING.md#publishing-the-demo)
 
+The [deployment packages](deploy/README.md) keep the stateless web server
+separate from the relay's local filesystem. The web image supplies its
+relay origin through `deployment.js` at startup. The existing `?relay=`
+query applies when supplied. Managed services without persistent local
+storage host the web editor, with collaboration served by a separate relay.
+
 ## 12. Engineering contract
 
 [AGENTS.md](AGENTS.md) defines project rules. [Contributing](CONTRIBUTING.md)
