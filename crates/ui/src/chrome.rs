@@ -502,6 +502,34 @@ impl Chrome {
                 let menu = glyph(ui, Icon::Menu, "Main menu", false, 32.);
                 egui::Popup::menu(&menu).show(|ui| {
                     ui.set_min_width(196.);
+                    let file_button = |label| {
+                        egui::Button::new(label)
+                            .min_size(vec2(196., 32.))
+                            .frame(false)
+                    };
+                    if ui.add(file_button("Save board file…")).clicked() {
+                        cmd = HudCommand::SaveBoardFile;
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            !view.in_room && !view.read_only,
+                            file_button("Open board file…"),
+                        )
+                        .on_disabled_hover_text("Open files from a local board")
+                        .clicked()
+                    {
+                        self.confirm_reset = Some(HudCommand::OpenBoardFile);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!view.read_only, file_button("Upload image…"))
+                        .clicked()
+                    {
+                        cmd = HudCommand::InsertImage;
+                        ui.close();
+                    }
+                    ui.separator();
                     if view.temporary_demo
                         && !view.read_only
                         && ui.button("Keep editable copy").clicked()
@@ -851,6 +879,8 @@ impl Chrome {
                 let (heading, warning, label) = if clear {
                     ("Clear local data?", concat!("This removes the board, undo history, pins and preferences on this device. ",
                         "You’ll start with a blank board. This cannot be undone."), "Clear local data")
+                } else if action == HudCommand::OpenBoardFile {
+                    ("Open a board file?", "The file will replace your current board. Save a copy first to keep this work.", "Choose file")
                 } else {
                     ("Reset this board?", "The starter board will replace all your work. This cannot be undone.", "Reset")
                 };

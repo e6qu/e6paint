@@ -2,7 +2,7 @@
 // implement Playwright's isMobile switch. Both run the same touch journeys.
 module.exports = {
   testDir: "e2e",
-  testMatch: "**/*.mobile.js",
+  testMatch: ["**/*.mobile.js", "**/board_files.spec.js"],
   timeout: 240_000,
   workers: 1,
   use: {

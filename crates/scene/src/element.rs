@@ -241,7 +241,7 @@ pub struct Element {
 /// Decoded, straight-alpha RGBA8 pixels for an [`ElementKind::Image`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageAsset {
-    /// Original PNG or JPEG, retained for lossless copying and SVG embedding.
+    /// Stored PNG or JPEG, retained for copying and SVG embedding.
     pub encoded: std::sync::Arc<Vec<u8>>,
     pub width: u32,
     pub height: u32,

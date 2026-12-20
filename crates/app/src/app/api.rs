@@ -293,6 +293,8 @@ pub enum BoardCommand {
     },
     /// Export the whole board as SVG, PNG, JSON or a native snapshot. Use screenshot for the current view.
     Export { format: ExportFormat },
+    /// Replace the current local board with a base64-encoded .e6p file after confirmation.
+    OpenBoard { base64: String, confirm: bool },
 }
 
 pub(super) fn check_point(p: Point) -> Result<(), String> {
@@ -513,6 +515,9 @@ impl BoardApi {
             Toolbar {
                 command: H::InsertImage,
             } => return Err("Use image with base64 encoded bytes".into()),
+            Toolbar {
+                command: H::OpenBoardFile | H::SaveBoardFile,
+            } => return Err("Use open_board or export with snapshot format".into()),
             Toolbar {
                 command: H::ExportJson,
             } => Export {
@@ -898,6 +903,14 @@ impl BoardApi {
             #[cfg(not(target_arch = "wasm32"))]
             RoomLink { .. } => {
                 return Err("Room links require a browser connected to a room".into());
+            }
+            OpenBoard { base64, confirm } => {
+                if !confirm {
+                    return Err("Set confirm to true to replace the current board".into());
+                }
+                let bytes = STANDARD.decode(base64).map_err(|error| error.to_string())?;
+                self.open_board_bytes(&bytes)?;
+                return Ok(json!({"title":self.doc.title()}));
             }
             Export { format } => {
                 return Ok(match format {
@@ -1564,7 +1577,25 @@ impl BoardApi {
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 const queue = [];
 let wake;
-export function installWake(callback) { wake = callback; }
+let canvasSizeObserver;
+export function installWake(callback) {
+    wake = callback;
+    const canvas = document.getElementById("e6paint_canvas");
+    canvasSizeObserver?.disconnect();
+    canvasSizeObserver = new MutationObserver(() => {
+        // Some ResizeObserver implementations report CSS-sized device pixel entries.
+        // Keep the backing store in device pixels so rendering and input use the same coordinates.
+        const bounds = canvas.getBoundingClientRect();
+        const width = Math.round(bounds.width * window.devicePixelRatio);
+        const height = Math.round(bounds.height * window.devicePixelRatio);
+        if (width > 0 && height > 0 && (canvas.width !== width || canvas.height !== height)) {
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+            wake();
+        }
+    });
+    canvasSizeObserver.observe(canvas, {attributes: true, attributeFilter: ["width", "height"]});
+}
 function attach(port, token) {
     return new Promise((resolve,reject) => {
         if (!Number.isInteger(port) || port < 1 || port > 65535 || !token)

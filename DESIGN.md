@@ -23,7 +23,7 @@ web app can open a separate room document synchronized through a relay.
 | D9 | Native Vello on wgpu, web egui meshes on WebGL 2 | Each target has one renderer. |
 | D10 | egui controls | The UI and board share a GPU surface. |
 | D11 | Rust layout | The layout provider consumes parsed diagram data. |
-| D12 | `.e6p` snapshots | SVG, PNG and JSON serve as exports. |
+| D12 | `.e6p` snapshots | Full snapshots are editable files. SVG, PNG and JSON serve as exports. |
 | D13 | Typed diagram families | [BlockKind](crates/dsl/src/ast.rs) defines the supported set. |
 | D14 | Direct manipulation | Tools, inspector actions and remote commands share an editor. |
 | D15 | [AGPL-3.0-or-later](LICENSE) | Bundled assets must have compatible licenses and pinned sources. |
@@ -90,6 +90,14 @@ maps three root containers to a materialized `BoardState`.
   restore until an explicit reset. The browser only treats a missing
   primary file as a first run. Lean and TLC check the recovery policy against
   the compiled Rust decisions. [Formal check scope and assumptions](CONTRIBUTING.md#formal-verification-for-recovery-and-data-integrity)
+- The portable board file uses the full snapshot format. Opening a file
+  validates it into a new document before replacing the current local board.
+  GUI and API confirmation guard the replacement. Room sessions can save
+  snapshots to files and open them from a local board.
+- New PNG and JPEG assets retain at most 2,048 pixels on their longest side.
+  The document stores the resized bytes and loads its preview from those
+  bytes so it renders consistently after reopening. Existing image assets
+  are decoded at their saved resolution.
 
 ## 6. Scene and rendering pipeline
 
@@ -100,6 +108,9 @@ clipboard and presentation. The UI collects input and submits typed `BoardComman
 values to an in-process dispatcher. The editor reduces pointer events into document
 operations. The native and web hosts own rendering, storage, platform dialogs and
 external transport. This keeps pointer input local even when no network is available.
+The web host aligns the canvas backing store with its CSS dimensions and
+device pixel ratio. The editor uses the resulting logical viewport to lay out
+controls and interpret pointer coordinates.
 
 Each resize captures the original bounds and type size per member. The document
 applies geometry and scaled text in one transaction. Uniform scaling preserves
