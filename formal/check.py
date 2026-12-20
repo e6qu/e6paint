@@ -93,7 +93,7 @@ def check_axiom_audit(work, lean, lean_dir):
     print("Lean audit rejected a theorem restated as a custom axiom", flush=True)
 
 
-def check_policy(work, jar, name, audit, lean_probe, rust_probe, mutation, invariant):
+def check_policy(work, jar, name, audit, lean_probe, rust_probe, *mutations):
     lean_dir = FORMAL / "lean"
     toolchain = (lean_dir / "lean-toolchain").read_text().strip()
     lean = ["elan", "run", "--install", toolchain, "lean", "-DwarningAsError=true"]
@@ -123,10 +123,11 @@ def check_policy(work, jar, name, audit, lean_probe, rust_probe, mutation, invar
     write_tla(table_path, module, actual)
     command = tlc_command(jar, name)
     subprocess.run(command, cwd=work, check=True)
-    key, value = mutation
-    actual[key] = value
-    write_tla(table_path, module, actual)
-    check_counterexample(command, work, invariant)
+    for key, value, invariant in mutations:
+        mutated = dict(actual)
+        mutated[key] = value
+        write_tla(table_path, module, mutated)
+        check_counterexample(command, work, invariant)
 
 
 def copy_model(work, name):
@@ -148,19 +149,20 @@ def main():
     with TemporaryDirectory(prefix="formal-", dir=TARGET) as temporary:
         work = Path(temporary)
         check_policy(work, jar, "Recovery", "Audit.lean", "Probe.lean", "rust_probe.rs",
-                     (("Protected", "Autosave"), ("Protected", "Write")),
-                     "AutomaticWritesRespectRecovery")
+                     (("Protected", "Autosave"), ("Protected", "Write"), "AutomaticWritesRespectRecovery"))
         check_policy(work, jar, "Handshake", "HandshakeAudit.lean", "HandshakeProbe.lean",
-                     "handshake_probe.rs", (("AwaitWelcome", "Send"), ("AwaitWelcome", "Push")),
-                     "SendsRequireCurrentWriteGrant")
+                     "handshake_probe.rs", (("AwaitWelcome", "Send"), ("AwaitWelcome", "Push"), "SendsRequireCurrentWriteGrant"))
 
         check_policy(work, jar, "Receipt", "ReceiptAudit.lean", "ReceiptProbe.lean",
-                     "receipt_probe.rs", (("Replay", "One"), ("First", "Confirm")),
-                     "OnlyMatchingReceiptConfirms")
+                     "receipt_probe.rs", (("Replay", "One"), ("First", "Confirm"), "OnlyMatchingReceiptConfirms"))
 
         check_policy(work, jar, "Outbox", "OutboxAudit.lean", "OutboxProbe.lean",
-                     "outbox_probe.rs", (("FirstInFlight", "First"), ("None", "PruneBoth")),
-                     "OnlyCoveredRecordsCanBePruned")
+                     "outbox_probe.rs", (("FirstInFlight", "First"), ("None", "PruneBoth"), "OnlyCoveredRecordsCanBePruned"))
+
+        check_policy(work, jar, "Delivery", "DeliveryAudit.lean", "DeliveryProbe.lean",
+                     "delivery_probe.rs",
+                     (("Updates", "Lagged"), ("Updates", "Continue"), "EveryDeliveredEditIsNext"),
+                     (("Presence", "Lagged"), ("Presence", "Rejoin"), "PresenceLagKeepsSocket"))
 
         copy_model(work, "RoomJournal")
         journal_config = work / "RoomJournal.cfg"
