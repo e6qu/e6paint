@@ -343,7 +343,7 @@ fn start_checkpoint(
                 let reader = database.clone();
                 let room = room.clone();
                 workers
-                    .run(Work::Restore, move || {
+                    .run(Work::Checkpoint, move || {
                         reader
                             .checkpoint_source(&room, through)?
                             .map(|doc| {

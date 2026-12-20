@@ -9,6 +9,7 @@ pub(crate) enum Work {
     Edit,
     Snapshot,
     Restore,
+    Checkpoint,
 }
 
 #[derive(Clone)]
@@ -16,21 +17,24 @@ pub(crate) struct RoomWork {
     workers: Arc<Semaphore>,
     maintenance: Arc<Semaphore>,
     restores: Arc<Semaphore>,
+    checkpoints: Arc<Semaphore>,
 }
 
 impl RoomWork {
     pub(crate) fn new() -> Result<Self, String> {
         let parallelism = thread::available_parallelism()
             .map_err(|error| format!("Could not size the room worker pool: {error}"))?;
-        Ok(Self::with_slots(parallelism.get().max(3)))
+        Ok(Self::with_slots(parallelism.get()))
     }
 
     pub(crate) fn with_slots(slots: usize) -> Self {
+        let slots = slots.max(4);
         Self {
             workers: Arc::new(Semaphore::new(slots)),
-            // Reserve capacity for edits and keep restores from filling every snapshot slot.
+            // Each limit leaves a slot for the next class of work.
             maintenance: Arc::new(Semaphore::new(slots - 1)),
             restores: Arc::new(Semaphore::new(slots - 2)),
+            checkpoints: Arc::new(Semaphore::new(slots - 3)),
         }
     }
 
@@ -39,19 +43,27 @@ impl RoomWork {
         work: Work,
         operation: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
-        let restores = match work {
-            Work::Restore => Some(permit(&self.restores).await?),
+        // Take the smallest limit first so queued checkpoints hold no shared permits.
+        let checkpoint = match work {
+            Work::Checkpoint => Some(permit(&self.checkpoints).await?),
+            _ => None,
+        };
+        let restore = match work {
+            Work::Restore | Work::Checkpoint => Some(permit(&self.restores).await?),
             _ => None,
         };
         let maintenance = match work {
-            Work::Restore | Work::Snapshot => Some(permit(&self.maintenance).await?),
+            Work::Snapshot | Work::Restore | Work::Checkpoint => {
+                Some(permit(&self.maintenance).await?)
+            }
             Work::Edit => None,
         };
         let worker = permit(&self.workers).await?;
         tokio::task::spawn_blocking(move || {
             let _worker = worker;
             let _maintenance = maintenance;
-            let _restore = restores;
+            let _restore = restore;
+            let _checkpoint = checkpoint;
             operation()
         })
         .await
@@ -74,39 +86,37 @@ mod tests {
     use tokio::sync::oneshot;
 
     #[tokio::test]
-    async fn restoration_leaves_capacity_for_snapshots_and_edits()
+    async fn busy_checkpoints_leave_capacity_for_a_restore_snapshot_and_edit()
     -> Result<(), Box<dyn std::error::Error>> {
-        let workers = RoomWork::with_slots(3);
-        let (started, running) = oneshot::channel();
-        let (release, paused) = mpsc::channel();
-        let background = {
-            let workers = workers.clone();
-            tokio::spawn(async move {
-                workers
-                    .run(Work::Restore, move || {
-                        started.send(()).map_err(|_| "worker observer left")?;
-                        paused
-                            .recv_timeout(Duration::from_secs(5))
-                            .map_err(|error| error.to_string())
-                    })
-                    .await
-            })
-        };
-        running.await?;
-        let waiting = workers.run(Work::Restore, || Ok(()));
+        let workers = RoomWork::with_slots(1);
+        let mut running = Vec::new();
+        for work in [Work::Checkpoint, Work::Restore, Work::Snapshot] {
+            let (started, confirmed) = oneshot::channel();
+            let (release, paused) = mpsc::channel();
+            let pool = workers.clone();
+            let job = tokio::spawn(async move {
+                pool.run(work, move || {
+                    started.send(()).map_err(|_| "worker observer left")?;
+                    paused
+                        .recv_timeout(Duration::from_secs(5))
+                        .map_err(|error| error.to_string())
+                })
+                .await
+            });
+            tokio::time::timeout(Duration::from_secs(2), confirmed).await??;
+            running.push((release, job));
+        }
+        assert_eq!(workers.restores.available_permits(), 0);
+        let waiting = workers.run(Work::Checkpoint, || Ok(()));
         tokio::pin!(waiting);
         assert!(futures_util::poll!(&mut waiting).is_pending());
-        let snapshot = tokio::time::timeout(
-            Duration::from_secs(2),
-            workers.run(Work::Snapshot, || Ok(41)),
-        )
-        .await;
         let edit =
             tokio::time::timeout(Duration::from_secs(2), workers.run(Work::Edit, || Ok(42))).await;
-        release.send(())?;
-        assert_eq!(snapshot??, 41);
+        for (release, job) in running {
+            release.send(())?;
+            job.await??;
+        }
         assert_eq!(edit??, 42);
-        background.await??;
         waiting.await?;
         Ok(())
     }

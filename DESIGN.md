@@ -478,8 +478,10 @@ temporary cursor and participant information outside the document.
   SQLite still serializes writes. A long-running read can retain WAL pages
   until its transaction ends.
 - Loro import, replay, and snapshot encoding run on bounded blocking workers.
-  A relay reserves worker capacity for snapshots and edits while restores are
-  active. A room actor waits for edits and join snapshots on its live
+  The pool uses the relay's available parallelism with a minimum of four
+  slots. Checkpoint preparation leaves room for recovery. Checkpoints and
+  restores together leave room for join snapshots, and all three leave room
+  for edits. A room actor waits for edits and join snapshots on its live
   document. Checkpoint preparation runs independently on a bounded worker
   using a cached frame for that sequence or replaying the durable prefix
   into a separate document. The room continues accepting edits during

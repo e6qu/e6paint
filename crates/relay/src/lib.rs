@@ -754,15 +754,21 @@ mod ws_e2e_tests {
     }
 
     #[tokio::test]
-    async fn edits_commit_while_their_room_checkpoint_waits()
+    async fn room_edits_and_cold_joins_continue_while_a_checkpoint_waits()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut state =
             Arc::try_unwrap(test_state()?).map_err(|_| "A test room is already active")?;
         state.compact_every = 1;
-        state.room_work = room_work::RoomWork::with_slots(3);
+        state.room_work = room_work::RoomWork::with_slots(4);
+        let persisted = sample_batch("waiting in the journal")?;
         state
             .db
-            .run(|db| store::insert_room(db, "busy", "edit", "view"))
+            .run(move |db| {
+                store::insert_room(db, "busy", "edit", "view")?;
+                store::insert_room(db, "cold", "edit", "view")?;
+                store::append(db, "cold", &persisted)?;
+                Ok(())
+            })
             .await?;
         let (room, _, mut updates) = join_room(&state, "busy").await?;
         let (started, running) = oneshot::channel();
@@ -771,8 +777,8 @@ mod ws_e2e_tests {
             let workers = state.room_work.clone();
             tokio::spawn(async move {
                 workers
-                    .run(room_work::Work::Restore, move || {
-                        started.send(()).map_err(|_| "Restore observer left")?;
+                    .run(room_work::Work::Checkpoint, move || {
+                        started.send(()).map_err(|_| "Checkpoint observer left")?;
                         stalled
                             .recv_timeout(Duration::from_secs(5))
                             .map_err(|error| error.to_string())
@@ -801,6 +807,7 @@ mod ws_e2e_tests {
         let observed = tokio::time::timeout(Duration::from_secs(2), async {
             append("before checkpoint").await?;
             append("while checkpoint waits").await?;
+            let (_, restored, _) = join_room(&state, "cold").await?;
             let watermark = state
                 .db
                 .run(|db| {
@@ -812,12 +819,21 @@ mod ws_e2e_tests {
                     .map_err(|error| error.to_string())
                 })
                 .await?;
-            Ok::<_, Box<dyn std::error::Error>>(watermark)
+            Ok::<_, Box<dyn std::error::Error>>((watermark, restored))
         })
         .await;
         release.send(())?;
-        assert_eq!(observed??, 0);
+        let (watermark, restored) = observed??;
+        assert_eq!(watermark, 0);
         blocker.await??;
+        let joined = LoroDoc::new();
+        joined.import(&restored[1..])?;
+        assert!(
+            joined
+                .get_map("proof")
+                .get("waiting in the journal")
+                .is_some()
+        );
         let (_, first) = updates.try_recv()?;
         let (_, second) = updates.try_recv()?;
         let replayed = LoroDoc::new();

@@ -205,7 +205,10 @@ accepting new durable history and when replacing the in-memory document.
 For a checkpoint change, follow the captured sequence from `start_checkpoint`
 through `checkpoint_source` and the publishing transaction. Update the
 production SQLite and actor tests alongside the TLC model. The actor test
-holds the restore worker busy while two edits commit in the same room.
+holds the checkpoint worker busy while edits commit and another room joins
+by replaying its journal. The worker test checks the capacity limits at the
+minimum pool size. Acquire the narrowest limit first so jobs waiting for a
+checkpoint slot cannot hold permits for other work.
 The [relay operations section](DESIGN.md#9-collaboration) describes WAL
 sidecars and live backups.
 
