@@ -168,7 +168,8 @@ reopens that session for saving.
 | [Local outbox proofs](formal/lean/Outbox.lean), [probe](formal/outbox_probe.rs) and [TLA+ model](formal/tla/Outbox.tla) | The probe runs the same record tracker, leave policy, and receipt tracker the browser calls. It checks matching, stale, and retired receipts and a newer record written during a send. Lean proves the deletion and warning rules. TLC compares 30 Rust decisions against independent coverage and device-save expectations. The mutation that prunes a later edit must fail. |
 | [Delivery proofs](formal/lean/Delivery.lean), [probe](formal/delivery_probe.rs), and [TLA+ delivery](formal/tla/Delivery.tla) | The probe compiles the relay's [interruption policy](crates/relay/src/delivery.rs), used by its [socket writer](crates/relay/src/outbound.rs). Lean checks which channel failures require a new snapshot. TLC models separate bounded queues, a snapshot boundary, and ordered receipt of later edits. Continuing after losing an edit produces an out-of-order delivery counterexample. Restarting on expired cursors produces an unnecessary reconnect counterexample. |
 | [TLA+ room journal](formal/tla/RoomJournal.tla) | Explores a single room with up to three successive edits. Actor phases track stage, commit, rejection and broadcast. The model queues replies separately from network delivery, so another write, a checkpoint, or a restart can occur while delivery is pending. Disk state tracks the checkpoint and journal independently. TLC checks that published and confirmed versions survive recovery. Reachability checks cover checkpoints and new writes both with a queued receipt and after delivery. The runner requires counterexamples for an early broadcast, an early receipt, and a journal prune before replacement. |
-| [Relay tests](crates/relay/src/lib.rs) and [SQLite tests](crates/relay/src/store.rs) | Read durable state through a separate SQLite connection after a successful wire receipt, check a duplicate update receives a fresh receipt, and inject append and checkpoint failures. A rejected write produces no wire receipt. Corrupt checkpoints and incomplete journals must block recovery. |
+| [TLA+ relay storage](formal/tla/RelayStorage.tla) | Models the read transaction that pins a checkpoint and its journal, plus the snapshot cache used for joins. TLC checks replay against the revision observed when the view opened, and joins against the committed revision at selection. Witnesses reach both writes and checkpoints during an open view. Reading the journal from a second view or keeping the cache after a new commit produces a counterexample. |
+| [Relay tests](crates/relay/src/lib.rs), [SQLite tests](crates/relay/src/store.rs), and [room workers](crates/relay/src/room_work.rs) | Compare a pinned WAL reader with a fresh one while a checkpoint prunes its old journal and other rooms write. Test independent credential reads, snapshot reuse and invalidation, and reserved capacity for snapshots and edits. The existing failure tests check that acknowledgments follow durable writes and damaged histories block joins. |
 | [Browser tests](e2e/collab.spec.js) | Exercise lost and unrelated receipts, reconnect, reopening after tab close, and local journal isolation between room links. They withhold delivery to the real relay, inject a failed IndexedDB write and a damaged local record, and check that recovery neither clears unfinished data nor changes the board on a failed import. |
 
 To change the browser handshake, edit the Rust transition in `session.rs`,
@@ -194,6 +195,15 @@ lives in `outbound.rs`. Change the delivery model and the real queue tests
 together when changing overflow or snapshot handoff. The [relay tests](crates/relay/src/lib.rs)
 overflow the cursor channel while a real socket commits edits. The writer
 tests check reply precedence, actual edit overflow, and an expired write.
+
+Relay storage changes start in [store.rs](crates/relay/src/store.rs).
+`restore` begins a read transaction, and `replay` uses it for both the
+checkpoint and the journal. Keep the two reads on the same connection and
+transaction when changing this path. `room.rs` clears its cached frame after
+accepting new durable history and when replacing the in-memory document.
+Update the production SQLite and cache tests alongside the TLC model.
+The [relay operations section](DESIGN.md#9-collaboration) describes WAL
+sidecars and live backups.
 
 #### Assumptions and limits
 
@@ -230,6 +240,16 @@ tests check reply precedence, actual edit overflow, and an expired write.
   replacement.
   [SQLite atomic commit](https://www.sqlite.org/atomiccommit.html),
   [Loro persistence](https://www.loro.dev/docs/tutorial/persistence)
+- **Relay storage.** SQLite WAL read transactions hold a consistent view
+  while other connections write. TLC models one room with three successive
+  revisions and checks the relationship between the reader's initial view,
+  the journal it replays, and the snapshot selected for a join. It abstracts
+  page layout and Loro encoding. The real SQLite test exercises the same
+  read view across a concurrent checkpoint. Blocking worker permits bound
+  document work. SQLite transactions and Tokio scheduling determine physical
+  throughput.
+  [SQLite isolation](https://www.sqlite.org/isolation.html),
+  [Tokio blocking work](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html)
 - **Device recovery.** IndexedDB is isolated by browser origin. Room journal
   keys identify the relay and room and carry no access tokens. Replay also
   requires a fresh writer grant and the relevant causal history from the

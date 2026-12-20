@@ -468,6 +468,16 @@ temporary cursor and participant information outside the document.
   full snapshot and prunes the room's journal in one transaction. If a
   checkpoint fails, the journal remains available for replay. Recovery refuses
   joins if the checkpoint or journal cannot be read and replayed.
+- SQLite uses WAL with `synchronous=FULL`. Each restore streams its checkpoint
+  and journal in one read-only transaction. Room access uses a separate reader.
+  Writers queue asynchronously for the single write connection, and recovery
+  can replay a pinned view while another room commits. SQLite still serializes
+  writes. A long-running restore can retain WAL pages until its read ends.
+- Loro import, replay, and snapshot encoding run on bounded blocking workers.
+  A relay reserves worker capacity for snapshots and edits while restores are
+  active. A room actor waits for its own document work before handling the next
+  request. It reuses the encoded snapshot for joins and checkpoints until
+  another update commits or recovery replaces the document.
 - The actor captures the join snapshot and starts its edit subscription in
   the same turn. The socket receives the snapshot, its access grant, and
   subsequent commits in order. A subscriber that misses a committed change
@@ -485,8 +495,13 @@ and `E6PAINT_COMPACT_EVERY` (default 500 committed batches). The actor also
 checks for pending checkpoints and idle rooms every 30 seconds. Use one relay
 process per SQLite database on a local filesystem. The relay holds a lock on
 the adjacent `.relay-lock` file for as long as it uses the database. Leave
-that file in place while serving rooms. Configure a hosted relay with
-`?relay=https://…` and terminate TLS at a trusted proxy.
+that file in place while serving rooms. Keep SQLite's `-wal` and `-shm`
+sidecars alongside the active database. Take live backups with SQLite's
+`.backup` command, and stop the relay before replacing a database. SQLite
+manages its WAL checkpoints separately from `E6PAINT_COMPACT_EVERY`.
+Configure a hosted relay with `?relay=https://…` and terminate TLS at a
+trusted proxy. [SQLite WAL](https://www.sqlite.org/wal.html),
+[SQLite online backups](https://www.sqlite.org/backup.html)
 
 ## 10. Performance targets
 

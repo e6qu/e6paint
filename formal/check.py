@@ -143,6 +143,20 @@ def copy_model(work, name):
         (work / filename).write_text(source)
 
 
+def check_storage_model(work, jar, name, witnesses, failures):
+    copy_model(work, name)
+    config_path = work / f"{name}.cfg"
+    config = config_path.read_text()
+    command = tlc_command(jar, name)
+    subprocess.run(command, cwd=work, check=True)
+    for witness in witnesses:
+        config_path.write_text(config + f"\nINVARIANT {witness}\n")
+        check_counterexample(command, work, witness)
+    for setting, invariant in failures:
+        config_path.write_text(config.replace(f"{setting} = FALSE", f"{setting} = TRUE"))
+        check_counterexample(command, work, invariant)
+
+
 def main():
     TARGET.mkdir(parents=True, exist_ok=True)
     jar = tlc_jar()
@@ -164,24 +178,20 @@ def main():
                      (("Updates", "Lagged"), ("Updates", "Continue"), "EveryDeliveredEditIsNext"),
                      (("Presence", "Lagged"), ("Presence", "Rejoin"), "PresenceLagKeepsSocket"))
 
-        copy_model(work, "RoomJournal")
-        journal_config = work / "RoomJournal.cfg"
-        config = journal_config.read_text()
-        command = tlc_command(jar, "RoomJournal")
-        subprocess.run(command, cwd=work, check=True)
-        for witness in (
+        check_storage_model(work, jar, "RoomJournal", (
             "NoPendingWriteAfterAReceipt", "NoCheckpointAfterAReceipt",
             "NoCheckpointWithAQueuedReceipt", "NoNextWriteWithAQueuedReceipt",
-        ):
-            journal_config.write_text(config + f"\nINVARIANT {witness}\n")
-            check_counterexample(command, work, witness)
-        for setting, invariant in (
+        ), (
             ("EarlyBroadcast", "PublishedSurvivesRestart"),
             ("TornCheckpoint", "PublishedSurvivesRestart"),
             ("EarlyReceipt", "ConfirmedSurvivesRestart"),
-        ):
-            journal_config.write_text(config.replace(f"{setting} = FALSE", f"{setting} = TRUE"))
-            check_counterexample(command, work, invariant)
+        ))
+        check_storage_model(work, jar, "RelayStorage", (
+            "NoCheckpointDuringRead", "NoCommitDuringRead",
+        ), (
+            ("SplitRead", "RecoveryMatchesPinnedView"),
+            ("KeepStaleFrame", "JoinMatchesCommittedHistory"),
+        ))
 
 
 if __name__ == "__main__":
