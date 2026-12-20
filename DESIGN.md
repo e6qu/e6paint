@@ -464,20 +464,28 @@ temporary cursor and participant information outside the document.
   state for elements that use the compound register.
 - A room actor applies and commits each complete update to the SQLite journal
   before publishing it. A failed import or journal write forces recovery from
-  disk before the actor serves another request. A checkpoint replaces the
-  full snapshot and prunes the room's journal in one transaction. If a
-  checkpoint fails, the journal remains available for replay. Recovery refuses
-  joins if the checkpoint or journal cannot be read and replayed.
+  disk before the actor serves another request. Each checkpoint captures a
+  committed journal sequence. It publishes the full snapshot and prunes only
+  that room's entries through the captured sequence in one transaction.
+  Later edits remain in the journal. An older checkpoint cannot replace a
+  newer one. A failed transaction leaves the journal available for replay.
+  Recovery refuses joins if the checkpoint or journal cannot be read and replayed.
 - SQLite uses WAL with `synchronous=FULL`. Each restore streams its checkpoint
   and journal in one read-only transaction. Room access uses a separate reader.
   Writers queue asynchronously for the single write connection, and recovery
-  can replay a pinned view while another room commits. SQLite still serializes
-  writes. A long-running restore can retain WAL pages until its read ends.
+  can replay a pinned view while another room commits. Appends allocate
+  sequences above both the retained journal and published checkpoints.
+  SQLite still serializes writes. A long-running read can retain WAL pages
+  until its transaction ends.
 - Loro import, replay, and snapshot encoding run on bounded blocking workers.
-  A relay reserves worker capacity for snapshots and edits while restores are
-  active. A room actor waits for its own document work before handling the next
-  request. It reuses the encoded snapshot for joins and checkpoints until
-  another update commits or recovery replaces the document.
+  The pool uses the relay's available parallelism with a minimum of four
+  slots. Checkpoint preparation leaves room for recovery. Checkpoints and
+  restores together leave room for join snapshots, and all three leave room
+  for edits. A room actor waits for edits and join snapshots on its live
+  document. Checkpoint preparation runs independently on a bounded worker
+  using a cached frame for that sequence or replaying the durable prefix
+  into a separate document. The room continues accepting edits during
+  preparation. Each room actor keeps at most one checkpoint in flight.
 - The actor captures the join snapshot and starts its edit subscription in
   the same turn. The socket receives the snapshot, its access grant, and
   subsequent commits in order. A subscriber that misses a committed change
@@ -499,6 +507,10 @@ that file in place while serving rooms. Keep SQLite's `-wal` and `-shm`
 sidecars alongside the active database. Take live backups with SQLite's
 `.backup` command, and stop the relay before replacing a database. SQLite
 manages its WAL checkpoints separately from `E6PAINT_COMPACT_EVERY`.
+The relay adds checkpoint sequences to existing databases at startup.
+Take a backup before upgrading. An older relay can reuse journal IDs that
+the current relay has already compacted. If rolling back the binary, restore
+the pre-upgrade backup before opening it with that binary.
 Configure a hosted relay with `?relay=https://…` and terminate TLS at a
 trusted proxy. [SQLite WAL](https://www.sqlite.org/wal.html),
 [SQLite online backups](https://www.sqlite.org/backup.html)

@@ -2,9 +2,10 @@
 //!
 //! Clients exchange tagged binary frames (see [`room`]) and ephemeral presence JSON.
 //! The relay holds a live [`loro::LoroDoc`] per active room: incoming batches are
-//! committed to SQLite before fanout and folded into periodic snapshots. Joiners
-//! receive a snapshot followed by later updates. The wire protocol is the only
-//! coupling to the app.
+//! committed to SQLite before fanout. Periodic snapshots compact committed journal
+//! prefixes in the background while the room accepts later edits. Joiners receive
+//! a snapshot followed by later updates. The wire protocol is the only coupling
+//! to the app.
 
 mod delivery;
 mod outbound;
@@ -537,7 +538,7 @@ mod ws_e2e_tests {
             .db
             .run(|db| {
                 store::insert_room(db, "damaged", "edit", "view")?;
-                store::checkpoint(db, "damaged", b"damaged")
+                store::seed_snapshot(db, "damaged", b"damaged")
             })
             .await?;
         for _ in 0..2 {
@@ -552,7 +553,7 @@ mod ws_e2e_tests {
                 let bytes = LoroDoc::new()
                     .export(ExportMode::Snapshot)
                     .map_err(|error| error.to_string())?;
-                store::checkpoint(db, "damaged", &bytes)
+                store::seed_snapshot(db, "damaged", &bytes)
             })
             .await?;
         let (_, snapshot, _) = join_room(&state, "damaged").await?;
@@ -749,6 +750,102 @@ mod ws_e2e_tests {
         append(change).await?;
         let (_, unchanged, _) = join_room(&state, "cache").await?;
         assert_eq!(changed.as_ptr(), unchanged.as_ptr());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn room_edits_and_cold_joins_continue_while_a_checkpoint_waits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut state =
+            Arc::try_unwrap(test_state()?).map_err(|_| "A test room is already active")?;
+        state.compact_every = 1;
+        state.room_work = room_work::RoomWork::with_slots(4);
+        let persisted = sample_batch("waiting in the journal")?;
+        state
+            .db
+            .run(move |db| {
+                store::insert_room(db, "busy", "edit", "view")?;
+                store::insert_room(db, "cold", "edit", "view")?;
+                store::append(db, "cold", &persisted)?;
+                Ok(())
+            })
+            .await?;
+        let (room, _, mut updates) = join_room(&state, "busy").await?;
+        let (started, running) = oneshot::channel();
+        let (release, stalled) = std::sync::mpsc::channel();
+        let blocker = {
+            let workers = state.room_work.clone();
+            tokio::spawn(async move {
+                workers
+                    .run(room_work::Work::Checkpoint, move || {
+                        started.send(()).map_err(|_| "Checkpoint observer left")?;
+                        stalled
+                            .recv_timeout(Duration::from_secs(5))
+                            .map_err(|error| error.to_string())
+                    })
+                    .await
+            })
+        };
+        running.await?;
+
+        let append = |marker: &str| {
+            let bytes = sample_batch(marker);
+            let ingest = room.ingest.clone();
+            async move {
+                let (reply, result) = oneshot::channel();
+                ingest
+                    .send(RoomMsg::Batch {
+                        peer: PeerId::mint(),
+                        bytes: bytes?.into(),
+                        reply,
+                    })
+                    .await?;
+                result.await??;
+                Ok::<(), Box<dyn std::error::Error>>(())
+            }
+        };
+        let observed = tokio::time::timeout(Duration::from_secs(2), async {
+            append("before checkpoint").await?;
+            append("while checkpoint waits").await?;
+            let (_, restored, _) = join_room(&state, "cold").await?;
+            let watermark = state
+                .db
+                .run(|db| {
+                    db.query_row(
+                        "SELECT checkpoint_sequence FROM rooms WHERE id='busy'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .await?;
+            Ok::<_, Box<dyn std::error::Error>>((watermark, restored))
+        })
+        .await;
+        release.send(())?;
+        let (watermark, restored) = observed??;
+        assert_eq!(watermark, 0);
+        blocker.await??;
+        let joined = LoroDoc::new();
+        joined.import(&restored[1..])?;
+        assert!(
+            joined
+                .get_map("proof")
+                .get("waiting in the journal")
+                .is_some()
+        );
+        let (_, first) = updates.try_recv()?;
+        let (_, second) = updates.try_recv()?;
+        let replayed = LoroDoc::new();
+        replayed.import(&first[1..])?;
+        replayed.import(&second[1..])?;
+        assert!(replayed.get_map("proof").get("before checkpoint").is_some());
+        assert!(
+            replayed
+                .get_map("proof")
+                .get("while checkpoint waits")
+                .is_some()
+        );
         Ok(())
     }
 

@@ -169,6 +169,7 @@ reopens that session for saving.
 | [Delivery proofs](formal/lean/Delivery.lean), [probe](formal/delivery_probe.rs), and [TLA+ delivery](formal/tla/Delivery.tla) | The probe compiles the relay's [interruption policy](crates/relay/src/delivery.rs), used by its [socket writer](crates/relay/src/outbound.rs). Lean checks which channel failures require a new snapshot. TLC models separate bounded queues, a snapshot boundary, and ordered receipt of later edits. Continuing after losing an edit produces an out-of-order delivery counterexample. Restarting on expired cursors produces an unnecessary reconnect counterexample. |
 | [TLA+ room journal](formal/tla/RoomJournal.tla) | Explores a single room with up to three successive edits. Actor phases track stage, commit, rejection and broadcast. The model queues replies separately from network delivery, so another write, a checkpoint, or a restart can occur while delivery is pending. Disk state tracks the checkpoint and journal independently. TLC checks that published and confirmed versions survive recovery. Reachability checks cover checkpoints and new writes both with a queued receipt and after delivery. The runner requires counterexamples for an early broadcast, an early receipt, and a journal prune before replacement. |
 | [TLA+ relay storage](formal/tla/RelayStorage.tla) | Models the read transaction that pins a checkpoint and its journal, plus the snapshot cache used for joins. TLC checks replay against the revision observed when the view opened, and joins against the committed revision at selection. Witnesses reach both writes and checkpoints during an open view. Reading the journal from a second view or keeping the cache after a new commit produces a counterexample. |
+| [TLA+ checkpoint prefixes](formal/tla/CheckpointPrefix.tla) | Models committed edits, snapshot contents, the checkpoint sequence, the journal and queued jobs separately. TLC checks that replay yields every committed edit in order and that the checkpoint sequence can only advance. The runner requires witnesses for a write while a job is queued and for an older job ready after a newer publication. It also requires counterexamples for encoding or pruning past the cutoff or replacing a newer checkpoint. |
 | [Relay tests](crates/relay/src/lib.rs), [SQLite tests](crates/relay/src/store.rs), and [room workers](crates/relay/src/room_work.rs) | Compare a pinned WAL reader with a fresh one while a checkpoint prunes its old journal and other rooms write. Test independent credential reads, snapshot reuse and invalidation, and reserved capacity for snapshots and edits. The existing failure tests check that acknowledgments follow durable writes and damaged histories block joins. |
 | [Browser tests](e2e/collab.spec.js) | Exercise lost and unrelated receipts, reconnect, reopening after tab close, and local journal isolation between room links. They withhold delivery to the real relay, inject a failed IndexedDB write and a damaged local record, and check that recovery neither clears unfinished data nor changes the board on a failed import. |
 
@@ -176,7 +177,7 @@ To change the browser handshake, edit the Rust transition in `session.rs`,
 the Lean transition and its audit, and the two probes if the input domain
 changes. The browser calls the transition from `handle_ws_event` and
 `flush_sync` in [app.rs](crates/app/src/app.rs). On a journal change, start
-with the `accept` and `checkpoint` functions in [room.rs](crates/relay/src/room.rs)
+with the `accept` and `start_checkpoint` functions in [room.rs](crates/relay/src/room.rs)
 and the database operations in `store.rs`. The wire receipt is emitted from
 `run_connection` in [lib.rs](crates/relay/src/lib.rs) after the actor's successful
 reply. Update the journal model and the Rust test at the affected I/O boundary
@@ -197,11 +198,17 @@ overflow the cursor channel while a real socket commits edits. The writer
 tests check reply precedence, actual edit overflow, and an expired write.
 
 Relay storage changes start in [store.rs](crates/relay/src/store.rs).
-`restore` begins a read transaction, and `replay` uses it for both the
+`read_view` begins a read transaction, and `replay` uses it for both the
 checkpoint and the journal. Keep the two reads on the same connection and
 transaction when changing this path. `room.rs` clears its cached frame after
 accepting new durable history and when replacing the in-memory document.
-Update the production SQLite and cache tests alongside the TLC model.
+For a checkpoint change, follow the captured sequence from `start_checkpoint`
+through `checkpoint_source` and the publishing transaction. Update the
+production SQLite and actor tests alongside the TLC model. The actor test
+holds the checkpoint worker busy while edits commit and another room joins
+by replaying its journal. The worker test checks the capacity limits at the
+minimum pool size. Acquire the narrowest limit first so jobs waiting for a
+checkpoint slot cannot hold permits for other work.
 The [relay operations section](DESIGN.md#9-collaboration) describes WAL
 sidecars and live backups.
 
@@ -250,6 +257,12 @@ sidecars and live backups.
   throughput.
   [SQLite isolation](https://www.sqlite.org/isolation.html),
   [Tokio blocking work](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html)
+- **Checkpoint prefixes.** TLC checks one room and four edits. It models
+  each batch as an ordered revision, a successful publish as one atomic
+  transaction, and a restart as the loss of in-flight jobs. It permits
+  overlapping jobs to exercise a stale publication. The model abstracts
+  cross-room IDs, actual Loro bytes and transaction failure. SQLite tests
+  cover gaps, sequence allocation after pruning, and failed transactions.
 - **Device recovery.** IndexedDB is isolated by browser origin. Room journal
   keys identify the relay and room and carry no access tokens. Replay also
   requires a fresh writer grant and the relevant causal history from the

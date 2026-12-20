@@ -192,6 +192,13 @@ def main():
             ("SplitRead", "RecoveryMatchesPinnedView"),
             ("KeepStaleFrame", "JoinMatchesCommittedHistory"),
         ))
+        check_storage_model(work, jar, "CheckpointPrefix", (
+            "NoEditWhileCheckpointQueued", "NoSupersededCheckpoint",
+        ), (
+            ("WritePastCutoff", "RecoveryRetainsCommittedHistory"),
+            ("PrunePastCutoff", "RecoveryRetainsCommittedHistory"),
+            ("ReplaceNewer", "CheckpointNeverRegresses"),
+        ))
 
 
 if __name__ == "__main__":
