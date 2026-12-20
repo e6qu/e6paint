@@ -133,8 +133,7 @@ pub struct HudAvailability {
     pub can_group: bool,
     pub any_selected_locked: bool,
     pub sketch: bool,
-    /// True only when this client created the room (owns the read token) and can
-    /// therefore hand out view-only links.
+    /// The current connection can distribute viewer links.
     pub can_share_view: bool,
     /// Present needs at least one frame on the board.
     pub can_present: bool,
@@ -259,6 +258,11 @@ pub enum HudCommand {
     Present,
     ShareEdit,
     ShareView,
+    ShareAdmin,
+    #[serde(skip)]
+    RenameProfile,
+    #[serde(skip)]
+    FindPointer,
     ExportSvg,
     ExportPng,
 }

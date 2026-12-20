@@ -7,8 +7,10 @@
 //! a snapshot followed by later updates. The wire protocol is the only coupling
 //! to the app.
 
+mod access;
 mod delivery;
 mod outbound;
+mod people;
 pub mod room;
 mod room_work;
 pub mod store;
@@ -27,10 +29,11 @@ use axum::{Json, Router};
 use serde_json::json;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
+use access::Role;
 use outbound::{Outgoing, SEND_DEADLINE};
 use room::{
     PeerId, RoomHandles, RoomMsg, TAG_BATCH, TAG_COMMITTED, TAG_PING, TAG_PONG, TAG_PRESENCE,
-    TAG_SNAPSHOT, TAG_TRACKED_BATCH, TAG_WELCOME,
+    TAG_PROFILE, TAG_SNAPSHOT, TAG_TRACKED_BATCH, TAG_WELCOME,
 };
 
 pub(crate) type RoomRegistry = Mutex<HashMap<String, Arc<RoomHandles>>>;
@@ -88,15 +91,9 @@ async fn healthz() -> impl IntoResponse {
 async fn create_room(
     State(state): State<Arc<RelayState>>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let (room_id, token, read_token) = state
+    let room = state
         .db
-        .run(|db| {
-            let room_id = uuid::Uuid::new_v4().to_string();
-            let token = uuid::Uuid::new_v4().to_string();
-            let read_token = uuid::Uuid::new_v4().to_string();
-            store::insert_room(db, &room_id, &token, &read_token)?;
-            Ok((room_id, token, read_token))
-        })
+        .run(|db| store::create_managed_room(db))
         .await
         .map_err(|error| internal(&error))?;
     // The static client and relay can live on different origins. This public
@@ -104,9 +101,10 @@ async fn create_room(
     Ok((
         [(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
         Json(json!({
-            "room_id": room_id,
-            "token": token,
-            "read_token": read_token,
+            "room_id": room.id,
+            "token": room.token,
+            "read_token": room.read_token,
+            "owner_token": room.owner_token,
         })),
     ))
 }
@@ -121,6 +119,16 @@ fn internal(message: &str) -> (StatusCode, Json<serde_json::Value>) {
 #[derive(serde::Deserialize)]
 struct WsQuery {
     token: String,
+    #[serde(default)]
+    people: bool,
+}
+
+struct ConnectionGrant {
+    role: Role,
+    wants_people: bool,
+    welcome: Vec<u8>,
+    owner_profile: Option<(store::Database, String)>,
+    owner_name: Option<String>,
 }
 
 /// WS /ws/{room_id}?token=…: authenticated realtime join.
@@ -131,7 +139,6 @@ async fn ws_upgrade(
     Query(query): Query<WsQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
-    // Auth: the write token grants edits, the read-only token grants presence only.
     let row = state
         .db
         .access(room_id.clone())
@@ -143,23 +150,40 @@ async fn ws_upgrade(
                 Json(json!({ "error": "no such room" })),
             )
         })?;
-    let read_only = if row.token == query.token {
-        false
-    } else if row.read_token.as_deref() == Some(query.token.as_str()) {
-        true
-    } else {
-        return Err((
+    let role = row.role(&query.token).ok_or_else(|| {
+        (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "bad room token" })),
-        ));
-    };
+        )
+    })?;
     let (handles, snapshot, updates) = join_room(&state, &room_id)
         .await
         .map_err(|err| internal(&err))?;
     let peer = PeerId::mint();
-    Ok(upgrade.on_upgrade(move |socket| {
-        run_connection(socket, handles, peer, snapshot, updates, read_only)
-    }))
+    let welcome = wrap(
+        TAG_WELCOME,
+        json!({
+            "read_only": !role.can_edit(), "role": role.wire(), "peer": peer.0.as_str(),
+            "owner_name": row.owner_name.as_deref(),
+            "ordered_updates": true, "commit_acks": true,
+            "share": role.can_invite(Role::Editor).then(|| json!({
+                "editor": row.token,
+                "viewer": role.can_invite(Role::Viewer).then_some(row.read_token).flatten(),
+                "admin": role.can_invite(Role::Admin).then_some(row.admin_token).flatten(),
+            })),
+        })
+        .to_string()
+        .as_bytes(),
+    );
+    let grant = ConnectionGrant {
+        role,
+        wants_people: query.people,
+        welcome,
+        owner_profile: (role == Role::Owner).then(|| (state.db.clone(), room_id)),
+        owner_name: row.owner_name,
+    };
+    Ok(upgrade
+        .on_upgrade(move |socket| run_connection(socket, handles, peer, snapshot, updates, grant)))
 }
 
 /// Get (or create) the room actor's handles; the returned snapshot is the live doc's
@@ -180,7 +204,12 @@ async fn join_room(
             let (ingest, ingest_rx) = mpsc::channel::<RoomMsg>(64);
             let (updates, _) = broadcast::channel(128);
             let (presence, _) = broadcast::channel(64);
-            let handles = Arc::new(RoomHandles { ingest, presence });
+            let (people, _) = tokio::sync::watch::channel(Vec::new());
+            let handles = Arc::new(RoomHandles {
+                ingest,
+                presence,
+                people,
+            });
             rooms.insert(room_id.to_owned(), handles.clone());
             room::spawn(
                 ingest_rx,
@@ -214,7 +243,13 @@ async fn run_connection(
     peer: PeerId,
     snapshot: Bytes,
     mut updates: room::RoomBroadcast,
-    read_only: bool,
+    ConnectionGrant {
+        role,
+        wants_people,
+        welcome,
+        owner_profile,
+        owner_name,
+    }: ConnectionGrant,
 ) {
     use futures_util::StreamExt;
 
@@ -230,12 +265,6 @@ async fn run_connection(
 
     // Tell the peer its access level: a view-only client surfaces this instead of
     // silently dropping its edits on the floor.
-    let welcome = wrap(
-        TAG_WELCOME,
-        json!({ "read_only": read_only, "ordered_updates": true, "commit_acks": true })
-            .to_string()
-            .as_bytes(),
-    );
     if let Err(error) =
         outbound::send(&mut sink, Message::Binary(welcome.into()), SEND_DEADLINE).await
     {
@@ -244,6 +273,17 @@ async fn run_connection(
     }
 
     let writer_peer = peer.clone();
+    let mut participant = people::Participant::join(
+        handles.people.clone(),
+        &peer,
+        role,
+        owner_profile.is_some().then_some(owner_name).flatten(),
+    );
+    let mut roster = wants_people.then(|| {
+        let mut receiver = handles.people.subscribe();
+        receiver.mark_changed();
+        receiver
+    });
     let mut presence = handles.presence.subscribe();
     let (local_out_tx, mut local_out_rx) = mpsc::channel::<Message>(16);
     let writer = async move {
@@ -253,6 +293,7 @@ async fn run_connection(
                 &mut updates,
                 &mut presence,
                 &mut local_out_rx,
+                roster.as_mut(),
             )
             .await
             {
@@ -286,7 +327,7 @@ async fn run_connection(
             match message {
                 Message::Binary(bytes) if !bytes.is_empty() => match bytes[0] {
                     TAG_BATCH | TAG_TRACKED_BATCH => {
-                        if read_only {
+                        if !role.can_edit() {
                             log::warn!("peer {peer:?} attempted to edit a read-only room");
                             continue;
                         }
@@ -321,12 +362,45 @@ async fn run_connection(
                             break;
                         }
                     }
-                    TAG_PRESENCE => {
-                        if std::str::from_utf8(&bytes[1..]).is_err() {
-                            log::warn!("peer {peer:?} sent presence with invalid UTF-8");
+                    TAG_PRESENCE => match participant.pointer(&bytes[1..], !wants_people) {
+                        Ok(pointer) => {
+                            let _ = handles.presence.send((peer.clone(), pointer));
+                        }
+                        Err(error) => {
+                            log::warn!("peer {peer:?} sent invalid pointer data: {error}")
+                        }
+                    },
+                    TAG_PROFILE if wants_people => {
+                        if bytes.len() > 161 {
+                            log::warn!("peer {peer:?} sent an oversized display name");
                             continue;
                         }
-                        let _ = handles.presence.send((peer.clone(), bytes));
+                        let result = std::str::from_utf8(&bytes[1..])
+                            .map_err(|error| error.to_string())
+                            .and_then(|name| {
+                                people::valid_name(name)
+                                    .ok_or("Use a display name of 1–40 characters".into())
+                            });
+                        let name = match result {
+                            Ok(name) => name,
+                            Err(error) => {
+                                log::warn!("peer {peer:?} sent an invalid display name: {error}");
+                                continue;
+                            }
+                        };
+                        if let Some((db, room)) = &owner_profile {
+                            let (room, name) = (room.clone(), name.to_owned());
+                            if let Err(error) = db
+                                .run(move |conn| store::set_owner_name(conn, &room, &name))
+                                .await
+                            {
+                                log::error!("Could not save the room owner's name: {error}");
+                                break;
+                            }
+                        }
+                        if let Err(error) = participant.rename(name) {
+                            log::warn!("peer {peer:?} sent an invalid display name: {error}");
+                        }
                     }
                     TAG_SNAPSHOT => {
                         log::warn!("peer {peer:?} sent a snapshot frame; ignored");
@@ -520,6 +594,127 @@ mod ws_e2e_tests {
         }
     }
 
+    async fn roster_until<S>(
+        stream: &mut S,
+        matches: impl Fn(&[serde_json::Value]) -> bool,
+    ) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>>
+    where
+        S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+            + std::marker::Unpin,
+    {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let frame = next_binary(stream).await?;
+                if frame[0] == room::TAG_ROSTER {
+                    let people: Vec<serde_json::Value> = serde_json::from_slice(&frame[1..])?;
+                    if matches(&people) {
+                        return Ok(people);
+                    }
+                }
+            }
+        })
+        .await?
+    }
+
+    #[tokio::test]
+    async fn room_roles_keep_owner_credentials_private_and_gate_invitations()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (addr, state) = spawn_server().await?;
+        let (id, editor, viewer) = create_room(&state, addr).await?;
+        let room = state.db.access(id.clone()).await?.ok_or("Missing room")?;
+        let owner = room.owner_token.ok_or("Missing owner credential")?;
+        let admin = room.admin_token.ok_or("Missing admin invitation")?;
+
+        for (role, token) in [
+            ("owner", &owner),
+            ("admin", &admin),
+            ("editor", &editor),
+            ("viewer", &viewer),
+        ] {
+            let (mut send, mut receive) = connect(addr, &id, token).await?;
+            assert_eq!(next_binary(&mut receive).await?[0], TAG_SNAPSHOT);
+            let welcome = next_binary(&mut receive).await?;
+            assert_eq!(welcome[0], TAG_WELCOME);
+            assert!(!String::from_utf8_lossy(&welcome[1..]).contains(&owner));
+            let grant: serde_json::Value = serde_json::from_slice(&welcome[1..])?;
+            assert_eq!(grant["role"], role);
+            assert_eq!(grant["read_only"], role == "viewer");
+            match role {
+                "owner" => {
+                    assert_eq!(grant["share"]["admin"], admin);
+                    assert_eq!(grant["share"]["editor"], editor);
+                    assert_eq!(grant["share"]["viewer"], viewer);
+                }
+                "admin" => {
+                    assert!(grant["share"]["admin"].is_null());
+                    assert_eq!(grant["share"]["editor"], editor);
+                    assert_eq!(grant["share"]["viewer"], viewer);
+                }
+                _ => assert!(grant["share"].is_null()),
+            }
+            let mut batch = 1_u64.to_be_bytes().to_vec();
+            batch.extend_from_slice(&sample_batch(role)?);
+            send.send(Message::Binary(wrap(TAG_TRACKED_BATCH, &batch).into()))
+                .await?;
+            send.send(Message::Binary(vec![TAG_PING].into())).await?;
+            let result = next_binary(&mut receive).await?;
+            if role == "viewer" {
+                assert_eq!(result, vec![TAG_PONG]);
+            } else {
+                assert_eq!(result, wrap(TAG_COMMITTED, &1_u64.to_be_bytes()));
+            }
+        }
+        let (doc, _) = state.db.restore_room(&id)?;
+        assert!(doc.get_map("proof").get("owner").is_some());
+        assert!(doc.get_map("proof").get("admin").is_some());
+        assert!(doc.get_map("proof").get("editor").is_some());
+        assert!(doc.get_map("proof").get("viewer").is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn idle_people_and_pointer_identities_follow_their_connections()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (addr, state) = spawn_server().await?;
+        let (room, editor, viewer) = create_room(&state, addr).await?;
+        let (_, mut alice) = connect(addr, &room, &format!("{editor}&people=true")).await?;
+        assert_eq!(next_binary(&mut alice).await?[0], TAG_SNAPSHOT);
+        assert_eq!(next_binary(&mut alice).await?[0], TAG_WELCOME);
+        let initial = roster_until(&mut alice, |people| people.len() == 1).await?;
+        let (mut send, mut ben) = connect(addr, &room, &format!("{viewer}&people=true")).await?;
+        assert_eq!(next_binary(&mut ben).await?[0], TAG_SNAPSHOT);
+        let welcome = next_binary(&mut ben).await?;
+        let grant: serde_json::Value = serde_json::from_slice(&welcome[1..])?;
+
+        send.send(Message::Binary(wrap(TAG_PROFILE, b"Ben").into()))
+            .await?;
+        let people = roster_until(&mut alice, |people| {
+            people.iter().any(|p| p["name"] == "Ben")
+        })
+        .await?;
+        assert_eq!(people.len(), 2);
+        let guest = people
+            .iter()
+            .find(|p| p["name"] == "Ben")
+            .ok_or("Missing Ben")?;
+        assert_eq!(guest["role"], "viewer");
+        assert_eq!(guest["peer"], grant["peer"]);
+        send.send(Message::Binary(
+            wrap(TAG_PRESENCE, br#"{"peer":"sample","x":11,"y":21}"#).into(),
+        ))
+        .await?;
+        let pointer = next_binary(&mut alice).await?;
+        assert_eq!(pointer[0], TAG_PRESENCE);
+        let pointer: serde_json::Value = serde_json::from_slice(&pointer[1..])?;
+        assert_eq!(pointer["peer"], guest["peer"]);
+        assert_eq!(pointer["name"], "Ben");
+
+        send.send(Message::Close(None)).await?;
+        let after = roster_until(&mut alice, |people| people.len() == 1).await?;
+        assert_eq!(after, initial);
+        Ok(())
+    }
+
     /// A small board change encoded as a full-history batch (the proven protocol).
     fn sample_batch(marker: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         use loro::LoroDoc;
@@ -649,7 +844,7 @@ mod ws_e2e_tests {
         for x in 0..96 {
             let frame = wrap(
                 TAG_PRESENCE,
-                format!(r#"{{"peer":"cursor","x":{x}}}"#).as_bytes(),
+                format!(r#"{{"peer":"cursor","x":{x},"y":0}}"#).as_bytes(),
             );
             tx.send(Message::Binary(frame.into())).await?;
         }
@@ -923,12 +1118,14 @@ mod ws_e2e_tests {
 
         // Presence is forwarded to the other peer only.
         a_tx.send(Message::Binary(
-            wrap(TAG_PRESENCE, br#"{"peer":"a","x":1}"#).into(),
+            wrap(TAG_PRESENCE, br#"{"peer":"a","name":"Ada","x":1,"y":2}"#).into(),
         ))
         .await?;
         let presence = next_binary(&mut b_rx).await?;
         assert_eq!(presence[0], TAG_PRESENCE);
-        assert!(String::from_utf8_lossy(&presence[1..]).contains("\"peer\":\"a\""));
+        let pointer: serde_json::Value = serde_json::from_slice(&presence[1..])?;
+        assert_eq!(pointer["name"], "Ada");
+        assert_ne!(pointer["peer"], "a");
 
         // Bad tokens are rejected at upgrade time.
         let bad =
@@ -946,12 +1143,13 @@ mod ws_e2e_tests {
             .await?;
         ro_tx
             .send(Message::Binary(
-                wrap(TAG_PRESENCE, br#"{"peer":"ro"}"#).into(),
+                wrap(TAG_PRESENCE, br#"{"name":"View guest","x":4,"y":2}"#).into(),
             ))
             .await?;
         let presence = next_binary(&mut a_rx).await?;
         assert_eq!(presence[0], TAG_PRESENCE);
-        assert!(String::from_utf8_lossy(&presence[1..]).contains("\"peer\":\"ro\""));
+        let pointer: serde_json::Value = serde_json::from_slice(&presence[1..])?;
+        assert_eq!(pointer["name"], "View guest");
         // A's next frame is B's presence echo order-safe? No: A receives ro presence
         // only if ro→A broadcast; assert A's board never sees the ro batch by
         // re-reading with a short timeout is flaky, so verify via B's snapshot instead:

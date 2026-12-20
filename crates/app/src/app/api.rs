@@ -189,6 +189,12 @@ pub enum BoardCommand {
     Place { tool: Tool, at: Point },
     /// Obtain the edit or viewer URL of an attached browser room. Treat links as secrets.
     RoomLink { view: bool },
+    /// Obtain a browser invitation URL for the viewer, editor or admin role.
+    RoomInvite { role: String },
+    /// Set the browser profile’s display name for multiplayer boards.
+    RoomProfile { name: String },
+    /// Center the active board on a participant's visible pointer.
+    RoomLocate { peer: String },
     /// Run a toolbar action on the current selection, insert a template, format text or control playback.
     Toolbar { command: HudCommand },
     /// Invoke an editor shortcut such as SelectAll, CopySelection, Paste or Undo.
@@ -345,14 +351,21 @@ impl BoardApi {
         });
         #[cfg(target_arch = "wasm32")]
         let room = self.collab.as_ref().map(|s| {
+            let people = s.people_view();
             json!({
                 "id": s.room.room_id, "read_only": s.read_only,
-                "can_share_view": s.room.read_token.is_some(),
+                "role": s.role, "peer": s.connection_peer, "display_name": s.identity.name, "owner_name": s.owner_name,
+                "can_share_view": s.can_share_view(), "can_share_edit": s.can_share_edit(),
+                "can_share_admin":s.share.admin.is_some(),
                 "commit_acks": s.commit_acks,
                 "unconfirmed_changes": s.has_unconfirmed_edits(&self.doc),
                 "unprotected_changes": s.unprotected_changes(&self.doc),
                 "local_recovery_failed": s.outbox.recovery_failed,
-                "people": s.remote_cursors.iter().map(|peer|&peer.name).collect::<Vec<_>>()
+                "people": people.iter().map(|person| &person.name).collect::<Vec<_>>(),
+                "participants": &s.people,
+                "pointers": s.remote_cursors.iter().map(|cursor| {
+                    json!({"peer":cursor.peer,"name":cursor.name,"at":cursor.at})
+                }).collect::<Vec<_>>()
             })
         });
         #[cfg(not(target_arch = "wasm32"))]
@@ -438,6 +451,9 @@ impl BoardApi {
                     | Screenshot { .. }
                     | HitTest { .. }
                     | Navigate { .. }
+                    | RoomProfile { .. }
+                    | RoomLocate { .. }
+                    | RoomInvite { .. }
                     | Search { .. }
                     | Panel {
                         tab: None
@@ -542,7 +558,7 @@ impl BoardApi {
             Toolbar { command: H::Rename } => return Err("Use rename with a title".into()),
             #[cfg(not(target_arch = "wasm32"))]
             Toolbar {
-                command: H::ShareView | H::ShareEdit,
+                command: H::ShareView | H::ShareEdit | H::ShareAdmin,
             } => return Err("Sharing requires a web room".into()),
             other => other,
         };
@@ -900,9 +916,15 @@ impl BoardApi {
             }
             #[cfg(target_arch = "wasm32")]
             RoomLink { view } => return Ok(json!({"url":self.room_link(view)?})),
+            #[cfg(target_arch = "wasm32")]
+            RoomInvite { role } => return Ok(json!({"url":self.invite_link(&role)?})),
+            #[cfg(target_arch = "wasm32")]
+            RoomProfile { name } => self.change_display_name(&name)?,
+            #[cfg(target_arch = "wasm32")]
+            RoomLocate { peer } => self.find_pointer(&peer)?,
             #[cfg(not(target_arch = "wasm32"))]
-            RoomLink { .. } => {
-                return Err("Room links require a browser connected to a room".into());
+            RoomLink { .. } | RoomInvite { .. } | RoomProfile { .. } | RoomLocate { .. } => {
+                return Err("Room controls require a browser".into());
             }
             OpenBoard { base64, confirm } => {
                 if !confirm {

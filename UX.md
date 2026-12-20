@@ -277,10 +277,26 @@ Closing the audience window or leaving the site ends the session.
 
 ## Share a board or a view
 
-In the web app, use **Share** to create a room and copy the edit link.
-Only the creator can copy a separate view-only link. Treat both links as
-secrets. Participants share edits, comments and cursors. The timer runs
-on your own device.
+In the web app, use **Share → Share edit link** to create a shared board.
+The creator gets the **Owner** role and can reopen the owner address in the
+same browser. The browser stores ownership with its local site data.
+The share menu shows the owner's display name even when they are offline.
+
+| Role | Access |
+| --- | --- |
+| Viewer | See the board and use live pointers |
+| Editor | View and edit the board |
+| Admin | Edit and share viewer or editor links |
+| Owner | Edit and share viewer, editor or admin links |
+
+Use **Share** to copy a link with the access you want to grant. Anyone who
+receives a copy of an invitation can use its role, so treat links as secrets.
+Older shared boards retain their existing editor and viewer access.
+
+Open **People on this board** from the top toolbar or the **Share** menu to
+see who is connected, set your display name, or jump to someone’s live pointer.
+The roster includes people who are idle. Your display name is saved in this
+browser. The timer runs on your own device.
 
 For local testing, [start the relay](CONTRIBUTING.md#run-the-app) at
 `http://127.0.0.1:8480`. To collaborate across devices, open the app with

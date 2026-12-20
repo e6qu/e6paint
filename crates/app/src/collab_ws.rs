@@ -14,14 +14,14 @@ use wasm_bindgen::prelude::JsCast;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_futures::JsFuture;
 
-/// A joined room. `read_token` is present only when we created the room ourselves
-/// (the create response hands it back); joiners via share links never see it, which
-/// is exactly why view links can only be minted by the room's creator.
+/// A room's connection credential is separate from all links we may share.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomConnection {
     pub room_id: String,
     pub token: String,
+    pub editor_token: Option<String>,
     pub read_token: Option<String>,
+    pub created: bool,
 }
 
 /// Socket events, drained by the app each frame.
@@ -165,20 +165,15 @@ impl JoinFlow {
     pub fn connect_to(relay_http_base: &str, room_id: &str, token: &str) -> Self {
         let events: Arc<Mutex<Vec<WsEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let ready: Rc<RefCell<Option<Transport>>> = Rc::new(RefCell::new(None));
-        // Link joiners hold only the handed-out token; the read token stays with the
-        // room's creator.
-        let room: Arc<Mutex<Option<RoomConnection>>> = Arc::new(Mutex::new(Some(RoomConnection {
-            room_id: room_id.to_owned(),
-            token: token.to_owned(),
-            read_token: None,
-        })));
-
         let connection = RoomConnection {
             room_id: room_id.to_owned(),
             token: token.to_owned(),
+            editor_token: None,
             read_token: None,
+            created: false,
         };
         let ws_url = to_ws_url(relay_http_base, &connection);
+        let room = Arc::new(Mutex::new(Some(connection)));
         match Transport::connect(&ws_url, events.clone()) {
             Ok(transport) => {
                 *ready.borrow_mut() = Some(transport);
@@ -242,7 +237,7 @@ async fn join_via_fetch(promise: wasm_bindgen_futures::JsFuture) -> Result<RoomC
         .as_str()
         .ok_or("missing room_id")?
         .to_owned();
-    let token = value["token"].as_str().ok_or("missing token")?.to_owned();
+    let editor_token = value["token"].as_str().ok_or("missing token")?.to_owned();
     // The relay hands back the read token on create; without it the creator could
     // never mint view-only links, so a missing field is a protocol error.
     let read_token = value["read_token"]
@@ -251,8 +246,13 @@ async fn join_via_fetch(promise: wasm_bindgen_futures::JsFuture) -> Result<RoomC
         .to_owned();
     Ok(RoomConnection {
         room_id,
-        token,
+        token: value["owner_token"]
+            .as_str()
+            .unwrap_or(&editor_token)
+            .to_owned(),
+        editor_token: Some(editor_token),
         read_token: Some(read_token),
+        created: true,
     })
 }
 
@@ -260,7 +260,7 @@ async fn join_via_fetch(promise: wasm_bindgen_futures::JsFuture) -> Result<RoomC
 pub fn to_ws_url(relay_http_base: &str, connection: &RoomConnection) -> String {
     let ws_base = relay_http_base.replacen("http", "ws", 1);
     format!(
-        "{ws_base}/ws/{}?token={}",
+        "{ws_base}/ws/{}?token={}&people=true",
         connection.room_id, connection.token
     )
 }
