@@ -58,7 +58,7 @@ terminal. Stop it with Ctrl+C or close the desktop window.
 | --- | --- | --- |
 | Desktop | `make run-native` | A board opens in a native window. |
 | Web | `make install-tools` once, then `make run-web` | Open the local URL Trunk prints, usually `http://localhost:8080`. |
-| Multiplayer | `E6PAINT_RELAY_DB=target/dev-relay.db cargo run --locked -p e6-relay` alongside the web app | Choose **Share** and open the room link in a second browser profile. |
+| Multiplayer | `E6PAINT_RELAY_DB=target/dev-relay.db cargo run --locked -p e6-relay` alongside the web app | Use **Share → Share edit link** and open the link in a second browser profile. |
 | Automation | `cargo build --locked -p e6-app` | Follow the [CLI example](README.md#cli) or [MCP setup](MCP.md). |
 | All native targets | `make build-native` | Find development binaries under `target/debug/`. |
 
@@ -160,75 +160,44 @@ reopens that session for saving.
 
 #### Multiplayer handshake and relay recovery
 
-| Check | How it connects to implementation |
-| --- | --- |
-| [Lean handshake](formal/lean/Handshake.lean) | Proves that an edit requires write access, welcomes require a successfully applied snapshot, and reconnecting discards the previous grant. [HandshakeAudit.lean](formal/lean/HandshakeAudit.lean) checks the theorem statements and axioms. |
-| [Rust handshake probe](formal/handshake_probe.rs) and [TLA+ handshake](formal/tla/Handshake.tla) | The probe compiles the browser's [session policy](crates/collab/src/session.rs). The runner compares all 30 decisions with Lean. TLC tracks the current connection's snapshot and grant independently of the policy's phase. It explores every input at every reachable state and rejects a send while the reconnect is still awaiting a grant. |
-| [Lean receipt rules](formal/lean/Receipt.lean) and [receipt model](formal/tla/Receipt.tla) | Lean proves for arbitrary batch IDs and revisions that a mismatched receipt leaves the pending batch untouched, a valid receipt confirms the sent revision, and a newer edit remains pending. The [probe](formal/receipt_probe.rs) compiles the browser's [receipt tracker](crates/collab/src/commits.rs). The runner compares 20 decisions with Lean, then checks them against an independent TLC oracle. An injected receipt from a retired send must fail. |
-| [Local outbox proofs](formal/lean/Outbox.lean), [probe](formal/outbox_probe.rs) and [TLA+ model](formal/tla/Outbox.tla) | The probe runs the same record tracker, leave policy, and receipt tracker the browser calls. It checks matching, stale, and retired receipts and a newer record written during a send. Lean proves the deletion and warning rules. TLC compares 30 Rust decisions against independent coverage and device-save expectations. The mutation that prunes a later edit must fail. |
-| [Delivery proofs](formal/lean/Delivery.lean), [probe](formal/delivery_probe.rs), and [TLA+ delivery](formal/tla/Delivery.tla) | The probe compiles the relay's [interruption policy](crates/relay/src/delivery.rs), used by its [socket writer](crates/relay/src/outbound.rs). Lean checks which channel failures require a new snapshot. TLC models separate bounded queues, a snapshot boundary, and ordered receipt of later edits. Continuing after losing an edit produces an out-of-order delivery counterexample. Restarting on expired cursors produces an unnecessary reconnect counterexample. |
-| [Room access proofs](formal/lean/RoomAccess.lean), [probe](formal/access_probe.rs), and [TLA+ room access](formal/tla/RoomAccess.tla) | The probe compiles the relay's [permission policy](crates/relay/src/access.rs) for all 20 edit and invite decisions. Lean proves the role rules and audits their axioms. TLC checks the compiled decisions against the access matrix and rejects injected viewer writes, admin-to-admin invitations, and shared owner credentials. Relay tests exercise real tokens, WebSocket grants, roster changes and edits. |
-| [TLA+ room journal](formal/tla/RoomJournal.tla) | Explores a single room with up to three successive edits. Actor phases track stage, commit, rejection and broadcast. The model queues replies separately from network delivery, so another write, a checkpoint, or a restart can occur while delivery is pending. Disk state tracks the checkpoint and journal independently. TLC checks that published and confirmed versions survive recovery. Reachability checks cover checkpoints and new writes both with a queued receipt and after delivery. The runner requires counterexamples for an early broadcast, an early receipt, and a journal prune before replacement. |
-| [TLA+ relay storage](formal/tla/RelayStorage.tla) | Models the read transaction that pins a checkpoint and its journal, plus the snapshot cache used for joins. TLC checks replay against the revision observed when the view opened, and joins against the committed revision at selection. Witnesses reach both writes and checkpoints during an open view. Reading the journal from a second view or keeping the cache after a new commit produces a counterexample. |
-| [TLA+ checkpoint prefixes](formal/tla/CheckpointPrefix.tla) | Models committed edits, snapshot contents, the checkpoint sequence, the journal and queued jobs separately. TLC checks that replay yields every committed edit in order and that the checkpoint sequence can only advance. The runner requires witnesses for a write while a job is queued and for an older job ready after a newer publication. It also requires counterexamples for encoding or pruning past the cutoff or replacing a newer checkpoint. |
-| [Relay tests](crates/relay/src/lib.rs), [SQLite tests](crates/relay/src/store.rs), and [room workers](crates/relay/src/room_work.rs) | Compare a pinned WAL reader with a fresh one while a checkpoint prunes its old journal and other rooms write. Test independent credential reads, snapshot reuse and invalidation, and reserved capacity for snapshots and edits. The existing failure tests check that acknowledgments follow durable writes and damaged histories block joins. |
-| [Browser tests](e2e/collab.spec.js) | Exercise lost and unrelated receipts, reconnect, reopening after tab close, and local journal isolation between room links. They withhold delivery to the real relay, inject a failed IndexedDB write and a damaged local record, and check that recovery neither clears unfinished data nor changes the board on a failed import. |
+The [collaboration architecture](DESIGN.md#9-collaboration) shows the runtime
+queues. The [formal runner](formal/check.py) links finite policy decisions to
+compiled Rust, and exercises storage models separately.
 
-To change the browser handshake, edit the Rust transition in `session.rs`,
-the Lean transition and its audit, and the two probes if the input domain
-changes. The browser calls the transition from `handle_ws_event` and
-`flush_sync` in [app.rs](crates/app/src/app.rs). On a journal change, start
-with the `accept` and `start_checkpoint` functions in [room.rs](crates/relay/src/room.rs)
-and the database operations in `store.rs`. The wire receipt is emitted from
-`run_connection` in [lib.rs](crates/relay/src/lib.rs) after the actor's successful
-reply. Update the journal model and the Rust test at the affected I/O boundary
-in the same change.
+```mermaid
+flowchart TD
+    accTitle: Formal checks and implementation evidence
+    accDescr: The runner compares decisions from audited Lean policies with compiled Rust, then gives the Rust decisions to TLC. Separate models and host tests cover storage and real I/O.
+    Lean["Lean policy and theorem audit"] --> Match["Compare finite decisions"]
+    Rust["Compiled production Rust policy"] --> Match
+    Match --> Emit["Export Rust transition table"]
+    Emit --> TLC["TLC traces and violation checks"]
+    Models["Separate storage models"] --> TLC
+    Host["Production relay and browser"] --> IO["WebSocket, SQLite, and IndexedDB tests"]
+```
 
-To change the browser journal, start with the record and leave policies in
-[collab/outbox.rs](crates/collab/src/outbox.rs) and the request handoff in
-[app/room_outbox.rs](crates/app/src/room_outbox.rs). A send captures its keys
-before the socket write. The matching receipt hands back those same keys.
-The [IndexedDB adapter](crates/app/src/room_outbox.js) adds immutable entries
-and deletes only the supplied keys in a transaction. Test an edit added
-between those events when changing either side of the handoff.
+| Boundary | Production entry points | Evidence |
+| --- | --- | --- |
+| Join and reconnect | [Session policy](crates/collab/src/session.rs) via `handle_ws_event` and `flush_sync` in [app.rs](crates/app/src/app.rs) | [Lean](formal/lean/Handshake.lean), [Rust probe](formal/handshake_probe.rs), [TLA+](formal/tla/Handshake.tla). A fresh snapshot and grant gate each connection. A mutation attempts an early send after reconnect. |
+| Receipts | [Receipt tracker](crates/collab/src/commits.rs) | [Lean](formal/lean/Receipt.lean), [Rust probe](formal/receipt_probe.rs), [TLA+](formal/tla/Receipt.tla). A receipt confirms only its matching send. TLC rejects a mutation that accepts a retired receipt. |
+| Browser outbox | [Record and leave policies](crates/collab/src/outbox.rs), [host handoff](crates/app/src/room_outbox.rs), [IndexedDB adapter](crates/app/src/room_outbox.js) | [Lean](formal/lean/Outbox.lean), [Rust probe](formal/outbox_probe.rs), [TLA+](formal/tla/Outbox.tla). Deletion uses the keys captured at send time, even when another edit arrives before the receipt. |
+| Delivery | [Interruption policy](crates/relay/src/delivery.rs), [socket writer](crates/relay/src/outbound.rs) | [Lean](formal/lean/Delivery.lean), [Rust probe](formal/delivery_probe.rs), [TLA+](formal/tla/Delivery.tla). Edit gaps require a new snapshot. Cursor gaps can be skipped. |
+| Room access | [Role policy](crates/relay/src/access.rs) after credential lookup in [store.rs](crates/relay/src/store.rs) | [Lean](formal/lean/RoomAccess.lean), [Rust probe](formal/access_probe.rs), [TLA+](formal/tla/RoomAccess.tla). Mutations allow viewer writes, admin-to-admin invitations, or sharing owner credentials. Each must fail. |
+| Durable publication | `accept` in [room.rs](crates/relay/src/room.rs), then `run_connection` in [lib.rs](crates/relay/src/lib.rs) for the wire receipt | [TLA+ room journal](formal/tla/RoomJournal.tla) keeps disk state separate from reply stages and network delivery. TLC rejects publication or receipt before commit and pruning before a replacement checkpoint. |
+| Pinned replay and joins | `read_view` and `replay` in [store.rs](crates/relay/src/store.rs), snapshot cache in [room.rs](crates/relay/src/room.rs) | [TLA+ relay storage](formal/tla/RelayStorage.tla) rejects a split read and a join using a stale cache. SQLite tests read across a concurrent checkpoint and writes to another room. |
+| Checkpoint prefix | `start_checkpoint` in [room.rs](crates/relay/src/room.rs), `checkpoint_source` and `checkpoint` in [store.rs](crates/relay/src/store.rs) | [TLA+ checkpoint prefixes](formal/tla/CheckpointPrefix.tla) tests writes during preparation, stale jobs, and encoding or pruning past the captured sequence. |
+| Backup and restore | [Maintenance commands](crates/relay/src/store/maintenance.rs) use the database lease and production replay. | SQLite tests verify committed WAL data, grants, and rejection of damaged history or stale sidecars. The [image smoke test](deploy/images/smoke.sh) joins a restored room on a fresh volume. |
 
-The relay transport policy lives in `delivery.rs` and the stream scheduling
-lives in `outbound.rs`. Change the delivery model and the real queue tests
-together when changing overflow or snapshot handoff. The [relay tests](crates/relay/src/lib.rs)
-overflow the cursor channel while a real socket commits edits. The writer
-tests check reply precedence, actual edit overflow, and an expired write.
+Run the matching production tests when changing these boundaries.
 
-Room access is checked in [access.rs](crates/relay/src/access.rs) after
-`store.rs` matches the presented credential to a role. To change a
-permission, update the Rust policy, the Lean and TLA+ checks, and the
-WebSocket tests together. The proofs start with an authenticated role.
-Credential matching, persistence and token disclosure in replies are
-checked by the relay tests. Presence uses the authenticated role and
-server-assigned connection ID in [people.rs](crates/relay/src/people.rs).
-
-Relay storage changes start in [store.rs](crates/relay/src/store.rs).
-`read_view` begins a read transaction, and `replay` uses it for both the
-checkpoint and the journal. Keep the two reads on the same connection and
-transaction when changing this path. `room.rs` clears its cached frame after
-accepting new durable history and when replacing the in-memory document.
-For a checkpoint change, follow the captured sequence from `start_checkpoint`
-through `checkpoint_source` and the publishing transaction. Update the
-production SQLite and actor tests alongside the TLC model. The actor test
-holds the checkpoint worker busy while edits commit and another room joins
-by replaying its journal. The worker test checks the capacity limits at the
-minimum pool size. Acquire the narrowest limit first so jobs waiting for a
-checkpoint slot cannot hold permits for other work.
-For backup and restore, start in [maintenance.rs](crates/relay/src/store/maintenance.rs).
-Restore uses the same database lease and replay code as the running relay.
-The Rust tests check an online backup taken with committed and uncommitted WAL
-entries, retained grants, stale sidecars, and rejection of an invalid room
-journal before publication. The [image smoke test](deploy/images/smoke.sh)
-starts a relay on a fresh volume using a backup and joins it with the original
-grant. The Lean and TLC checks cover the underlying recovery policy,
-checkpoint ordering and replay boundaries. The maintenance path relies on
-SQLite's snapshot and integrity checks and the local filesystem's publication
-and sync semantics. The Rust and deployment tests exercise those boundaries
-through the actual commands and storage operations.
+- **Browser.** The [collaboration tests](e2e/collab.spec.js) exercise lost and
+  unrelated receipts, reconnects, and local journal isolation between room
+  links. They also inject IndexedDB failures and damaged records.
+- **Relay.** The [WebSocket tests](crates/relay/src/lib.rs) exercise real grants,
+  queue overflow, failed appends, and damaged rooms. The actor tests cover edits
+  and joins while checkpoint preparation waits. The [worker test](crates/relay/src/room_work.rs)
+  checks reserved capacity at the minimum pool size. Acquire the narrowest
+  permit first so waiting checkpoint jobs leave shared capacity available.
 
 #### Assumptions and limits
 
@@ -253,16 +222,15 @@ through the actual commands and storage operations.
   current socket. The model accepts out-of-order events and checks the resulting
   decisions. It does not model browser APIs, token issuance, Loro internals, or
   eventual delivery. The host tests exercise the ordering and write checks.
-- **Durability.** The journal model assumes SQLite transactions are atomic
-  and a successful commit under `synchronous=FULL` survives on the configured
-  filesystem. A single room actor owns writes, with one active relay per
-  database. A full Loro snapshot represents all applied edits and excludes
-  pending changes. The model uses a sequence number for each committed batch
-  and abstracts CRDT merge, subscriber lag, and multiple rooms. The actor's
-  reply stage and the durable state are separate variables. Invariants check
-  their relationship. Fault-injection tests exercise the real relay's
-  commit-to-receipt boundary and the native writer's same-directory atomic
-  replacement.
+- **Durability.** The journal model assumes atomic SQLite transactions, a
+  filesystem that honors `synchronous=FULL`, and Loro snapshots that represent
+  the applied history. Each actor serializes its room's batches. The model
+  tracks one room with three successive edits and represents each committed
+  batch by a sequence number. Durable state and the reply stage are separate
+  variables, so TLC checks whether a published or confirmed edit survives
+  restart. CRDT merge, subscriber lag, and cross-room writer contention are
+  outside this model. Fault-injection tests exercise the commit-to-receipt
+  boundary.
   [SQLite atomic commit](https://www.sqlite.org/atomiccommit.html),
   [Loro persistence](https://www.loro.dev/docs/tutorial/persistence)
 - **Relay storage.** SQLite WAL read transactions hold a consistent view
@@ -281,6 +249,10 @@ through the actual commands and storage operations.
   overlapping jobs to exercise a stale publication. The model abstracts
   cross-room IDs, actual Loro bytes and transaction failure. SQLite tests
   cover gaps, sequence allocation after pruning, and failed transactions.
+- **Backup and restore.** SQLite supplies a consistent snapshot of committed
+  data. The local filesystem supplies atomic publication and sync semantics.
+  The archive commands are covered by storage and container tests. Lean and
+  TLC cover the underlying recovery policy and replay boundaries.
 - **Device recovery.** IndexedDB is isolated by browser origin. Room journal
   keys identify the relay and room and carry no access tokens. Replay also
   requires a fresh writer grant and the relevant causal history from the
@@ -307,12 +279,11 @@ through the actual commands and storage operations.
   its decisions with Lean, then checks sequences of those decisions with TLC.
   The Rust compiler, Lean evaluator, probe-to-model mapping, TLC, and correct
   host routing of effects are part of the evidence. This is a finite
-  conformance check at the recovery, handshake, receipt, outbox, and delivery boundaries. The room journal
-  model is a separate abstraction, linked through the named relay functions and
-  their tests. TLC checks safety in these models without fairness assumptions.
-  Proving a larger Rust
-  implementation against a specification would require a verified semantics
-  or a translation and proof strategy for that code.
+  conformance check at the recovery, handshake, receipt, outbox, delivery,
+  and access boundaries. The room journal model is a separate abstraction,
+  linked through the relay functions and their tests. TLC checks safety in
+  these models without fairness assumptions. A proof about a larger Rust
+  implementation needs verified semantics or a translation and proof strategy.
   [Aeneas paper](https://arxiv.org/abs/2206.07185)
 
 #### Write or change a check

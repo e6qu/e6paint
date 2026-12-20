@@ -433,120 +433,154 @@ host can render a viewport without an editor surface. See the
 
 ## 9. Collaboration
 
-The web app connects to [e6-relay](crates/relay/src/lib.rs) over WebSocket.
-Binary frames carry document updates and snapshots. Presence messages carry
-temporary cursor and participant information outside the document.
+Browser tabs edit local copies of a Loro document and sync batches over
+WebSocket. One relay serves many rooms. Each room actor owns its live board,
+and all rooms in that relay share one SQLite database.
 
-- Creating a room gives the browser a private owner credential and creates
-  separate viewer, editor and admin invitations. The relay persists these
-  grants in SQLite and derives each connection's role from its credential.
-  Viewers can read and use presence. Editors can also write. Admins can
-  distribute editor and viewer links, and owners can also distribute admin
-  links. The creator's browser stores the owner credential and presents it
-  to the relay when opening the owner address. Copied invitations carry
-  their own credentials. The owner address uses `?room=…&manage=1` to
-  reopen the document using that credential. The relay saves the owner's
-  display name so other connections can see ownership while the owner is away.
-- Existing rooms keep their edit and view credentials. Rooms created before
-  the owner and admin roles have no owner or admin credential.
-- The browser enables sync only after it applies a
-  full snapshot and receives a write grant on that connection. A participant who
-  already had write access can keep editing in the current tab while offline.
-  Only the initial room join fits the working camera.
-- Opening a room bypasses local restore, the starter board and local autosave.
-  Reset is restricted to local boards. Failed local restore pauses autosave
-  until reset or a successful reload.
-- A writer sends full Loro history on its first push after joining or
-  reconnecting. A relay that advertises `commit_acks` echoes the eight-byte ID
-  of a tracked update after the actor accepts it durably. A writer keeps one
-  tracked update in flight. A matching receipt confirms the local revision
-  covered by the batch and advances the cursor used for ordered updates.
-  Newer edits remain pending. A reconnect drops the in-flight cursor and
-  sends full history. Duplicate batches receive a receipt for their new ID.
-  Legacy relays still use the existing batch format, and the browser displays
-  that their saves cannot be confirmed.
-- The browser journals pending changes in IndexedDB by relay and room.
-  Each entry has an immutable author-and-revision key. A writer restores
-  complete local changes after applying the relay snapshot and receiving a new
-  write grant. Restore preflights all local records together before applying them.
-  Once a matching receipt covers a batch, the browser deletes the exact entries
-  captured when it sent that batch. A concurrent tab can add later entries
-  independently. Initial room creation journals the full board. Later writes
-  journal only the local author's new operations.
-- The browser shows when edits are saved locally and warns before leaving while
-  changes have neither a local commit nor a relay receipt. The first receipt
-  releases automatic link copying for a new room. Failed local storage is
-  surfaced, and a connected relay can still save the edit. The browser uses
-  strict IndexedDB transactions and treats the completion event as its device
-  save boundary. Clearing or evicting site data can discard a local draft.
-  A connection times out if the handshake stalls, a commit receipt is missing,
-  or a heartbeat goes unanswered. Cursor presence expires after 15 seconds
-  without an update.
-- Concurrent moves resolve per field for ordinary elements and per shape
-  state for elements that use the compound register.
-- A room actor applies and commits each complete update to the SQLite journal
-  before publishing it. A failed import or journal write forces recovery from
-  disk before the actor serves another request. Each checkpoint captures a
-  committed journal sequence. It publishes the full snapshot and prunes only
-  that room's entries through the captured sequence in one transaction.
-  Later edits remain in the journal. An older checkpoint cannot replace a
-  newer one. A failed transaction leaves the journal available for replay.
-  Recovery refuses joins if the checkpoint or journal cannot be read and replayed.
-- SQLite uses WAL with `synchronous=FULL`. Each restore streams its checkpoint
-  and journal in one read-only transaction. Room access uses a separate reader.
-  Writers queue asynchronously for the single write connection, and recovery
-  can replay a pinned view while another room commits. Appends allocate
-  sequences above both the retained journal and published checkpoints.
-  SQLite still serializes writes. A long-running read can retain WAL pages
-  until its transaction ends.
-- Loro import, replay, and snapshot encoding run on bounded blocking workers.
-  The pool uses the relay's available parallelism with a minimum of four
-  slots. Checkpoint preparation leaves room for recovery. Checkpoints and
-  restores together leave room for join snapshots, and all three leave room
-  for edits. A room actor waits for edits and join snapshots on its live
-  document. Checkpoint preparation runs independently on a bounded worker
-  using a cached frame for that sequence or replaying the durable prefix
-  into a separate document. The room continues accepting edits during
-  preparation. Each room actor keeps at most one checkpoint in flight.
-- The actor captures the join snapshot and starts its edit subscription in
-  the same turn. The socket receives the snapshot, its access grant, and
-  subsequent commits in order. A subscriber that misses a committed change
-  reconnects for a fresh snapshot.
-- The relay assigns the connection ID and role used by the roster. This ID
-  has a separate lifetime from the browser's CRDT author ID. A browser
-  profile supplies its display name. Names are chosen by participants. The
-  roster contains idle connections and removes a person when their connection
-  closes. Clients with `people=true` receive the latest roster and can update
-  their own display name. Clients receive pointer positions in world coordinates
-  with connection identity supplied by the relay.
-- Cursor messages bypass the room actor and travel through a separate bounded
-  queue. The socket sends ready edits and connection replies before cursors.
-  A lagging cursor subscriber skips expired frames and continues. All socket
-  writes have a 30-second deadline so a stalled connection releases its room
-  handle. The relay prepares each broadcast frame once and shares its bytes
-  across subscribers.
+### Edit queues and commit order
 
-The [relay binary](crates/relay/src/main.rs) reads `E6PAINT_RELAY_ADDR`
-(default `127.0.0.1:8480`), `E6PAINT_RELAY_DB` (default `./e6paint-relay.db`)
-and `E6PAINT_COMPACT_EVERY` (default 500 committed batches). The actor also
-checks for pending checkpoints and idle rooms every 30 seconds. Use one relay
-process per SQLite database on a local filesystem. The relay holds a lock on
-the adjacent `.relay-lock` file for as long as it uses the database. Leave
-that file in place while serving rooms. Keep SQLite's `-wal` and `-shm`
-sidecars alongside the active database. `e6-relay backup` stages a standalone
-SQLite snapshot of committed room data. `e6-relay restore` uses the relay's
-database lock, applies migrations to a staged copy, and checks SQLite integrity
-and production room replay before installation. Both publish only completed
-files and refuse to overwrite existing files. SQLite manages its WAL
-checkpoints separately from `E6PAINT_COMPACT_EVERY`.
-The relay adds checkpoint sequences to existing databases at startup.
-Take a backup before upgrading. An older relay can reuse journal IDs that
-the current relay has already compacted. If rolling back the binary, restore
-the pre-upgrade backup before opening it with that binary.
-Configure a hosted relay with `?relay=https://…` and terminate TLS at a
-trusted proxy. [Backup and restore commands](deploy/README.md#back-up-and-verify),
-[SQLite WAL](https://www.sqlite.org/wal.html),
-[SQLite online snapshots](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
+```mermaid
+flowchart TB
+    accTitle: Edit queues in one relay
+    accDescr: Every room has its own actor queue. The room actors share one SQLite writer and publish updates only after commit.
+    A["Room A browsers"] --> QA["Room A queue"]
+    B["Room B browsers"] --> QB["Room B queue"]
+    QA --> RA["Room A actor"]
+    QB --> RB["Room B actor"]
+    RA --> W["Shared writer queue"]
+    RB --> W
+    W --> DB[("SQLite WAL")]
+```
+
+- **Room queue.** A bounded mailbox holds edit batches and join snapshot
+  requests. The actor handles one request at a time and waits for each new
+  batch to commit before publishing it. Actors in different rooms can run
+  concurrently. Loro resolves concurrent edits per field for ordinary
+  elements and per shape state for compounds. [Room actor](crates/relay/src/room.rs)
+- **Shared writer queue.** Room actors and other database writes wait
+  asynchronously for one write connection. WAL with `synchronous=FULL`
+  allows readers to continue while writes commit. Sustained write load across
+  rooms can increase commit latency. [Database connections](crates/relay/src/store.rs) ·
+  [SQLite WAL concurrency](https://www.sqlite.org/wal.html#concurrency)
+
+```mermaid
+---
+config:
+  sequence:
+    actorMargin: 24
+    width: 120
+    mirrorActors: false
+---
+sequenceDiagram
+    accTitle: Tracked edit from browser to durable relay
+    accDescr: The room actor imports a batch and waits for SQLite to commit before making the update available to peers and accepting the batch for a receipt.
+    participant A as Browser
+    participant S as Relay socket
+    participant R as Room actor
+    participant D as SQLite writer
+    participant P as Peer sockets
+    A->>A: Apply edit locally
+    A->>S: Send batch with ID
+    S->>R: Check permission and enqueue batch
+    R->>R: Import Loro update
+    R->>D: Queue journal append
+    D-->>R: Commit succeeds
+    R-->>P: Queue committed update
+    R-->>S: Accept batch
+    S-->>A: Send receipt with batch ID
+```
+
+- The diagram shows a batch with new history. An already-applied batch can
+  receive a receipt without another journal append. A failed import or write
+  closes the submitting connection. The actor reloads its durable state before
+  serving more requests and closes the room if replay fails. [Batch handling](crates/relay/src/room.rs) ·
+  [Socket handling](crates/relay/src/lib.rs)
+- Peers receive committed updates through a bounded broadcast channel. If a
+  socket misses an edit it must rejoin for a fresh snapshot. Receipts confirm
+  durability at the relay. Each peer receives updates on its own socket.
+  [Outbound writer](crates/relay/src/outbound.rs)
+
+### Join and reconnect
+
+- The actor captures the join snapshot and subscribes the socket to later
+  commits in the same turn. The socket sends the snapshot before the access
+  grant. Viewers receive updates. The browser enables sending after applying
+  the snapshot and receiving a grant that permits writing.
+- The first push after joining or reconnecting sends full Loro history. With
+  `commit_acks`, a browser keeps one tracked batch in flight. A matching
+  eight-byte receipt advances the send cursor and confirms the revision and
+  outbox entries captured at send time. Later edits remain pending. A legacy
+  relay without receipts leaves the browser unable to confirm relay saves.
+- A browser can keep editing offline after receiving write access. IndexedDB
+  stores pending changes by relay, room, author, and revision. Room creation
+  journals the initial board. Later entries contain the local author's new
+  operations. After a successful snapshot and fresh write grant, the browser
+  checks the saved history before applying it. A matching receipt deletes
+  only the entries captured for that batch.
+- A completed device save and a matching relay receipt are separate save
+  boundaries. The browser warns before leaving with changes that crossed
+  neither boundary. New room links are copied after the first receipt on a
+  relay that supports receipts. Handshake, receipt, and heartbeat timeouts
+  trigger reconnect. Room boards use the room journal in place of local
+  board restore and autosave.
+
+[Browser sync](crates/app/src/app.rs) · [Room outbox](crates/app/src/room_outbox.rs) ·
+[Tests and proof boundaries](CONTRIBUTING.md#multiplayer-handshake-and-relay-recovery)
+
+### Roles and presence
+
+- SQLite stores room grants. The relay maps each credential to viewer,
+  editor, admin, or owner. Admins can issue viewer and editor links, and
+  owners can issue admin links. An owner reopens a room with
+  `?room=…&manage=1` and the private credential held by the creating browser.
+  Older rooms keep their existing viewer and editor credentials.
+- The roster carries relay-assigned connection IDs and roles, including idle
+  connections. CRDT author IDs have a separate lifetime. With `people=true`,
+  participants receive the latest roster and can update their display name.
+  The relay persists the owner's name separately from the board.
+- Cursor positions use world coordinates and travel through a separate
+  bounded presence channel that bypasses the actor and SQLite. Stale pointer
+  updates can be skipped. Ready board updates and connection replies take
+  priority, and each socket write has a 30-second deadline. A cursor expires
+  after 15 seconds without an update.
+
+[Room permissions](crates/relay/src/access.rs) · [People and pointers](crates/relay/src/people.rs)
+
+### Checkpoints and recovery
+
+- A room checkpoint captures a committed journal sequence. A worker prepares
+  its full Loro snapshot independently while the room continues to accept
+  edits. Each room runs at most one checkpoint job at a time.
+- Publication replaces the snapshot and prunes that room's entries through
+  the captured sequence in one transaction. Later edits stay in the journal,
+  and a stale checkpoint cannot replace a newer one. New journal sequence
+  numbers are above all retained entries and checkpoint sequences.
+- Recovery reads the checkpoint and its journal tail in one pinned WAL read
+  transaction. Other rooms can commit during replay. Long reads can keep WAL
+  pages alive. Credential lookup uses a separate reader.
+- Bounded blocking workers run Loro import, replay, and snapshot encoding.
+  Checkpoint, restore, and join snapshot work each leave capacity for work
+  that needs priority. The relay reuses the encoded join frame until a commit
+  or recovery replaces its live state.
+
+[Checkpoint and replay storage](crates/relay/src/store.rs) ·
+[Blocking worker limits](crates/relay/src/room_work.rs)
+
+### Relay operation
+
+Run one active relay process per SQLite database on persistent local storage.
+The relay holds an exclusive lock on the adjacent `.relay-lock` file. Clients
+of the same room must reach that relay because its room actor and broadcast
+channels are held in memory. The web frontend can run separate replicas.
+
+`E6PAINT_COMPACT_EVERY` sets the room checkpoint threshold. The actor also
+checks for pending checkpoints and idle rooms every 30 seconds. SQLite
+checkpoints its WAL independently. Keep the database, sidecars, and lease file
+together. Use a pre-upgrade backup when rolling back to a binary that predates
+checkpoint sequences.
+
+[Relay settings and deployment topology](deploy/README.md#relay-topology-and-storage) ·
+[Backup and restore](deploy/README.md#back-up-and-verify)
 
 ## 10. Performance targets
 

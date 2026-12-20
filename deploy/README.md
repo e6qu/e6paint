@@ -8,7 +8,46 @@
 | [Kubernetes](#kubernetes-with-helm) | Helm Deployment with optional Ingress | One pod on local or block storage, or an external relay |
 | [Linux VM](#linux-vm-with-ansible) | Caddy with automatic HTTPS | One Podman container on the VM's persistent filesystem |
 
-The relay uses SQLite WAL and expects a single process attached to a persistent local filesystem. For Cloud Run and Azure Container Apps, run the web editor on the container service and deploy the relay using the VM or Helm instructions. Cloud Run's writable storage is disposable, and Azure Files and Cloud Run's persistent file mounts are network storage. ECS-managed EBS volumes for service tasks are deleted on task termination. [SQLite WAL](https://www.sqlite.org/wal.html) · [Cloud Run storage](https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run) · [Azure storage mounts](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts) · [ECS EBS volume lifecycle](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html)
+## Relay topology and storage
+
+```mermaid
+flowchart TB
+    accTitle: Web editor and multiplayer relay deployment
+    accDescr: Browsers load the static editor and connect to a room endpoint that routes all room traffic to one active relay on persistent storage.
+    Browser["Browser tabs"] -->|HTML and assets| Web["Web editor replicas"]
+    Browser -->|Room requests and WebSockets| Endpoint["TLS endpoint"]
+    Endpoint --> Relay["One active relay"]
+    Relay --> Data[("SQLite on persistent local storage")]
+```
+
+- Use one active relay per database and route all clients of each room to it.
+  Web editor replicas serve static assets and can scale independently. A
+  proxy can serve room traffic on the editor's origin or a dedicated origin.
+  [Edit queues and commit order](../DESIGN.md#edit-queues-and-commit-order)
+- Mount a persistent local filesystem, such as a filesystem on an attached
+  block device. Keep the database and SQLite sidecars on the volume. Shared
+  network filesystems and container writable layers are unsuitable for relay
+  storage. [SQLite WAL](https://www.sqlite.org/wal.html)
+- Use a separate relay for Cloud Run and Azure Container Apps. Cloud Run's
+  writable layer is disposable, and Azure Files uses network storage. The ECS
+  relay uses a host-mounted EBS volume because ECS-managed service task
+  volumes are deleted with the task.
+  [Cloud Run storage](https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run) ·
+  [Azure storage mounts](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts) ·
+  [ECS EBS lifecycle](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html)
+
+| Setting | Default and use |
+| --- | --- |
+| `E6PAINT_PUBLIC_RELAY_URL` | Set the web image to a public HTTPS relay origin or `self` when the editor origin routes `/rooms` and `/ws/*`. |
+| `E6PAINT_RELAY_UPSTREAM` | Set this on the web image when Caddy proxies `self` room traffic to an internal HTTP relay. |
+| `PORT` | Web image port, normally `8080`. Cloud Run supplies this variable. |
+| `E6PAINT_RELAY_ADDR` | `127.0.0.1:8480` for the native binary, `0.0.0.0:8480` in the image. |
+| `E6PAINT_RELAY_DB` | `./e6paint-relay.db` for the native binary. The image entrypoint uses `/var/lib/e6paint/relay.db`. |
+| `E6PAINT_COMPACT_EVERY` | `500` committed batches per room checkpoint threshold. |
+
+The relay image runs as UID and GID 10001. Give that account write access to
+the mounted `/var/lib/e6paint` filesystem. Point clients to a trusted TLS
+endpoint. For a manually configured web editor, use `?relay=https://…`.
 
 ## Build the images
 
@@ -27,12 +66,12 @@ docker push registry.example.com/e6paint-web:1.0.0
 docker push registry.example.com/e6paint-relay:1.0.0
 ```
 
-The build script uses Docker Buildx by default. Use `E6PAINT_CONTAINER_ENGINE=podman` with a Podman engine that supports named build contexts. The script accepts optional paths to the web distribution and Linux relay binary after the two image names. Use a digest in deployment configuration for an immutable image reference.
-For Terraform, call the relevant module from a root configuration with the cloud provider configured, then run `terraform init` and `terraform plan` in that root.
-
-The web image listens on port 8080 by default, serves `/healthz`, and generates client configuration at startup. Set `E6PAINT_PUBLIC_RELAY_URL` to an external public HTTPS origin or to `self` when the deployment routes `/rooms` and `/ws/*` on the editor's origin. When Caddy handles that routing, set `E6PAINT_RELAY_UPSTREAM` to the relay's internal HTTP origin. Cloud Run supplies its usual `PORT` environment variable.
-
-The relay listens on port 8480 and keeps `relay.db` and its sidecars under `/var/lib/e6paint`. The image runs as UID and GID 10001, requires a mounted data filesystem, and rejects common shared and volatile filesystems. Provision the mount before starting the service.
+- The build script defaults to Docker Buildx. For Podman with named build
+  contexts, set `E6PAINT_CONTAINER_ENGINE=podman`. To supply existing artifacts,
+  pass `WEB_DIST LINUX_RELAY_BINARY` after the image names.
+- Use a digest for immutable image references. For Terraform, call the
+  module from a root configuration with the provider configured, then run
+  `terraform init` and `terraform plan` in that root.
 
 ## AWS ECS
 
@@ -143,7 +182,16 @@ The default VM data root is `/var/lib/e6paint`. Set `e6paint_data_root` in inven
 
 ## Back up and verify
 
-Run `e6-relay backup NEW_FILE` while the relay serves rooms. SQLite takes a consistent snapshot of committed edits, including edits still in the WAL. Choose a new filename for each backup and copy it to separate private storage. Room credentials and documents are in the backup. [SQLite live snapshots](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
+### Take a backup
+
+- Run `e6-relay backup NEW_FILE` while the relay serves rooms or after it
+  stops. SQLite captures committed edits, including commits still in the WAL.
+  [SQLite live snapshots](https://www.sqlite.org/lang_vacuum.html#vacuuminto)
+- Take a backup before upgrades. Use a fresh filename and copy the backup to
+  separate private storage. It contains board data and room credentials.
+- On Kubernetes, run the command via `kubectl exec` in the relay container
+  and export the file from the PVC. With a native binary, set
+  `E6PAINT_RELAY_DB` to the source database.
 
 On the Ansible VM, this command uses the default data root.
 
@@ -151,11 +199,23 @@ On the Ansible VM, this command uses the default data root.
 sudo podman exec e6paint-relay e6-relay backup /var/lib/e6paint/rooms-2026-12-20.db
 ```
 
-The host file is `/var/lib/e6paint/rooms/rooms-2026-12-20.db`. On Kubernetes, run the same `e6-relay backup` command via `kubectl exec` in the relay container, then export the backup from the PVC. With a native relay binary, set `E6PAINT_RELAY_DB` to the live database path.
+The VM host file is `/var/lib/e6paint/rooms/rooms-2026-12-20.db`.
 
-Run `e6-relay restore BACKUP_FILE` with a fresh target data directory. Restore checks SQLite integrity, room references, and recoverability of each board before installing the database. It refuses to overwrite a database or to reuse a path with SQLite sidecars. Keep the original data directory, including its sidecars, until rooms have been verified on the replacement.
+### Recover a room database
 
-For this example, stage the backup at `/srv/e6paint/backup/rooms.db` in a private host directory readable by container UID 10001. The command restores to a fresh Docker volume.
+1. Prepare a fresh target directory or volume. Keep the original database and
+   its sidecars available for recovery.
+2. Run `e6-relay restore BACKUP_FILE` against the fresh target. Restore
+   verifies SQLite integrity, room references, and board replay before
+   publishing the database. An existing database or sidecar blocks restore.
+3. Start the replacement relay and join a board using its original share link
+   before routing public room traffic to it.
+
+For a planned migration, stop the old relay before taking the final backup.
+Edits committed after an earlier live backup are outside that snapshot.
+
+For Docker, put `rooms.db` in `/srv/e6paint/backup` and give container UID
+10001 read access to that private backup directory.
 
 ```sh
 docker volume create e6paint-recovered
@@ -165,6 +225,9 @@ docker run --rm \
   registry.example.com/e6paint-relay:1.0.0 restore /backup/rooms.db
 ```
 
-Start the replacement relay with the recovered volume and verify a board using its original share link. Stop the old relay before diverting public traffic to the replacement. For ECS, keep the deployment's `.e6paint-volume` marker on the replacement mount. For Helm, run the restore command in a one-off pod on a fresh claim, remove that pod, and use that claim for the relay.
+- **ECS.** Create the `.e6paint-volume` marker on the replacement mount.
+- **Helm.** Restore in a one-off pod on a fresh claim, remove that pod, and
+  select the claim for the relay.
 
-The [deployment workflow](../.github/workflows/deployment.yml) validates the Terraform modules with mocked plans, lints the chart, and checks Ansible syntax. Its image smoke test joins a room over WebSocket, restarts the original relay, and then joins the same room on a separate relay restored from a live backup.
+The image smoke test checks the original share link after a relay restart and
+again on a separate relay recovered from a live backup. [Deployment checks](../.github/workflows/deployment.yml)

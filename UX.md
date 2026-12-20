@@ -294,14 +294,17 @@ receives a copy of an invitation can use its role, so treat links as secrets.
 Older shared boards retain their existing editor and viewer access.
 
 Open **People on this board** from the top toolbar or the **Share** menu to
-see who is connected, set your display name, or jump to someone’s live pointer.
-The roster includes people who are idle. Your display name is saved in this
-browser. The timer runs on your own device.
+see who is connected, set your display name, or jump to someone’s live
+pointer. Idle people stay on the roster while connected.
 
-For local testing, [start the relay](CONTRIBUTING.md#run-the-app) at
-`http://127.0.0.1:8480`. To collaborate across devices, open the app with
-`?relay=https://your-relay.example`, replacing the example address with a
-[trusted relay](SECURITY.md#protect-your-board) reachable by everyone.
+- You see your edits immediately. Other participants receive them after the
+  relay saves the batch. Live pointers update separately.
+- **Saved on this device · sending to room…** means the browser saved your
+  draft and is still waiting for the relay. Keep your browser's site data to
+  recover pending edits when you reopen the room.
+- For a local test, start the relay at `http://127.0.0.1:8480`. To collaborate
+  across devices, use `?relay=https://your-relay.example` with a trusted relay
+  reachable by everyone. [Local setup](CONTRIBUTING.md#run-the-app) · [Self-hosting](deploy/README.md)
 
 **Share a specific view** by copying the browser address after selecting a
 demo item, opening a slide or zooming into a detail. For example, open
