@@ -82,6 +82,8 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_BUILD_JOBS: "2"
+      # Compile bundled SQLite for the same baseline as the Linux relay.
+      CFLAGS: -march=x86-64
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
