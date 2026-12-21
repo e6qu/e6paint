@@ -146,7 +146,9 @@ wait_websocket() {
 
 websocket "$port"
 "$engine" exec "$prefix-relay" e6-relay backup /var/lib/e6paint/rooms.backup
-"$engine" restart "$prefix-relay" >/dev/null
+"$engine" stop --time 12 "$prefix-relay" >/dev/null
+test "$("$engine" inspect --format '{{.State.ExitCode}}' "$prefix-relay")" -eq 0
+"$engine" start "$prefix-relay" >/dev/null
 wait_websocket "$port"
 
 "$engine" volume create "$prefix-restored" >/dev/null
