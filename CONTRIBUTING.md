@@ -7,7 +7,7 @@ For a first tour of the editor, follow the [quickstart](docs/quickstart.md).
 ## Publish a release
 
 Set `[workspace.package].version` in `Cargo.toml`, refresh `Cargo.lock` with
-`cargo metadata --format-version 1`, and merge the version change
+`cargo update --workspace`, and merge the version change
 after CI passes. Push a matching `vMAJOR.MINOR.PATCH` tag from `main` to run
 the release workflow. The tag must match the workspace version exactly.
 

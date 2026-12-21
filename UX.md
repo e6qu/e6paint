@@ -343,7 +343,8 @@ they become part of the board. PNG transparency is preserved.
 
 Use **Main menu → Export** for the whole board as SVG, PNG, PDF, or JSON.
 Select a shape, a group, or several objects and choose **Export → Selection**
-for SVG, PNG, or PDF. An exported group includes its visible members.
+for SVG, PNG, or PDF. Clicking a grouped object selects its group. From a
+clear selection, Shift-click a group member to export it on its own.
 
 Select a scene frame and choose **Export → Scene** for SVG, PNG, PDF, or
 embedded HTML. The export is cropped to the frame. Embedded HTML contains the

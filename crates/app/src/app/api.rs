@@ -18,6 +18,9 @@ pub enum ExportScope {
     Elements {
         ids: Vec<Target>,
     },
+    Group {
+        member: Target,
+    },
     Scene {
         id: Target,
     },

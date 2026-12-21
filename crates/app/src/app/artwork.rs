@@ -71,24 +71,12 @@ impl BoardApi {
 
     fn selection_artwork(&self, ids: BTreeSet<ElementId>, title: &str) -> Result<String, String> {
         let elements = self.doc.elements();
-        let groups: BTreeSet<_> = elements
-            .iter()
-            .filter(|e| ids.contains(&e.id) && e.visible_on_canvas())
-            .filter_map(|e| e.group.as_deref())
-            .collect();
         if elements.iter().filter(|e| ids.contains(&e.id)).count() != ids.len() {
             return Err("An export target is no longer on the board".into());
         }
         let members: Vec<_> = elements
-            .iter()
-            .filter(|e| {
-                e.visible_on_canvas()
-                    && (ids.contains(&e.id)
-                        || e.group
-                            .as_deref()
-                            .is_some_and(|group| groups.contains(group)))
-            })
-            .cloned()
+            .into_iter()
+            .filter(|e| e.visible_on_canvas() && ids.contains(&e.id))
             .collect();
         if members.is_empty() {
             return Err("Select visible artwork to export".into());
@@ -128,6 +116,14 @@ impl BoardApi {
                     "e6paint-selection",
                     vec![self.selection_artwork(ids, &title)?],
                 )
+            }
+            ExportScope::Group { member } => {
+                let id = member.resolve(self)?;
+                if self.element(id)?.group.is_none() {
+                    return Err("Choose a member of a group to export".into());
+                }
+                let ids = self.doc.group_members(id).into_iter().collect();
+                ("e6paint-group", vec![self.selection_artwork(ids, &title)?])
             }
             ExportScope::Scene { id } => {
                 let frame = self.export_frame(id.resolve(self)?)?;
@@ -314,6 +310,14 @@ mod tests {
         board.selection.set([first]);
         let selection = board.export_result(ExportScope::Selection, ExportFormat::Svg)?;
         let svg = selection["svg"].as_str().ok_or("Missing SVG")?;
+        assert!(svg.contains("first") && !svg.contains("sibling"));
+        let group = board.export_result(
+            ExportScope::Group {
+                member: first.into(),
+            },
+            ExportFormat::Svg,
+        )?;
+        let svg = group["svg"].as_str().ok_or("Missing group SVG")?;
         assert!(svg.contains("first") && svg.contains("sibling"));
         assert!(!svg.contains("other scene"));
 

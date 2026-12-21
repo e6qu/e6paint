@@ -81,8 +81,10 @@ pub fn pages_pdf(pages: &[String], scale: u32) -> Result<Vec<u8>, String> {
         let mut rgb = ZlibEncoder::new(Vec::new(), Compression::default());
         for row in pixels.data().chunks_exact(width as usize * 4) {
             let row: Vec<_> = row
-                .chunks_exact(4)
-                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|&[r, g, b, _]| [r, g, b])
                 .collect();
             rgb.write_all(&row).map_err(|error| error.to_string())?;
         }
