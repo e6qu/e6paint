@@ -76,8 +76,8 @@
         if (revision !== null) return;
         try {
             const response = await request(boardPath, { method: "HEAD", headers: { [subjectHeader]: user.subject } });
-            if (!response.ok && response.status !== 404) throw new Error("Could not check your saved board.");
-            revision = response.status === 404 ? 0 : responseRevision(response);
+            if (!response.ok) throw new Error("Could not check your saved board.");
+            revision = response.status === 204 ? 0 : responseRevision(response);
             message = "";
         } catch (error) {
             message = error.message || "Account storage is temporarily unavailable.";

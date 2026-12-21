@@ -108,7 +108,7 @@ async fn revision(
     headers: HeaderMap,
 ) -> Result<Response, Error> {
     let subject = account_subject(&state, &headers, false)?;
-    let version: i64 = state
+    let version: Option<i64> = state
         .db
         .read(move |db| {
             db.query_row(
@@ -120,16 +120,12 @@ async fn revision(
             .map_err(|error| error.to_string())
         })
         .await
-        .map_err(database_error)?
-        .ok_or_else(no_board)?;
-    Ok((
-        [
-            (REVISION, version.to_string()),
-            ("cache-control", "no-store".into()),
-        ],
-        (),
-    )
-        .into_response())
+        .map_err(database_error)?;
+    let response = match version {
+        Some(value) => ([(REVISION, value.to_string())], ()).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    };
+    Ok(([("cache-control", "no-store")], response).into_response())
 }
 
 async fn save(
@@ -298,9 +294,23 @@ mod tests {
                 .status(),
             StatusCode::FORBIDDEN
         );
+        let peek = || {
+            Request::builder()
+                .method("HEAD")
+                .uri(BOARD)
+                .header("x-forwarded-subject", "first-account")
+                .header(EXPECTED_SUBJECT, "first-account")
+                .body(Body::empty())
+        };
+        let empty = app.clone().oneshot(peek()?).await?;
+        assert_eq!(empty.status(), StatusCode::NO_CONTENT);
+        assert_eq!(empty.headers()[header::CACHE_CONTROL], "no-store");
         let saved = app.clone().oneshot(save(ORIGIN, "0")?).await?;
         assert_eq!(saved.status(), StatusCode::NO_CONTENT);
         assert_eq!(saved.headers()[REVISION], "1");
+        let metadata = app.clone().oneshot(peek()?).await?;
+        assert_eq!(metadata.status(), StatusCode::OK);
+        assert_eq!(metadata.headers()[REVISION], "1");
         drop(app);
 
         let restarted = open()?;
