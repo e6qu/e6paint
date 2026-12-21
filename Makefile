@@ -18,13 +18,13 @@ fmt-check:
 	cargo fmt --all -- --check
 
 lint:
-	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy --workspace --all-targets --features e6-app/native-tools -- -D warnings
 
 test:
-	cargo test --workspace
+	cargo test --workspace --features e6-app/native-tools
 
 build-native:
-	cargo build --workspace
+	cargo build --workspace --features e6-app/native-tools
 
 build-web:
 	cd crates/app && trunk build --release

@@ -1,5 +1,6 @@
 [package]
 name = "e6-app"
+default-run = "e6-app"
 description = "e6paint application shell: eframe + egui + Vello on native, WebGL 2 on web"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +8,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+
+[features]
+native-tools = []
+
+[[bin]]
+name = "e6paint-cli"
+path = "src/bin/e6paint-cli.rs"
+required-features = ["native-tools"]
+
+[[bin]]
+name = "e6paint-mcp"
+path = "src/bin/e6paint-mcp.rs"
+required-features = ["native-tools"]
 
 [lints]
 workspace = true

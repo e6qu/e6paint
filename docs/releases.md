@@ -1,9 +1,16 @@
 # Install E6Paint
 
 Download a native archive and `SHA256SUMS` from the same
-[GitHub release](https://github.com/e6qu/e6paint/releases/latest). The archive
-contains the desktop editor, its command-line tools, and its MCP server in one
-executable.
+[GitHub release](https://github.com/e6qu/e6paint/releases/latest). Choose the
+archive for the executable you want. Each tool can be downloaded on its own.
+
+| What you want | Archive prefix | Executable |
+| --- | --- | --- |
+| Desktop editor | `e6paint-v` | `e6paint` |
+| CLI and headless API host | `e6paint-cli-v` | `e6paint-cli` |
+| MCP over standard input and output | `e6paint-mcp-v` | `e6paint-mcp` |
+
+On Windows each executable has an `.exe` extension.
 
 | Your system | Archive suffix |
 | --- | --- |
@@ -17,7 +24,8 @@ executable.
 On macOS, check **Apple menu → About This Mac**. On Windows, check
 **Settings → System → About → System type**. On Linux, run `uname -m`.
 The commands below use `v1.2.3` as an example. Substitute the version and
-architecture you downloaded.
+architecture you downloaded. For the CLI or MCP, use the matching archive
+prefix and executable shown above.
 
 ## macOS
 
@@ -58,7 +66,7 @@ The executable has no Windows publisher signature. If Microsoft Defender
 SmartScreen displays an unrecognized-app prompt, confirm the official download
 and checksum. Select **More info → Run anyway** if Windows offers that
 file-specific choice. If Windows blocks the downloaded file at the attachment
-level, right-click the verified `e6paint.exe`, choose **Properties → General →
+level, right-click the verified executable, choose **Properties → General →
 Unblock**, and apply the change if the checkbox is present. If Smart App Control
 or an organization policy blocks the executable, ask your administrator.
 [Microsoft's guidance on blocked downloads](https://support.microsoft.com/en-us/windows/security/information-about-the-attachment-manager-in-microsoft-windows)
@@ -79,26 +87,26 @@ cd e6paint-v1.2.3
 
 ## CLI and MCP
 
-- Run `./e6paint --help` or `.\e6paint.exe --help` to see CLI commands.
-  Run `e6paint serve` to start a local headless board or `e6paint --api`
+- Run `./e6paint-cli --help` or `.\e6paint-cli.exe --help` to see CLI commands.
+  Run `e6paint-cli serve` to start a local headless board or `e6paint --api`
   to open the editor with its local HTTP interface. Follow the
   [CLI walkthrough](https://github.com/e6qu/e6paint#cli) for token setup and
   example commands.
-- For a private MCP board, give the client the executable's absolute path and
-  the single argument `mcp`. Run the app yourself once and allow it if the
-  platform prompts before starting it from the MCP client. For Codex, run one
-  of these commands from the extracted directory.
+- For a private MCP board, give the client the absolute path to
+  `e6paint-mcp` and leave the argument list empty. Run `e6paint-mcp --version`
+  once to verify the executable launches and handle any first-run prompt.
+  For Codex, run one of these commands from the extracted directory.
 
   ```sh
-  codex mcp add e6paint -- "$PWD/e6paint" mcp
+  codex mcp add e6paint -- "$PWD/e6paint-mcp"
   ```
 
   ```powershell
-  codex mcp add e6paint -- (Resolve-Path .\e6paint.exe).Path mcp
+  codex mcp add e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path
   ```
 
-  See the [MCP guide](https://github.com/e6qu/e6paint/blob/main/MCP.md) for
-  shared boards and other clients.
+  Add `--connect` when you want the MCP process to use an existing local
+  board host. See the [MCP guide](https://github.com/e6qu/e6paint/blob/main/MCP.md).
 
 ## Containers
 

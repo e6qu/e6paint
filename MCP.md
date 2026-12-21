@@ -6,17 +6,17 @@ Choose how your Model Context Protocol (MCP) client reaches a board.
 
 | Goal | Connection |
 | --- | --- |
-| Give the agent its own board | Start `e6-app mcp` over stdio. |
+| Give the agent its own board | Start `e6paint-mcp` over stdio. |
 | See edits in the CLI, desktop app or a local browser | Connect to the running host at `http://127.0.0.1:7456/mcp`. |
-| Share a host with a stdio-only client | Start `e6-app mcp --connect` with the host's token and port. |
+| Share a host with a stdio-only client | Start `e6paint-mcp --connect` with the host's token and port. |
 
-Build the native executable from the repository root with the project's
-[build prerequisites](CONTRIBUTING.md#prerequisites). Run these
-commands in a macOS or Linux shell.
+Download the dedicated executable from the [release archives](docs/releases.md)
+or build it with the project's [build prerequisites](CONTRIBUTING.md#prerequisites).
+The following commands use a macOS or Linux shell.
 
 ```sh
-cargo build --locked -p e6-app
-target/debug/e6-app mcp --help
+cargo build --locked -p e6-app --features native-tools --bins
+target/debug/e6paint-mcp --help
 ```
 
 ## Private board in Codex
@@ -24,13 +24,13 @@ target/debug/e6-app mcp --help
 Register the absolute executable path from the repository root.
 
 ```sh
-codex mcp add e6paint -- "$PWD/target/debug/e6-app" mcp
+codex mcp add e6paint -- "$PWD/target/debug/e6paint-mcp"
 codex mcp get e6paint
 ```
 
 Open a new Codex session and check the server in `/mcp`. The client starts
 e6paint on demand over standard input and output. No browser, API token,
-port or separate server is needed. Running `e6-app mcp` by hand waits for
+port or separate server is needed. Running `e6paint-mcp` by hand waits for
 a JSON-RPC message on stdin.
 
 Each process owns one board. By default it disappears when the process
@@ -48,8 +48,8 @@ arguments in clients with a graphical stdio setup screen.
 {
   "mcpServers": {
     "e6paint": {
-      "command": "/absolute/path/to/e6paint/target/debug/e6-app",
-      "args": ["mcp"]
+      "command": "/absolute/path/to/e6paint-mcp",
+      "args": []
     }
   }
 }
@@ -72,7 +72,7 @@ target/debug/e6-app --api &
 When the host reports that it is listening, verify access and start Codex.
 
 ```sh
-target/debug/e6-app read
+target/debug/e6paint-cli read
 codex mcp add e6paint --url http://127.0.0.1:7456/mcp --bearer-token-env-var E6PAINT_API_TOKEN
 codex
 ```
@@ -87,8 +87,8 @@ Run one host per port. Choose the launch command for your board.
 | Command | What the agent controls |
 | --- | --- |
 | `target/debug/e6-app --api` | Desktop editor, including its selection and camera |
-| `target/debug/e6-app serve` | Shared headless board with no desktop window |
-| `target/debug/e6-app bridge` | A local browser tab after [explicit attachment](API.md#connect-a-local-web-board) |
+| `target/debug/e6paint-cli serve` | Shared headless board with no desktop window |
+| `target/debug/e6paint-cli bridge` | A local browser tab after [explicit attachment](API.md#connect-a-local-web-board) |
 
 The bridge needs a token. Run `make run-web` in another terminal and open
 the local URL it prints. In that trusted tab's developer console, run

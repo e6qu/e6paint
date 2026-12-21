@@ -16,8 +16,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets --features e6-app/native-tools -- -D warnings
+      - run: cargo test --workspace --features e6-app/native-tools
 
   formal:
     runs-on: ubuntu-latest

@@ -1,4 +1,4 @@
-"""Package the native editor and verify the CLI and MCP from the archive."""
+"""Package and exercise each native E6Paint executable on its target platform."""
 
 import json
 import os
@@ -11,7 +11,10 @@ import tempfile
 import zipfile
 
 
-def smoke(binary: Path, version: str) -> None:
+PRODUCTS = {"e6paint": "e6-app", "e6paint-cli": "e6paint-cli", "e6paint-mcp": "e6paint-mcp"}
+
+
+def smoke(binary: Path, product: str, version: str) -> None:
     def run(*args, request=None):
         result = subprocess.run(
             [str(binary), *args],
@@ -25,9 +28,15 @@ def smoke(binary: Path, version: str) -> None:
             raise RuntimeError(f"{binary.name} {args} failed: {result.stderr.strip()}")
         return result.stdout
 
-    schema = json.loads(run("schema"))
-    if schema["type"] != "object" or not schema["oneOf"]:
-        raise RuntimeError("The packaged CLI returned an invalid board command schema")
+    expected_version = f"{PRODUCTS[product]} {version}"
+    if run("--version").strip() != expected_version:
+        raise RuntimeError(f"{product} did not report {expected_version}")
+    if product == "e6paint-cli":
+        schema = json.loads(run("schema"))
+        if schema["type"] != "object" or not schema["oneOf"]:
+            raise RuntimeError("The packaged CLI returned an invalid board command schema")
+    if product != "e6paint-mcp":
+        return
 
     protocol = "2025-11-25"
     requests = [
@@ -44,7 +53,7 @@ def smoke(binary: Path, version: str) -> None:
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
     ]
-    output = run("mcp", request="".join(json.dumps(message) + "\n" for message in requests))
+    output = run(request="".join(json.dumps(message) + "\n" for message in requests))
     replies = {reply["id"]: reply for reply in map(json.loads, output.splitlines())}
     initialized = replies[1]["result"]
     if initialized["protocolVersion"] != protocol or initialized["serverInfo"] != {
@@ -57,12 +66,13 @@ def smoke(binary: Path, version: str) -> None:
         raise RuntimeError("The packaged MCP server did not expose board_command")
 
 
-def package(version: str, target: str, platform: str) -> Path:
+def package(version: str, target: str, platform: str, product: str, program: str) -> Path:
     windows = platform.startswith("windows-")
-    executable = "e6paint.exe" if windows else "e6paint"
-    source = "e6-app.exe" if windows else "e6-app"
+    extension = ".exe" if windows else ""
+    executable = product + extension
+    source = program + extension
     suffix = "zip" if windows else "tar.gz"
-    asset = Path("release-assets") / f"e6paint-v{version}-{platform}.{suffix}"
+    asset = Path("release-assets") / f"{product}-v{version}-{platform}.{suffix}"
     asset.parent.mkdir(exist_ok=True)
 
     with tempfile.TemporaryDirectory() as directory:
@@ -86,10 +96,12 @@ def package(version: str, target: str, platform: str) -> Path:
                     archive.add(path, arcname=name)
             with tarfile.open(asset) as archive:
                 archive.extractall(scratch / "extracted", filter="data")
-        smoke(scratch / "extracted" / executable, version)
+        smoke(scratch / "extracted" / executable, product, version)
 
     return asset
 
 
 if __name__ == "__main__":
-    print(package(*sys.argv[1:]))
+    version, target, platform = sys.argv[1:]
+    for product, program in PRODUCTS.items():
+        print(package(version, target, platform, product, program))
