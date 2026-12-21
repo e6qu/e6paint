@@ -114,7 +114,7 @@ Run the pair of commands for your client in the same shell.
 | --- | --- | --- |
 | [Codex](https://developers.openai.com/codex/mcp) | `codex mcp add e6paint -- "$server"` | `codex mcp get e6paint` |
 | [Claude Code](https://code.claude.com/docs/en/mcp) | `claude mcp add --scope user --transport stdio e6paint -- "$server"` | `claude mcp list` |
-| [OpenCode 2](https://opencode.ai/docs/mcp-servers/#local) | `opencode mcp add --global e6paint -- "$server"` | `opencode mcp list` |
+| [OpenCode 2](https://opencode.ai/docs/mcp-servers/#local) | `opencode mcp add --global e6paint -- "$server"` | `opencode debug config` shows `e6paint` under `mcp.servers` |
 | [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md) | `pi mcp add e6paint -- "$server"` | `pi mcp list` |
 
 Open a new agent session and ask it to call `board_read` on E6Paint. The

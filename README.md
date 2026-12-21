@@ -97,8 +97,11 @@ separately. [Deployment instructions](deploy/README.md) ·
 ## License
 
 AGPL-3.0-or-later, verbatim [LICENSE](LICENSE). The board controls use original vector icons.
-PNG export uses egui's [Ubuntu Light](https://github.com/emilk/egui/blob/7c0b40402271e8d40cda69f87cf3c2617c2e4382/crates/epaint_default_fonts/fonts/Ubuntu-Light.ttf)
-under the [Ubuntu Font Licence 1.0](https://github.com/emilk/egui/blob/7c0b40402271e8d40cda69f87cf3c2617c2e4382/crates/epaint_default_fonts/fonts/UFL.txt).
+The export renderer uses [Ubuntu Light](https://raw.githubusercontent.com/emilk/egui/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/epaint_default_fonts/fonts/Ubuntu-Light.ttf)
+and [Hack Regular](https://raw.githubusercontent.com/emilk/egui/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/epaint_default_fonts/fonts/Hack-Regular.ttf)
+from `epaint_default_fonts` 0.38.0.
+[Ubuntu font license](https://raw.githubusercontent.com/emilk/egui/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/epaint_default_fonts/fonts/UFL.txt) ·
+[Hack font license](https://raw.githubusercontent.com/emilk/egui/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/epaint_default_fonts/fonts/Hack-Regular.txt)
 Vendor icon sets stay user-loaded.
 
 Copyright (c) 2026 Adrian Mârza and e6paint contributors
