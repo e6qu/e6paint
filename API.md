@@ -186,7 +186,7 @@ Set `scope` to choose what to export. The whole board is the default.
 | Shapes by ID or exact name | `svg`, `png`, `pdf` | `{"kind":"elements","ids":[7,"@diagram"]}` |
 | Group by a member's ID or exact name | `svg`, `png`, `pdf` | `{"kind":"group","member":7}` |
 | Scene frame | `svg`, `png`, `pdf`, `html` | `{"kind":"scene","id":7}` |
-| Presentation identified by any visible member slide | `pdf`, `png_zip` | `{"kind":"presentation","slide":7}` |
+| Presentation identified by a member slide | `pdf`, `png_zip` | `{"kind":"presentation","slide":7}` |
 
 Scene exports crop to the authored frame. Presentation exports keep deck order
 and skip hidden slides. See the [editor export guide](UX.md#save-and-export).

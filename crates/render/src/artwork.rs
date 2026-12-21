@@ -135,7 +135,7 @@ mod tests {
         assert_eq!(zip.len(), 2);
         for (index, width) in [320, 160].into_iter().enumerate() {
             let mut file = zip.by_index(index)?;
-            assert_eq!(file.name(), format!("slide-{:03}.png", index + 1));
+            assert_eq!(file.name()?, format!("slide-{:03}.png", index + 1));
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes)?;
             let png = resvg::tiny_skia::Pixmap::decode_png(&bytes)?;

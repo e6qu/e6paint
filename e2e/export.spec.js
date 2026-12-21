@@ -19,6 +19,9 @@ const modKey = isMac ? "Meta" : "Control";
 const test = base.test.extend({
   browser: async ({ playwright }, use) => {
     const instance = await playwright.chromium.launch({
+      args: process.env.E6PAINT_RELEASE_E2E === "1"
+        ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+        : [],
     });
     await use(instance);
     await instance.close();

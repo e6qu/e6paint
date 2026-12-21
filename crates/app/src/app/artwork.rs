@@ -138,9 +138,15 @@ impl BoardApi {
                 )
             }
             ExportScope::Presentation { slide } => {
-                let frame = self.export_frame(slide.resolve(self)?)?;
+                let frame = self.element(slide.resolve(self)?)?;
+                if frame.kind != ElementKind::Frame {
+                    return Err("Choose a slide in the presentation to export".into());
+                }
                 let key = story_key(&frame).ok_or("The scene is not part of a presentation")?;
                 let frames = self.frames_in_deck(Some(&key));
+                if frames.is_empty() {
+                    return Err("The presentation has no visible slides".into());
+                }
                 let elements = self.doc.elements();
                 let pages = frames
                     .iter()
@@ -290,7 +296,7 @@ mod tests {
         let frame = board
             .doc
             .insert_element(
-                &ElementSpec::simple(ElementKind::Frame, at(0., 160.), 0)
+                &ElementSpec::simple(ElementKind::Frame, at(0., 320.), 0)
                     .with_text("<Overview>".into(), 14.),
             )
             .map_err(api::error)?;
@@ -298,14 +304,14 @@ mod tests {
             board
                 .doc
                 .insert_element(
-                    &ElementSpec::simple(ElementKind::Rect, at(x, 35.), 0xffe6ffac)
+                    &ElementSpec::simple(ElementKind::Rect, at(x, 120.), 0xffe6ffac)
                         .with_text(label.into(), 12.),
                 )
                 .map_err(api::error)
         };
         let first = shape(10., "first")?;
-        let sibling = shape(100., "sibling")?;
-        shape(300., "other scene")?;
+        let sibling = shape(160., "sibling")?;
+        shape(450., "other scene")?;
         board.doc.group(&[first, sibling]).map_err(api::error)?;
         board.selection.set([first]);
         let selection = board.export_result(ExportScope::Selection, ExportFormat::Svg)?;
@@ -326,7 +332,7 @@ mod tests {
         let html = scene["html"].as_str().ok_or("Missing HTML")?;
         assert!(html.starts_with("<!doctype html>"));
         assert!(html.contains("&lt;Overview&gt;"));
-        assert!(html.contains(r#"viewBox="0 0 160 60""#));
+        assert!(html.contains(r#"viewBox="0 0 320 60""#));
         assert!(!html.contains("<script") && !html.contains("other scene"));
         Ok(())
     }

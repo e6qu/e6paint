@@ -87,7 +87,15 @@ monitor_port=$("$engine" port "$prefix-relay" 8481/tcp | cut -d: -f2)
 observation="http://127.0.0.1:$monitor_port/monitoring/observation"
 test "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$observation")" = 401
 curl -fsS --max-time 5 -H "Authorization: Bearer $monitor_token" "$observation" |
-    python3 -c 'import json,sys; body=json.load(sys.stdin); sys.exit(not (body["schema_version"] == "e6qu.monitoring/v2" and body["resources"][0]["metrics"][0]["value"] == 1))'
+    python3 -c '
+import json
+import sys
+
+body = json.load(sys.stdin)
+schema_ok = body["schema_version"] == "e6qu.monitoring/v2"
+room_count = body["resources"][0]["metrics"][0]["value"]
+sys.exit(not (schema_ok and room_count == 1))
+'
 
 websocket() {
     python3 - "$1" "$room_id" "$token" <<'PY'
