@@ -114,6 +114,21 @@ test("a device receives pixels and captions, then stops on command", async ({pag
     }
   });
   await start(page);
+  await page.evaluate(() => {
+    const projection = window.e6Projection;
+    const {ready, publish} = projection;
+    window.readyFrames = 0;
+    window.projectedFrames = 0;
+    projection.ready = (...args) => {
+      const session = ready(...args);
+      if (session) window.readyFrames += 1;
+      return session;
+    };
+    projection.publish = (...args) => {
+      window.projectedFrames += 1;
+      return publish(...args);
+    };
+  });
   expect(await send(page, {op:"projection", action:"choose"})).toEqual({projection:"choosing"});
   await page.getByRole("button", {name:/TV or projector/}).click();
   const receiver = page.frameLocator("iframe");
@@ -121,6 +136,10 @@ test("a device receives pixels and captions, then stops on command", async ({pag
   await expect.poll(() => status(page)).toBe("device");
   const before = await sample(receiver.locator("canvas"));
   expect(await page.evaluate(() => window.chunks)).toBeGreaterThan(1);
+  expect(await receiver.locator("canvas").evaluate(canvas => canvas.width)).toBeLessThanOrEqual(1360);
+  const counts = await page.evaluate(() => ({ready:window.readyFrames, sent:window.projectedFrames}));
+  await expect.poll(() => page.evaluate(() => window.readyFrames)).toBeGreaterThan(counts.ready + 2);
+  expect(await page.evaluate(() => window.projectedFrames)).toBe(counts.sent);
   // Suspend editor paints exactly as a hidden tab does. The sender must
   // still advance the actual clock and respond to transport commands.
   await page.evaluate(() => {

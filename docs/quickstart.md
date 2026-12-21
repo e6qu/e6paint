@@ -62,6 +62,6 @@ to change playback order. [Arrange slides and play a presentation](../UX.md#buil
   copies the practice scene into the board you opened the tutorial from.
 - [Create *First draft* from the CLI](../README.md#cli) and inspect a PNG.
   The example starts a separate board. To let an agent work on it too,
-  follow [shared MCP setup](../MCP.md#shared-board-in-codex).
+  follow [shared MCP setup](../MCP.md#shared-board).
 
 [Board guide](../UX.md) · [Terminology](terminology.md) · [All guides](../README.md)

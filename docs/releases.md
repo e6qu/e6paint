@@ -1,8 +1,8 @@
 # Install E6Paint
 
-Download a native archive and `SHA256SUMS` from the same
-[GitHub release](https://github.com/e6qu/e6paint/releases/latest). Choose the
-archive for the executable you want. Each tool can be downloaded on its own.
+Choose an archive from the [latest GitHub release](https://github.com/e6qu/e6paint/releases/latest).
+Verify it against the release's SHA-256 checksums before extracting. You can
+copy the matching checksum from the release notes or download `SHA256SUMS`.
 
 | What you want | Archive prefix | Executable |
 | --- | --- | --- |
@@ -87,26 +87,40 @@ cd e6paint-v1.2.3
 
 ## CLI and MCP
 
-- Run `./e6paint-cli --help` or `.\e6paint-cli.exe --help` to see CLI commands.
-  Run `e6paint-cli serve` to start a local headless board or `e6paint --api`
-  to open the editor with its local HTTP interface. Follow the
-  [CLI walkthrough](https://github.com/e6qu/e6paint#cli) for token setup and
-  example commands.
-- For a private MCP board, give the client the absolute path to
-  `e6paint-mcp` and leave the argument list empty. Run `e6paint-mcp --version`
-  once to verify the executable launches and handle any first-run prompt.
-  For Codex, run one of these commands from the extracted directory.
+Run `./e6paint-cli --help` or `.\e6paint-cli.exe --help` to list commands.
+Use `e6paint-cli serve` for a headless board or `e6paint --api` for the
+desktop editor with its local HTTP interface. [CLI walkthrough](../README.md#cli)
 
-  ```sh
-  codex mcp add e6paint -- "$PWD/e6paint-mcp"
-  ```
+### Connect an agent
 
-  ```powershell
-  codex mcp add e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path
-  ```
+Extract the `e6paint-mcp` archive. From the extracted directory, set the
+absolute path and check that the binary launches.
 
-  Add `--connect` when you want the MCP process to use an existing local
-  board host. See the [MCP guide](https://github.com/e6qu/e6paint/blob/main/MCP.md).
+```sh
+server="$PWD/e6paint-mcp"
+"$server" --version
+```
+
+In Windows PowerShell, use the `.exe` path.
+
+```powershell
+$server = (Resolve-Path .\e6paint-mcp.exe).Path
+& $server --version
+```
+
+Run the pair of commands for your client in the same shell.
+
+| Client | Register the server | Check the registration |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/mcp) | `codex mcp add e6paint -- "$server"` | `codex mcp get e6paint` |
+| [Claude Code](https://code.claude.com/docs/en/mcp) | `claude mcp add --scope user --transport stdio e6paint -- "$server"` | `claude mcp list` |
+| [OpenCode 2](https://opencode.ai/docs/mcp-servers/#local) | `opencode mcp add --global e6paint -- "$server"` | `opencode mcp list` |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md) | `pi mcp add e6paint -- "$server"` | `pi mcp list` |
+
+Open a new agent session and ask it to call `board_read` on E6Paint. The
+client starts a private board over standard input and output. For a saved
+board or edits shared with the desktop, browser, or CLI, see the
+[MCP guide and agent skill](../MCP.md#protocol-and-documentation).
 
 ## Containers
 
@@ -119,5 +133,7 @@ to select a single image.
 | Web | `ghcr.io/e6qu/e6paint-web:v1.2.3` | `ghcr.io/e6qu/e6paint-web:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-web:v1.2.3-arm64` |
 | Relay | `ghcr.io/e6qu/e6paint-relay:v1.2.3` | `ghcr.io/e6qu/e6paint-relay:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-relay:v1.2.3-arm64` |
 
-The [deployment guide](https://github.com/e6qu/e6paint/tree/main/deploy) covers
+The [deployment guide](../deploy/README.md) covers
 volumes, environment variables, and how the images work together.
+
+[Quickstart](quickstart.md) · [All guides](../README.md#pick-a-guide)

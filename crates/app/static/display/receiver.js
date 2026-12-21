@@ -50,6 +50,8 @@ async function device() {
         list.addEventListener("connectionavailable", e => resolve(e.connection), {once:true});
     });
     link.binaryType = "arraybuffer";
+    const context = screenCanvas.getContext("2d", {alpha:false});
+    if (!context) throw new Error("Cannot draw the projected image.");
     let packet = null;
     // The connection can complete before either document attaches its handlers.
     // Announce readiness as well as answering the controller's initial greeting.
@@ -83,9 +85,9 @@ async function device() {
                     screenCanvas.width = frame.width;
                     screenCanvas.height = frame.height;
                 }
-                screenCanvas.getContext("2d", {alpha:false}).drawImage(frame,0,0);
-                notice.textContent = "";
-                caption.textContent = nextCaption;
+                context.drawImage(frame, 0, 0);
+                if (notice.textContent) notice.textContent = "";
+                if (caption.textContent !== nextCaption) caption.textContent = nextCaption;
                 link.send("painted");
             } finally { frame.close(); }
         } catch (e) {

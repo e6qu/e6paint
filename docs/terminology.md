@@ -61,7 +61,7 @@ read. Renaming the reference changes how you address the sticky.
 | Projection | A second view for an audience. The presenter controls the board. [Project to a display](../UX.md#project-to-a-tv-or-second-display) |
 | Host | The process or tab that owns a live board. A headless host runs without a window. |
 | API and command | The board's programming interface and one request to it. An operation such as `create` specifies what to do. |
-| CLI | The command-line interface of `e6-app`. Run a subcommand such as `read` to control a host. [CLI example](../README.md#cli) |
+| CLI | The `e6paint-cli` executable. Run a subcommand such as `read` to control a host. [CLI example](../README.md#cli) |
 | MCP | Model Context Protocol. Clients call named tools such as `board_read` or submit a command to `board_command`. [Connect a client](../MCP.md) |
 | stdio and Streamable HTTP | Two ways to carry MCP messages. A client starts a process for stdio. HTTP clients connect to an existing listener at `/mcp`. |
 | Bridge | A local host that forwards commands to a browser tab you explicitly attach. [Attach a tab](../API.md#connect-a-local-web-board) |

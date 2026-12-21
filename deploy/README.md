@@ -1,5 +1,7 @@
 # Deploy e6paint
 
+[Release images](../docs/releases.md#containers) · [System architecture](../DESIGN.md#4-system-architecture) · [Multiplayer netcode](../DESIGN.md#9-collaboration) · [Security](../SECURITY.md)
+
 | Target | Web editor | Multiplayer relay |
 | --- | --- | --- |
 | [AWS ECS](#aws-ecs) | Fargate behind an HTTPS load balancer | Optional single ECS task on a designated EC2 instance with a retained EBS volume, or an external relay |

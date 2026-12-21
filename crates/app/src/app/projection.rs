@@ -3,13 +3,27 @@
 use super::HudCommand;
 
 #[cfg(target_arch = "wasm32")]
+use super::{Camera, Element, Size, capture};
+
+#[cfg(target_arch = "wasm32")]
+pub(super) struct Frame {
+    session: u32,
+    viewport: Size,
+    camera: Camera,
+    dark: bool,
+    shear: f32,
+    caption: String,
+    elements: Vec<Element>,
+}
+
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = e6Projection)]
 extern "C" {
     #[wasm_bindgen::prelude::wasm_bindgen(catch,js_name=choose)]
     fn choose(presenting: bool, dark: bool) -> Result<(), wasm_bindgen::JsValue>;
     #[wasm_bindgen::prelude::wasm_bindgen(catch)]
     fn stop() -> Result<(), wasm_bindgen::JsValue>;
-    pub(super) fn ready(presenting: bool) -> bool;
+    pub(super) fn ready(presenting: bool) -> u32;
     pub(super) fn publish(svg: &str, caption: &str);
     pub(super) fn failed(error: &str);
 }
@@ -69,8 +83,12 @@ impl super::E6App {
                     return;
                 }
                 api.tick();
-                if ready(api.present.is_some()) {
-                    api.project_frame(api.viewport_svg());
+                let session = ready(api.present.is_some());
+                if session != 0 {
+                    match api.painted_viewport(api.doc.elements()) {
+                        Ok(elements) => api.project_frame(session, api.last_viewport, &elements),
+                        Err(message) => failed(&message),
+                    }
                 }
             }
         });
@@ -80,14 +98,42 @@ impl super::E6App {
 
 #[cfg(target_arch = "wasm32")]
 impl super::BoardApi {
-    pub(super) fn project_frame(&self, svg: Result<String, String>) {
+    pub(super) fn project_frame(&mut self, session: u32, viewport: Size, elements: &[Element]) {
         let caption = self
             .animation
             .as_ref()
             .and_then(|a| a.clip.caption(a.ms))
             .unwrap_or_default();
+        let dark = self.chrome.dark;
+        if self.projected_frame.as_ref().is_some_and(|last| {
+            last.session == session
+                && last.viewport == viewport
+                && last.camera == self.camera
+                && last.dark == dark
+                && last.shear == self.shear
+                && last.caption == caption
+                && last.elements.as_slice() == elements
+        }) {
+            return;
+        }
+        let svg = capture::encode_display_images(std::borrow::Cow::Borrowed(elements)).and_then(
+            |layers| {
+                e6_render::skewed_viewport_svg(&layers, &self.camera, viewport, dark, self.shear)
+            },
+        );
         match svg {
-            Ok(svg) => publish(&svg, caption),
+            Ok(svg) => {
+                publish(&svg, caption);
+                self.projected_frame = Some(Frame {
+                    session,
+                    viewport,
+                    camera: self.camera,
+                    dark,
+                    shear: self.shear,
+                    caption: caption.to_owned(),
+                    elements: elements.to_vec(),
+                });
+            }
             Err(message) => failed(&message),
         }
     }

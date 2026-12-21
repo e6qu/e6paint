@@ -318,6 +318,8 @@ pub struct BoardApi {
     fitted: bool,
     template_fit: Option<(Aabb, Camera)>,
     chrome: Chrome,
+    #[cfg(target_arch = "wasm32")]
+    projected_frame: Option<projection::Frame>,
     last_preferences: Option<preferences::Preferences>,
     previous_view: Option<Camera>,
     /// Canvas viewport in physical pixels, remembered for present-mode fitting.
@@ -503,6 +505,8 @@ impl BoardApi {
             fitted: false,
             template_fit: None,
             chrome: Chrome::default(),
+            #[cfg(target_arch = "wasm32")]
+            projected_frame: None,
             last_preferences: Some(preferences::Preferences::default()),
             previous_view: None,
             last_viewport: Size::new(1280., 800.),
@@ -4454,21 +4458,15 @@ impl BoardApi {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        if self.chrome.projecting && projection::ready(self.present.is_some()) {
-            let result = if let Some(message) = error {
-                Err(message)
-            } else {
-                capture::encode_display_images(Cow::Borrowed(elements)).and_then(|elements| {
-                    e6_render::skewed_viewport_svg(
-                        &elements,
-                        &self.camera,
-                        size,
-                        self.chrome.dark,
-                        self.shear,
-                    )
-                })
-            };
-            self.project_frame(result);
+        if self.chrome.projecting {
+            let session = projection::ready(self.present.is_some());
+            if session != 0 {
+                if let Some(message) = &error {
+                    projection::failed(message);
+                } else {
+                    self.project_frame(session, size, elements);
+                }
+            }
         }
         #[cfg(target_arch = "wasm32")]
         let visible = renderer.paint(
@@ -4841,6 +4839,9 @@ impl eframe::App for E6App {
         #[cfg(target_arch = "wasm32")]
         {
             self.api.chrome.projecting = projection::active();
+            if !self.api.chrome.projecting {
+                self.api.projected_frame = None;
+            }
             self.api.chrome.system_reduced_motion = preferences::prefers_reduced_motion();
         }
         self.api.board_ui(ui, &self.renderer);

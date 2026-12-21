@@ -2,58 +2,33 @@
 
 [![CI](https://github.com/e6qu/e6paint/actions/workflows/ci.yml/badge.svg)](https://github.com/e6qu/e6paint/actions/workflows/ci.yml)
 
-Draw diagrams, run a workshop or turn an infinite whiteboard into a zoomable
-presentation. Use the editor in a browser with WebGL 2 or on your desktop.
-You can also edit a board from the command line, an HTTP client or an AI agent.
+Draw diagrams, run a workshop, or turn a whiteboard into a zoomable presentation.
+Edit in the browser or desktop app, or work on a board through the CLI, HTTP, or MCP.
 
-**[Open the board](https://e6qu.github.io/e6paint/)** · [Quickstart](docs/quickstart.md) · [Board guide](UX.md) · [Terminology](docs/terminology.md)
+**[Try it on GitHub Pages](https://e6qu.github.io/e6paint/)** · [Download](docs/releases.md) · [Quickstart](docs/quickstart.md) · [Board guide](UX.md)
 
-[Desktop downloads and first-run instructions](docs/releases.md)
+[![The E6Paint editor showing the Sprint retrospective board](docs/images/editor.png)](https://e6qu.github.io/e6paint/)
 
-## Quick start
+## Pick a guide
 
-- **Draw** — Press N and click to place a blank sticky note. Double-click to
-  add text. Press S to draw a shape and drag a violet dot to connect it.
-- **Present** — Try [the template gallery](https://e6qu.github.io/e6paint/?demo=1)
-  and press Play on a presentation. Choose **Edit slide** to open an editable
-  copy that saves on this device. To add the template to an existing board,
-  open **Templates** from that board.
-- **Paint with code** — Play [Shader Lab](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/1)
-  for 20 linked effects. Jump to [Fire](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/4),
-  [Ink](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/5),
-  [Fog](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/6)
-  [Terrain](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/7),
-  [Kaleido](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/13)
-  or [Tunnel](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/20).
-  Open **Shader code** during playback to try a formula, or **Edit code** to save changes.
-  Use **Animation → Code → + Shader** to [animate a shape you draw](ANIMATION.md#fragment-shaders).
-- **Explore** — [Planets: Extended Edition](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/1)
-  runs for 24 minutes 50 seconds. Press Space to start. Follow the clocks, fuel
-  and mass through 20 landings and a Venus balloon flight. The [mission notes](docs/planets.md)
-  link to the route, sunsets and [archive observations](docs/flight-images.md).
-- **Animate** — [Start the interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1)
-  or choose **Tutorial** at the top left of the board.
-  Build a scene from scratch, then
-  make it move. Pause the example and drag a shape to set a position key in your script.
-  [Follow the lessons](TUTORIAL.md) or [look up an instruction](ANIMATION.md#reference).
+| If you want to | Start here |
+| --- | --- |
+| Draw, present, share, or export | [Quickstart](docs/quickstart.md) · [Board guide](UX.md) · [Terminology](docs/terminology.md) |
+| Learn animation or explore examples | [Interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Lessons](TUTORIAL.md) · [Animation reference](ANIMATION.md) |
+| Install the editor or automate a board | [Release downloads](docs/releases.md) · [CLI and API](API.md) · [MCP guide](MCP.md) · [Agent skill](.agents/skills/e6paint/SKILL.md) |
+| Run a relay or understand multiplayer | [Deployment](deploy/README.md) · [Netcode](DESIGN.md#9-collaboration) · [Security](SECURITY.md) |
+| Contribute | [Developer setup](CONTRIBUTING.md) · [Architecture](DESIGN.md) · [Lean and TLA+ checks](CONTRIBUTING.md#formal-verification-for-recovery-and-data-integrity) |
 
-The editor saves your local board on this device. Use **Main menu → Save board
-file** for an editable `.e6p` copy, **Open board file** to load it, or **Upload
-image** to add a PNG or JPEG. [Board files and images](UX.md#save-and-export)
+## Explore the demos
 
-To work together, [create a room](UX.md#share-a-board-or-a-view).
+- [Template gallery](https://e6qu.github.io/e6paint/?demo=1) for editable boards and presentations. Select **Edit slide** to save an editable copy on this device.
+- [Shader Lab](https://e6qu.github.io/e6paint/?demo=1#demo/shader-lab/iris/slide/1) for 20 animated effects. Open **Shader code** to try a formula. [Fragment shader reference](ANIMATION.md#fragment-shaders)
+- [Planets: Extended Edition](https://e6qu.github.io/e6paint/?demo=1#demo/planets/iris/slide/1) for 20 landings and a Venus balloon flight. [Mission notes](docs/planets.md) · [Archive observations](docs/flight-images.md)
 
 ## Board API, CLI and MCP
 
-Download the separate CLI and MCP executables from the
-[release archives](docs/releases.md). Substitute their paths in the examples.
-To build the editor and both tools from source, run
-this command from the repository root after installing
-[the build prerequisites](CONTRIBUTING.md#prerequisites).
-
-```sh
-cargo build --locked -p e6-app --features native-tools --bins
-```
+Install the [released executables](docs/releases.md) or [build from source](CONTRIBUTING.md#run-the-app).
+The examples below use the executables on your PATH.
 
 ### CLI
 
@@ -62,50 +37,30 @@ Keep this shell open so the CLI inherits the same token.
 
 ```sh
 export E6PAINT_API_TOKEN="$(openssl rand -hex 32)"
-target/debug/e6paint-cli serve &
+e6paint-cli serve &
 host=$!
 ```
 
 Once the host is listening, place a sticky, label it by name and save a PNG.
 
 ```sh
-target/debug/e6paint-cli create '{"name":"idea","kind":"Sticky","bounds":{"min":{"x":80,"y":40},"max":{"x":260,"y":220}}}'
-target/debug/e6paint-cli label '{"id":"@idea","text":"First draft"}'
-target/debug/e6paint-cli read
-target/debug/e6paint-cli screenshot board.png
+e6paint-cli create '{"name":"idea","kind":"Sticky","bounds":{"min":{"x":80,"y":40},"max":{"x":260,"y":220}}}'
+e6paint-cli label '{"id":"@idea","text":"First draft"}'
+e6paint-cli read
+e6paint-cli screenshot board.png
 ```
 
-Open `board.png` to check the result. Run `target/debug/e6paint-cli --help` to
-list operations, `target/debug/e6paint-cli create --help` for one input schema
-or `target/debug/e6paint-cli guide api` for the full reference. Use `kill "$host"`
-when finished. To see edits in a desktop window, start `target/debug/e6-app --api`
+Open `board.png` to check the result. Run `e6paint-cli --help` to
+list operations, `e6paint-cli create --help` for one input schema
+or `e6paint-cli guide api` for the full reference. Use `kill "$host"`
+when finished. To see edits in a desktop window, start `e6paint --api`
 in place of `serve`. See [host options and persistence](API.md#choose-a-host).
 
 ### MCP
 
-Choose one connection for your Model Context Protocol (MCP) client.
-
-**Private board over stdio** — Let the client start its own board. In Codex,
-register the binary from the repository root and start a new session.
-
-```sh
-codex mcp add e6paint -- "$PWD/target/debug/e6paint-mcp"
-```
-
-**Shared board over Streamable HTTP** — To work on the same board as the CLI,
-keep the host above running. Register it and launch Codex in that shell.
-
-```sh
-codex mcp add e6paint --url http://127.0.0.1:7456/mcp --bearer-token-env-var E6PAINT_API_TOKEN
-codex
-```
-
-Check `/mcp` and ask *“Use e6paint to draw a yellow circle and show me a
-screenshot.”* The agent can inspect the PNG and continue editing. Only connect
-trusted clients. They can change, export or reset the board.
-
-See [MCP setup](MCP.md) for other clients, switching connections, saving a
-private board, attaching a local browser, `e6paint-mcp --connect` and troubleshooting.
+Connect Codex, Claude Code, OpenCode, or Pi to a private board using the
+[release setup](docs/releases.md#connect-an-agent). To share your desktop or
+headless board with the agent, follow the [shared board guide](MCP.md#shared-board).
 
 ### API
 
@@ -118,7 +73,7 @@ curl --fail-with-body http://127.0.0.1:7456/api/v1/command \
   -H 'Content-Type: application/json' -d '{"op":"read"}'
 ```
 
-| Task | CLI after `e6-app` | MCP tool | JSON command for HTTP or `board_command` |
+| Task | CLI after `e6paint-cli` | MCP tool | JSON command for HTTP or `board_command` |
 | --- | --- | --- | --- |
 | Inspect the board | `read` | `board_read` | `{"op":"read"}` |
 | Find a named object | `search '{"query":"@idea"}'` | `board_search` | `{"op":"search","query":"@idea"}` |

@@ -213,7 +213,7 @@ jobs:
       - run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Exercise browser artwork export from the release build
+      - name: Exercise browser export and projection from the release build
         run: |
           chmod +x target/release/e6-relay
           python3 -m http.server 4173 --bind 127.0.0.1 --directory crates/app/dist > target/web.log 2>&1 &
@@ -235,6 +235,11 @@ jobs:
           done
           if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
             npx playwright test e2e/export.spec.js --grep 'exports scoped artwork'; then
+            cat target/web.log target/relay.log
+            exit 1
+          fi
+          if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
+            xvfb-run -a npx playwright test e2e/projection.spec.js; then
             cat target/web.log target/relay.log
             exit 1
           fi
@@ -363,7 +368,13 @@ jobs:
           archives+=("e6paint-$GITHUB_REF_NAME-web.zip")
           sha256sum "${archives[@]}" > SHA256SUMS
           guide="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/releases.md"
+          {
+            printf '[Installation guide](%s) · [MCP setup for Codex, Claude Code, OpenCode, and Pi](%s#connect-an-agent)\n\n' "$guide" "$guide"
+            printf '## SHA-256 checksums\n\n```text\n'
+            cat SHA256SUMS
+            printf '```\n'
+          } > release-notes.md
           gh release create "$GITHUB_REF_NAME" "${archives[@]}" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "E6Paint $GITHUB_REF_NAME" \
-            --notes "The desktop editor, CLI, and MCP server each have their own downloads. See the [installation guide]($guide) for first-run steps and container tags." \
+            --notes-file release-notes.md \
             --generate-notes
