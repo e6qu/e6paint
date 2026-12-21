@@ -8,6 +8,8 @@ You can also edit a board from the command line, an HTTP client or an AI agent.
 
 **[Open the board](https://e6qu.github.io/e6paint/)** · [Quickstart](docs/quickstart.md) · [Board guide](UX.md) · [Terminology](docs/terminology.md)
 
+[Desktop downloads and first-run instructions](docs/releases.md)
+
 ## Quick start
 
 - **Draw** — Press N and click to place a blank sticky note. Double-click to
@@ -43,9 +45,10 @@ To work together, [create a room](UX.md#share-a-board-or-a-view).
 
 ## Board API, CLI and MCP
 
-Build the native executable once from the repository root with
-[rustup](https://rustup.rs/) installed. The examples use a macOS or Linux shell.
-See [build prerequisites](CONTRIBUTING.md#prerequisites) for setup.
+Use the executable from a [release archive](docs/releases.md), substituting its
+path for `target/debug/e6-app` in the examples. To build it from source, run
+this command from the repository root after installing
+[the build prerequisites](CONTRIBUTING.md#prerequisites).
 
 ```sh
 cargo build --locked -p e6-app

@@ -4,6 +4,18 @@ Read the [operating contract](AGENTS.md) and [architecture](DESIGN.md) before
 changing code. Use [private reporting](SECURITY.md) for security issues.
 For a first tour of the editor, follow the [quickstart](docs/quickstart.md).
 
+## Publish a release
+
+Set `[workspace.package].version` in `Cargo.toml`, refresh `Cargo.lock` with
+`cargo metadata --format-version 1`, and merge the version change
+after CI passes. Push a matching `vMAJOR.MINOR.PATCH` tag from `main` to run
+the release workflow. The tag must match the workspace version exactly.
+
+The workflow builds and checks native archives on macOS, Windows, and Linux
+for AMD64 and ARM64. It publishes the web and relay images to GHCR and creates
+a GitHub release with the native archives, static web bundle, and checksums.
+The [release guide](docs/releases.md) lists the archive names and image tags.
+
 ## Prerequisites
 
 These instructions use a macOS or Linux shell. After cloning, run commands
