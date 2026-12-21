@@ -43,6 +43,8 @@ flowchart TB
 | `PORT` | Web image port, normally `8080`. Cloud Run supplies this variable. |
 | `E6PAINT_RELAY_ADDR` | `127.0.0.1:8480` for the native binary, `0.0.0.0:8480` in the image. |
 | `E6PAINT_RELAY_DB` | `./e6paint-relay.db` for the native binary. The image entrypoint uses `/var/lib/e6paint/relay.db`. |
+| `E6PAINT_MONITORING_ADDR` | Optional second listener for `GET /monitoring/observation`. Bind it on the internal network and route that path over HTTPS. |
+| `E6PAINT_MONITORING_TOKEN` | Required with the monitoring listener. Supply a separate bearer credential of at least 32 characters through runtime secrets. |
 | `E6PAINT_COMPACT_EVERY` | `500` committed batches per room checkpoint threshold. |
 
 The relay image runs as UID and GID 10001. Give that account write access to
@@ -70,9 +72,18 @@ editor itself opens at `/`. Signed-in users can save one board per account,
 download it as an `.e6p` file, and use room invitations. The account snapshot
 shares the relay database and is covered by its backup and restore commands.
 
+The monitoring listener serves the `e6qu.monitoring/v2` observation contract.
+It checks the live SQLite database and reports aggregate stored-room and
+account-board counts. Register its HTTPS URL and its bearer credential with
+Shauth. The listener serves only observations.
+
 ## Build the images
 
-The `main` release workflow publishes `e6paint-web` and `e6paint-relay` to GitHub Container Registry with a 12-character commit tag. Each tag supports `linux/amd64` and `linux/arm64`. Both images pass the deployment smoke test on native runners before the workflow publishes their release manifests.
+The deployment workflow publishes `e6paint-web` and `e6paint-relay` to
+GitHub Container Registry with 12-character commit tags from `main` and
+version tags from GitHub releases. Each manifest includes `linux/amd64`
+and `linux/arm64`. Both images pass a smoke test on native runners
+before publication. See the [release tag convention](../docs/releases.md#containers).
 
 For a local build, build the web distribution and a Linux relay binary on a Linux host or runner matching the target architecture. Use Linux AMD64 for the cloud examples.
 

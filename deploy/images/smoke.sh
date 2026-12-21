@@ -10,6 +10,7 @@ web_image="$1"
 relay_image="$2"
 engine="${E6PAINT_CONTAINER_ENGINE:-docker}"
 prefix="e6paint-smoke-$$"
+monitor_token="local-container-smoke-monitoring-token"
 
 cleanup() {
     "$engine" rm -f "$prefix-web" "$prefix-external" "$prefix-relay" "$prefix-invalid" \
@@ -47,6 +48,8 @@ expect_relay_failure 'Relay storage is missing its .e6paint-volume marker' \
     -e E6PAINT_REQUIRE_VOLUME_MARKER=1 --mount "type=volume,source=$prefix,target=/var/lib/e6paint"
 
 "$engine" run -d --name "$prefix-relay" --network "$prefix" --network-alias relay \
+    -p 127.0.0.1::8481 -e E6PAINT_MONITORING_ADDR=0.0.0.0:8481 \
+    -e "E6PAINT_MONITORING_TOKEN=$monitor_token" \
     --mount "type=volume,source=$prefix,target=/var/lib/e6paint" "$relay_image" >/dev/null
 "$engine" run -d --name "$prefix-web" --network "$prefix" -p 127.0.0.1::8080 \
     -e E6PAINT_PUBLIC_RELAY_URL=self -e E6PAINT_RELAY_UPSTREAM=http://relay:8480 "$web_image" >/dev/null
@@ -80,6 +83,19 @@ curl -fsS "$external_base/deployment.js" | grep -q 'relay: "https://relay.exampl
 room=$(curl -fsS -X POST "$base/rooms")
 room_id=$(printf '%s' "$room" | python3 -c 'import json,sys; print(json.load(sys.stdin)["room_id"])')
 token=$(printf '%s' "$room" | python3 -c 'import json,sys; print(json.load(sys.stdin)["read_token"])')
+monitor_port=$("$engine" port "$prefix-relay" 8481/tcp | cut -d: -f2)
+observation="http://127.0.0.1:$monitor_port/monitoring/observation"
+test "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$observation")" = 401
+curl -fsS --max-time 5 -H "Authorization: Bearer $monitor_token" "$observation" |
+    python3 -c '
+import json
+import sys
+
+body = json.load(sys.stdin)
+schema_ok = body["schema_version"] == "e6qu.monitoring/v2"
+room_count = body["resources"][0]["metrics"][0]["value"]
+sys.exit(not (schema_ok and room_count == 1))
+'
 
 websocket() {
     python3 - "$1" "$room_id" "$token" <<'PY'
@@ -130,7 +146,9 @@ wait_websocket() {
 
 websocket "$port"
 "$engine" exec "$prefix-relay" e6-relay backup /var/lib/e6paint/rooms.backup
-"$engine" restart "$prefix-relay" >/dev/null
+"$engine" stop --time 12 "$prefix-relay" >/dev/null
+test "$("$engine" inspect --format '{{.State.ExitCode}}' "$prefix-relay")" -eq 0
+"$engine" start "$prefix-relay" >/dev/null
 wait_websocket "$port"
 
 "$engine" volume create "$prefix-restored" >/dev/null
@@ -145,4 +163,4 @@ wait_websocket "$port"
 restored_port=$("$engine" port "$prefix-restored-web" 8080/tcp | cut -d: -f2)
 wait_http "http://127.0.0.1:$restored_port"
 wait_websocket "$restored_port"
-printf 'Web configuration, WebSocket upgrade, relay restart and backup recovery passed.\n'
+printf 'Web configuration, relay monitoring, WebSocket upgrade, restart and backup recovery passed.\n'

@@ -8,6 +8,34 @@ pub const ACCENT: Color32 = Color32::from_rgb(83, 70, 215);
 pub(super) const TINT: Color32 = Color32::from_rgb(236, 234, 255);
 const BORDER: Color32 = Color32::from_rgb(227, 229, 237);
 
+pub(super) fn artwork_menu(ui: &mut Ui, label: &str, target: ArtworkTarget, cmd: &mut HudCommand) {
+    let formats: &[(&str, ExportFormat)] = match target {
+        ArtworkTarget::Presentation(_) => &[
+            ("PDF", ExportFormat::Pdf),
+            ("PNGs (ZIP)", ExportFormat::PngZip),
+        ],
+        ArtworkTarget::Scene(_) => &[
+            ("SVG", ExportFormat::Svg),
+            ("PNG", ExportFormat::Png),
+            ("PDF", ExportFormat::Pdf),
+            ("Embedded HTML", ExportFormat::Html),
+        ],
+        _ => &[
+            ("SVG", ExportFormat::Svg),
+            ("PNG", ExportFormat::Png),
+            ("PDF", ExportFormat::Pdf),
+        ],
+    };
+    ui.menu_button(label, |ui| {
+        for &(name, format) in formats {
+            if ui.button(name).clicked() {
+                *cmd = HudCommand::ExportArtwork(target, format);
+                ui.close();
+            }
+        }
+    });
+}
+
 pub(super) fn rgb(c: u32) -> Color32 {
     let [a, r, g, b] = c.to_be_bytes();
     Color32::from_rgba_unmultiplied(r, g, b, a)
@@ -565,10 +593,34 @@ impl Chrome {
                         for (label, c) in [
                             ("SVG (cmd/ctrl+E)", HudCommand::ExportSvg),
                             ("PNG (cmd/ctrl+shift+E)", HudCommand::ExportPng),
+                            (
+                                "PDF",
+                                HudCommand::ExportArtwork(ArtworkTarget::Board, ExportFormat::Pdf),
+                            ),
                             ("JSON", HudCommand::ExportJson),
                         ] {
                             if ui.button(label).clicked() {
                                 cmd = c;
+                            }
+                        }
+                        if !view.selection.is_empty() {
+                            artwork_menu(ui, "Selection", ArtworkTarget::Selection, &mut cmd);
+                        }
+                        if view.selection.len() == 1
+                            && let Some(frame) = view.elements.iter().find(|e| {
+                                e.kind == ElementKind::Frame
+                                    && !e.hidden
+                                    && view.selection.contains(e.id)
+                            })
+                        {
+                            artwork_menu(ui, "Scene", ArtworkTarget::Scene(frame.id), &mut cmd);
+                            if e6_editor::catalog::story_key(frame).is_some() {
+                                artwork_menu(
+                                    ui,
+                                    "Presentation",
+                                    ArtworkTarget::Presentation(frame.id),
+                                    &mut cmd,
+                                );
                             }
                         }
                     });

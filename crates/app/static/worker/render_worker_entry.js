@@ -1,5 +1,5 @@
-// PNG rasterization worker: receives { svg, scale } jobs, replies with
-// { png: Uint8Array } or { error }. Built by the trunk pre-build hook
+// Receives {svg, scale} for PNG captures or {artwork: {format, pages, scale}}
+// for exports. Built by the trunk pre-build hook
 // (render_worker.js + render_worker_bg.wasm land in static/worker/).
 importScripts('./render_worker.js');
 
@@ -8,6 +8,12 @@ const queue = [];
 
 const handle = (job) => {
   try {
+    if (job.artwork) {
+      const {format, pages, scale} = job.artwork;
+      const bytes = wasm_bindgen.render_artwork(format, pages, scale);
+      self.postMessage({ bytes }, [bytes.buffer]);
+      return;
+    }
     const png = wasm_bindgen.rasterize_svg_png(job.svg, job.scale);
     self.postMessage({ png }, [png.buffer]);
   } catch (err) {

@@ -1,8 +1,4 @@
-//! PNG rasterization worker: runs [`e6_render::rasterize_svg_png`] off the
-//! main thread so exporting a dense board never freezes the page.
-//!
-//! Protocol (postMessage): `{ svg: string, scale: number }` in,
-//! `{ png: Uint8Array }` out on success, `{ error: string }` on failure.
+//! Render or package artwork without blocking the browser's main thread.
 
 use wasm_bindgen::prelude::*;
 
@@ -10,4 +6,20 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub fn rasterize_svg_png(svg: &str, scale: u32) -> Result<Vec<u8>, JsValue> {
     e6_render::rasterize_svg_png(svg, scale).map_err(|err| JsValue::from_str(&err))
+}
+
+#[wasm_bindgen]
+pub fn render_artwork(format: &str, pages: js_sys::Array, scale: u32) -> Result<Vec<u8>, JsValue> {
+    let pages: Vec<_> = pages
+        .iter()
+        .map(|page| page.as_string().ok_or("Expected SVG artwork"))
+        .collect::<Result<_, _>>()
+        .map_err(JsValue::from_str)?;
+    let result = match (format, pages.as_slice()) {
+        ("png", [svg]) => e6_render::rasterize_svg_png(svg, scale),
+        ("pdf", _) => e6_render::artwork::pages_pdf(&pages, scale),
+        ("png_zip", _) => e6_render::artwork::slides_zip(&pages, scale),
+        _ => Err("Invalid artwork format or page count".into()),
+    };
+    result.map_err(|error| JsValue::from_str(&error))
 }

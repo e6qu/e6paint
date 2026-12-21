@@ -4,17 +4,29 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use e6_editor::catalog::{Preset, Scheme, parent_of};
 use e6_editor::shortcut::ShortcutAction;
 use e6_scene::{Diagram, Pattern};
+pub use e6_ui::ExportFormat;
 use e6_ui::PenSettings;
 use serde_json::{Value, json};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExportFormat {
-    Json,
-    Svg,
-    Png,
-    Snapshot,
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ExportScope {
+    #[default]
+    Board,
+    Selection,
+    Elements {
+        ids: Vec<Target>,
+    },
+    Group {
+        member: Target,
+    },
+    Scene {
+        id: Target,
+    },
+    Presentation {
+        slide: Target,
+    },
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -44,7 +56,7 @@ impl From<ElementId> for Target {
 }
 
 impl Target {
-    fn resolve(self, board: &BoardApi) -> Result<ElementId, String> {
+    pub(super) fn resolve(self, board: &BoardApi) -> Result<ElementId, String> {
         match self {
             Self::Id(id) => Ok(id),
             Self::Reference(name) => board.doc.with_elements(|es| {
@@ -297,8 +309,14 @@ pub enum BoardCommand {
         #[serde(default)]
         expand: bool,
     },
-    /// Export the whole board as SVG, PNG, JSON or a native snapshot. Use screenshot for the current view.
-    Export { format: ExportFormat },
+    /// Export artwork from the board, selection, a scene, or an ordered presentation.
+    /// A presentation supports PDF and png_zip. A scene supports embedded HTML.
+    /// JSON and native snapshots require the whole board.
+    Export {
+        format: ExportFormat,
+        #[serde(default)]
+        scope: ExportScope,
+    },
     /// Replace the current local board with a base64-encoded .e6p file after confirmation.
     OpenBoard { base64: String, confirm: bool },
 }
@@ -538,6 +556,7 @@ impl BoardApi {
                 command: H::ExportJson,
             } => Export {
                 format: ExportFormat::Json,
+                scope: ExportScope::Board,
             },
             Toolbar {
                 command: H::ExportSvg,
@@ -546,6 +565,7 @@ impl BoardApi {
                 action: ShortcutAction::ExportSvg,
             } => Export {
                 format: ExportFormat::Svg,
+                scope: ExportScope::Board,
             },
             Toolbar {
                 command: H::ExportPng,
@@ -554,6 +574,7 @@ impl BoardApi {
                 action: ShortcutAction::ExportPng,
             } => Export {
                 format: ExportFormat::Png,
+                scope: ExportScope::Board,
             },
             Toolbar { command: H::Rename } => return Err("Use rename with a title".into()),
             #[cfg(not(target_arch = "wasm32"))]
@@ -934,28 +955,7 @@ impl BoardApi {
                 self.open_board_bytes(&bytes)?;
                 return Ok(json!({"title":self.doc.title()}));
             }
-            Export { format } => {
-                return Ok(match format {
-                    ExportFormat::Json => {
-                        serde_json::from_str(&self.doc.json_dump().map_err(error)?)
-                            .map_err(|e| e.to_string())?
-                    }
-                    ExportFormat::Svg => {
-                        json!({"svg":e6_render::export_svg(&self.export_painted()?,&self.doc.title())?})
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    ExportFormat::Png => {
-                        json!({"rasterizeSvg":e6_render::export_svg(&self.export_painted()?,&self.doc.title())?})
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    ExportFormat::Png => {
-                        json!({"base64":STANDARD.encode(e6_render::export_png(&self.export_painted()?,&self.doc.title(),2)?)})
-                    }
-                    ExportFormat::Snapshot => {
-                        json!({"base64":STANDARD.encode(self.doc.snapshot().map_err(error)?)})
-                    }
-                });
-            }
+            Export { format, scope } => return self.export_result(scope, format),
             Toolbar { command } => {
                 use HudCommand as H;
                 match command {
@@ -1662,29 +1662,55 @@ export function nextCommand() {
     return pendingCapture ? undefined : queue[0]?.body;
 }
 let rasterJobs = Promise.resolve();
-async function rasterize(svg, scale) {
+async function workerBytes(job, field) {
     const worker = new Worker("worker/render_worker_entry.js");
+    let timer;
     try {
-        const png = await new Promise((resolve,reject) => {
-            worker.onerror = event => reject(new Error(event.message));
-            worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.png);
-            worker.postMessage({svg,scale});
-        });
         return await new Promise((resolve,reject) => {
-            const reader = new FileReader();
-            reader.onerror = () => reject(reader.error);
-            reader.onload = () => resolve({base64:reader.result.split(",")[1]});
-            reader.readAsDataURL(new Blob([png],{type:"image/png"}));
+            timer = setTimeout(() => reject(new Error("Artwork rendering timed out")), 60000);
+            worker.onerror = event => reject(new Error(event.message));
+            worker.onmessage = ({data}) => {
+                if (data.error) reject(new Error(data.error));
+                else if (data[field] instanceof Uint8Array) resolve(data[field]);
+                else reject(new Error("The artwork worker returned an invalid response"));
+            };
+            worker.postMessage(job);
         });
-    } finally { worker.terminate(); }
+    } finally {
+        clearTimeout(timer);
+        worker.terminate();
+    }
 }
+function base64Bytes(bytes, mime) {
+    return new Promise((resolve,reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(reader.error);
+        reader.onload = () => resolve({base64:reader.result.split(",")[1]});
+        reader.readAsDataURL(new Blob([bytes],{type:mime}));
+    });
+}
+export function renderArtwork(job) {
+    return queueRender({artwork:JSON.parse(job)}, "bytes");
+}
+function queueRender(job, field) {
+    const render = () => workerBytes(job, field);
+    rasterJobs = rasterJobs.then(render,render);
+    return rasterJobs;
+}
+export function wakeArtwork() { wake(); }
 export function finishCommand(output,ok) {
     const item = queue.shift();
     if (!ok) { item.reject(new Error(output)); return; }
     const result = JSON.parse(output);
-    if (result.rasterizeSvg) {
+    if (result.rasterizeArtwork) {
+        const {rasterizeArtwork, ...metadata} = result;
+        renderArtwork(JSON.stringify(rasterizeArtwork))
+            .then(bytes => base64Bytes(bytes,metadata.mimeType))
+            .then(binary => item.resolve({...metadata,...binary}), item.reject);
+    } else if (result.rasterizeSvg) {
         const {rasterizeSvg, ...metadata} = result;
-        rasterJobs = rasterJobs.then(() => rasterize(rasterizeSvg, metadata.scope === "viewport" ? 1 : 2))
+        queueRender({svg:rasterizeSvg,scale:metadata.scope === "viewport" ? 1 : 2},"png")
+            .then(bytes => base64Bytes(bytes,"image/png"))
             .then(png => item.resolve({...metadata,...png}), item.reject);
     } else item.resolve(result);
 }
@@ -1695,6 +1721,8 @@ extern "C" {
     fn beginCapture() -> u32;
     fn finishCapture(id: u32, output: &str, ok: bool);
     fn finishCommand(output: &str, ok: bool);
+    pub(super) fn renderArtwork(job: &str) -> js_sys::Promise;
+    pub(super) fn wakeArtwork();
 }
 
 #[cfg(target_arch = "wasm32")]

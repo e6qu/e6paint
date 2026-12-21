@@ -35,6 +35,7 @@ mod account;
 mod animation;
 mod api;
 mod appearance;
+mod artwork;
 mod authoring;
 mod capture;
 mod decks;
@@ -49,7 +50,8 @@ mod story;
 mod templates;
 mod tutorial;
 pub use api::{
-    BoardCommand, ExportFormat, Navigation, PresentationEditor, ProjectionAction, Target,
+    BoardCommand, ExportFormat, ExportScope, Navigation, PresentationEditor, ProjectionAction,
+    Target,
 };
 pub use capture::ScreenshotScope;
 
@@ -281,6 +283,8 @@ pub struct BoardApi {
     /// The dedicated PNG rasterization worker (created lazily on first export).
     #[cfg(target_arch = "wasm32")]
     png_worker: Option<web_sys::Worker>,
+    #[cfg(target_arch = "wasm32")]
+    artwork_notifications: std::rc::Rc<std::cell::RefCell<Vec<Result<(), String>>>>,
     editing: Option<ElementId>,
     editing_focused: bool,
     /// Present mode: index into [`BoardDoc::frames`].
@@ -461,6 +465,8 @@ impl BoardApi {
             announced: String::new(),
             #[cfg(target_arch = "wasm32")]
             png_worker: None,
+            #[cfg(target_arch = "wasm32")]
+            artwork_notifications: Default::default(),
             editing: None,
             editing_focused: false,
             present: None,
@@ -1209,6 +1215,8 @@ impl BoardApi {
     }
 
     pub(crate) fn tick(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        self.finish_artwork_downloads();
         let now = Instant::now();
         if let Some(t) = self.tutorial.as_mut().filter(|t| t.open) {
             t.tick(now, self.chrome.reduced_motion);
@@ -1780,6 +1788,11 @@ impl BoardApi {
             HudCommand::ExportJson => self.export_json(),
             HudCommand::ExportSvg => self.export_svg(),
             HudCommand::ExportPng => self.export_png(),
+            HudCommand::ExportArtwork(target, format) => {
+                if let Err(message) = self.download_artwork(target.into(), format) {
+                    self.fail(message);
+                }
+            }
             HudCommand::BringToFront => self.for_selected(|doc, id| doc.bring_to_front(id)),
             HudCommand::SendToBack => self.for_selected(|doc, id| doc.send_to_back(id)),
             HudCommand::Group => {

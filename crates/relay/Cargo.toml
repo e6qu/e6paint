@@ -13,9 +13,10 @@ workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["ws"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 loro.workspace = true
 rusqlite.workspace = true
+subtle.workspace = true
 uuid.workspace = true
 log.workspace = true
 env_logger.workspace = true

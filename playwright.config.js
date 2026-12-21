@@ -5,6 +5,8 @@
 // The webServer boots `trunk serve` (debug profile) on a fixed port; tests run
 // against the live wasm app.
 
+const releaseWeb = process.env.E6PAINT_RELEASE_E2E === "1";
+
 module.exports = {
   testDir: "e2e",
   timeout: 90_000,
@@ -14,7 +16,7 @@ module.exports = {
   use: {
     baseURL: "http://127.0.0.1:4173",
   },
-  webServer: [
+  webServer: releaseWeb ? undefined : [
     {
       command: "NO_COLOR=true trunk serve --port 4173",
       cwd: "crates/app",

@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
 
 const USAGE: &str = "Usage: e6-relay [backup NEW_FILE | restore BACKUP_FILE]\n\
     Set E6PAINT_RELAY_DB to select the relay database (default ./e6paint-relay.db).\n\
@@ -59,7 +61,67 @@ async fn serve(db_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     }
     let state = Arc::new(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    let monitor = match (
+        std::env::var("E6PAINT_MONITORING_ADDR"),
+        std::env::var("E6PAINT_MONITORING_TOKEN"),
+    ) {
+        (Ok(addr), Ok(token)) => {
+            let addr: std::net::SocketAddr = addr.parse()?;
+            let router = e6_relay::monitoring::router(state.clone(), &token)?;
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            Some((listener, router))
+        }
+        (Err(std::env::VarError::NotPresent), Err(std::env::VarError::NotPresent)) => None,
+        _ => return Err("Set both E6PAINT_MONITORING_ADDR and E6PAINT_MONITORING_TOKEN".into()),
+    };
     eprintln!("e6paint relay listening on {addr} (checkpointing every {compact_every} batches)");
-    axum::serve(listener, e6_relay::router(state)).await?;
+    let router = e6_relay::router(state);
+    let (stopping, stopped) = watch::channel(false);
+    let services = async {
+        let relay = axum::serve(listener, router)
+            .with_graceful_shutdown(wait_for_shutdown(stopped.clone()));
+        if let Some((listener, router)) = monitor {
+            let observation =
+                axum::serve(listener, router).with_graceful_shutdown(wait_for_shutdown(stopped));
+            tokio::try_join!(async { relay.await }, async { observation.await })?;
+        } else {
+            relay.await?;
+        }
+        Ok::<(), std::io::Error>(())
+    };
+    tokio::pin!(services);
+    tokio::select! {
+        signal = shutdown_signal() => {
+            signal?;
+            stopping.send_replace(true);
+            match tokio::time::timeout(Duration::from_secs(8), services).await {
+                Ok(result) => result?,
+                Err(_) => log::warn!("Closing relay connections after the shutdown deadline"),
+            }
+        }
+        result = &mut services => result?,
+    }
     Ok(())
+}
+
+async fn wait_for_shutdown(mut stopped: watch::Receiver<bool>) {
+    if stopped.wait_for(|requested| *requested).await.is_err() {
+        log::warn!("Relay shutdown coordinator exited");
+    }
+}
+
+async fn shutdown_signal() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            pressed = tokio::signal::ctrl_c() => pressed,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await
+    }
 }

@@ -341,9 +341,22 @@ Choose **Upload image** to place a PNG or JPEG in the center of the view.
 Uploads above 2,048 pixels on either side are resized proportionally before
 they become part of the board. PNG transparency is preserved.
 
-Use the **Export** submenu for SVG, PNG or JSON. SVG and PNG include
-uploaded images. Use SVG for widely spaced objects. The browser PNG worker
-limits the output buffer to 256 MiB, or 8192 × 8192 pixels for a square.
+Use **Main menu → Export** for the whole board as SVG, PNG, PDF, or JSON.
+Select a shape, a group, or several objects and choose **Export → Selection**
+for SVG, PNG, or PDF. Clicking a grouped object selects its group. From a
+clear selection, Shift-click a group member to export it on its own.
+
+Select a scene frame and choose **Export → Scene** for SVG, PNG, PDF, or
+embedded HTML. The export is cropped to the frame. Embedded HTML contains the
+scene's static artwork and uploaded images in one compact file that can be
+opened offline.
+
+From the **Presentations** panel, choose **Export slide** for the active scene
+or **Export presentation** for all visible slides. A presentation PDF contains
+one page per slide in deck order. The ZIP contains numbered PNGs in the same
+order. These exports capture the authored artwork without animation playback.
+PDF preserves the rendered appearance as images. The browser limits each
+raster buffer to 256 MiB, or 8192 × 8192 pixels for a square.
 
 ## Shortcuts and gestures
 
