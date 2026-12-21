@@ -176,13 +176,18 @@ pickers, clipboard permissions and download destinations. API exports return
 data. Use `e6-app save-board FILE.e6p` to write the snapshot bytes from the
 running host to a file. Browser PNG exports use the raster worker.
 
-In a browser room, `read.room.commit_acks` reports whether the current relay
-connection supports commit receipts. `read.room.unconfirmed_changes` reports
-edits still awaiting a receipt, including edits recovered from this device.
-`read.room.unprotected_changes` reports whether any current local edits still
-need a successful device save or relay receipt. A new room's initial board
-upload is included in both fields. `read.room.local_recovery_failed` reports a
-read or decode failure while opening the local room journal.
+The browser exposes room save status under `read.room`.
+
+| Field | Meaning |
+| --- | --- |
+| `commit_acks` | The current connection supports relay commit receipts. |
+| `unconfirmed_changes` | Local changes are waiting for relay confirmation, including recovered edits and the initial board upload. |
+| `unprotected_changes` | Some local changes still need either a device save or a relay receipt. |
+| `local_recovery_failed` | Reading or decoding the local room journal failed. |
+
+A receipt confirms that the sent batch's history is durable on the relay.
+Each peer receives committed changes on its own socket.
+[Commit order](DESIGN.md#edit-queues-and-commit-order)
 
 ## Project from the website
 

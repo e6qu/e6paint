@@ -126,9 +126,10 @@ Named tools take the fields without `op`. In a running browser tab, try
 
 ## Self-hosting
 
-Deploy the web editor to ECS, Cloud Run, or Azure Container Apps with
-Terraform. Use the Helm chart or Ansible playbook to run the editor and a
-durable multiplayer relay together. [Deployment instructions](deploy/README.md)
+Deploy the editor with Terraform, Helm, or Ansible. A multiplayer deployment
+uses one active relay per SQLite database, with the web editor able to scale
+separately. [Deployment instructions](deploy/README.md) ·
+[How multiplayer edits are saved](DESIGN.md#edit-queues-and-commit-order)
 
 ## Development
 
