@@ -149,7 +149,7 @@ pub mod web {
 
     const BOARD_FILE: &str = "board.e6p";
 
-    fn describe_js_error(what: &str, value: wasm_bindgen::JsValue) -> String {
+    pub(crate) fn describe_js_error(what: &str, value: wasm_bindgen::JsValue) -> String {
         match value.dyn_ref::<js_sys::Error>() {
             Some(err) => format!("{what}: {} {}", err.name(), err.message()),
             None => format!("{what}: {value:?}"),

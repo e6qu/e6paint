@@ -16,6 +16,7 @@ axum = { workspace = true, features = ["ws"] }
 tokio.workspace = true
 loro.workspace = true
 rusqlite.workspace = true
+subtle.workspace = true
 uuid.workspace = true
 log.workspace = true
 env_logger.workspace = true

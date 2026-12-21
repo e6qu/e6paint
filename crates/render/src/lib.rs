@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+pub mod artwork;
 pub mod hatch;
 pub mod label;
 pub mod lcg;

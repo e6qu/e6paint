@@ -169,12 +169,26 @@ await send({op: "toolbar", command: "Fit"})
 | Present | Create elements of kind `Frame`. Use `{"op":"toolbar","command":{"BeginPresentation":0}}` with a zero-based path index. String commands include `Overview`, `AutoPlay`, `PreviousSlide` and `ExitPresentation`. `PreviousSlide` and `previous` rewind scripted camera moves before stepping through the slide path. |
 | Import | Send `image` with `base64` PNG or JPEG bytes, or `code` with `source`, `mermaid` and `expand`. Images larger than 2,048 pixels per side are resized proportionally. |
 | Open an editable board file | `{"op":"open_board","base64":"…","confirm":true}` replaces the current local board after validating the snapshot. Use `e6-app open-board --replace FILE.e6p` or MCP tool `board_open_board`. |
-| Export | `{"op":"export","format":"svg"}` returns `svg`. Formats `png` and `snapshot` return `base64`. Format `json` returns the document dump. |
+| Export | `{"op":"export","format":"svg"}` returns `svg`. Formats `png`, `pdf`, `png_zip`, and `snapshot` return `base64`. Embedded HTML returns `html` and `json` returns the document dump. |
 
 Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
 data. Use `e6-app save-board FILE.e6p` to write the snapshot bytes from the
-running host to a file. Browser PNG exports use the raster worker.
+running host to a file. The browser uses its raster worker for PNG, PDF,
+and ZIP exports.
+
+Set `scope` to choose what to export. The whole board is the default.
+
+| Scope | Formats | Example scope |
+| --- | --- | --- |
+| Whole board | `svg`, `png`, `pdf`, `json`, `snapshot` | `{"kind":"board"}` |
+| Current selection | `svg`, `png`, `pdf` | `{"kind":"selection"}` |
+| Shapes and groups by ID or exact name | `svg`, `png`, `pdf` | `{"kind":"elements","ids":[7,"@diagram"]}` |
+| Scene frame | `svg`, `png`, `pdf`, `html` | `{"kind":"scene","id":7}` |
+| Presentation identified by any visible member slide | `pdf`, `png_zip` | `{"kind":"presentation","slide":7}` |
+
+Scene exports crop to the authored frame. Presentation exports keep deck order
+and skip hidden slides. See the [editor export guide](UX.md#save-and-export).
 
 The browser exposes room save status under `read.room`.
 

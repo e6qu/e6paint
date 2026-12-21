@@ -299,6 +299,22 @@ impl Chrome {
                             nav.current = Some(slide);
                             let author = edit && !active.locked;
                             ui.horizontal(|ui| {
+                                super::chrome::artwork_menu(
+                                    ui,
+                                    "Export presentation",
+                                    ArtworkTarget::Presentation(slide),
+                                    cmd,
+                                );
+                                if !active.hidden {
+                                    super::chrome::artwork_menu(
+                                        ui,
+                                        "Export slide",
+                                        ArtworkTarget::Scene(slide),
+                                        cmd,
+                                    );
+                                }
+                            });
+                            ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 3.;
                                 egui::ComboBox::from_id_salt("deck chooser")
                                     .width(w - 100.)

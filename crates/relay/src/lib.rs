@@ -10,6 +10,7 @@
 mod access;
 mod account;
 mod delivery;
+pub mod monitoring;
 mod outbound;
 mod people;
 pub mod room;

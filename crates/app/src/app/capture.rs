@@ -84,8 +84,11 @@ impl BoardApi {
     }
 
     pub(super) fn export_painted(&self) -> Result<Vec<Element>, String> {
-        let elements = self.doc.elements();
-        let display = self.fills.borrow_mut().layers(&elements, 0, 384)?;
+        self.paint_artwork(&self.doc.elements())
+    }
+
+    pub(super) fn paint_artwork(&self, elements: &[Element]) -> Result<Vec<Element>, String> {
+        let display = self.fills.borrow_mut().layers(elements, 0, 384)?;
         Ok(encode_display_images(display)?.into_owned())
     }
 

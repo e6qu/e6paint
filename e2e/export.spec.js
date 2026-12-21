@@ -112,3 +112,39 @@ test("cmd/ctrl+shift+E downloads valid PNG", async ({ page, request }) => {
   );
   expect(problems, `console problems: ${problems.join(" | ")}`).toEqual([]);
 });
+
+test("exports scoped artwork and ordered slides in the browser", async ({ page, request }) => {
+  const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
+  const lines = collector(page);
+  await page.goto(`/?room=${room.room_id}&token=${room.token}`);
+  await waitPainted(page, lines);
+  const send = (command) => page.evaluate((cmd) => window.e6paint.command(cmd), command);
+  const bounds = (x) => ({ min: { x, y: 80 }, max: { x: x + 120, y: 160 } });
+  const { slide } = await send({ op: "deck", action: {
+    kind: "create", name: "Review", origin: { x: 0, y: 0 },
+  } });
+  await send({ op: "deck", action: {
+    kind: "add", slide, placement: "right", origin: { x: 1600, y: 0 },
+  } });
+  const artwork = await send({ op: "create", kind: "Rect", bounds: bounds(80), text: "First slide" });
+  await send({ op: "create", kind: "Rect", bounds: bounds(1680), text: "Second slide" });
+  await send({ op: "select", ids: [artwork.id] });
+  const exportAs = (format, scope) => send({ op: "export", format, scope });
+  const selection = { kind: "selection" };
+  const scene = { kind: "scene", id: slide };
+  const presentation = { kind: "presentation", slide };
+  const { svg } = await exportAs("svg", selection);
+  expect(svg).toContain("First slide");
+  expect(svg).not.toContain("Second slide");
+  const { html } = await exportAs("html", scene);
+  expect(html).toMatch(/^<!doctype html>.*<svg/);
+  expect(html).toContain("First slide");
+  expect(html).not.toContain("Second slide");
+  const png = Buffer.from((await exportAs("png", selection)).base64, "base64");
+  expect(png.toString("hex", 0, 8)).toBe("89504e470d0a1a0a");
+  const pdf = Buffer.from((await exportAs("pdf", presentation)).base64, "base64");
+  expect(pdf.toString("latin1")).toMatch(/^%PDF-[\s\S]*\/Count 2\b/);
+  const zip = Buffer.from((await exportAs("png_zip", presentation)).base64, "base64");
+  expect(zip.toString("hex", 0, 4)).toBe("504b0304");
+  expect(zip.toString("latin1")).toMatch(/slide-001\.png[\s\S]*slide-002\.png/);
+});

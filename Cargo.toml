@@ -51,6 +51,7 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 # Relay persistence + realtime (M5): bundled SQLite needs no system libs.
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+subtle = "2.6.1"
 tempfile = "3.27.0"
 uuid = { version = "1", features = ["v4"] }
 proptest = "1"
@@ -68,6 +69,9 @@ serde_json = "1.0.157"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # PNG export: SVG rasterization (pure Rust, wasm-compatible).
 resvg = "0.51"
+flate2 = "1.1.10"
+pdf-writer = "=0.15.0"
+zip = { version = "=9.9.0", default-features = false }
 base64 = "0.22.1"
 epaint_default_fonts = "=0.38.0"
 ttf-parser = "=0.25.1"

@@ -1,6 +1,6 @@
 [package]
 name = "render-worker"
-description = "PNG rasterization worker: resvg in a dedicated wasm worker so dense boards never freeze the page"
+description = "Wasm worker for rendering E6Paint PNG, PDF, and presentation ZIP exports"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 e6-render = { path = "../render" }
+js-sys.workspace = true
 wasm-bindgen.workspace = true
 
 [lints]

@@ -59,7 +59,27 @@ async fn serve(db_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     }
     let state = Arc::new(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    let monitor = match (
+        std::env::var("E6PAINT_MONITORING_ADDR"),
+        std::env::var("E6PAINT_MONITORING_TOKEN"),
+    ) {
+        (Ok(addr), Ok(token)) => {
+            let addr: std::net::SocketAddr = addr.parse()?;
+            let router = e6_relay::monitoring::router(state.clone(), &token)?;
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            Some((listener, router))
+        }
+        (Err(std::env::VarError::NotPresent), Err(std::env::VarError::NotPresent)) => None,
+        _ => return Err("Set both E6PAINT_MONITORING_ADDR and E6PAINT_MONITORING_TOKEN".into()),
+    };
     eprintln!("e6paint relay listening on {addr} (checkpointing every {compact_every} batches)");
-    axum::serve(listener, e6_relay::router(state)).await?;
+    let router = e6_relay::router(state);
+    if let Some((observation_listener, observation)) = monitor {
+        tokio::try_join!(async { axum::serve(listener, router).await }, async {
+            axum::serve(observation_listener, observation).await
+        },)?;
+    } else {
+        axum::serve(listener, router).await?;
+    }
     Ok(())
 }

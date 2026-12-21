@@ -170,6 +170,27 @@ impl TextChange {
     }
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Json,
+    Svg,
+    Png,
+    Snapshot,
+    Pdf,
+    Html,
+    PngZip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ArtworkTarget {
+    Board,
+    Selection,
+    Scene(ElementId),
+    Presentation(ElementId),
+}
+
 /// A command the user pressed in the action bar.
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -265,6 +286,8 @@ pub enum HudCommand {
     FindPointer,
     ExportSvg,
     ExportPng,
+    #[serde(skip)]
+    ExportArtwork(ArtworkTarget, ExportFormat),
 }
 
 /// One-line status summary. Shared by the HUD and tests so the wording has one home.
