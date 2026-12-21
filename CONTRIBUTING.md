@@ -11,9 +11,10 @@ Set `[workspace.package].version` in `Cargo.toml`, refresh `Cargo.lock` with
 after CI passes. Push a matching `vMAJOR.MINOR.PATCH` tag from `main` to run
 the release workflow. The tag must match the workspace version exactly.
 
-The workflow builds and checks native archives on macOS, Windows, and Linux
-for AMD64 and ARM64. It publishes the web and relay images to GHCR and creates
-a GitHub release with the native archives, static web bundle, and checksums.
+The workflow builds and checks separate desktop, CLI, and MCP archives on
+macOS, Windows, and Linux for AMD64 and ARM64. It publishes the web and relay
+images to GHCR and creates a GitHub release with the native archives, static
+web bundle, and checksums.
 The [release guide](docs/releases.md) lists the archive names and image tags.
 
 ## Prerequisites

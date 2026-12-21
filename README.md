@@ -45,13 +45,14 @@ To work together, [create a room](UX.md#share-a-board-or-a-view).
 
 ## Board API, CLI and MCP
 
-Use the executable from a [release archive](docs/releases.md), substituting its
-path for `target/debug/e6-app` in the examples. To build it from source, run
+Download the separate CLI and MCP executables from the
+[release archives](docs/releases.md). Substitute their paths in the examples.
+To build the editor and both tools from source, run
 this command from the repository root after installing
 [the build prerequisites](CONTRIBUTING.md#prerequisites).
 
 ```sh
-cargo build --locked -p e6-app
+cargo build --locked -p e6-app --features native-tools --bins
 ```
 
 ### CLI
@@ -61,22 +62,22 @@ Keep this shell open so the CLI inherits the same token.
 
 ```sh
 export E6PAINT_API_TOKEN="$(openssl rand -hex 32)"
-target/debug/e6-app serve &
+target/debug/e6paint-cli serve &
 host=$!
 ```
 
 Once the host is listening, place a sticky, label it by name and save a PNG.
 
 ```sh
-target/debug/e6-app create '{"name":"idea","kind":"Sticky","bounds":{"min":{"x":80,"y":40},"max":{"x":260,"y":220}}}'
-target/debug/e6-app label '{"id":"@idea","text":"First draft"}'
-target/debug/e6-app read
-target/debug/e6-app screenshot board.png
+target/debug/e6paint-cli create '{"name":"idea","kind":"Sticky","bounds":{"min":{"x":80,"y":40},"max":{"x":260,"y":220}}}'
+target/debug/e6paint-cli label '{"id":"@idea","text":"First draft"}'
+target/debug/e6paint-cli read
+target/debug/e6paint-cli screenshot board.png
 ```
 
-Open `board.png` to check the result. Run `target/debug/e6-app --help` to list
-operations, `target/debug/e6-app create --help` for one input schema or
-`target/debug/e6-app guide api` for the full reference. Use `kill "$host"`
+Open `board.png` to check the result. Run `target/debug/e6paint-cli --help` to
+list operations, `target/debug/e6paint-cli create --help` for one input schema
+or `target/debug/e6paint-cli guide api` for the full reference. Use `kill "$host"`
 when finished. To see edits in a desktop window, start `target/debug/e6-app --api`
 in place of `serve`. See [host options and persistence](API.md#choose-a-host).
 
@@ -88,7 +89,7 @@ Choose one connection for your Model Context Protocol (MCP) client.
 register the binary from the repository root and start a new session.
 
 ```sh
-codex mcp add e6paint -- "$PWD/target/debug/e6-app" mcp
+codex mcp add e6paint -- "$PWD/target/debug/e6paint-mcp"
 ```
 
 **Shared board over Streamable HTTP** — To work on the same board as the CLI,
@@ -104,7 +105,7 @@ screenshot.”* The agent can inspect the PNG and continue editing. Only connect
 trusted clients. They can change, export or reset the board.
 
 See [MCP setup](MCP.md) for other clients, switching connections, saving a
-private board, attaching a local browser, `mcp --connect` and troubleshooting.
+private board, attaching a local browser, `e6paint-mcp --connect` and troubleshooting.
 
 ### API
 

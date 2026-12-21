@@ -339,6 +339,36 @@ fn save_board(path: &str) -> Result<(), String> {
 }
 
 pub fn cli(args: &[String]) -> Result<(), String> {
+    if let [command, rest @ ..] = args
+        && command == "mcp"
+    {
+        return mcp_stdio("e6-app mcp", rest);
+    }
+    cli_commands("e6-app", args)
+}
+
+pub fn mcp_stdio(executable: &str, args: &[String]) -> Result<(), String> {
+    match args {
+        [] => stdio::serve(false),
+        [flag] if flag == "--connect" => stdio::serve(true),
+        [flag] if matches!(flag.as_str(), "--help" | "-h") => {
+            println!(
+                "{executable}              Private board over MCP stdio. Set E6PAINT_BOARD_DIR to persist it.
+{executable} --connect    Use a running desktop API, serve or bridge host via E6PAINT_PORT and E6PAINT_API_TOKEN.
+For Streamable HTTP, use http://127.0.0.1:7456/mcp on the running host.
+Setup and sample client configuration are in MCP.md."
+            );
+            Ok(())
+        }
+        [flag] if flag == "--version" => {
+            println!("{executable} {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => Err(format!("Unknown arguments. See {executable} --help")),
+    }
+}
+
+pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
     match args {
         [cmd, name] if cmd == "guide" => {
             print!(
@@ -347,28 +377,19 @@ pub fn cli(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
-        [cmd, flag] if cmd == "mcp" && flag == "--help" => {
-            println!("e6-app mcp              Private board over MCP stdio. Set E6PAINT_BOARD_DIR to persist it.
-e6-app mcp --connect    Use a running --api, serve or bridge host via E6PAINT_PORT and E6PAINT_API_TOKEN.
-For stateless HTTP use http://127.0.0.1:7456/mcp on the running host.
-Setup and sample client configuration are in MCP.md.");
-            Ok(())
-        }
         [op, flag] if flag == "--help" => {
             let name = format!("board_{op}");
             let tool = tools::catalog(&schema())?
                 .into_iter()
                 .skip(1)
                 .find(|t| t["name"] == name)
-                .ok_or("Unknown command. See e6-app --help")?;
+                .ok_or_else(|| format!("Unknown command. See {executable} --help"))?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&tool).map_err(|e| e.to_string())?
             );
             Ok(())
         }
-        [cmd] if cmd == "mcp" => stdio::serve(false),
-        [cmd, flag] if cmd == "mcp" && flag == "--connect" => stdio::serve(true),
         [cmd] if cmd == "bridge" => {
             let inbox = start(true)?;
             match inbox.0.recv() {
@@ -406,18 +427,24 @@ Setup and sample client configuration are in MCP.md.");
             );
             Ok(())
         }
-        [cmd] if cmd == "--help" || cmd == "-h" => {
+        [cmd] if cmd == "--version" => {
+            println!("{executable} {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        args if args.is_empty() || args == ["--help"] || args == ["-h"] => {
             println!(
-                "e6-app [--api | serve | bridge | schema | tools | call JSON | call -]
-e6-app guide setup|api|animation|tutorial          read a bundled guide
-e6-app mcp                      run a private MCP board on stdin/stdout
-e6-app mcp --connect            forward MCP to a running e6paint host
-e6-app OPERATION [JSON | -]     omit op from the JSON fields
-e6-app screenshot [--editor | --viewport] FILE     use - for PNG on stdout
-e6-app save-board FILE.e6p      write an editable board file
-e6-app open-board --replace FILE.e6p     replace the current local board
+                "{executable} [serve | bridge | schema | tools | call JSON | call -]
+{executable} guide setup|api|animation|tutorial    read a bundled guide
+{executable} OPERATION [JSON | -]   omit op from the JSON fields
+{executable} screenshot [--editor | --viewport] FILE    use - for PNG on stdout
+{executable} save-board FILE.e6p    write an editable board file
+{executable} open-board --replace FILE.e6p    replace the current local board
 Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
             );
+            if executable == "e6-app" {
+                println!("e6-app --api    open the desktop window with its local API");
+                println!("e6-app mcp [--connect]    serve MCP over stdin and stdout");
+            }
             for t in tools::catalog(&schema())?.iter().skip(1) {
                 let name = t["name"]
                     .as_str()
@@ -438,6 +465,6 @@ Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
             println!("{}", call(tools::named(op, args)?)?);
             Ok(())
         }
-        _ => Err("Unknown arguments. See e6-app --help".into()),
+        _ => Err(format!("Unknown arguments. See {executable} --help")),
     }
 }
