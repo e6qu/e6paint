@@ -72,7 +72,9 @@ shares the relay database and is covered by its backup and restore commands.
 
 ## Build the images
 
-Build the web distribution and a Linux relay binary on a Linux host or runner matching the target architecture. Use Linux AMD64 for the cloud examples.
+The `main` release workflow publishes `e6paint-web` and `e6paint-relay` to GitHub Container Registry with a 12-character commit tag. Each tag supports `linux/amd64` and `linux/arm64`. Both images pass the deployment smoke test on native runners before the workflow publishes their release manifests.
+
+For a local build, build the web distribution and a Linux relay binary on a Linux host or runner matching the target architecture. Use Linux AMD64 for the cloud examples.
 
 ```sh
 cargo install --locked trunk --version 0.21.14
