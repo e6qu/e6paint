@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
 FROM caddy:2.10.2-alpine AS web
+LABEL org.opencontainers.image.source="https://github.com/e6qu/e6paint"
 COPY --from=web-dist / /srv/e6paint/
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --chmod=755 web-entrypoint.sh /usr/local/bin/e6paint-web
@@ -9,6 +10,7 @@ EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/e6paint-web"]
 
 FROM debian:bookworm-slim AS relay
+LABEL org.opencontainers.image.source="https://github.com/e6qu/e6paint"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends sqlite3 \
     && rm -rf /var/lib/apt/lists/* \

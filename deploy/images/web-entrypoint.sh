@@ -13,6 +13,7 @@ matches() {
 export E6PAINT_SITE_ADDRESS="${E6PAINT_SITE_ADDRESS:-:${PORT:-8080}}"
 relay="${E6PAINT_PUBLIC_RELAY_URL:-}"
 upstream="${E6PAINT_RELAY_UPSTREAM:-}"
+gateway="${E6PAINT_SHAUTH_GATEWAY:-}"
 
 # These are interpolated as single configuration literals.
 matches "$E6PAINT_SITE_ADDRESS" '^(:[0-9]{1,5}|[a-zA-Z0-9][a-zA-Z0-9.-]*)$' ||
@@ -23,9 +24,20 @@ if [ -n "$relay" ] && [ "$relay" != self ]; then
 fi
 
 mkdir -p /run/e6paint
-printf 'window.e6paintDeployment = {relay: "%s"};\n' "$relay" > /run/e6paint/deployment.js
 : > /run/e6paint/relay.caddy
-if [ -n "$upstream" ]; then
+account=false
+if [ -n "$gateway" ]; then
+    matches "$gateway" '^http://[a-zA-Z0-9][a-zA-Z0-9.-]*:[0-9]{1,5}$' ||
+        fail 'E6PAINT_SHAUTH_GATEWAY must be an internal HTTP origin with an explicit port'
+    [ "$relay" = self ] && [ -z "$upstream" ] ||
+        fail 'The Shauth gateway requires a same-origin relay and no direct relay upstream'
+    account=true
+    {
+        printf 'handle /auth/signed-out {\n  root * /srv/e6paint\n  rewrite * /index.html\n  header Cache-Control "no-store"\n  file_server\n}\n'
+        printf '@relay path /auth/* /api/account/* /rooms /ws/*\n'
+        printf 'handle @relay {\n  reverse_proxy %s\n}\n' "$gateway"
+    } > /run/e6paint/relay.caddy
+elif [ -n "$upstream" ]; then
     matches "$upstream" '^http://[a-zA-Z0-9][a-zA-Z0-9.-]*:[0-9]{1,5}$' ||
         fail 'E6PAINT_RELAY_UPSTREAM must be an internal HTTP origin with an explicit port'
     {
@@ -33,5 +45,6 @@ if [ -n "$upstream" ]; then
         printf 'handle @relay {\n  reverse_proxy %s\n}\n' "$upstream"
     } > /run/e6paint/relay.caddy
 fi
+printf 'window.e6paintDeployment = {relay: "%s", account: %s};\n' "$relay" "$account" > /run/e6paint/deployment.js
 
 exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

@@ -40,6 +40,8 @@ fn main() {
     extern "C" {
         #[wasm_bindgen(js_namespace = window, js_name = e6paintStarted)]
         fn started(error: Option<&str>);
+        #[wasm_bindgen(js_namespace = window, js_name = e6paintAccountReady)]
+        fn account_ready() -> js_sys::Promise;
     }
 
     console_error_panic_hook::set_once();
@@ -54,6 +56,9 @@ fn main() {
         ..Default::default()
     };
     wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = wasm_bindgen_futures::JsFuture::from(account_ready()).await {
+            log::error!("Could not check the signed-in account: {error:?}");
+        }
         let canvas = web_sys::window()
             .and_then(|window| window.document())
             .and_then(|document| document.get_element_by_id("e6paint_canvas"))

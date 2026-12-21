@@ -8,6 +8,7 @@
 //! to the app.
 
 mod access;
+mod account;
 mod delivery;
 mod outbound;
 mod people;
@@ -22,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -45,6 +46,7 @@ pub struct RelayState {
     rooms: Arc<RoomRegistry>,
     room_work: room_work::RoomWork,
     compact_every: usize,
+    public_origin: Option<axum::http::HeaderValue>,
 }
 
 impl RelayState {
@@ -59,7 +61,15 @@ impl RelayState {
             rooms: Arc::new(Mutex::new(HashMap::new())),
             room_work,
             compact_every,
+            public_origin: None,
         })
+    }
+
+    /// Require the first-party gateway's identity on multiplayer and account routes.
+    /// This mode requires a listener reachable only by the gateway.
+    pub fn with_public_origin(mut self, origin: &str) -> Result<Self, String> {
+        self.public_origin = Some(account::public_origin(origin)?);
+        Ok(self)
     }
 
     /// Database path (exposed for logging at startup).
@@ -70,11 +80,15 @@ impl RelayState {
 
 /// The relay's HTTP/WS surface.
 pub fn router(state: Arc<RelayState>) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/rooms", post(create_room))
-        .route("/ws/{room_id}", get(ws_upgrade))
-        .with_state(state)
+        .route("/ws/{room_id}", get(ws_upgrade));
+    if state.public_origin.is_some() {
+        router.merge(account::routes()).with_state(state)
+    } else {
+        router.with_state(state)
+    }
 }
 
 async fn healthz() -> impl IntoResponse {
@@ -90,7 +104,11 @@ async fn healthz() -> impl IntoResponse {
 /// comment and the e2e are the contract).
 async fn create_room(
     State(state): State<Arc<RelayState>>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    if state.public_origin.is_some() {
+        account::subject(&state, &headers, true)?;
+    }
     let room = state
         .db
         .run(|db| store::create_managed_room(db))
@@ -98,15 +116,20 @@ async fn create_room(
         .map_err(|error| internal(&error))?;
     // The static client and relay can live on different origins. This public
     // POST only mints a fresh room, with no cookies or access to existing rooms.
-    Ok((
-        [(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
-        Json(json!({
-            "room_id": room.id,
-            "token": room.token,
-            "read_token": room.read_token,
-            "owner_token": room.owner_token,
-        })),
-    ))
+    let mut response = Json(json!({
+        "room_id": room.id,
+        "token": room.token,
+        "read_token": room.read_token,
+        "owner_token": room.owner_token,
+    }))
+    .into_response();
+    if state.public_origin.is_none() {
+        response.headers_mut().insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            axum::http::HeaderValue::from_static("*"),
+        );
+    }
+    Ok(response)
 }
 
 fn internal(message: &str) -> (StatusCode, Json<serde_json::Value>) {
@@ -137,8 +160,12 @@ async fn ws_upgrade(
     State(state): State<Arc<RelayState>>,
     Path(room_id): Path<String>,
     Query(query): Query<WsQuery>,
+    headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
+    if state.public_origin.is_some() {
+        account::subject(&state, &headers, true)?;
+    }
     let row = state
         .db
         .access(room_id.clone())

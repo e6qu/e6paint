@@ -49,6 +49,27 @@ The relay image runs as UID and GID 10001. Give that account write access to
 the mounted `/var/lib/e6paint` filesystem. Point clients to a trusted TLS
 endpoint. For a manually configured web editor, use `?relay=https://…`.
 
+## Public editor with Shauth accounts
+
+To serve a public editor with optional sign-in, set `E6PAINT_PUBLIC_RELAY_URL`
+to `self` and set `E6PAINT_SHAUTH_GATEWAY` to the internal HTTP origin of the
+first-party Shauth relying-party gateway. The web image sends `/auth/*`,
+`/api/account/*`, `/rooms`, and `/ws/*` through the gateway. The signed-out URL
+`/auth/signed-out` serves the editor so people can keep working locally.
+
+Set `E6PAINT_PUBLIC_ORIGIN` on the relay to the editor's exact public HTTPS
+origin. The relay must bind to loopback in the gateway's network namespace,
+and the gateway's upstream must point at that listener. This keeps the relay
+inaccessible to other containers that could otherwise supply identity headers.
+Keep the relay's SQLite volume and the gateway's PostgreSQL session database
+on persistent storage. The gateway must close proxied WebSockets when their
+sessions end. [Shauth gateway configuration](https://github.com/e6qu/shauth/blob/main/docs/gateway.md)
+
+Use the gateway's `/auth/login` as the Shauth catalog launch URL. The public
+editor itself opens at `/`. Signed-in users can save one board per account,
+download it as an `.e6p` file, and use room invitations. The account snapshot
+shares the relay database and is covered by its backup and restore commands.
+
 ## Build the images
 
 Build the web distribution and a Linux relay binary on a Linux host or runner matching the target architecture. Use Linux AMD64 for the cloud examples.

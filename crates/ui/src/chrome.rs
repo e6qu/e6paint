@@ -360,6 +360,7 @@ pub struct BoardView<'a> {
     pub room_save_status: Option<&'a str>,
     pub read_only: bool,
     pub in_room: bool,
+    pub multiplayer: bool,
     pub temporary_demo: bool,
     pub demo_save_failed: bool,
 }
@@ -722,14 +723,15 @@ impl Chrome {
                         {
                             self.toggle(DrawerTab::Comments);
                         }
-                        if glyph(
-                            ui,
-                            Icon::People,
-                            "People on this board",
-                            self.people_open,
-                            34.,
-                        )
-                        .clicked()
+                        if view.multiplayer
+                            && glyph(
+                                ui,
+                                Icon::People,
+                                "People on this board",
+                                self.people_open,
+                                34.,
+                            )
+                            .clicked()
                         {
                             self.people_open = true;
                             self.profile_name = view.local_name.to_owned();
@@ -747,43 +749,50 @@ impl Chrome {
                     });
                     let share = if self.projecting && size.x < 1040. {
                         glyph(ui, Icon::Project, "Share and manage projection", true, 34.)
+                    } else if cfg!(target_arch = "wasm32") && !view.multiplayer {
+                        glyph(ui, Icon::Project, "Project to a display", false, 34.)
                     } else {
                         glyph(ui, Icon::Share, "Share", true, 34.)
                     };
                     egui::Popup::menu(&share).show(|ui| {
                         ui.set_min_width(164.);
                         if cfg!(target_arch = "wasm32") {
-                            if (!view.in_room || view.can_share_edit)
-                                && !view.read_only
-                                && ui
-                                    .button("Share edit link")
+                            if view.multiplayer {
+                                if (!view.in_room || view.can_share_edit)
+                                    && !view.read_only
+                                    && ui
+                                        .button("Share edit link")
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                {
+                                    cmd = HudCommand::ShareEdit;
+                                }
+                                if ui
+                                    .add_enabled(
+                                        a.can_share_view,
+                                        egui::Button::new("Share view link"),
+                                    )
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .clicked()
-                            {
-                                cmd = HudCommand::ShareEdit;
-                            }
-                            if ui
-                                .add_enabled(a.can_share_view, egui::Button::new("Share view link"))
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                cmd = HudCommand::ShareView;
-                            }
-                            if view.can_share_admin && ui.button("Share admin link").clicked() {
-                                cmd = HudCommand::ShareAdmin;
-                            }
-                            if view.in_room {
-                                ui.label(format!("Your access · {}", view.role));
-                                if let Some(name) = view.owner_name {
-                                    ui.label(format!("Owned by {name}"));
+                                {
+                                    cmd = HudCommand::ShareView;
                                 }
-                                if ui.button("People on this board").clicked() {
-                                    self.people_open = true;
-                                    self.profile_name = view.local_name.to_owned();
-                                    ui.close();
+                                if view.can_share_admin && ui.button("Share admin link").clicked() {
+                                    cmd = HudCommand::ShareAdmin;
                                 }
+                                if view.in_room {
+                                    ui.label(format!("Your access · {}", view.role));
+                                    if let Some(name) = view.owner_name {
+                                        ui.label(format!("Owned by {name}"));
+                                    }
+                                    if ui.button("People on this board").clicked() {
+                                        self.people_open = true;
+                                        self.profile_name = view.local_name.to_owned();
+                                        ui.close();
+                                    }
+                                }
+                                ui.separator();
                             }
-                            ui.separator();
                             if ui
                                 .button(if self.projecting {
                                     "Manage projection…"

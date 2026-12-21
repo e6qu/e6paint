@@ -3,6 +3,8 @@
 }
 
 {$E6PAINT_SITE_ADDRESS} {
+	header Referrer-Policy "no-referrer"
+
 	handle /healthz {
 		respond "ok" 200
 	}

@@ -42,7 +42,12 @@ pub fn open(path: &Path) -> Result<Connection, String> {
             room_id TEXT NOT NULL REFERENCES rooms(id),
             batch BLOB NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS room_updates_by_room ON room_updates(room_id, sequence);",
+        CREATE INDEX IF NOT EXISTS room_updates_by_room ON room_updates(room_id, sequence);
+        CREATE TABLE IF NOT EXISTS account_boards (
+            subject TEXT PRIMARY KEY NOT NULL,
+            snapshot BLOB NOT NULL,
+            revision INTEGER NOT NULL CHECK (revision > 0)
+        );",
     )
     .map_err(|err| err.to_string())?;
     for (column, migration) in [
@@ -229,8 +234,14 @@ impl Database {
     }
 
     pub(crate) async fn access(&self, room: String) -> Result<Option<RoomRow>, String> {
-        self.with_connection(&self.0.access, move |conn| load_room(conn, &room))
-            .await
+        self.read(move |conn| load_room(conn, &room)).await
+    }
+
+    pub(crate) async fn read<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        self.with_connection(&self.0.access, operation).await
     }
 
     /// The caller runs recovery on a blocking worker, with its own WAL read view.

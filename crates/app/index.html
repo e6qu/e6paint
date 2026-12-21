@@ -11,8 +11,10 @@
     <link data-trunk rel="copy-dir" href="static/worker" target="worker" />
     <link data-trunk rel="copy-dir" href="static/display" target="display" />
     <link data-trunk rel="copy-file" href="deployment.js" />
+    <link data-trunk rel="copy-file" href="account.js" />
     <base data-trunk-public-url />
     <script src="deployment.js"></script>
+    <script src="account.js"></script>
     <link rel="stylesheet" href="display/picker.css" />
 
     <style>
@@ -60,6 +62,34 @@
             background: #5346d7;
             font: inherit;
         }
+
+        #account {
+            position: fixed;
+            top: 60px;
+            right: max(12px, env(safe-area-inset-right));
+            z-index: 1;
+            max-width: min(250px, calc(100vw - 24px));
+            border: 1px solid #d5d6e5;
+            border-radius: 8px;
+            padding: 5px 8px;
+            background: #f7f8fb;
+            color: #23253a;
+            font: 14px/1.45 system-ui, sans-serif;
+            color-scheme: light;
+        }
+
+        #account a { color: #4334b4; }
+        #account a, #account button, #account summary { padding: 5px; }
+        #account summary { cursor: pointer; overflow-wrap: anywhere; }
+        #account p { margin: 4px 0; }
+        #account button, #account form { display: block; }
+        #account [hidden] { display: none; }
+        #account :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+        @media (prefers-color-scheme: dark) {
+            #account { background: #23253a; color: #f7f8fb; border-color: #676a85; color-scheme: dark; }
+            #account a { color: #c8c0ff; }
+        }
     </style>
 </head>
 
@@ -67,6 +97,18 @@
     <script src="display/controller.js"></script>
     <!-- The WASM code resizes the canvas dynamically; the id is hardcoded in main.rs. -->
     <canvas id="e6paint_canvas"></canvas>
+    <aside id="account" aria-label="E6Paint account" hidden>
+        <a id="account-login" href="/auth/login" hidden>Sign in with Shauth</a>
+        <details id="account-menu" hidden>
+            <summary><span id="account-user"></span></summary>
+            <button type="button" id="account-save">Save board to account</button>
+            <button type="button" id="account-download">Download saved board</button>
+            <form method="post" action="/auth/logout">
+                <button type="submit" data-shauth-sign-out>Sign out</button>
+            </form>
+        </details>
+        <p id="account-status" role="status" hidden></p>
+    </aside>
     <div id="startup" role="status">
         <p>Opening e6paint…</p>
         <button type="button" hidden>Try again</button>
