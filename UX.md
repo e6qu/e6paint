@@ -316,6 +316,14 @@ a collaboration room and copy the view link at the destination. A local
 
 ## Save and export
 
+On a Shauth-enabled site, open the editor directly to draw, autosave on this
+device, or download a board file. Choose **Sign in with Shauth** to share a
+board or join a room. After signing in, use the account menu to save the
+current board or download the board saved to your account. Choose **Open
+board** to open that `.e6p` file on another device. Each account holds one saved
+board. The editor asks before replacing it and rejects a save if another
+device changed the account board in the meantime.
+
 The regular editor restores your local board from browser storage or the
 desktop cache. On desktop, set `E6PAINT_BOARD_DIR` to choose a folder for
 `board.e6p` and exports. If the editor cannot read a local board, autosave

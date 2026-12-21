@@ -89,6 +89,7 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                         room_save_status: None,
                         read_only: state.read_only,
                         in_room: false,
+                        multiplayer: true,
                         temporary_demo: false,
                         demo_save_failed: false,
                     },

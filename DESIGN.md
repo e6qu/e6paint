@@ -437,6 +437,13 @@ Browser tabs edit local copies of a Loro document and sync batches over
 WebSocket. One relay serves many rooms. Each room actor owns its live board,
 and all rooms in that relay share one SQLite database.
 
+A public editor can use the first-party Shauth gateway. Guests edit and save
+on the device, and the gateway authenticates room creation and WebSockets.
+The relay accepts the asserted subject only on the gateway's loopback
+listener. Account boards are private snapshots keyed by that subject in the
+same SQLite database, with a revision precondition on replacement. The
+gateway closes upgraded connections when their session ends.
+
 ### Edit queues and commit order
 
 ```mermaid

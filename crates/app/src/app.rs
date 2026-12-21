@@ -30,6 +30,8 @@ use e6_ui::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use vello::Scene;
+#[cfg(target_arch = "wasm32")]
+mod account;
 mod animation;
 mod api;
 mod appearance;
@@ -543,8 +545,13 @@ impl BoardApi {
             return false;
         };
         let hash = web_sys::window().and_then(|w| w.location().hash().ok());
-        let managed = e6_collab::owner_room_query(&search);
-        let share = e6_collab::parse_share_query(&search);
+        let mut managed = e6_collab::owner_room_query(&search);
+        let mut share = e6_collab::parse_share_query(&search);
+        if !account::can_use_multiplayer() && (managed.is_some() || share.is_some()) {
+            self.notify("Sign in with Shauth to join this shared board.");
+            managed = None;
+            share = None;
+        }
         self.local_copy = (share.is_none() && managed.is_none())
             .then(links::copy_in_address)
             .flatten();
@@ -556,9 +563,13 @@ impl BoardApi {
                 .split('&')
                 .any(|p| p == "demo=1")
                 || hash.is_some_and(|s| s.starts_with("#demo/")) && !links::localEntry());
-        self.relay_http_base = Self::relay_base_override(&search)
-            .or_else(crate::collab_ws::deployed_relay)
-            .unwrap_or_else(|| RELAY_HTTP_BASE.to_owned());
+        self.relay_http_base = if account::hosted() {
+            crate::collab_ws::deployed_relay().unwrap_or_default()
+        } else {
+            Self::relay_base_override(&search)
+                .or_else(crate::collab_ws::deployed_relay)
+                .unwrap_or_else(|| RELAY_HTTP_BASE.to_owned())
+        };
         if let Some(room) = managed {
             match multiplayer::owner_credential(&self.relay_http_base, &room) {
                 Ok(Some(token)) => {
@@ -2242,6 +2253,10 @@ impl BoardApi {
 
     #[cfg(target_arch = "wasm32")]
     fn start_share(&mut self) {
+        if !account::can_use_multiplayer() {
+            self.notify("Sign in with Shauth to share a board.");
+            return;
+        }
         if self.join_flow.is_some() {
             return;
         }
@@ -4885,6 +4900,7 @@ impl BoardApi {
                 ui.centered_and_justified(|ui| ui.spinner());
                 return;
             }
+            self.save_account_board_if_requested();
             let saved = self
                 .save_result
                 .lock()
@@ -5351,6 +5367,10 @@ impl BoardApi {
                 room_save_status: None,
                 read_only,
                 in_room,
+                #[cfg(target_arch = "wasm32")]
+                multiplayer: account::can_use_multiplayer(),
+                #[cfg(not(target_arch = "wasm32"))]
+                multiplayer: true,
                 temporary_demo: self.demo,
                 demo_save_failed,
             },

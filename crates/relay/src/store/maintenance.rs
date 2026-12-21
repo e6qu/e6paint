@@ -5,6 +5,7 @@ use std::{
 };
 
 use super::{Connection, claim_lease, companion_path, load_room, open, open_reader, restore};
+use loro::LoroDoc;
 
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
@@ -174,6 +175,16 @@ fn validate_restore(path: &Path) -> Result<(), String> {
         let id: String = row.get(0).map_err(|error| error.to_string())?;
         load_room(&conn, &id)?.ok_or_else(|| format!("Missing room {id}"))?;
         restore(&conn, &id).map_err(|error| format!("Could not replay room {id}: {error}"))?;
+    }
+    let mut boards = conn
+        .prepare("SELECT snapshot FROM account_boards")
+        .map_err(|error| error.to_string())?;
+    let mut rows = boards.query([]).map_err(|error| error.to_string())?;
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        let snapshot: Vec<u8> = row.get(0).map_err(|error| error.to_string())?;
+        LoroDoc::new()
+            .import(&snapshot)
+            .map_err(|error| format!("Could not read an account board: {error}"))?;
     }
     Ok(())
 }
