@@ -1,7 +1,7 @@
 """Package and exercise each native E6Paint executable on its target platform."""
 
 from contextlib import contextmanager
-import http.client
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -118,7 +118,7 @@ def smoke_server(binary: Path) -> None:
             headers["Authorization"] = f"Bearer {token}"
         if payload is not None:
             headers["Content-Type"] = "application/json"
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        connection = HTTPConnection("127.0.0.1", port, timeout=3)
         try:
             connection.request(
                 "GET" if payload is None else "POST", path,
