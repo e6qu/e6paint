@@ -76,7 +76,8 @@ or an organization policy blocks the executable, ask your administrator.
 
 The archive targets Ubuntu 24.04's GNU C library baseline. The desktop editor
 needs a graphical session and uses XDG Desktop Portal or Zenity for file
-dialogs. Compare the first command's output with the matching
+dialogs. On a minimal Ubuntu X11 installation, install `libxkbcommon-x11-0`.
+Compare the first command's output with the matching
 line in `SHA256SUMS` before extracting.
 
 ```sh
