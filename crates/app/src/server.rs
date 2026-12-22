@@ -105,6 +105,9 @@ impl Inbox {
     ) -> Result<(), String> {
         loop {
             api.tick();
+            if stop_on_save_error {
+                persist(api)?;
+            }
             match self.0.recv_timeout(Duration::from_millis(32)) {
                 Ok(job) if !job.reply.is_closed() => {
                     let result = api.execute(job.command);

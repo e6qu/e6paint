@@ -1787,7 +1787,7 @@ impl BoardApi {
         &mut self,
         save: impl FnOnce(&[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
-        if self.dirty {
+        if self.dirty || self.doc.has_pending_local_edits() {
             save(&self.doc.snapshot().map_err(error)?)?;
             self.dirty = false;
         }

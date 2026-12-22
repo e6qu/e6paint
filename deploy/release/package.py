@@ -214,6 +214,14 @@ def smoke_server(binary: Path) -> None:
             if saved != expected:
                 raise RuntimeError("The SQLite snapshot did not survive restart or restore")
 
+    env["E6PAINT_PUBLIC_ORIGIN"] = "https://paint.example.org"
+    with serving():
+        host = {"Host": "paint.example.org"}
+        if b"account: true" not in http("/deployment.js", headers=host)[1]:
+            raise RuntimeError("Public mode did not enable the Shauth account UI")
+        http("/rooms", 401, headers={**host, "Origin": env["E6PAINT_PUBLIC_ORIGIN"]}, payload={})
+        http("/api/account/board", 401, headers=host)
+
 
 def package(version: str, target: str, platform: str, product: str) -> Path:
     windows = platform.startswith("windows-")
