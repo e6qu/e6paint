@@ -116,6 +116,34 @@ test("cmd/ctrl+shift+E downloads valid PNG", async ({ page, request }) => {
   expect(problems, `console problems: ${problems.join(" | ")}`).toEqual([]);
 });
 
+test("reopens exported JSON through the board file input", async ({ page }) => {
+  const lines = collector(page);
+  await page.goto("/");
+  await waitPainted(page, lines);
+  const send = (data) => page.evaluate((command) => window.e6paint.command(command), data);
+  await expect.poll(async () => {
+    try {
+      return (await send({ op: "read" })).title;
+    } catch (error) {
+      if (error.message === "Board is loading") return null;
+      throw error;
+    }
+  }).toBeTruthy();
+  await send({ op: "reset_local", confirm: true });
+  await send({ op: "rename", title: "Portable JSON board" });
+  const shape = await send({
+    op: "create", kind: "Rect", name: "portable_shape",
+    bounds: { min: { x: 10, y: 20 }, max: { x: 110, y: 80 } },
+  });
+  const json = await send({ op: "export", format: "json" });
+  await send({ op: "reset_local", confirm: true });
+  await page.locator("#e6_board_input").setInputFiles({
+    name: "portable.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(json)),
+  });
+  await expect.poll(async () => (await send({ op: "read" })).title).toBe("Portable JSON board");
+  expect((await send({ op: "read" })).elements[0].id).toBe(shape.id);
+});
+
 test("exports scoped artwork and ordered slides in the browser", async ({ page, request }) => {
   const room = await (await request.post("http://127.0.0.1:8480/rooms")).json();
   const lines = collector(page);

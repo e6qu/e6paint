@@ -623,7 +623,7 @@ impl BoardApi {
             Ok(picker) => self.image_picker = Some(picker),
             Err(error) => log::error!("Image picker unavailable. {error}"),
         }
-        match create("e6_board_input", ".e6p") {
+        match create("e6_board_input", ".e6p,.json,application/json") {
             Ok(picker) => self.board_picker = Some(picker),
             Err(error) => log::error!("Board file picker unavailable. {error}"),
         }

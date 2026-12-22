@@ -137,6 +137,10 @@ maps three root containers to a materialized `BoardState`.
   validates it into a new document before replacing the current local board.
   GUI and API confirmation guard the replacement. Room sessions can save
   snapshots to files and open them from a local board.
+- The [editable JSON format](API.md#board-json) describes the board in paint
+  order, including encoded images and presentation settings. Import builds a
+  fresh Loro document using the same element fields as native editing and
+  validates the read model before replacing the active board.
 - New PNG and JPEG assets retain at most 2,048 pixels on their longest side.
   The document stores the resized bytes and loads its preview from those
   bytes so it renders consistently after reopening. Existing image assets

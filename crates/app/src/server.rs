@@ -420,12 +420,22 @@ fn save_screenshot(path: &str, scope: Option<&str>) -> Result<(), String> {
 }
 
 fn save_board(path: &str) -> Result<(), String> {
-    let result = call(json!({"op":"export","format":"snapshot"}))?;
-    let bytes = STANDARD
-        .decode(result["base64"].as_str().ok_or("Missing board file data")?)
-        .map_err(|error| error.to_string())?;
-    crate::storage::native::save(std::path::Path::new(path), &bytes)
-        .map_err(|error| format!("{path}: {error}"))
+    let path = std::path::Path::new(path);
+    let export_json = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+    let bytes = if export_json {
+        let board = call(json!({"op":"export","format":"json"}))?;
+        serde_json::to_vec_pretty(&board).map_err(|error| error.to_string())?
+    } else {
+        let result = call(json!({"op":"export","format":"snapshot"}))?;
+        STANDARD
+            .decode(result["base64"].as_str().ok_or("Missing board file data")?)
+            .map_err(|error| error.to_string())?
+    };
+    crate::storage::native::save(path, &bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 pub fn cli(args: &[String]) -> Result<(), String> {
@@ -535,8 +545,8 @@ pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
 {executable} guide setup|api|animation|tutorial|skill    read a bundled guide
 {executable} OPERATION [JSON | -]   omit op from the JSON fields
 {executable} screenshot [--editor | --viewport] FILE    use - for PNG on stdout
-{executable} save-board FILE.e6p    write an editable board file
-{executable} open-board --replace FILE.e6p    replace the current local board
+{executable} save-board FILE.e6p|FILE.json    write an editable board file
+{executable} open-board --replace FILE.e6p|FILE.json    replace the current local board
 Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
             );
             if executable == "e6paint-desktop" {

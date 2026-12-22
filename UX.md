@@ -333,7 +333,8 @@ local reset replaces the board.
 Open the **Main menu** beside the board title on desktop or mobile. Choose
 **Save board file** for an editable `.e6p` with the board’s objects, images,
 presentations, and saved scripts. From a local board, choose **Open board
-file**, confirm the replacement, then select an `.e6p` file. Opening an
+file**, confirm the replacement, then select an `.e6p` or exported `.json`
+board. Opening an
 unreadable file keeps the current board intact. To open a file while using
 a shared room, start from a local board in another tab.
 
@@ -344,6 +345,8 @@ they become part of the board. PNG transparency is preserved.
 Use **Main menu → Export** for the whole board as SVG, PNG, PDF, or JSON.
 The desktop editor opens a save dialog for the export. Choose a filename and
 location. In the browser, the export appears in your downloads.
+JSON preserves editable elements, embedded images, groups, scenes,
+presentations, and scripts. [Board JSON format](API.md#board-json)
 Select a shape, a group, or several objects and choose **Export → Selection**
 for SVG, PNG, or PDF. Clicking a grouped object selects its group. From a
 clear selection, Shift-click a group member to export it on its own.

@@ -202,6 +202,15 @@ def smoke_server(binary: Path) -> None:
         reply = {value["id"]: value for value in map(json.loads, replies.splitlines())}[1]
         if reply["result"]["structuredContent"] != expected:
             raise RuntimeError("Stdio MCP did not read the CLI-created element")
+        for extension in ("json", "e6p"):
+            board = directory / f"editable.{extension}"
+            run("cli", "save-board", str(board))
+            if extension == "json" and json.loads(board.read_text(encoding="utf-8"))["version"] != 1:
+                raise RuntimeError("CLI did not write the versioned JSON board")
+            run("cli", "reset_local", '{"confirm":true}')
+            run("cli", "open-board", "--replace", str(board))
+            if json.loads(http("/api/v1/command", authenticated=True, payload=command)[1]) != expected:
+                raise RuntimeError(f"The editable {extension} board did not round-trip")
         backup = directory / "backup.db"
         run("backup", str(backup))
 

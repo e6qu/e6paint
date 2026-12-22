@@ -8,8 +8,12 @@ impl BoardApi {
         if self.room_first || self.collab.is_some() || self.join_flow.is_some() {
             return Err("Open board files from a local board".into());
         }
-        let mut doc = BoardDoc::from_snapshot(bytes)
-            .map_err(|error| format!("Could not open this board file. {error}"))?;
+        let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+        let mut doc = match json.iter().find(|byte| !byte.is_ascii_whitespace()) {
+            Some(b'{' | b'[') => BoardDoc::from_json(json),
+            _ => BoardDoc::from_snapshot(bytes),
+        }
+        .map_err(|error| format!("Could not open this board file. {error}"))?;
         if !doc.seeded() {
             doc.set_seeded().map_err(api::error)?;
             // Opening a board starts with an empty undo history, including for room exports.
@@ -87,7 +91,7 @@ impl BoardApi {
     pub(super) fn pick_board_file(&mut self) -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("e6paint board", &["e6p"])
+            .add_filter("E6Paint board files", &["e6p", "json"])
             .pick_file()
         {
             let bytes = std::fs::read(&path)
@@ -286,6 +290,15 @@ mod tests {
         assert!(app.doc.seeded());
         assert!(!app.doc.can_undo());
         assert!(app.dirty);
+        other.set_title("Imported JSON").map_err(api::error)?;
+        let json = other.json_dump().map_err(api::error)?;
+        app.execute(BoardCommand::OpenBoard {
+            base64: STANDARD.encode(format!("\u{feff} \n{json}")),
+            confirm: true,
+        })?;
+        assert_eq!(app.doc.title(), "Imported JSON");
+        assert!(app.open_board_bytes(b"{\"version\":99}").is_err());
+        assert_eq!(app.doc.title(), "Imported JSON");
         Ok(())
     }
 }

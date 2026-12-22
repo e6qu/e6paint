@@ -46,7 +46,7 @@ save_artwork() {
     local shortcut=$1 output=$2 dialog
     xdotool windowfocus --sync "$main_window" key --clearmodifiers "$shortcut"
     dialog=$(timeout 10s xdotool search --sync --onlyvisible --limit 1 --class zenity)
-    xdotool windowfocus --sync "$dialog" key --clearmodifiers ctrl+l
+    xdotool windowfocus --sync "$dialog" key --clearmodifiers ctrl+l ctrl+a
     xdotool type --clearmodifiers "$work/$output"
     xdotool key --clearmodifiers Return
     for _ in {1..30}; do

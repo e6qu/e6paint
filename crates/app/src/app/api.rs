@@ -317,7 +317,7 @@ pub enum BoardCommand {
         #[serde(default)]
         scope: ExportScope,
     },
-    /// Replace the current local board with a base64-encoded .e6p file after confirmation.
+    /// Replace the current local board with a base64-encoded .e6p or JSON board file after confirmation.
     OpenBoard { base64: String, confirm: bool },
 }
 

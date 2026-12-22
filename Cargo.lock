@@ -1466,6 +1466,7 @@ dependencies = [
 name = "e6-doc"
 version = "1.1.2"
 dependencies = [
+ "base64 0.22.1",
  "e6-scene",
  "image",
  "loro",
