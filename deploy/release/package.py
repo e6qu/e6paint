@@ -35,6 +35,8 @@ def smoke(binary: Path, product: str, version: str, platform: str) -> None:
     expected_version = f"{product} {version}"
     if run("--version").strip() != expected_version:
         raise RuntimeError(f"{product} did not report {expected_version}")
+    if "update [--check]" not in run("update", "--help"):
+        raise RuntimeError(f"{product} did not expose its update command")
     tag = os.environ.get("E6PAINT_RELEASE_TAG") or None
     expected_os, expected_arch = platform.split("-")
     expected_metadata = {

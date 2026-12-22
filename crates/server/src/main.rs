@@ -17,15 +17,17 @@ use e6_relay::RelayState;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use tokio::sync::oneshot;
 
+mod account_api;
 mod web;
 
 const NAME: &str = "e6paint-server";
 const HELP: &str = "\
-e6paint-server [serve [--browser-board]]
+e6paint-server [serve [--browser-board | --account-api]]
 e6paint-server cli COMMAND [ARGUMENTS]
 e6paint-server mcp [--connect]
 e6paint-server backup NEW_FILE
 e6paint-server restore BACKUP_FILE
+e6paint-server update [--check]
 e6paint-server --version | --release-info
 
 Set E6PAINT_API_TOKEN to start the server.
@@ -41,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [] => serve(db, false)?,
         [cmd] if cmd == "serve" => serve(db, false)?,
         [cmd, flag] if cmd == "serve" && flag == "--browser-board" => serve(db, true)?,
+        [cmd, flag] if cmd == "serve" && flag == "--account-api" => serve_account_api()?,
         [cmd, rest @ ..] if cmd == "cli" || cmd == "mcp" => {
             let rest = rest
                 .iter()
@@ -59,6 +62,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         [cmd, output] if cmd == "backup" => e6_relay::store::backup(&db, Path::new(output))?,
         [cmd, input] if cmd == "restore" => e6_relay::store::restore_backup(Path::new(input), &db)?,
+        [cmd] if cmd == "update" => e6_release_info::update::run(NAME, false)?,
+        [cmd, flag] if cmd == "update" && flag == "--check" => {
+            e6_release_info::update::run(NAME, true)?;
+        }
+        [cmd, flag] if cmd == "update" && (flag == "-h" || flag == "--help") => {
+            println!("{NAME} update [--check]");
+        }
         [cmd] if cmd == "--version" => println!("{NAME} {}", e6_release_info::VERSION),
         [cmd] if cmd == "--release-info" => println!("{}", e6_release_info::metadata(NAME)),
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{HELP}"),
@@ -82,12 +92,15 @@ async fn serve(db: PathBuf, browser_board: bool) -> Result<(), Box<dyn std::erro
     let listener =
         tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     let mut relay = RelayState::open(db.clone(), e6_relay::room::DEFAULT_COMPACT_EVERY_BATCHES)?;
-    if let Some(origin) = origin {
-        relay = relay.with_public_origin(&origin)?;
+    if let Some(origin) = origin.as_deref() {
+        relay = relay.with_public_origin(origin)?;
     }
+    let relay = Arc::new(relay);
+    let account_api = account_api::router(relay.clone(), origin.as_deref())?;
     let app = web
         .merge(api)
-        .merge(e6_relay::router(Arc::new(relay)))
+        .merge(account_api)
+        .merge(e6_relay::router(relay))
         .layer(middleware::from_fn(move |request, next| {
             site_request(request, next, port, public.clone())
         }));
@@ -100,6 +113,27 @@ async fn serve(db: PathBuf, browser_board: bool) -> Result<(), Box<dyn std::erro
         db.display()
     );
     run(listener, app, owner).await
+}
+
+#[tokio::main]
+async fn serve_account_api() -> Result<(), Box<dyn std::error::Error>> {
+    env_logger::init();
+    let public_origin = std::env::var("E6PAINT_PUBLIC_ORIGIN")?;
+    let relay = std::env::var("E6PAINT_ACCOUNT_RELAY_URL")?;
+    let public: Uri = public_origin.parse()?;
+    let address = match std::env::var("E6PAINT_ACCOUNT_API_ADDR") {
+        Ok(address) => address.parse::<SocketAddr>()?,
+        Err(std::env::VarError::NotPresent) => {
+            SocketAddr::from((Ipv4Addr::LOCALHOST, server::port()?))
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let app = account_api::relay_router(&public_origin, &relay)?.layer(middleware::from_fn(
+        move |request, next| site_request(request, next, address.port(), Some(public.clone())),
+    ));
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    eprintln!("{NAME} account API listening on {address}");
+    run(listener, app, None).await
 }
 
 async fn site_request(req: Request, next: Next, port: u16, public: Option<Uri>) -> Response {

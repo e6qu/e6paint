@@ -100,7 +100,7 @@ jobs:
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             platform: macos-amd64
-          - runner: macos-15
+          - runner: macos-26
             target: aarch64-apple-darwin
             platform: macos-arm64
           - runner: windows-2025
@@ -139,7 +139,11 @@ jobs:
           path: release-web
       - name: Build the desktop, server, CLI and MCP executables
         shell: bash
-        run: cargo build --locked --release --target "$RELEASE_TARGET" -p e6-app -p e6paint-server --features e6-app/native-tools --bins
+        run: |
+          if [[ "$RELEASE_PLATFORM" == macos-arm64 ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=11.0
+          fi
+          cargo build --locked --release --target "$RELEASE_TARGET" -p e6-app -p e6paint-server --features e6-app/native-tools --bins
       - name: Package and exercise each executable from its own archive
         shell: bash
         run: python deploy/release/package.py "$RELEASE_VERSION" "$RELEASE_TARGET" "$RELEASE_PLATFORM"
@@ -422,6 +426,70 @@ jobs:
           path: release-digests/
           if-no-files-found: error
 
+  server-images:
+    needs: [version, native-release]
+    strategy:
+      fail-fast: false
+      matrix: *release-platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE_ARCH: ${{ matrix.arch }}
+      RELEASE_VERSION: ${{ needs.version.outputs.version }}
+      RELEASE_REVISION: ${{ needs.version.outputs.revision }}
+      IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-release-linux-${{ matrix.arch }}
+          path: release-assets
+      - name: Build and verify the native server image
+        run: |
+          set -o pipefail
+          context=$(mktemp -d)
+          trap 'rm -rf -- "$context"' EXIT
+          tar -xzf "release-assets/e6paint-server-v$RELEASE_VERSION-linux-$RELEASE_ARCH.tar.gz" -C "$context" e6paint-server
+          docker buildx build --load -f deploy/images/Server.Dockerfile -t e6paint-server:check "$context"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' e6paint-server:check)" = "linux/$RELEASE_ARCH"
+          docker run --rm e6paint-server:check --release-info | jq -e \
+            --arg version "$RELEASE_VERSION" --arg revision "$RELEASE_REVISION" \
+            '.binary == "e6paint-server" and .version == $version and .revision == $revision'
+          port=7456
+          server=$(docker run --rm -d --network host \
+            --env E6PAINT_PORT="$port" --env E6PAINT_API_TOKEN="native-image-smoke" \
+            --env E6PAINT_SERVER_DB=/tmp/e6paint-smoke.db e6paint-server:check serve)
+          trap 'docker rm -f "$server" >/dev/null 2>&1 || true; rm -rf -- "$context"' EXIT
+          if ! curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-max-time 25 --max-time 2 "http://127.0.0.1:$port/healthz"; then
+            docker logs "$server"
+            exit 1
+          fi
+      - name: Publish the verified server image
+        if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/$GITHUB_REPOSITORY-server:$IMAGE_TAG-$RELEASE_ARCH"
+          docker tag e6paint-server:check "$image"
+          docker push "$image"
+          mkdir server-digests
+          docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' |
+            jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' > server-digests/server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
+        with:
+          name: server-digests-${{ matrix.arch }}
+          path: server-digests/
+          if-no-files-found: error
+
   publish:
     needs: [version, images]
     if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
@@ -431,6 +499,10 @@ jobs:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-digests-*
@@ -440,22 +512,36 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
           IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
         run: |
-          set -o pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          for component in web relay; do
-            repository="ghcr.io/$GITHUB_REPOSITORY-$component"
-            image="$repository:$IMAGE_TAG"
-            amd64=$(cat "release-digests/release-digests-amd64/$component")
-            arm64=$(cat "release-digests/release-digests-arm64/$component")
-            docker buildx imagetools create --tag "$image" "$repository@$amd64" "$repository@$arm64"
-            docker buildx imagetools inspect "$image" --raw |
-              jq -e --arg amd64 "$amd64" --arg arm64 "$arm64" '
-                [.manifests[] | [.platform.os, .platform.architecture, .digest]] | sort ==
-                [["linux", "amd64", $amd64], ["linux", "arm64", $arm64]]'
-          done
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash deploy/images/publish-index.sh "$IMAGE_TAG" release-digests/release-digests web relay
+
+  publish-server:
+    needs: [version, server-images]
+    if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-digests-*
+          path: server-digests
+      - name: Publish and verify the Linux server manifest
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
+        run: |
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash deploy/images/publish-index.sh "$IMAGE_TAG" server-digests/server-digests server
 
   github-release:
-    needs: [version, native-release, publish, web-export-browser]
+    needs: [version, native-release, publish, publish-server, web-export-browser]
     if: needs.version.outputs.release-tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10

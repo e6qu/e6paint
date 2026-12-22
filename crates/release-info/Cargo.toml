@@ -11,5 +11,20 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+update = [
+    "dep:flate2", "dep:reqwest", "dep:self-replace", "dep:semver", "dep:serde",
+    "dep:sha2", "dep:tar", "dep:tempfile", "dep:zip",
+]
+
 [dependencies]
 serde_json.workspace = true
+flate2 = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+self-replace = { workspace = true, optional = true }
+semver = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+zip = { workspace = true, optional = true, features = ["deflate"] }

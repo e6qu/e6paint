@@ -13,8 +13,8 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
-    io::{Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    io::Write,
+    net::{Ipv4Addr, TcpListener},
     sync::{Arc, mpsc},
     time::Duration,
 };
@@ -56,6 +56,22 @@ struct Job {
     command: BoardCommand,
     reply: oneshot::Sender<Result<Value, String>>,
 }
+/// Execute one command against a saved account board, returning a snapshot only
+/// when the command produced edits.
+pub fn account_command(
+    snapshot: Option<&[u8]>,
+    command: BoardCommand,
+) -> Result<(Value, Option<Vec<u8>>), String> {
+    let mut api = BoardApi::headless_snapshot(snapshot)?;
+    let result = api.execute(command)?;
+    let mut updated = None;
+    api.persist_snapshot(|bytes| {
+        updated = Some(bytes.to_vec());
+        Ok(())
+    })?;
+    Ok((result, updated))
+}
+
 pub struct Inbox(mpsc::Receiver<Job>);
 impl Inbox {
     pub(crate) fn drain(&self, api: &mut BoardApi, ctx: &egui::Context) {
@@ -150,6 +166,9 @@ fn guide(name: &str) -> Option<&'static str> {
 }
 
 mod browser;
+mod client_auth;
+mod client_config;
+mod client_http;
 mod rpc;
 mod stdio;
 mod tools;
@@ -368,32 +387,7 @@ async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response
 }
 
 fn call(input: Value) -> Result<Value, String> {
-    let command: BoardCommand = serde_json::from_value(input).map_err(|e| e.to_string())?;
-    let body = serde_json::to_string(&command).map_err(|err| err.to_string())?;
-    let port = port()?;
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-        .map_err(|e| format!("Cannot reach e6paint on port {port} — {e}"))?;
-    stream
-        .set_read_timeout(Some(TIMEOUT))
-        .map_err(|e| e.to_string())?;
-    let auth = token()?
-        .map(|t| format!("Authorization: {t}\r\n"))
-        .unwrap_or_default();
-    write!(stream,"POST /api/v1/command HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{auth}Content-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).map_err(|e|e.to_string())?;
-    let mut response = String::new();
-    stream
-        .read_to_string(&mut response)
-        .map_err(|e| e.to_string())?;
-    let (head, body) = response
-        .split_once("\r\n\r\n")
-        .ok_or("Invalid HTTP response")?;
-    if head.split_whitespace().nth(1) != Some("200") {
-        return Err(format!(
-            "{} {body}",
-            head.lines().next().ok_or("Missing HTTP status")?
-        ));
-    }
-    serde_json::from_str(body).map_err(|e| e.to_string())
+    client_http::call(&client_config::Target::local()?, input)
 }
 
 fn arguments(input: &str) -> Result<Value, String> {
@@ -404,8 +398,12 @@ fn arguments(input: &str) -> Result<Value, String> {
     }
 }
 
-fn save_screenshot(path: &str, scope: Option<&str>) -> Result<(), String> {
-    let result = call(json!({"op":"screenshot","scope":scope}))?;
+fn save_screenshot(
+    target: &client_config::Target,
+    path: &str,
+    scope: Option<&str>,
+) -> Result<(), String> {
+    let result = client_http::call(target, json!({"op":"screenshot","scope":scope}))?;
     let bytes = STANDARD
         .decode(result["base64"].as_str().ok_or("Missing PNG data")?)
         .map_err(|e| e.to_string())?;
@@ -419,17 +417,17 @@ fn save_screenshot(path: &str, scope: Option<&str>) -> Result<(), String> {
     }
 }
 
-fn save_board(path: &str) -> Result<(), String> {
+fn save_board(target: &client_config::Target, path: &str) -> Result<(), String> {
     let path = std::path::Path::new(path);
     let export_json = path
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
     let bytes = if export_json {
-        let board = call(json!({"op":"export","format":"json"}))?;
+        let board = client_http::call(target, json!({"op":"export","format":"json"}))?;
         serde_json::to_vec_pretty(&board).map_err(|error| error.to_string())?
     } else {
-        let result = call(json!({"op":"export","format":"snapshot"}))?;
+        let result = client_http::call(target, json!({"op":"export","format":"snapshot"}))?;
         STANDARD
             .decode(result["base64"].as_str().ok_or("Missing board file data")?)
             .map_err(|error| error.to_string())?
@@ -447,7 +445,28 @@ pub fn cli(args: &[String]) -> Result<(), String> {
     cli_commands("e6paint-desktop", args)
 }
 
+fn update_command(executable: &str, args: &[String]) -> Result<(), String> {
+    let product = executable
+        .split_whitespace()
+        .next()
+        .ok_or("Missing executable name")?;
+    match args {
+        [] => e6_release_info::update::run(product, false),
+        [flag] if flag == "--check" => e6_release_info::update::run(product, true),
+        [flag] if matches!(flag.as_str(), "--help" | "-h") => {
+            println!("{executable} update [--check]");
+            Ok(())
+        }
+        _ => Err(format!("Usage: {executable} update [--check]")),
+    }
+}
+
 pub fn mcp_stdio(executable: &str, args: &[String]) -> Result<(), String> {
+    if let [command, rest @ ..] = args
+        && command == "update"
+    {
+        return update_command(executable, rest);
+    }
     match args {
         [] => stdio::serve(false),
         [flag] if flag == "--connect" => stdio::serve(true),
@@ -455,6 +474,7 @@ pub fn mcp_stdio(executable: &str, args: &[String]) -> Result<(), String> {
             println!(
                 "{executable}              Private board over MCP stdio. Set E6PAINT_BOARD_DIR to persist it.
 {executable} --connect    Use a running desktop API, serve or bridge host via E6PAINT_PORT and E6PAINT_API_TOKEN.
+{executable} update [--check]    install or check for the latest release
 For Streamable HTTP, use http://127.0.0.1:7456/mcp on the running host.
 Setup and sample client configuration are in MCP.md."
             );
@@ -473,7 +493,38 @@ Setup and sample client configuration are in MCP.md."
 }
 
 pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
+    let (instance, args) = match args {
+        [flag, name, command @ ..] if flag == "--instance" && !command.is_empty() => {
+            (Some(name.as_str()), command)
+        }
+        [flag, ..] if flag == "--instance" => {
+            return Err(format!("Usage: {executable} --instance NAME COMMAND"));
+        }
+        _ => (None, args),
+    };
+    let target = || client_config::Target::resolve(instance);
+    if let [command, rest @ ..] = args
+        && command == "update"
+    {
+        return update_command(executable, rest);
+    }
     match args {
+        [cmd] if cmd == "login" => client_auth::login(&target()?, false),
+        [cmd, flag] if cmd == "login" && flag == "--device-code" => {
+            client_auth::login(&target()?, true)
+        }
+        [cmd, flag] if cmd == "login" && matches!(flag.as_str(), "--help" | "-h") => {
+            println!("{executable} [--instance NAME] login [--device-code]");
+            Ok(())
+        }
+        [cmd, subcommand] if cmd == "config" && subcommand == "path" => {
+            println!("{}", client_config::path()?.display());
+            Ok(())
+        }
+        [cmd, subcommand] if cmd == "config" && subcommand == "init" => {
+            println!("{}", client_config::init()?.display());
+            Ok(())
+        }
         [cmd, name] if cmd == "guide" => {
             print!(
                 "{}",
@@ -511,23 +562,26 @@ pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         [cmd, input] if cmd == "call" => {
-            println!("{}", call(arguments(input)?)?);
+            println!("{}", client_http::call(&target()?, arguments(input)?)?);
             Ok(())
         }
         [cmd, path] if cmd == "screenshot" && !path.trim_start().starts_with('{') => {
-            save_screenshot(path, None)
+            save_screenshot(&target()?, path, None)
         }
         [cmd, flag, path]
             if cmd == "screenshot" && matches!(flag.as_str(), "--editor" | "--viewport") =>
         {
-            save_screenshot(path, flag.strip_prefix("--"))
+            save_screenshot(&target()?, path, flag.strip_prefix("--"))
         }
-        [cmd, path] if cmd == "save-board" => save_board(path),
+        [cmd, path] if cmd == "save-board" => save_board(&target()?, path),
         [cmd, flag, path] if cmd == "open-board" && flag == "--replace" => {
             let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
             println!(
                 "{}",
-                call(json!({"op":"open_board","confirm":true,"base64":STANDARD.encode(bytes)}))?
+                client_http::call(
+                    &target()?,
+                    json!({"op":"open_board","confirm":true,"base64":STANDARD.encode(bytes)})
+                )?
             );
             Ok(())
         }
@@ -541,13 +595,16 @@ pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
         }
         args if args.is_empty() || args == ["--help"] || args == ["-h"] => {
             println!(
-                "{executable} [serve | bridge | schema | tools | call JSON | call - | --version | --release-info]
+                "{executable} [--instance NAME] COMMAND [ARGUMENTS]
+{executable} config init|path    create or locate the per-user instance settings
+{executable} [--instance NAME] login [--device-code]    sign in with Shauth
+{executable} update [--check]    install or check for the latest release
 {executable} guide setup|api|animation|tutorial|skill    read a bundled guide
 {executable} OPERATION [JSON | -]   omit op from the JSON fields
 {executable} screenshot [--editor | --viewport] FILE    use - for PNG on stdout
 {executable} save-board FILE.e6p|FILE.json    write an editable board file
 {executable} open-board --replace FILE.e6p|FILE.json    replace the current local board
-Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
+Without configuration, commands use the local E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN."
             );
             if executable == "e6paint-desktop" {
                 println!("e6paint-desktop --api    open the desktop window with its local API");
@@ -570,7 +627,10 @@ Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
                 Some(s) => arguments(s)?,
                 None => json!({}),
             };
-            println!("{}", call(tools::named(op, args)?)?);
+            println!(
+                "{}",
+                client_http::call(&target()?, tools::named(op, args)?)?
+            );
             Ok(())
         }
         _ => Err(format!("Unknown arguments. See {executable} --help")),
