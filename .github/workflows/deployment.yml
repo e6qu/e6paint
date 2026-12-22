@@ -358,20 +358,22 @@ jobs:
               exit 1
             fi
           done
+          browser_result=0
           if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
             npx playwright test e2e/export.spec.js; then
-            cat target/web.log target/relay.log
-            exit 1
+            browser_result=1
           fi
           if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
             xvfb-run -a npx playwright test e2e/projection.spec.js; then
-            cat target/web.log target/relay.log
-            exit 1
+            browser_result=1
           fi
           if ! timeout --kill-after=5s 3m env E6PAINT_RELEASE_E2E=1 \
             xvfb-run -a npx playwright test e2e/animation.spec.js --grep tutorial; then
+            browser_result=1
+          fi
+          if [ "$browser_result" -ne 0 ]; then
             cat target/web.log target/relay.log
-            exit 1
+            exit "$browser_result"
           fi
 
   images:
