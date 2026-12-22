@@ -5,9 +5,30 @@
 Draw diagrams, run a workshop, or turn a whiteboard into a zoomable presentation.
 Edit in the browser or desktop app, or work on a board through the CLI, HTTP, or MCP.
 
-**[Try it on GitHub Pages](https://e6qu.github.io/e6paint/)** · [Download](docs/releases.md) · [Quickstart](docs/quickstart.md) · [Board guide](UX.md)
+**[Try it on GitHub Pages](https://e6qu.github.io/e6paint/)** · [Install](#install) · [Quickstart](docs/quickstart.md) · [Board guide](UX.md)
 
 [![The E6Paint editor showing the Sprint retrospective board](docs/images/editor.png)](https://e6qu.github.io/e6paint/)
+
+## Install
+
+Download the `e6paint-desktop` archive from the [latest release](https://github.com/e6qu/e6paint/releases/latest).
+Choose `arm64` for Apple Silicon or other Arm computers and `amd64` for 64-bit Intel or AMD.
+Check the download against its SHA-256 checksum in the release notes.
+
+| System | Start the editor |
+| --- | --- |
+| macOS | Extract the `macos` `.tar.gz`. In Terminal, run `./e6paint-desktop` from the extracted folder. [First-launch help](docs/releases.md#macos) |
+| Linux | Extract the `linux` `.tar.gz`. Run `./e6paint-desktop` from the extracted folder. [Linux requirements](docs/releases.md#linux) |
+| Windows | Right-click the `windows` `.zip`, choose **Extract All**, then open `e6paint-desktop.exe`. [First-launch help](docs/releases.md#windows) |
+
+For Docker, run the web editor and open [localhost:8080](http://127.0.0.1:8080/).
+Boards are saved in your browser.
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/e6qu/e6paint-web:v1.2.1
+```
+
+[CLI and MCP downloads](docs/releases.md#cli-and-mcp) · [Server setup with SQLite](docs/releases.md#run-the-server)
 
 ## Pick a guide
 

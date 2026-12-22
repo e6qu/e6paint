@@ -163,7 +163,8 @@ to locate it. Use the same commands with `e6paint-cli.exe` on Windows.
 | macOS | `~/Library/Application Support/e6paint/config.toml` |
 | Windows | `%APPDATA%\e6paint\config.toml` |
 
-For example, configure the local editor and the public server in one file.
+Configure the local editor and the public E6Paint server in one file. The
+public server uses Shauth, our single sign-on service.
 
 ```toml
 default_instance = "desktop"
@@ -172,11 +173,11 @@ default_instance = "desktop"
 kind = "desktop"
 url = "http://127.0.0.1:7456"
 
-[instances.scaleway]
+[instances.public]
 kind = "server"
 url = "https://paint.dev.e6qu.dev"
 
-[instances.scaleway.shauth]
+[instances.public.shauth]
 issuer = "https://auth.dev.e6qu.dev"
 client_id = "e6paint-cli"
 callback_port = 17652
@@ -186,14 +187,14 @@ Open the desktop with `e6paint-desktop --api`, then run `e6paint-cli read`.
 The default profile is used unless you select another one for a command.
 
 ```sh
-e6paint-cli --instance scaleway login
-e6paint-cli --instance scaleway read
+e6paint-cli --instance public login
+e6paint-cli --instance public read
 ```
 
 For browser login, open the printed Shauth URL on the computer running the
 CLI. It uses an authorization code with S256 PKCE and a callback bound to
 IPv4 loopback. On a headless machine use
-`e6paint-cli --instance scaleway login --device-code`, then open the displayed
+`e6paint-cli --instance public login --device-code`, then open the displayed
 verification page and enter the code. Both flows use the same signed-in
 account and saved board. Saving an account board can return a conflict if
 another editor or CLI changed it first. Read its current state before
