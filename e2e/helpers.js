@@ -20,6 +20,21 @@ async function waitPainted(page, collector) {
     .toBe(true);
 }
 
+// A frame can render while the local save or initial room snapshot is loading.
+async function waitBoardReady(page, ready = Boolean) {
+  await expect.poll(async () => {
+    const board = await page.evaluate(async () => {
+      try {
+        return await window.e6paint.command({ op: "read" });
+      } catch (error) {
+        if (error.message === "Board is loading") return null;
+        throw error;
+      }
+    });
+    return ready(board);
+  }, { timeout: 30_000 }).toBe(true);
+}
+
 /** Per-page console collector (info + error lines). */
 function collector(page) {
   const lines = [];
@@ -36,4 +51,4 @@ function waitForFrame(page) {
   );
 }
 
-module.exports = { waitPainted, collector, waitForFrame, modKey };
+module.exports = { waitPainted, waitBoardReady, collector, waitForFrame, modKey };

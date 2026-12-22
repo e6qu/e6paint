@@ -1,20 +1,9 @@
 const { test, expect } = require("@playwright/test");
-const { collector, waitPainted } = require("./helpers");
+const { collector, waitPainted, waitBoardReady } = require("./helpers");
 
 const token = process.env.E6PAINT_PACKAGED_E2E_TOKEN;
 test.skip(!token, "Requires the packaged server in browser-board mode");
 test.use({ launchOptions: { args: ["--use-gl=angle", "--use-angle=swiftshader"] } });
-
-function board(page) {
-  return page.evaluate(async () => {
-    try {
-      return await window.e6paint.command({ op: "read" });
-    } catch (error) {
-      if (error.message === "Board is loading") return null;
-      throw error;
-    }
-  });
-}
 
 test("the packaged website attaches room automation on the same origin", async ({
   page, context, request,
@@ -26,7 +15,7 @@ test("the packaged website attaches room automation on the same origin", async (
   const logs = collector(page);
   await page.goto(url);
   await waitPainted(page, logs);
-  await expect.poll(async () => (await board(page))?.room?.peer).toBeTruthy();
+  await waitBoardReady(page, (board) => Boolean(board?.room?.peer));
 
   const headers = { Authorization: `Bearer ${token}` };
   const command = (data) => request.post("/api/v1/command", { headers, data });
@@ -41,7 +30,7 @@ test("the packaged website attaches room automation on the same origin", async (
   const peer = await context.newPage();
   await peer.goto(url);
   await waitPainted(peer, collector(peer));
-  await expect.poll(async () => (await board(peer))?.title).toBe("From the packaged API");
+  await waitBoardReady(peer, (board) => board?.title === "From the packaged API");
 
   await page.evaluate(() => window.detachPackagedServer());
   await expect.poll(async () => (await command({ op: "read" })).status()).toBe(422);

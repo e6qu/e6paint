@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { collector, waitPainted, waitForFrame } = require("./helpers");
+const { collector, waitPainted, waitBoardReady, waitForFrame } = require("./helpers");
 
 test.use({
   viewport: { width: 1360, height: 840 },
@@ -15,6 +15,7 @@ async function start(page) {
   const consoleLines = collector(page);
   await page.goto("/?demo=1");
   await waitPainted(page, consoleLines);
+  await waitBoardReady(page);
   await send(page, {op:"settings", reduced_motion:true});
   await send(page, {op:"insert_template", template:"LaunchSequence", present:true});
   await seek(page, 51000);

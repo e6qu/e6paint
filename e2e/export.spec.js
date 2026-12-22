@@ -9,7 +9,7 @@ const fs = require("fs");
 const os = require("os");
 const base = require("@playwright/test");
 const { expect } = require("@playwright/test");
-const { waitPainted, collector } = require("./helpers");
+const { waitPainted, waitBoardReady, collector } = require("./helpers");
 
 const isMac = os.platform() === "darwin";
 const modKey = isMac ? "Meta" : "Control";
@@ -32,6 +32,7 @@ async function seedBoard(page, url) {
   const lines = collector(page);
   await page.goto(url);
   await waitPainted(page, lines);
+  await waitBoardReady(page);
 
   // Give the board content: a rect and a text element (text exercises resvg's
   // font path on wasm).
@@ -96,7 +97,7 @@ test("cmd/ctrl+shift+E downloads valid PNG", async ({ page, request }) => {
   // The raster worker initializes (3.9 MB wasm) and rasterizes off-thread;
   // under suite load that can take a while past the first attempt.
   const download = page.waitForEvent("download", { timeout: 60_000 });
-  await page.keyboard.press("Control+Shift+e");
+  await page.keyboard.press(`${modKey}+Shift+e`);
   const file = await download.catch(async (err) => {
     console.log("PNG EXPORT TIMEOUT; app console:\n" + lines.join("\n"));
     throw err;
@@ -120,15 +121,8 @@ test("reopens exported JSON through the board file input", async ({ page }) => {
   const lines = collector(page);
   await page.goto("/");
   await waitPainted(page, lines);
+  await waitBoardReady(page);
   const send = (data) => page.evaluate((command) => window.e6paint.command(command), data);
-  await expect.poll(async () => {
-    try {
-      return (await send({ op: "read" })).title;
-    } catch (error) {
-      if (error.message === "Board is loading") return null;
-      throw error;
-    }
-  }).toBeTruthy();
   await send({ op: "reset_local", confirm: true });
   await send({ op: "rename", title: "Portable JSON board" });
   const shape = await send({
@@ -149,6 +143,7 @@ test("exports scoped artwork and ordered slides in the browser", async ({ page, 
   const lines = collector(page);
   await page.goto(`/?room=${room.room_id}&token=${room.token}`);
   await waitPainted(page, lines);
+  await waitBoardReady(page);
   const send = (command) => page.evaluate((cmd) => window.e6paint.command(cmd), command);
   const bounds = (x) => ({ min: { x, y: 80 }, max: { x: x + 120, y: 160 } });
   const { slide } = await send({ op: "deck", action: {
