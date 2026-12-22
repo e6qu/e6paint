@@ -19,6 +19,17 @@ impl From<ArtworkTarget> for ExportScope {
     }
 }
 
+pub(super) fn toolbar_export(command: HudCommand) -> Option<(ExportScope, ExportFormat)> {
+    let format = match command {
+        HudCommand::ExportJson => ExportFormat::Json,
+        HudCommand::ExportSvg => ExportFormat::Svg,
+        HudCommand::ExportPng => ExportFormat::Png,
+        HudCommand::ExportArtwork(target, format) => return Some((target.into(), format)),
+        _ => return None,
+    };
+    Some((ExportScope::Board, format))
+}
+
 struct Artwork {
     title: String,
     stem: &'static str,
@@ -204,44 +215,46 @@ impl BoardApi {
         scope: ExportScope,
         format: ExportFormat,
     ) -> Result<(), String> {
+        if format == ExportFormat::Json {
+            if !matches!(scope, ExportScope::Board) {
+                return Err("JSON exports the whole board".into());
+            }
+            return self.download_artwork_text(
+                "e6paint-board",
+                "json",
+                "application/json",
+                self.doc.json_dump().map_err(api::error)?,
+            );
+        }
         let artwork = self.artwork(scope, format)?;
-        let (ext, mime, kind) = match format {
-            ExportFormat::Svg => ("svg", "image/svg+xml", ""),
-            ExportFormat::Html => ("html", "text/html;charset=utf-8", ""),
-            _ => binary_format(format)?,
-        };
+        match format {
+            ExportFormat::Svg => {
+                return self.download_artwork_text(
+                    artwork.stem,
+                    "svg",
+                    "image/svg+xml",
+                    artwork.svg()?.to_owned(),
+                );
+            }
+            ExportFormat::Html => {
+                return self.download_artwork_text(
+                    artwork.stem,
+                    "html",
+                    "text/html;charset=utf-8",
+                    embedded_html(artwork.svg()?, &artwork.title),
+                );
+            }
+            _ => {}
+        }
+        let (ext, mime, kind) = binary_format(format)?;
         let filename = format!("{}.{ext}", artwork.stem);
-        let text = match format {
-            ExportFormat::Svg => Some(artwork.svg()?.to_owned()),
-            ExportFormat::Html => Some(embedded_html(artwork.svg()?, &artwork.title)),
-            _ => None,
-        };
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = (mime, kind);
-            let Some(path) = rfd::FileDialog::new()
-                .add_filter(ext, &[ext])
-                .set_file_name(&filename)
-                .save_file()
-            else {
-                return Ok(());
-            };
-            let bytes = match text {
-                Some(text) => text.into_bytes(),
-                None => binary_artwork(&artwork, format)?,
-            };
-            storage::native::save(&path, &bytes).map_err(|error| {
-                format!("Could not save artwork at {}. {error}", path.display())
-            })?;
-            self.notify("Artwork exported");
+            self.save_artwork_file(&filename, ext, || binary_artwork(&artwork, format))
         }
         #[cfg(target_arch = "wasm32")]
         {
-            if let Some(text) = text {
-                storage::web::download_bytes(&filename, mime, text.as_bytes())?;
-                self.notify("Artwork download started");
-                return Ok(());
-            }
             let job = json!({"format":kind,"pages":artwork.pages,"scale":2}).to_string();
             let notifications = self.artwork_notifications.clone();
             let promise = api::renderArtwork(&job);
@@ -259,7 +272,58 @@ impl BoardApi {
                 notifications.borrow_mut().push(result);
                 api::wakeArtwork();
             });
+            Ok(())
         }
+    }
+
+    fn download_artwork_text(
+        &mut self,
+        stem: &str,
+        extension: &str,
+        mime: &str,
+        text: String,
+    ) -> Result<(), String> {
+        let filename = format!("{stem}.{extension}");
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = mime;
+            self.save_artwork_file(&filename, extension, || Ok(text.into_bytes()))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            storage::web::download_bytes(&filename, mime, text.as_bytes())?;
+            self.notify("Artwork download started");
+            Ok(())
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_artwork_file(
+        &mut self,
+        filename: &str,
+        extension: &str,
+        render: impl FnOnce() -> Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
+        let Some(mut path) = rfd::FileDialog::new()
+            .set_title("Export artwork")
+            .add_filter(extension, &[extension])
+            .set_file_name(filename)
+            .save_file()
+        else {
+            return Ok(());
+        };
+        if path.extension().is_none_or(std::ffi::OsStr::is_empty) {
+            path.set_extension(extension);
+        }
+        storage::native::save(&path, &render()?)
+            .map_err(|error| format!("Could not save artwork at {}. {error}", path.display()))?;
+        log::info!("Artwork exported to {}", path.display());
+        self.notify(format!(
+            "Exported {}",
+            path.file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+        ));
         Ok(())
     }
 }
@@ -317,6 +381,10 @@ mod tests {
         let selection = board.export_result(ExportScope::Selection, ExportFormat::Svg)?;
         let svg = selection["svg"].as_str().ok_or("Missing SVG")?;
         assert!(svg.contains("first") && !svg.contains("sibling"));
+        let toolbar = board.execute(BoardCommand::Toolbar {
+            command: HudCommand::ExportArtwork(ArtworkTarget::Selection, ExportFormat::Svg),
+        })?;
+        assert_eq!(toolbar, selection);
         let group = board.export_result(
             ExportScope::Group {
                 member: first.into(),

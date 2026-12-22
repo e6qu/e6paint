@@ -326,7 +326,7 @@ device changed the account board in the meantime.
 
 The regular editor restores your local board from browser storage or the
 desktop cache. On desktop, set `E6PAINT_BOARD_DIR` to choose a folder for
-`board.e6p` and exports. If the editor cannot read a local board, autosave
+the autosaved `board.e6p`. If the editor cannot read a local board, autosave
 pauses to protect the original. Export new work before closing. A confirmed
 local reset replaces the board.
 
@@ -342,6 +342,8 @@ Uploads above 2,048 pixels on either side are resized proportionally before
 they become part of the board. PNG transparency is preserved.
 
 Use **Main menu → Export** for the whole board as SVG, PNG, PDF, or JSON.
+The desktop editor opens a save dialog for the export. Choose a filename and
+location. In the browser, the export appears in your downloads.
 Select a shape, a group, or several objects and choose **Export → Selection**
 for SVG, PNG, or PDF. Clicking a grouped object selects its group. From a
 clear selection, Shift-click a group member to export it on its own.

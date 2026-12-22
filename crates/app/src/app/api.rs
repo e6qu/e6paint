@@ -527,6 +527,7 @@ impl BoardApi {
                             | H::ExportPng
                             | H::ExportSvg
                             | H::ExportJson
+                            | H::ExportArtwork(..)
                             | H::Focus(_)
                     }
             )
@@ -552,25 +553,16 @@ impl BoardApi {
             Toolbar {
                 command: H::OpenBoardFile | H::SaveBoardFile,
             } => return Err("Use open_board or export with snapshot format".into()),
-            Toolbar {
-                command: H::ExportJson,
-            } => Export {
-                format: ExportFormat::Json,
-                scope: ExportScope::Board,
-            },
-            Toolbar {
-                command: H::ExportSvg,
+            Toolbar { command } if let Some((scope, format)) = artwork::toolbar_export(command) => {
+                Export { format, scope }
             }
-            | Shortcut {
+            Shortcut {
                 action: ShortcutAction::ExportSvg,
             } => Export {
                 format: ExportFormat::Svg,
                 scope: ExportScope::Board,
             },
-            Toolbar {
-                command: H::ExportPng,
-            }
-            | Shortcut {
+            Shortcut {
                 action: ShortcutAction::ExportPng,
             } => Export {
                 format: ExportFormat::Png,

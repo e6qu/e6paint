@@ -243,7 +243,7 @@ jobs:
             fi
           done
           if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
-            npx playwright test e2e/export.spec.js --grep 'exports scoped artwork'; then
+            npx playwright test e2e/export.spec.js; then
             cat target/web.log target/relay.log
             exit 1
           fi
@@ -270,8 +270,14 @@ jobs:
       - run: |
           mkdir -p target/packaged
           tar -xzf release-assets/e6paint-server-*-linux-amd64.tar.gz -C target/packaged
+          tar -xzf release-assets/e6paint-desktop-*-linux-amd64.tar.gz -C target/packaged
           npm ci
           npx playwright install --with-deps chromium
+      - name: Save desktop exports through the native file chooser
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers xdotool zenity
+          timeout --kill-after=5s 3m xvfb-run -a bash deploy/release/desktop-export.sh target/packaged/e6paint-desktop
       - name: Edit a room through the packaged website and automation API
         run: |
           export E6PAINT_API_TOKEN
