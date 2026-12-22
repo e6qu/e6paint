@@ -1,8 +1,15 @@
 //! Practice owns a private document and playhead. Only Keep inserts into the host board.
 use super::*;
-use e6_editor::tutorial::{Lesson, Scene as Practice, Step, lessons};
-use e6_ui::{Drawing, LessonAction, LessonView, Workshop};
+use e6_editor::tutorial::{Goal, Lesson, Scene as Practice, Step, lessons};
+use e6_ui::{Drawing, LessonAction, LessonView, TutorialCategory, Workshop};
 use serde_json::{Value, json};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    Home,
+    Guide(TutorialCategory),
+    Workshop,
+}
 
 pub(super) struct Course {
     stage: BoardApi,
@@ -11,6 +18,7 @@ pub(super) struct Course {
     completed: Vec<bool>,
     pub(super) current: usize,
     pub(super) open: bool,
+    pub(super) page: Page,
     building: bool,
     tools: Workshop,
     last_run: String,
@@ -36,6 +44,7 @@ impl Course {
             lessons,
             current: 0,
             open: false,
+            page: Page::Home,
             building: true,
             tools: Workshop::default(),
             last_run: String::new(),
@@ -52,6 +61,27 @@ impl Course {
             .with_elements(|es| Practice::inspect(es, self.lessons[self.current].goal).needs)
     }
 
+    fn animation_count(&self) -> usize {
+        self.lessons
+            .partition_point(|lesson| lesson.goal != Goal::Shader)
+    }
+
+    fn workshop_category(&self) -> TutorialCategory {
+        if self.lessons[self.current].goal == Goal::Shader {
+            TutorialCategory::Shaders
+        } else {
+            TutorialCategory::Animations
+        }
+    }
+
+    fn workshop_range(&self) -> std::ops::Range<usize> {
+        let boundary = self.animation_count();
+        match self.workshop_category() {
+            TutorialCategory::Shaders => boundary..self.lessons.len(),
+            _ => 0..boundary,
+        }
+    }
+
     fn edit(&mut self, building: bool, index: usize) {
         self.building = building;
         self.stage.animation = None;
@@ -62,7 +92,9 @@ impl Course {
         self.tools.selected = None;
         self.tools.drawing = match self.needs() {
             Some(Step::Label) => Some(Drawing::Label),
-            Some(Step::Shape | Step::Partner | Step::Artwork) => Some(Drawing::Ellipse),
+            Some(Step::Shape | Step::Surface | Step::Partner | Step::Artwork) => {
+                Some(Drawing::Ellipse)
+            }
             _ => None,
         };
     }
@@ -71,6 +103,7 @@ impl Course {
         self.lessons.get(n).ok_or("Unknown lesson number")?;
         self.current = n;
         self.open = true;
+        self.page = Page::Workshop;
         let need = self.needs();
         self.edit(need.is_some(), usize::from(need == Some(Step::Artwork)));
         Ok(())
@@ -232,16 +265,39 @@ impl Course {
         use LessonAction::*;
         match action {
             Open => {
+                self.close();
                 self.open = true;
+                self.page = Page::Home;
                 Ok(())
             }
+            Category { category } => match category {
+                TutorialCategory::Animations | TutorialCategory::Shaders => {
+                    let lesson = if category == self.workshop_category() {
+                        self.current
+                    } else if category == TutorialCategory::Shaders {
+                        self.animation_count()
+                    } else {
+                        0
+                    };
+                    self.select(lesson)
+                }
+                _ => {
+                    self.close();
+                    self.open = true;
+                    self.page = Page::Guide(category);
+                    Ok(())
+                }
+            },
+            Tour => Err("The board tour requires an editor window".into()),
             Select { lesson } => self.select(lesson.checked_sub(1).ok_or("Lessons start at 1")?),
             Read => Ok(()),
             Close => {
                 self.close();
                 Ok(())
             }
-            _ if !self.open => Err("Open the tutorial first".into()),
+            _ if !self.open || self.page != Page::Workshop => {
+                Err("Select a workshop lesson first".into())
+            }
             Frame { fill } => {
                 let index = self.stage.doc.frames().len();
                 if index >= 2 {
@@ -427,7 +483,13 @@ impl Course {
         let l = &self.lessons[self.current];
         let elements = self.stage.doc.elements();
         let scene = Practice::inspect(&elements, l.goal).with_target(self.example_target);
-        json!({"open":self.open,"lesson":self.current+1,"section":l.section,"title":l.title,
+        let category = match self.page {
+            Page::Home => None,
+            Page::Guide(category) => Some(category),
+            Page::Workshop => Some(self.workshop_category()),
+        };
+        json!({"open":self.open,"category":category,"categories":TutorialCategory::ALL,
+            "lesson":self.current+1,"section":l.section,"title":l.title,
             "intro":l.intro,"task":l.task,"watch":l.watch,"source":self.drafts[self.current],"example":scene.remap(l.example),
             "syntax":l.syntax,"location":l.location,"replace": [l.target.start,l.target.end],"edit":scene.remap(l.edit),
             "example_target":scene.shapes.first().map(|e|e.id),
@@ -436,15 +498,22 @@ impl Course {
             "elements":elements.iter().map(|e|json!({"id":e.id,"reference":e.reference(),"name":e6_ui::tutorial::name(e),"bounds":e.bounds,"fill":e.color,"text":e.text})).collect::<Vec<_>>(),
             "solved":self.feedback.as_ref().and_then(|r|r.as_ref().ok()),"error":self.feedback.as_ref().and_then(|r|r.as_ref().err()),
             "completed":self.completed,"animation":self.stage.animation.as_ref().map(animation::Animation::state),
-            "lessons":self.lessons.iter().map(|l|json!({"section":l.section,"title":l.title})).collect::<Vec<_>>()})
+            "lessons":self.workshop_range().map(|n|json!({"lesson":n+1,"section":self.lessons[n].section,"title":self.lessons[n].title})).collect::<Vec<_>>()})
     }
 
     pub(super) fn show(&mut self, ui: &mut egui::Ui, renderer: &Renderer) -> Option<LessonAction> {
+        match self.page {
+            Page::Home => return e6_ui::tutorial_hub(ui, None),
+            Page::Guide(category) => return e6_ui::tutorial_hub(ui, Some(category)),
+            Page::Workshop => {}
+        }
         let mut objects = self.stage.doc.elements();
         let a = self.stage.animation.as_ref();
         let view = LessonView {
             lessons: &self.lessons,
             current: self.current,
+            range: self.workshop_range(),
+            category: self.workshop_category(),
             completed: &self.completed,
             draft: &mut self.drafts[self.current],
             last_run: &self.last_run,
@@ -618,6 +687,19 @@ impl BoardApi {
         if self.tutorial.is_none() {
             self.tutorial = Some(Box::new(Course::new()?));
         }
+        if matches!(action, LessonAction::Tour) {
+            if self.inline_stage {
+                return Err("The board tour requires an editor window".into());
+            }
+            if let Some(course) = self.tutorial.as_mut() {
+                course.close();
+            }
+            if self.present.is_some() {
+                self.exit_present();
+            }
+            self.chrome.start_tour();
+            return Ok(());
+        }
         let course = self.tutorial.as_mut().ok_or("Tutorial unavailable")?;
         course.stage.chrome.reduced_motion = self.chrome.reduced_motion;
         if matches!(action, LessonAction::Keep) {
@@ -626,6 +708,7 @@ impl BoardApi {
                 return Err("Viewers cannot add a scene to the board".into());
             }
             if !course.open
+                || course.page != Page::Workshop
                 || course.building
                 || course.last_run.is_empty()
                 || course.last_run != course.drafts[course.current]

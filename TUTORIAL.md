@@ -1,10 +1,9 @@
-# Build your first animated scene
+# Animation and shader workshops
 
-[Open lesson one](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Animation reference](ANIMATION.md#reference) · [Terminology](docs/terminology.md)
+[All tutorials](https://e6qu.github.io/e6paint/#demo/tutorial) · [First animation lesson](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Shader workshop](https://e6qu.github.io/e6paint/#demo/lesson/19) · [Animation reference](ANIMATION.md#reference)
 
-Click or tap the **?** at the top right of the board, then choose **Animation tutorial**.
-You can also use the graduation cap beside **Templates**.
-You start with a blank practice canvas. Build a scene,
+Choose **Tutorial**, then **Animations** or **Shaders**.
+Start with a blank practice canvas. Build a scene,
 run an example and change one instruction at a time. Use the lesson menu to
 return to a draft or skip ahead. Sharing a lesson link shares its number only.
 
@@ -504,3 +503,30 @@ position id=@circle1 ms=1500 x=0.125 y=-0.2
 ```
 
 **Watch** Scrub through the bend. Drag at the same time to revise the key, or try a second time for another bend. The original drawing and final key stay in place.
+
+## Shader workshop
+
+### Paint with a fragment shader
+
+A shader computes a color for every point inside your shape. Build a frame and an unlabelled rectangle or ellipse. Then use the shape’s reference to paint it during playback.
+
+**Syntax** `shader id=@shape start=0 end=4000` / `return vec3(red, green, blue);` / `end`
+
+```text
+frame id=@frame1
+loop mode=repeat
+shader id=@circle1 start=0 end=4000
+float wave = 0.5 + 0.5 * sin(12.0 * p.x);
+return vec3(wave, uv.y, 1.0 - wave);
+end
+```
+
+**Your turn** Make the bands move by subtracting a phase that depends on progress. Then try doubling the number of bands or changing the green channel.
+
+**Replace line 4**
+
+```text
+float wave = 0.5 + 0.5 * sin(12.0 * p.x - 2.0 * pi * progress);
+```
+
+**Watch** Scrub the same moment before and after the edit. The preview runs your current draft, and the surface keeps its shape. Use Keep on board to save the scene. For permanent and composable fills, select a board shape and open Arrange → Fill shaders.

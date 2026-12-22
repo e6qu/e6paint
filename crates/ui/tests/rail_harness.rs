@@ -93,7 +93,7 @@ fn help_is_available_while_drawing_selecting_or_viewing() -> Result<(), Box<dyn 
         h.get_by_label("Help").click();
         h.run();
         assert_eq!(h.state().chrome.panel, Some(e6_ui::DrawerTab::Help));
-        h.get_by_label("Animation tutorial").click();
+        h.get_by_label("Browse tutorials").click();
         h.run();
         assert_eq!(h.state().command, HudCommand::Tutorial);
         assert_eq!(h.state().chrome.panel, None);

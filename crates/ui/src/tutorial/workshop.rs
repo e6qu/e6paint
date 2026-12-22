@@ -189,7 +189,7 @@ impl LessonView<'_> {
         let step = self.scene.needs;
         let phase = match step {
             Some(Step::Frame) => "1   /   FRAME",
-            Some(Step::Shape) => "2   /   OBJECT",
+            Some(Step::Shape | Step::Surface) => "2   /   OBJECT",
             Some(_) => "BUILD THE SCENE",
             None => "3   /   SCRIPT",
         };

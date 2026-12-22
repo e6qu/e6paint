@@ -4,7 +4,10 @@
 
 ## Find your tools
 
-Choose **Tutorial** at the top left to start the [interactive animation course](TUTORIAL.md).
+Choose **Tutorial** to take the board tour or pick Shapes and Drawing, Agile
+Boards, Animations or Shaders. In the tour, **Next** highlights the next
+control, **Back** revisits it and **Skip** returns to the tutorials.
+Animations and Shaders include an [editable practice canvas](TUTORIAL.md).
 Click or tap **?** at the top right for gestures and keyboard shortcuts. The
 question mark stays in place when you select an object or draw.
 It glows for the first 30 seconds after opening the page or until you open Help.
@@ -14,11 +17,15 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 
 | Location | What you can do |
 | --- | --- |
-| Top left | Start the Tutorial, rename the board, open Diagrams or use the three-dot menu to search, export and change settings. |
+| Top left | Open **Tutorial** or **AI**, rename the board, open Diagrams or use the three-dot menu to search, export and change settings. |
 | Left | Select, draw, erase, add objects or frames, leave comments and undo. Open More tools for image upload and diagram code. |
 | Top center | Browse Templates on wide screens. Select an object to change its style, label, order, grouping or actions. |
-| Top right | Open Help, Presentations or Scenes, present, project, start a timer, view comments and participants, share, change theme or reset local state. |
+| Top right | Open Help, Presentations or Scenes, present, project, start a timer, view comments and participants, share or change theme. **Trash** opens the local-data confirmation. |
 | Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
+
+Open **AI** for CLI and MCP downloads and copyable setup commands for Codex,
+Claude Code, Pi and OpenCode. On narrow screens, **Main menu → AI setup** is
+also available. [Install CLI and MCP](docs/releases.md#cli-and-mcp)
 
 ## Use a touchscreen
 

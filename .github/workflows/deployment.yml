@@ -338,7 +338,7 @@ jobs:
       - run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Exercise browser export and projection from the release build
+      - name: Exercise browser export, projection and tutorials from the release build
         run: |
           chmod +x target/release/e6-relay
           python3 -m http.server 4173 --bind 127.0.0.1 --directory crates/app/dist > target/web.log 2>&1 &
@@ -365,6 +365,11 @@ jobs:
           fi
           if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
             xvfb-run -a npx playwright test e2e/projection.spec.js; then
+            cat target/web.log target/relay.log
+            exit 1
+          fi
+          if ! timeout --kill-after=5s 3m env E6PAINT_RELEASE_E2E=1 \
+            xvfb-run -a npx playwright test e2e/animation.spec.js --grep tutorial; then
             cat target/web.log target/relay.log
             exit 1
           fi

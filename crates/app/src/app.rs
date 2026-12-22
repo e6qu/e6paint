@@ -1434,6 +1434,7 @@ impl BoardApi {
                     self.fail(message)
                 }
             }
+            HudCommand::Ai => self.chrome.open_ai(),
             HudCommand::ShowSlideCode => {
                 if let Some(a) = &mut self.animation
                     && let Some(source) = &a.source

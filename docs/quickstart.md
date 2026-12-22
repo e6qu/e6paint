@@ -4,8 +4,9 @@
 You can draw and present without an account or a server of your own.
 For a local build, see [Contributing](../CONTRIBUTING.md#run-the-app).
 
-For gestures, keyboard shortcuts and the interactive animation tutorial, open
-**Help** with the **?** button at the top right of the board.
+Choose **Tutorial → Take the board tour** to find the drawing tools, templates,
+navigation, sharing, Trash and AI setup. The **?** button opens gesture and
+keyboard help.
 
 ## Try a demo on your phone
 

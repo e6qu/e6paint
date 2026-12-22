@@ -501,6 +501,7 @@ impl BoardApi {
                     | Zoom { .. }
                     | Toolbar {
                         command: H::Tutorial
+                            | H::Ai
                             | H::EditFill(_)
                             | H::ShowSlideCode
                             | H::Fit

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Lesson(usize),
+    Tutorial(Option<e6_ui::TutorialCategory>),
     Gallery(&'static str, Scheme),
     Welcome,
     Template(Preset, Scheme),
@@ -140,6 +141,10 @@ impl Route {
                 format!("#demo/{}/{}", t.slug(), palette.name().to_ascii_lowercase())
             }
             Source::Lesson(n) => format!("#demo/lesson/{n}"),
+            Source::Tutorial(category) => category.map_or_else(
+                || "#demo/tutorial".into(),
+                |category| format!("#demo/tutorial/{}", category.slug()),
+            ),
             Source::Welcome => "#demo/welcome".into(),
             Source::Board => "#board".into(),
         };
@@ -436,7 +441,11 @@ impl BoardApi {
         {
             return Some((
                 Route {
-                    source: Source::Lesson(course.current + 1),
+                    source: match course.page {
+                        tutorial::Page::Home => Source::Tutorial(None),
+                        tutorial::Page::Guide(category) => Source::Tutorial(Some(category)),
+                        tutorial::Page::Workshop => Source::Lesson(course.current + 1),
+                    },
                     target: Target::Canvas,
                     pose: None,
                     time: None,
@@ -610,6 +619,17 @@ impl BoardApi {
                 .map_err(|_| "Invalid lesson number".to_owned())
                 .and_then(|lesson| {
                     self.tutorial(e6_ui::LessonAction::Select { lesson })
+                        .map(|_| ())
+                })
+        } else if hash == "#demo/tutorial" {
+            self.tutorial(e6_ui::LessonAction::Open).map(|_| ())
+        } else if let Some(slug) = hash.strip_prefix("#demo/tutorial/") {
+            e6_ui::TutorialCategory::ALL
+                .into_iter()
+                .find(|c| c.slug() == slug)
+                .ok_or_else(|| "Unknown tutorial category".to_owned())
+                .and_then(|category| {
+                    self.tutorial(e6_ui::LessonAction::Category { category })
                         .map(|_| ())
                 })
         } else {
