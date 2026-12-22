@@ -3,6 +3,7 @@ const { collector, waitPainted } = require("./helpers");
 
 const token = process.env.E6PAINT_PACKAGED_E2E_TOKEN;
 test.skip(!token, "Requires the packaged server in browser-board mode");
+test.use({ launchOptions: { args: ["--use-gl=angle", "--use-angle=swiftshader"] } });
 
 function board(page) {
   return page.evaluate(async () => {
