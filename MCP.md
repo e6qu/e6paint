@@ -48,7 +48,7 @@ Streamable HTTP endpoint. Start Codex from the same shell to share the token.
 
 ```sh
 export E6PAINT_API_TOKEN="$(openssl rand -hex 32)"
-e6paint --api &
+e6paint-desktop --api &
 ```
 
 When the host reports that it is listening, verify access and start Codex.
@@ -68,9 +68,14 @@ Run one host per port. Choose the launch command for your board.
 
 | Command | What the agent controls |
 | --- | --- |
-| `e6paint --api` | Desktop editor, including its selection and camera |
+| `e6paint-desktop --api` | Desktop editor, including its selection and camera |
+| `e6paint-server serve` | Persistent server board in SQLite |
+| `e6paint-server serve --browser-board` | [A tab on the server website after explicit attachment](deploy/README.md#automate-a-browser-board) |
 | `e6paint-cli serve` | Shared headless board |
 | `e6paint-cli bridge` | A local browser tab after [explicit attachment](API.md#connect-a-local-web-board) |
+
+With the packaged server, use the same `/mcp` endpoint or register the
+`e6paint-server mcp --connect` stdio command with the server's port and token.
 
 The bridge needs a token. Run `make run-web` in another terminal and open
 the local URL it prints. In that trusted tab's developer console, run

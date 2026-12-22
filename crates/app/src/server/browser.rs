@@ -40,11 +40,12 @@ pub(super) async fn upgrade(State(host): State<Host>, ws: WebSocketUpgrade) -> R
     let (Some(bridge), Some(token)) = (host.browser, host.token) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    ws.on_upgrade(move |socket| async move {
-        if let Err(e) = serve(socket, bridge, token).await {
-            log::error!("Browser connection ended — {e}");
-        }
-    })
+    ws.max_message_size(MAX_BYTES)
+        .on_upgrade(move |socket| async move {
+            if let Err(e) = serve(socket, bridge, token).await {
+                log::error!("Browser connection ended — {e}");
+            }
+        })
 }
 async fn receive(ws: &mut WebSocket) -> Result<String, String> {
     match tokio::time::timeout(TIMEOUT, ws.recv())
@@ -58,7 +59,7 @@ async fn receive(ws: &mut WebSocket) -> Result<String, String> {
     }
 }
 async fn serve(mut ws: WebSocket, bridge: Bridge, token: String) -> Result<(), String> {
-    if receive(&mut ws).await? != token {
+    if !bool::from(receive(&mut ws).await?.as_bytes().ct_eq(token.as_bytes())) {
         return Err("Invalid API token".into());
     }
     let mut rx = bridge.claim()?;

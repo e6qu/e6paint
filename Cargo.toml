@@ -11,7 +11,9 @@ members = [
     "crates/ui",
     "crates/app",
     "crates/relay",
+    "crates/release-info",
     "crates/render-worker",
+    "crates/server",
 ]
 
 [workspace.package]
@@ -34,6 +36,7 @@ e6-render = { path = "crates/render" }
 e6-editor = { path = "crates/editor" }
 e6-collab = { path = "crates/collab" }
 e6-ui = { path = "crates/ui" }
+e6-release-info = { path = "crates/release-info" }
 
 # Aligned on one wgpu major (DESIGN D9/R2): eframe 0.38 (egui-wgpu) and vello 0.11 both require wgpu ^30.
 eframe = { version = "=0.38.0", default-features = false }

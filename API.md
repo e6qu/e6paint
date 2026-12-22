@@ -18,26 +18,31 @@ use another terminal for commands. [Token-protected example](README.md#cli)
 
 | Command | Board owner |
 | --- | --- |
-| `e6paint` | Desktop editor with networking disabled |
-| `e6paint --api` | Desktop editor with a loopback listener |
+| `e6paint-desktop` | Desktop editor with networking disabled |
+| `e6paint-desktop --api` | Desktop editor with a loopback listener |
+| `e6paint-server serve` | Persistent server board backed by SQLite |
+| `e6paint-server serve --browser-board` | [An explicitly attached tab on the server website](deploy/README.md#automate-a-browser-board) |
 | `e6paint-cli serve` | Headless board with a 1280 × 800 viewport |
 | `e6paint-mcp` | Private headless MCP server over stdio |
 | `e6paint-mcp --connect` | MCP stdio adapter for a running local host |
 | `e6paint-cli bridge` | A local browser tab attached explicitly below |
 
 From source, use `cargo build --locked -p e6-app --features native-tools --bins`.
-The desktop binary is `target/debug/e6-app` in source builds.
+The desktop binary is `target/debug/e6paint-desktop` in source builds.
 
 The default listener is `127.0.0.1:7456`. Set `E6PAINT_PORT` on both the server
 and CLI to change it. With no token, local processes can read, change, export or
 reset the board. Set `E6PAINT_API_TOKEN` to a strong random secret on both ends
 to require `Authorization: Bearer <token>`. The bridge requires this variable.
-Keep the listener on loopback. The server checks Host and Origin and accepts
+The packaged server requires a token and binds to loopback. See
+[how to deploy it behind HTTPS and Shauth](deploy/README.md#public-origin-and-shauth).
+The automation hosts check Host and Origin and accept
 request bodies up to 16 MiB. A timed-out command may have already run. Read the
 board before retrying a mutation.
 
-Headless boards are in memory by default. Set `E6PAINT_BOARD_DIR` to load and
-save `board.e6p` in a dedicated directory. Use one process per directory.
+Standalone CLI and stdio headless boards are in memory by default. Set
+`E6PAINT_BOARD_DIR` to load and save `board.e6p` in a dedicated directory.
+Use one process per directory. The packaged server uses `E6PAINT_SERVER_DB`.
 Use `--api` to edit the same live desktop board from multiple clients.
 
 ## Send commands

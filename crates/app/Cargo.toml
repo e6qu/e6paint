@@ -1,6 +1,6 @@
 [package]
 name = "e6-app"
-default-run = "e6-app"
+default-run = "e6paint-desktop"
 description = "e6paint application shell: eframe + egui + Vello on native, WebGL 2 on web"
 version.workspace = true
 edition.workspace = true
@@ -11,6 +11,10 @@ authors.workspace = true
 
 [features]
 native-tools = []
+
+[[bin]]
+name = "e6paint-desktop"
+path = "src/main.rs"
 
 [[bin]]
 name = "e6paint-cli"
@@ -44,6 +48,7 @@ vello.workspace = true
 log.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+e6-release-info.workspace = true
 eframe = { workspace = true, features = ["default"] }
 env_logger.workspace = true
 axum.workspace = true
@@ -52,6 +57,7 @@ schemars.workspace = true
 dirs.workspace = true
 tempfile.workspace = true
 rfd.workspace = true
+subtle.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 eframe = { workspace = true, features = ["glow", "default_fonts", "web_screen_reader"] }

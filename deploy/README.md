@@ -1,14 +1,82 @@
 # Deploy e6paint
 
-[Release images](../docs/releases.md#containers) · [System architecture](../DESIGN.md#4-system-architecture) · [Multiplayer netcode](../DESIGN.md#9-collaboration) · [Security](../SECURITY.md)
+[Server downloads](../docs/releases.md#run-the-server) · [Release images](../docs/releases.md#containers) · [System architecture](../DESIGN.md#4-system-architecture) · [Multiplayer netcode](../DESIGN.md#9-collaboration) · [Security](../SECURITY.md)
 
 | Target | Web editor | Multiplayer relay |
 | --- | --- | --- |
+| [Single binary](#single-binary-server) | Embedded editor with CLI, HTTP and MCP | Same process, with bundled SQLite |
 | [AWS ECS](#aws-ecs) | Fargate behind an HTTPS load balancer | Optional single ECS task on a designated EC2 instance with a retained EBS volume, or an external relay |
 | [Google Cloud Run](#google-cloud-run) | Cloud Run v2 service | External HTTPS relay |
 | [Azure Container Apps](#azure-container-apps) | Container App with external HTTPS ingress | External HTTPS relay |
 | [Kubernetes](#kubernetes-with-helm) | Helm Deployment with optional Ingress | One pod on local or block storage, or an external relay |
 | [Linux VM](#linux-vm-with-ansible) | Caddy with automatic HTTPS | One Podman container on the VM's persistent filesystem |
+
+## Single-binary server
+
+The [server download](../docs/releases.md#run-the-server) embeds the production
+web build and the relay. The process binds to `127.0.0.1`. Serve one process for
+each database on a writable, persistent local filesystem.
+
+| Variable | Use |
+| --- | --- |
+| `E6PAINT_API_TOKEN` | Required secret for the board HTTP API, Streamable HTTP MCP, and browser attachment. Supply it through the service environment. |
+| `E6PAINT_PORT` | Loopback HTTP port, default `7456`. |
+| `E6PAINT_SERVER_DB` | SQLite path, default `./e6paint-server.db`. |
+| `E6PAINT_PUBLIC_ORIGIN` | Exact public HTTPS origin when using Shauth. |
+
+`e6paint-server serve` owns one automation board. Commands from the CLI,
+`/api/v1/command`, and `/mcp` share that board. Changes to the document are
+committed in SQLite before a successful command response. The website can
+edit a browser-local board or join a stored collaboration room. To move a
+board between the automation host and editor, use `e6paint-server cli
+save-board FILE.e6p` or `e6paint-server cli open-board --replace FILE.e6p`
+and the website's board file actions.
+
+Use `e6paint-server backup NEW_FILE` for a consistent database snapshot while
+the server runs. It includes rooms, account boards when configured, and the
+automation board. Set `E6PAINT_SERVER_DB` to a new path in an existing
+directory before running `e6paint-server restore BACKUP_FILE`. Browser-local
+boards can be backed up as `.e6p` files from the editor.
+
+From source, build the website first. Set the build directory when compiling
+the server to embed it, or set it at runtime for an unbundled source build.
+
+```sh
+(cd crates/app && trunk build --release --public-url /)
+E6PAINT_WEB_DIST="$PWD/crates/app/dist" cargo build --locked --release -p e6paint-server
+```
+
+### Automate a browser board
+
+Start `e6paint-server serve --browser-board`. Open the site and the board or
+room you want to automate. In that tab's developer console, attach it using
+the server's own API token.
+
+```js
+const detach = await window.e6paint.attachHosted(prompt("E6Paint API token"));
+```
+
+The CLI, HTTP API, and MCP now run commands on the tab until it closes or
+you invoke `detach()`. Only one tab can attach at a time. The tab uses its
+normal browser, account, or room storage. Join a room before attaching if
+you want collaborators in that room to see tool-driven edits.
+
+### Public origin and Shauth
+
+Set `E6PAINT_PUBLIC_ORIGIN` to the editor's exact external HTTPS origin. Put
+the TLS proxy and [Shauth gateway](https://github.com/e6qu/shauth/blob/main/docs/gateway.md)
+on the server's host. Use the same routing as the [public editor](#public-editor-with-shauth-accounts).
+Send `/auth/*`, `/api/account/*`, `/rooms`, and `/ws/*` through the gateway.
+Serve `/auth/signed-out` and the website assets directly from the server.
+Keep the backend loopback-only and restrict access to the gateway and proxy
+processes, which are trusted to set identity headers. Guests can edit and
+save browser-local boards. Shauth provides account storage and room access.
+
+For private administration, use the CLI and MCP locally or forward the
+same loopback port over SSH. To expose the HTTP automation endpoints to
+remote MCP clients, route `/api/v1/*` and `/mcp` over HTTPS with the external
+Host preserved and the API bearer token passed through. WebSocket upgrade
+forwarding on `/api/v1/browser` is required for browser attachment.
 
 ## Relay topology and storage
 

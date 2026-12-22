@@ -6,7 +6,8 @@ copy the matching checksum from the release notes or download `SHA256SUMS`.
 
 | What you want | Archive prefix | Executable |
 | --- | --- | --- |
-| Desktop editor | `e6paint-v` | `e6paint` |
+| Desktop editor | `e6paint-desktop-v` | `e6paint-desktop` |
+| Self-hosted website, SQLite, CLI, HTTP and MCP | `e6paint-server-v` | `e6paint-server` |
 | CLI and headless API host | `e6paint-cli-v` | `e6paint-cli` |
 | MCP over standard input and output | `e6paint-mcp-v` | `e6paint-mcp` |
 
@@ -24,7 +25,7 @@ On Windows each executable has an `.exe` extension.
 On macOS, check **Apple menu → About This Mac**. On Windows, check
 **Settings → System → About → System type**. On Linux, run `uname -m`.
 The commands below use `v1.2.3` as an example. Substitute the version and
-architecture you downloaded. For the CLI or MCP, use the matching archive
+architecture you downloaded. For the server, CLI or MCP, use the matching archive
 prefix and executable shown above.
 
 ## macOS
@@ -34,11 +35,11 @@ Compare the command output with the matching line in `SHA256SUMS` before
 extracting.
 
 ```sh
-shasum -a 256 e6paint-v1.2.3-macos-arm64.tar.gz
-mkdir e6paint-v1.2.3
-tar -xzf e6paint-v1.2.3-macos-arm64.tar.gz -C e6paint-v1.2.3
-cd e6paint-v1.2.3
-./e6paint
+shasum -a 256 e6paint-desktop-v1.2.3-macos-arm64.tar.gz
+mkdir e6paint-desktop-v1.2.3
+tar -xzf e6paint-desktop-v1.2.3-macos-arm64.tar.gz -C e6paint-desktop-v1.2.3
+cd e6paint-desktop-v1.2.3
+./e6paint-desktop
 ```
 
 The executable has no Developer ID signature or Apple notarization. If
@@ -56,10 +57,10 @@ Compare the reported hash with the matching line in `SHA256SUMS`
 (case is irrelevant).
 
 ```powershell
-Get-FileHash .\e6paint-v1.2.3-windows-amd64.zip -Algorithm SHA256
-Expand-Archive .\e6paint-v1.2.3-windows-amd64.zip .\e6paint-v1.2.3
-Set-Location .\e6paint-v1.2.3
-.\e6paint.exe
+Get-FileHash .\e6paint-desktop-v1.2.3-windows-amd64.zip -Algorithm SHA256
+Expand-Archive .\e6paint-desktop-v1.2.3-windows-amd64.zip .\e6paint-desktop-v1.2.3
+Set-Location .\e6paint-desktop-v1.2.3
+.\e6paint-desktop.exe
 ```
 
 The executable has no Windows publisher signature. If Microsoft Defender
@@ -78,17 +79,61 @@ needs a graphical session. Compare the first command's output with the matching
 line in `SHA256SUMS` before extracting.
 
 ```sh
-sha256sum e6paint-v1.2.3-linux-amd64.tar.gz
-mkdir e6paint-v1.2.3
-tar -xzf e6paint-v1.2.3-linux-amd64.tar.gz -C e6paint-v1.2.3
-cd e6paint-v1.2.3
-./e6paint
+sha256sum e6paint-desktop-v1.2.3-linux-amd64.tar.gz
+mkdir e6paint-desktop-v1.2.3
+tar -xzf e6paint-desktop-v1.2.3-linux-amd64.tar.gz -C e6paint-desktop-v1.2.3
+cd e6paint-desktop-v1.2.3
+./e6paint-desktop
 ```
+
+## Check the build
+
+Run an executable with `--version` for its version or `--release-info` for
+JSON with its name, version, OS, CPU architecture, Git revision, Git tag, and
+release URL. Builds without a release tag report `null` for the tag and URL.
+Unstamped source builds also report `null` for the revision.
+
+## Run the server
+
+Extract the `e6paint-server` archive for your platform. It embeds the website
+and SQLite and runs without a graphical session, a separate web bundle, or
+a database service. It serves the editor at `http://127.0.0.1:7456/`, the
+board API at `/api/v1/command`, and Streamable HTTP MCP at `/mcp`.
+
+On macOS or Linux, start the server and read its persistent automation board
+from the same shell.
+
+```sh
+export E6PAINT_API_TOKEN="$(openssl rand -hex 32)"
+export E6PAINT_SERVER_DB="$PWD/e6paint-server.db"
+./e6paint-server serve &
+server_pid=$!
+# Wait for the listening message before using the CLI.
+./e6paint-server cli read
+kill "$server_pid"
+```
+
+On Windows, start it from PowerShell. Use another terminal with the same
+token and port for `e6paint-server.exe cli read`. Stop the server with Ctrl+C.
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+$env:E6PAINT_API_TOKEN = [BitConverter]::ToString($bytes).Replace('-', '')
+$env:E6PAINT_SERVER_DB = Join-Path (Get-Location) e6paint-server.db
+.\e6paint-server.exe serve
+```
+
+The download includes the CLI and MCP adapters as subcommands. The separate
+`e6paint-cli` and `e6paint-mcp` executables also work with the same server.
+See [deployment, storage, and browser attachment](../deploy/README.md#single-binary-server)
+and [shared MCP clients](../MCP.md#shared-board).
 
 ## CLI and MCP
 
 Run `./e6paint-cli --help` or `.\e6paint-cli.exe --help` to list commands.
-Use `e6paint-cli serve` for a headless board or `e6paint --api` for the
+Use `e6paint-cli serve` for a headless board or `e6paint-desktop --api` for the
 desktop editor with its local HTTP interface. [CLI walkthrough](../README.md#cli)
 
 ### Connect an agent

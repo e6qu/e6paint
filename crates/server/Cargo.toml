@@ -1,0 +1,22 @@
+[package]
+name = "e6paint-server"
+description = "Self-contained E6Paint website, automation API, and collaboration server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+e6-app = { path = "../app" }
+e6-relay = { path = "../relay" }
+e6-release-info.workspace = true
+axum.workspace = true
+env_logger.workspace = true
+log.workspace = true
+rusqlite.workspace = true
+tokio = { workspace = true, features = ["signal", "sync"] }

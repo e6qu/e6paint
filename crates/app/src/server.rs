@@ -1,4 +1,4 @@
-//! Loopback HTTP and stateless Streamable HTTP MCP. Only the board owner executes
+//! HTTP automation and stateless Streamable HTTP MCP. Only the board owner executes
 //! commands, so a client cannot race the editor's undo stack or render thread.
 use crate::{BoardApi, BoardCommand};
 use axum::{
@@ -18,6 +18,7 @@ use std::{
     sync::{Arc, mpsc},
     time::Duration,
 };
+use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -25,7 +26,7 @@ const VERSION: &str = "2026-07-28";
 const TOOL: &str = "board_command";
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-fn port() -> Result<u16, String> {
+pub fn port() -> Result<u16, String> {
     match std::env::var("E6PAINT_PORT") {
         Ok(p) => p
             .parse::<u16>()
@@ -78,14 +79,44 @@ impl Inbox {
 
     pub fn serve(self) -> Result<(), String> {
         let mut api = BoardApi::headless()?;
+        self.run(&mut api, BoardApi::persist_headless, false)
+    }
+
+    /// Run the server board on its owner thread. A successful response means
+    /// the supplied storage has committed any changes.
+    pub fn serve_persistent(
+        self,
+        snapshot: Option<&[u8]>,
+        mut save: impl FnMut(&[u8]) -> Result<(), String>,
+        ready: oneshot::Sender<()>,
+    ) -> Result<(), String> {
+        let mut api = BoardApi::headless_snapshot(snapshot)?;
+        ready
+            .send(())
+            .map_err(|()| "Server stopped during startup")?;
+        self.run(&mut api, |api| api.persist_snapshot(&mut save), true)
+    }
+
+    fn run(
+        self,
+        api: &mut BoardApi,
+        mut persist: impl FnMut(&mut BoardApi) -> Result<(), String>,
+        stop_on_save_error: bool,
+    ) -> Result<(), String> {
         loop {
             api.tick();
             match self.0.recv_timeout(Duration::from_millis(32)) {
                 Ok(job) if !job.reply.is_closed() => {
                     let result = api.execute(job.command);
-                    let saved = api.persist_headless();
+                    let saved = persist(api);
+                    let failure = saved.as_ref().err().cloned();
                     if job.reply.send(saved.and(result)).is_err() {
                         log::warn!("Command client disconnected before response");
+                    }
+                    if let Some(error) = failure
+                        && stop_on_save_error
+                    {
+                        return Err(error);
                     }
                 }
                 Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -124,11 +155,19 @@ struct Host {
     browser: Option<browser::Bridge>,
     tx: mpsc::SyncSender<Job>,
     authority: String,
+    public_origin: Option<axum::http::Uri>,
+    packaged: bool,
     token: Option<String>,
     schema: Arc<Value>,
     tools: Arc<Vec<Value>>,
 }
 impl Host {
+    fn matches_token(&self, value: Option<&str>) -> bool {
+        self.token.as_ref().is_none_or(|expected| {
+            value.is_some_and(|presented| presented.as_bytes().ct_eq(expected.as_bytes()).into())
+        })
+    }
+
     async fn run(&self, input: Value) -> Result<Value, String> {
         let command = serde_json::from_value(input).map_err(|e| e.to_string())?;
         let (reply, rx) = oneshot::channel();
@@ -153,15 +192,57 @@ fn start(bridge: bool) -> Result<Inbox, String> {
     let token = token()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let (tx, rx) = mpsc::sync_channel(64);
     if bridge && token.is_none() {
         return Err("Set E6PAINT_API_TOKEN before connecting a browser".into());
     }
+    let (app, inbox) = router(port, token, bridge, None, false)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let socket = {
+        let _guard = rt.enter();
+        tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?
+    };
+    std::thread::Builder::new()
+        .name("e6paint-http".into())
+        .spawn(move || {
+            if let Err(e) = rt.block_on(async { axum::serve(socket, app).await }) {
+                eprintln!("HTTP server stopped — {e}");
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    eprintln!("e6paint listening on http://127.0.0.1:{port}");
+    Ok(inbox)
+}
+
+/// Mount the complete automation surface on the packaged site. The caller
+/// supplies the loopback port and the relay's validated public origin.
+pub fn packaged(
+    port: u16,
+    public_origin: Option<axum::http::Uri>,
+    bridge: bool,
+) -> Result<(Router, Option<Inbox>), String> {
+    let token = token()?.ok_or("Set E6PAINT_API_TOKEN before starting the server")?;
+    let (router, inbox) = router(port, Some(token), bridge, public_origin, true)?;
+    Ok((router, (!bridge).then_some(inbox)))
+}
+
+fn router(
+    port: u16,
+    token: Option<String>,
+    bridge: bool,
+    public_origin: Option<axum::http::Uri>,
+    packaged: bool,
+) -> Result<(Router, Inbox), String> {
+    let (tx, rx) = mpsc::sync_channel(64);
     let schema = schema();
     let host = Host {
         browser: bridge.then(browser::Bridge::default),
         tx,
         authority: format!("127.0.0.1:{port}"),
+        public_origin,
+        packaged,
         token,
         tools: Arc::new(tools::catalog(&schema)?),
         schema: Arc::new(schema),
@@ -191,24 +272,7 @@ fn start(bridge: bool) -> Result<Inbox, String> {
         .layer(DefaultBodyLimit::max(MAX_BYTES))
         .layer(middleware::from_fn_with_state(host.clone(), authorize))
         .with_state(host);
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
-    let socket = {
-        let _guard = rt.enter();
-        tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?
-    };
-    std::thread::Builder::new()
-        .name("e6paint-http".into())
-        .spawn(move || {
-            if let Err(e) = rt.block_on(async { axum::serve(socket, app).await }) {
-                eprintln!("HTTP server stopped — {e}");
-            }
-        })
-        .map_err(|e| e.to_string())?;
-    eprintln!("e6paint listening on http://127.0.0.1:{port}");
-    Ok(Inbox(rx))
+    Ok((app, Inbox(rx)))
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -220,23 +284,42 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 async fn authorize(State(h): State<Host>, req: Request, next: Next) -> Response {
     let headers = req.headers();
     let local = h.authority.replace("127.0.0.1", "localhost");
-    if !header(headers, "host").is_some_and(|host| host == h.authority || host == local) {
+    let public_authority = h
+        .public_origin
+        .as_ref()
+        .and_then(|origin| origin.authority());
+    if !header(headers, "host").is_some_and(|host| {
+        host == h.authority || host == local || public_authority.is_some_and(|a| a == host)
+    }) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let same_origin = |origin: &str| {
+        origin == format!("http://{}", h.authority)
+            || origin == format!("http://{local}")
+            || h.public_origin.as_ref().is_some_and(|public| {
+                format!(
+                    "{}://{}",
+                    public.scheme_str().unwrap_or_default(),
+                    public_authority.map_or("", |a| a.as_str())
+                ) == origin
+            })
+    };
     if req.uri().path() == "/api/v1/browser" && h.browser.is_some() {
-        if !header(headers, "origin").is_some_and(browser::local_origin) {
+        if !header(headers, "origin").is_some_and(|origin| {
+            if h.packaged {
+                same_origin(origin)
+            } else {
+                browser::local_origin(origin)
+            }
+        }) {
             return StatusCode::FORBIDDEN.into_response();
         }
         return next.run(req).await;
     }
-    if headers.contains_key("origin")
-        && !header(headers, "origin").is_some_and(|o| {
-            o == format!("http://{}", h.authority) || o == format!("http://{local}")
-        })
-    {
+    if headers.contains_key("origin") && !header(headers, "origin").is_some_and(same_origin) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if h.token.is_some() && header(headers, "authorization") != h.token.as_deref() {
+    if !h.matches_token(header(headers, "authorization")) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     next.run(req).await
@@ -346,9 +429,9 @@ pub fn cli(args: &[String]) -> Result<(), String> {
     if let [command, rest @ ..] = args
         && command == "mcp"
     {
-        return mcp_stdio("e6-app mcp", rest);
+        return mcp_stdio("e6paint-desktop mcp", rest);
     }
-    cli_commands("e6-app", args)
+    cli_commands("e6paint-desktop", args)
 }
 
 pub fn mcp_stdio(executable: &str, args: &[String]) -> Result<(), String> {
@@ -365,7 +448,11 @@ Setup and sample client configuration are in MCP.md."
             Ok(())
         }
         [flag] if flag == "--version" => {
-            println!("{executable} {}", env!("CARGO_PKG_VERSION"));
+            println!("{executable} {}", e6_release_info::VERSION);
+            Ok(())
+        }
+        [flag] if flag == "--release-info" => {
+            println!("{}", e6_release_info::metadata(executable));
             Ok(())
         }
         _ => Err(format!("Unknown arguments. See {executable} --help")),
@@ -432,12 +519,16 @@ pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         [cmd] if cmd == "--version" => {
-            println!("{executable} {}", env!("CARGO_PKG_VERSION"));
+            println!("{executable} {}", e6_release_info::VERSION);
+            Ok(())
+        }
+        [cmd] if cmd == "--release-info" => {
+            println!("{}", e6_release_info::metadata(executable));
             Ok(())
         }
         args if args.is_empty() || args == ["--help"] || args == ["-h"] => {
             println!(
-                "{executable} [serve | bridge | schema | tools | call JSON | call -]
+                "{executable} [serve | bridge | schema | tools | call JSON | call - | --version | --release-info]
 {executable} guide setup|api|animation|tutorial|skill    read a bundled guide
 {executable} OPERATION [JSON | -]   omit op from the JSON fields
 {executable} screenshot [--editor | --viewport] FILE    use - for PNG on stdout
@@ -445,9 +536,9 @@ pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
 {executable} open-board --replace FILE.e6p    replace the current local board
 Set E6PAINT_PORT (default 7456) and optional E6PAINT_API_TOKEN on both ends."
             );
-            if executable == "e6-app" {
-                println!("e6-app --api    open the desktop window with its local API");
-                println!("e6-app mcp [--connect]    serve MCP over stdin and stdout");
+            if executable == "e6paint-desktop" {
+                println!("e6paint-desktop --api    open the desktop window with its local API");
+                println!("e6paint-desktop mcp [--connect]    serve MCP over stdin and stdout");
             }
             for t in tools::catalog(&schema())?.iter().skip(1) {
                 let name = t["name"]

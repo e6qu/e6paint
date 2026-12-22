@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BIN: &str = env!("CARGO_BIN_EXE_e6-app");
+const BIN: &str = env!("CARGO_BIN_EXE_e6paint-desktop");
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 struct Server(Child);
