@@ -17,6 +17,15 @@ images to GHCR and creates a GitHub release with the native archives, static
 web bundle, and SHA-256 checksums in the notes and `SHA256SUMS` asset.
 The [release guide](docs/releases.md) lists the archive names and image tags.
 
+Rerun failed jobs from the tag's workflow first. If release automation on
+`main` has since been repaired and the release is still unpublished, rebuild
+the existing tag using the current workflow. The archives and images are built
+from the tagged commit.
+
+```sh
+gh workflow run deployment.yml --ref main -f release_tag=vMAJOR.MINOR.PATCH
+```
+
 ## Prerequisites
 
 These instructions use a macOS or Linux shell. After cloning, run commands
