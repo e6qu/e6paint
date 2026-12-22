@@ -3,6 +3,9 @@
 `DESIGN.md` is the architectural source of truth. This file is how we work inside it.
 These rules **override convenience**.
 
+`CLAUDE.md` points to this file. For work on a board through MCP, use the
+[e6paint skill](.agents/skills/e6paint/SKILL.md) and [client setup](docs/releases.md#connect-an-agent).
+
 ---
 
 ## Hard rules

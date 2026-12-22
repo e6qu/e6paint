@@ -43,6 +43,25 @@ Core crates return data and errors. The shell handles input, storage, network
 access, GPU submission and error reporting. The relay shares a wire protocol
 with the app and builds independently. See the [dependency rules](AGENTS.md#workspace-dag).
 
+```mermaid
+flowchart LR
+    accTitle: E6Paint hosts and shared components
+    accDescr: Desktop and browser inputs use the same local board code. The optional relay syncs browser rooms. Automation clients use a private MCP host or connect to a running loopback host.
+    Browser["Browser editor"] --> Core["Board commands, Loro document and scene"]
+    Native["Desktop editor"] --> Core
+    Browser -->|WebSocket room sync| Relay["Room relay"]
+    Relay --> DB[("SQLite journal and checkpoints")]
+    CLI["CLI or MCP client"] -->|Loopback HTTP| Host["Desktop API, headless host or browser bridge"]
+    CLI -->|MCP stdio| Private["Private board host"]
+    Host --> Core
+    Private --> Core
+    Core --> Render["Editor renderer, projection and exports"]
+```
+
+The browser bridge forwards commands to the explicitly attached tab.
+A private MCP process owns its board. [Board hosts and connection modes](API.md#choose-a-host) ·
+[Deployment diagram](deploy/README.md#relay-topology-and-storage)
+
 ### Crate map
 
 | Crate | Kind | Responsibility |
@@ -431,6 +450,13 @@ Offscreen viewport capture and PNG export use the SVG rasterizer. A headless
 host can render a viewport without an editor surface. See the
 [screenshot scopes](API.md#see-the-current-board).
 
+Projection skips identical scenes before SVG generation. It rasterizes at
+the source viewport size up to 2560 pixels on the longest edge for an
+audience window or 1920 for a Presentation API receiver. The receiver
+acknowledges each frame after drawing it, so a slow link cannot accumulate
+frames. Chrome handles Chromecast tab mirroring from the audience window.
+[Display setup](UX.md#project-to-a-tv-or-second-display)
+
 ## 9. Collaboration
 
 Browser tabs edit local copies of a Loro document and sync batches over
@@ -508,6 +534,26 @@ sequenceDiagram
   [Outbound writer](crates/relay/src/outbound.rs)
 
 ### Join and reconnect
+
+```mermaid
+sequenceDiagram
+    accTitle: Multiplayer join and recovery
+    accDescr: The relay sends the snapshot before granting write access. On reconnect the browser reapplies saved edits after a fresh snapshot and grant, and removes only the edits acknowledged by the relay.
+    participant B as Browser
+    participant O as IndexedDB outbox
+    participant R as Relay room
+    B->>R: Join or reconnect with room credential
+    R-->>B: Send snapshot
+    B->>B: Apply snapshot
+    R-->>B: Send room grant
+    opt Grant permits writing
+        B->>O: Read pending room edits
+        B->>B: Validate and replay saved history
+        B->>R: Send tracked batch
+        R-->>B: Send matching receipt after commit
+        B->>O: Delete entries captured for that batch
+    end
+```
 
 - The actor captures the join snapshot and subscribes the socket to later
   commits in the same turn. The socket sends the snapshot before the access

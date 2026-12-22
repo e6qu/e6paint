@@ -131,7 +131,7 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
             .as_array()
             .ok_or("resources")?
             .len(),
-        4
+        5
     );
     req["method"] = json!("resources/read");
     req["params"]["uri"] = json!("e6paint://docs/setup");
@@ -143,6 +143,14 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
     assert_eq!(
         cli().args(["guide", "setup"]).output()?.stdout,
         guide.as_bytes()
+    );
+    req["params"]["uri"] = json!("e6paint://docs/skill");
+    let skill = include_str!("../../../.agents/skills/e6paint/SKILL.md");
+    let doc = rpc(&req, "Mcp-Name: e6paint://docs/skill\r\n")?.1;
+    assert_eq!(doc["result"]["contents"][0]["text"], skill);
+    assert_eq!(
+        cli().args(["guide", "skill"]).output()?.stdout,
+        skill.as_bytes()
     );
     assert_eq!(
         http(port, "/api/v1/guides/unknown", auth, &Value::Null)?.0,

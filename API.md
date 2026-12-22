@@ -11,19 +11,22 @@ another client may be editing. Separate commands can interleave.
 
 ## Choose a host
 
-Build with `cargo build --locked -p e6-app` from the repository root.
-Start one host before using the CLI. For a temporary board, run
-`target/debug/e6-app serve` and use another terminal for the examples.
-For a token-protected example, follow the [README](README.md#cli).
+Install the [release binaries](docs/releases.md) or build the editor and tools
+from source. Examples use `e6paint-cli` on your PATH. From a source build, add
+`target/debug` to PATH. For a temporary board, run `e6paint-cli serve` and
+use another terminal for commands. [Token-protected example](README.md#cli)
 
 | Command | Board owner |
 | --- | --- |
-| `e6-app` | Desktop editor with networking disabled |
-| `e6-app --api` | Desktop editor with a loopback listener |
-| `e6-app serve` | Headless board with a 1280 × 800 viewport |
-| `e6-app mcp` | Private headless MCP server over stdio |
-| `e6-app mcp --connect` | MCP stdio adapter for a running local host |
-| `e6-app bridge` | A local browser tab attached explicitly below |
+| `e6paint` | Desktop editor with networking disabled |
+| `e6paint --api` | Desktop editor with a loopback listener |
+| `e6paint-cli serve` | Headless board with a 1280 × 800 viewport |
+| `e6paint-mcp` | Private headless MCP server over stdio |
+| `e6paint-mcp --connect` | MCP stdio adapter for a running local host |
+| `e6paint-cli bridge` | A local browser tab attached explicitly below |
+
+From source, use `cargo build --locked -p e6-app --features native-tools --bins`.
+The desktop binary is `target/debug/e6-app` in source builds.
 
 The default listener is `127.0.0.1:7456`. Set `E6PAINT_PORT` on both the server
 and CLI to change it. With no token, local processes can read, change, export or
@@ -40,31 +43,30 @@ Use `--api` to edit the same live desktop board from multiple clients.
 ## Send commands
 
 ```sh
-export PATH="$PWD/target/debug:$PATH"
-e6-app read
-e6-app tools
-e6-app settings '{"dark":true}'
-e6-app search '{"query":"Review","open":true}'
-e6-app call '{"op":"rename","title":"Review flow"}'
-echo '{"op":"toolbar","command":"Fit"}' | e6-app call -
+e6paint-cli read
+e6paint-cli tools
+e6paint-cli settings '{"dark":true}'
+e6paint-cli search '{"query":"Review","open":true}'
+e6paint-cli call '{"op":"rename","title":"Review flow"}'
+echo '{"op":"toolbar","command":"Fit"}' | e6paint-cli call -
 curl --fail-with-body http://127.0.0.1:7456/api/v1/command \
   -H 'Content-Type: application/json' -d '{"op":"read"}'
 ```
 
 With a token, add `-H "Authorization: Bearer $E6PAINT_API_TOKEN"` to curl.
-`GET /api/v1/schema` and `e6-app schema` return the full JSON Schema. The
+`GET /api/v1/schema` and `e6paint-cli schema` return the full JSON Schema. The
 browser exposes `await window.e6paint.command({op:"read"})` after startup.
 The Rust equivalent is `BoardApi::execute(BoardCommand)`. Validation failures
 return HTTP 422 with an error message, a nonzero CLI exit, a rejected browser
 promise or an MCP tool error.
 
-Every operation is also a CLI subcommand. Use `e6-app <op> '<fields>'`
+Every operation is also a CLI subcommand. Use `e6paint-cli <op> '<fields>'`
 without the `op` key, or pass `-` for JSON on stdin. The screenshot command
-uses `-` for binary output. Use `e6-app call -` for JSON input in that case.
-Run `e6-app --help` for the operation list or `e6-app style --help` for
-a single schema. `GET /api/v1/tools` and `e6-app tools` return the MCP
-tool catalog. `GET /api/v1/guides/api` and `e6-app guide api` return this
-guide. Other guide names are `setup`, `animation` and `tutorial`.
+uses `-` for binary output. Use `e6paint-cli call -` for JSON input in that case.
+Run `e6paint-cli --help` for the operation list or `e6paint-cli style --help` for
+a single schema. `GET /api/v1/tools` and `e6paint-cli tools` return the MCP
+tool catalog. `GET /api/v1/guides/api` and `e6paint-cli guide api` return this
+guide. Other guide names are `setup`, `animation`, `tutorial`, and `skill`.
 
 ## Address elements by name
 
@@ -74,11 +76,11 @@ Use `search` with a partial name like `@su` to see matching layers and reference
 The `scenes` inventory also reports each entry's reference.
 
 ```sh
-e6-app create '{"name":"idea","kind":"Sticky","bounds":{"min":{"x":80,"y":40},"max":{"x":260,"y":220}}}'
-e6-app label '{"id":"@idea","text":"First draft"}'
-e6-app select '{"ids":["@idea"]}'
-e6-app name_element '{"id":"@idea","name":"proposal"}'
-e6-app search '{"query":"@prop"}'
+e6paint-cli create '{"name":"idea","kind":"Sticky","bounds":{"min":{"x":80,"y":40},"max":{"x":260,"y":220}}}'
+e6paint-cli label '{"id":"@idea","text":"First draft"}'
+e6paint-cli select '{"ids":["@idea"]}'
+e6paint-cli name_element '{"id":"@idea","name":"proposal"}'
+e6paint-cli search '{"query":"@prop"}'
 ```
 
 Top-level `id` and `select.ids` accept an exact case-sensitive `@name`,
@@ -91,9 +93,9 @@ Rust callers can use `Target::Reference` or convert an `ElementId` with `.into()
 ## See the current board
 
 ```sh
-e6-app screenshot board.png
-e6-app screenshot --viewport - > view.png
-e6-app hit_test '{"screen":true,"at":{"x":380,"y":240}}'
+e6paint-cli screenshot board.png
+e6paint-cli screenshot --viewport - > view.png
+e6paint-cli hit_test '{"screen":true,"at":{"x":380,"y":240}}'
 ```
 
 On desktop and in an attached browser tab, `{"op":"screenshot"}` captures the
@@ -168,12 +170,12 @@ await send({op: "toolbar", command: "Fit"})
 | Reorder a frame | `{"op":"toolbar","command":{"OrderFrame":[7,-1]}}` moves frame ID 7 one step earlier |
 | Present | Create elements of kind `Frame`. Use `{"op":"toolbar","command":{"BeginPresentation":0}}` with a zero-based path index. String commands include `Overview`, `AutoPlay`, `PreviousSlide` and `ExitPresentation`. `PreviousSlide` and `previous` rewind scripted camera moves before stepping through the slide path. |
 | Import | Send `image` with `base64` PNG or JPEG bytes, or `code` with `source`, `mermaid` and `expand`. Images larger than 2,048 pixels per side are resized proportionally. |
-| Open an editable board file | `{"op":"open_board","base64":"…","confirm":true}` replaces the current local board after validating the snapshot. Use `e6-app open-board --replace FILE.e6p` or MCP tool `board_open_board`. |
+| Open an editable board file | `{"op":"open_board","base64":"…","confirm":true}` replaces the current local board after validating the snapshot. Use `e6paint-cli open-board --replace FILE.e6p` or MCP tool `board_open_board`. |
 | Export | `{"op":"export","format":"svg"}` returns `svg`. Formats `png`, `pdf`, `png_zip`, and `snapshot` return `base64`. Embedded HTML returns `html` and `json` returns the document dump. |
 
 Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
-data. Use `e6-app save-board FILE.e6p` to write the snapshot bytes from the
+data. Use `e6paint-cli save-board FILE.e6p` to write the snapshot bytes from the
 running host to a file. The browser uses its raster worker for PNG, PDF,
 and ZIP exports.
 
@@ -208,7 +210,7 @@ Each peer receives committed changes on its own socket.
 
 Use `projection` or `board_projection` with `action` set to `status`, `choose`
 or `stop`. Each returns the current `projection` state. For example, run
-`e6-app projection '{"action":"status"}'`. A successful `choose` opens the
+`e6paint-cli projection '{"action":"status"}'`. A successful `choose` opens the
 picker. Poll status to see when the audience connects. Playback continues
 when the sender tab is hidden, subject to browser suspension.
 
@@ -231,7 +233,7 @@ IDs, bounds and infinite playback settings. The list includes hidden frames.
 Playback skips hidden frames. Use `panel` with `"tab":"Presentations"` to show
 the navigator. Use `deck` to edit it. The corresponding MCP tools are
 `board_presentations` and `board_deck`. CLI clients can start with
-`e6-app deck '{"action":{"kind":"create","name":"Travel log"}}'`.
+`e6paint-cli deck '{"action":{"kind":"create","name":"Travel log"}}'`.
 
 ```js
 const send = cmd => window.e6paint.command(cmd)
@@ -260,7 +262,7 @@ Any member slide identifies its presentation. All indices are zero-based.
 
 ## Inspect scenes
 
-Use `{"op":"scenes"}`, `e6-app scenes` or the MCP tool `board_scenes` with
+Use `{"op":"scenes"}`, `e6paint-cli scenes` or the MCP tool `board_scenes` with
 `{}` to inspect the whole board, including other decks. Open the visual panel
 with `{"op":"panel","tab":"Scenes"}`. The query is read-only and available to
 viewers. It returns counts and a single `entries` array. The counts overlap.
@@ -290,7 +292,7 @@ Use toolbar `{"BeginPresentation":4}` within this deck for Venus, then
 A viewport screenshot includes the simulated image. The editable document
 retains a shaded disc and the script, so playback adds no image data to it.
 
-Use `e6-app call '{"op":"templates"}'` to list layouts, schemes and frame
+Use `e6paint-cli call '{"op":"templates"}'` to list layouts, schemes and frame
 counts. Add a `query` to match all terms against the layout title, category,
 description and task keywords. For example, `{"op":"templates","query":"daily scrum"}`
 returns Daily standup. The same operations are available through HTTP, the browser and the
@@ -350,7 +352,7 @@ pose or a sample of autoplay. Scope `viewport` samples the current clean view.
 ## Interactive lessons
 
 Use the `tutorial` operation, the `board_tutorial` MCP tool or the
-`e6-app tutorial` CLI subcommand with the same action object. Select a lesson
+`e6paint-cli tutorial` CLI subcommand with the same action object. Select a lesson
 by its one-based number. Keep requests on the same host. The browser bridge
 shows live playback and supports editor screenshots.
 
@@ -409,7 +411,7 @@ practice artwork, drafts and progress in memory. A new host starts fresh.
 
 Use `scenes`, `presentations`, or `read` to find the slides, buttons and
 shapes. The following operations also have CLI subcommands and corresponding
-named MCP tools, such as `e6-app edit_presentation` and
+named MCP tools, such as `e6paint-cli edit_presentation` and
 `board_edit_presentation`.
 
 | Operation | Fields and behavior |
@@ -627,7 +629,7 @@ native snapshot. Headless servers keep preferences in memory unless
 
 ## Connect a local web board
 
-Run the web app locally and start `e6-app bridge` with a secret token. In the
+Run the web app locally and start `e6paint-cli bridge` with a secret token. In the
 trusted app tab at a loopback HTTP origin, enter the following in the console.
 
 ```js

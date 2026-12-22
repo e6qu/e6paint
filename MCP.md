@@ -1,6 +1,6 @@
 # Connect an agent to e6paint
 
-[Private board](#private-board-in-codex) · [Shared board](#shared-board-in-codex) · [Test a connection](#verify-the-connection) · [Troubleshooting](#troubleshooting)
+[Private board](#private-board) · [Shared board](#shared-board) · [Test a connection](#verify-the-connection) · [Troubleshooting](#troubleshooting)
 
 Choose how your Model Context Protocol (MCP) client reaches a board.
 
@@ -10,28 +10,12 @@ Choose how your Model Context Protocol (MCP) client reaches a board.
 | See edits in the CLI, desktop app or a local browser | Connect to the running host at `http://127.0.0.1:7456/mcp`. |
 | Share a host with a stdio-only client | Start `e6paint-mcp --connect` with the host's token and port. |
 
-Download the dedicated executable from the [release archives](docs/releases.md)
-or build it with the project's [build prerequisites](CONTRIBUTING.md#prerequisites).
-The following commands use a macOS or Linux shell.
+## Private board
 
-```sh
-cargo build --locked -p e6-app --features native-tools --bins
-target/debug/e6paint-mcp --help
-```
-
-## Private board in Codex
-
-Register the absolute executable path from the repository root.
-
-```sh
-codex mcp add e6paint -- "$PWD/target/debug/e6paint-mcp"
-codex mcp get e6paint
-```
-
-Open a new Codex session and check the server in `/mcp`. The client starts
-e6paint on demand over standard input and output. No browser, API token,
-port or separate server is needed. Running `e6paint-mcp` by hand waits for
-a JSON-RPC message on stdin.
+Install the standalone server and register its absolute path with
+[Codex, Claude Code, OpenCode, or Pi](docs/releases.md#connect-an-agent).
+The client starts `e6paint-mcp` with an empty argument list. Running it
+in a terminal waits for a JSON-RPC message on stdin.
 
 Each process owns one board. By default it disappears when the process
 exits. To keep it, set `E6PAINT_BOARD_DIR` to an absolute, dedicated
@@ -40,9 +24,8 @@ Use a shared host when several clients need to see the same changes.
 
 ### Other local clients
 
-For clients using an `mcpServers` JSON configuration, replace the path with
-the absolute path to the executable you built. Use the same command and
-arguments in clients with a graphical stdio setup screen.
+For clients that accept an `mcpServers` JSON configuration, use the same
+absolute path. Enter it as the command in graphical stdio setup screens.
 
 ```json
 {
@@ -55,24 +38,23 @@ arguments in clients with a graphical stdio setup screen.
 }
 ```
 
-## Shared board in Codex
+## Shared board
 
 If you already registered a private server under this name, remove that entry with
 `codex mcp remove e6paint`.
 
-From the repository root, start a local host and register its Streamable
-HTTP endpoint. The following example launches the desktop editor. Run
-Codex from the same shell so it inherits the same token.
+With the editor and CLI on your path, start a local host and register its
+Streamable HTTP endpoint. Start Codex from the same shell to share the token.
 
 ```sh
 export E6PAINT_API_TOKEN="$(openssl rand -hex 32)"
-target/debug/e6-app --api &
+e6paint --api &
 ```
 
 When the host reports that it is listening, verify access and start Codex.
 
 ```sh
-target/debug/e6paint-cli read
+e6paint-cli read
 codex mcp add e6paint --url http://127.0.0.1:7456/mcp --bearer-token-env-var E6PAINT_API_TOKEN
 codex
 ```
@@ -86,9 +68,9 @@ Run one host per port. Choose the launch command for your board.
 
 | Command | What the agent controls |
 | --- | --- |
-| `target/debug/e6-app --api` | Desktop editor, including its selection and camera |
-| `target/debug/e6paint-cli serve` | Shared headless board with no desktop window |
-| `target/debug/e6paint-cli bridge` | A local browser tab after [explicit attachment](API.md#connect-a-local-web-board) |
+| `e6paint --api` | Desktop editor, including its selection and camera |
+| `e6paint-cli serve` | Shared headless board |
+| `e6paint-cli bridge` | A local browser tab after [explicit attachment](API.md#connect-a-local-web-board) |
 
 The bridge needs a token. Run `make run-web` in another terminal and open
 the local URL it prints. In that trusted tab's developer console, run
@@ -97,8 +79,8 @@ and enter the host token. Call `disconnect()` to detach. A hosted Pages
 demo cannot attach to the loopback bridge. Only the browser host supports
 the display picker. The presenter chooses the actual device.
 
-For a client limited to stdio, launch the absolute executable with
-`["mcp", "--connect"]` and supply the running host's
+To share the host over stdio, launch the absolute path to `e6paint-mcp`
+with `["--connect"]` and supply the running host's
 `E6PAINT_API_TOKEN` and optional `E6PAINT_PORT` through the client's
 server environment. This adapter forwards commands to the existing host.
 It reports an error if that host is missing or refuses access.
@@ -147,9 +129,9 @@ resolve a point in the screenshot. `board_search` finds layers by text
 or reference. `board_read` returns the full board state.
 
 For every operation, `board_<op>` takes the fields you pass to
-`e6-app <op>`. HTTP clients add `"op":"<op>"` to the same fields and POST
-to `/api/v1/command`. Inspect the complete catalog with `e6-app tools`
-or one operation with `e6-app create --help`. The [API reference](API.md)
+`e6paint-cli <op>`. HTTP clients add `"op":"<op>"` to the same fields and POST
+to `/api/v1/command`. Inspect the catalog with `e6paint-cli tools` or
+one operation with `e6paint-cli create --help`. The [API reference](API.md)
 covers drawing, presentations, scripts, lessons and export. See the
 [CLI example](README.md#cli) to edit the same board from a terminal.
 
@@ -157,8 +139,8 @@ covers drawing, presentations, scripts, lessons and export. See the
 
 | Symptom | Check |
 | --- | --- |
-| Tools missing | Confirm the absolute binary path and arguments with `codex mcp get e6paint`. Rebuild after upgrading, then restart the client. |
-| Wrong board | A private stdio process has its own document. Use HTTP or `mcp --connect` for the live board. |
+| Tools missing | Check the binary path and arguments with your client's [registration command](docs/releases.md#connect-an-agent), then restart the client. |
+| Wrong board | A private stdio process has its own document. Use HTTP or `e6paint-mcp --connect` for the live board. |
 | Connection refused | Check the host process and port. Set `E6PAINT_PORT` on both ends and update the URL for a custom port. |
 | HTTP 401 | Ensure the host and client inherit the same token. |
 | No browser attached | Open the local web app and run the attachment command in the intended tab. |
@@ -180,7 +162,14 @@ or [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/l
 HTTP keeps no protocol session ID. See [Codex MCP configuration](https://developers.openai.com/codex/mcp/)
 and the [raw HTTP example](API.md#stateless-mcp).
 
-The server supplies four Markdown resources, `e6paint://docs/setup`,
-`e6paint://docs/api`, `e6paint://docs/animation` and `e6paint://docs/tutorial`.
-Read the same guides with `e6-app guide setup` or `GET /api/v1/guides/setup`,
-substituting any of the four guide names.
+The server exposes `setup`, `api`, `animation`, `tutorial`, and `skill`
+under `e6paint://docs/`. Read the same content with `e6paint-cli guide setup`
+or `GET /api/v1/guides/setup`, substituting the guide name.
+
+The [E6Paint skill](.agents/skills/e6paint/SKILL.md) describes how to inspect,
+edit, and export a board safely. Codex, OpenCode, and Pi discover it in
+`.agents/skills/e6paint`. Claude Code loads the same file through
+`.claude/skills/e6paint`. If your checkout stores symlinks as text, copy the
+skill directory to `.claude/skills/e6paint`.
+
+[Install a release](docs/releases.md) · [API reference](API.md) · [All guides](README.md#pick-a-guide)

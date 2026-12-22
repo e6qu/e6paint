@@ -33,6 +33,7 @@
     const note = get("[role=status]");
     const receiver = new URL("display/receiver.html", document.baseURI);
     let session = null;
+    let sessionId = 0;
     let slidesOnly = false;
     const chunkSize = 32 * 1024;
     function update(message = "") {
@@ -111,7 +112,7 @@
         syncClock();
     }
     function begin() {
-        session = { connected: false, waiting: false, next: 0 };
+        session = { id: ++sessionId, connected: false, waiting: false, next: 0 };
         update();
         return session;
     }
@@ -181,15 +182,15 @@
     }
     function ready(presenting) {
         const s = session;
-        if (!s) return false;
+        if (!s) return 0;
         if ((slidesOnly && !presenting) || s.popup?.closed) {
             stop();
-            return false;
+            return 0;
         }
         const now = performance.now();
-        if (!s.connected || s.waiting || now < s.next) return false;
+        if (!s.connected || s.waiting || now < s.next) return 0;
         s.next = now + 1000 / (s.popup ? 30 : 20);
-        return true;
+        return s.id;
     }
 
     async function publish(svg, caption) {
@@ -210,7 +211,7 @@
             if (s !== session) return;
             const limit = s.popup ? 2560 : 1920;
             const edge = Math.max(frame.width, frame.height);
-            const scale = Math.min(limit, Math.max(edge, 1920)) / edge;
+            const scale = Math.min(1, limit / edge);
             const width = Math.max(1, Math.round(frame.width * scale));
             const height = Math.max(1, Math.round(frame.height * scale));
             if (!s.output) {
@@ -225,7 +226,7 @@
             s.context.drawImage(frame, 0, 0, width, height);
             if (s.popup) {
                 clearTimeout(s.timeout);
-                s.caption.textContent = caption;
+                if (s.caption.textContent !== caption) s.caption.textContent = caption;
                 s.waiting = false;
             } else {
                 const jpeg = await new Promise(resolve => s.output.toBlob(resolve, "image/jpeg", 0.9));

@@ -97,11 +97,15 @@ impl Inbox {
     }
 }
 
-const GUIDES: [(&str, &str); 4] = [
+const GUIDES: [(&str, &str); 5] = [
     ("setup", include_str!("../../../MCP.md")),
     ("api", include_str!("../../../API.md")),
     ("animation", include_str!("../../../ANIMATION.md")),
     ("tutorial", include_str!("../../../TUTORIAL.md")),
+    (
+        "skill",
+        include_str!("../../../.agents/skills/e6paint/SKILL.md"),
+    ),
 ];
 
 fn guide(name: &str) -> Option<&'static str> {
@@ -373,7 +377,7 @@ pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
         [cmd, name] if cmd == "guide" => {
             print!(
                 "{}",
-                guide(name).ok_or("Choose setup, api, animation or tutorial")?
+                guide(name).ok_or("Choose setup, api, animation, tutorial or skill")?
             );
             Ok(())
         }
@@ -434,7 +438,7 @@ pub fn cli_commands(executable: &str, args: &[String]) -> Result<(), String> {
         args if args.is_empty() || args == ["--help"] || args == ["-h"] => {
             println!(
                 "{executable} [serve | bridge | schema | tools | call JSON | call -]
-{executable} guide setup|api|animation|tutorial    read a bundled guide
+{executable} guide setup|api|animation|tutorial|skill    read a bundled guide
 {executable} OPERATION [JSON | -]   omit op from the JSON fields
 {executable} screenshot [--editor | --viewport] FILE    use - for PNG on stdout
 {executable} save-board FILE.e6p    write an editable board file
