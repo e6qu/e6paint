@@ -16,7 +16,7 @@ Edit in the browser or desktop app, or work on a board through the CLI, HTTP, or
 | Draw, present, share, or export | [Quickstart](docs/quickstart.md) · [Board guide](UX.md) · [Terminology](docs/terminology.md) |
 | Learn animation or explore examples | [Interactive tutorial](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Lessons](TUTORIAL.md) · [Animation reference](ANIMATION.md) |
 | Install the editor or automate a board | [Release downloads](docs/releases.md) · [CLI and API](API.md) · [MCP guide](MCP.md) · [Agent skill](.agents/skills/e6paint/SKILL.md) |
-| Run a relay or understand multiplayer | [Deployment](deploy/README.md) · [Netcode](DESIGN.md#9-collaboration) · [Security](SECURITY.md) |
+| Self-host or understand multiplayer | [Single-binary server](deploy/README.md#single-binary-server) · [Deployment](deploy/README.md) · [Netcode](DESIGN.md#9-collaboration) · [Security](SECURITY.md) |
 | Contribute | [Developer setup](CONTRIBUTING.md) · [Architecture](DESIGN.md) · [Lean and TLA+ checks](CONTRIBUTING.md#formal-verification-for-recovery-and-data-integrity) |
 
 ## Explore the demos
@@ -53,7 +53,7 @@ e6paint-cli screenshot board.png
 Open `board.png` to check the result. Run `e6paint-cli --help` to
 list operations, `e6paint-cli create --help` for one input schema
 or `e6paint-cli guide api` for the full reference. Use `kill "$host"`
-when finished. To see edits in a desktop window, start `e6paint --api`
+when finished. To see edits in a desktop window, start `e6paint-desktop --api`
 in place of `serve`. See [host options and persistence](API.md#choose-a-host).
 
 ### MCP
@@ -85,9 +85,10 @@ Named tools take the fields without `op`. In a running browser tab, try
 
 ## Self-hosting
 
-Deploy the editor with Terraform, Helm, or Ansible. A multiplayer deployment
-uses one active relay per SQLite database, with the web editor able to scale
-separately. [Deployment instructions](deploy/README.md) ·
+Run `e6paint-server` to serve the editor, room relay, SQLite storage, board HTTP
+API, CLI and MCP from one executable. The web and relay images can also be
+deployed with Terraform, Helm, or Ansible.
+[Server install](docs/releases.md#run-the-server) · [Deployment instructions](deploy/README.md) ·
 [How multiplayer edits are saved](DESIGN.md#edit-queues-and-commit-order)
 
 ## Development

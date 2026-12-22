@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
-const USAGE: &str = "Usage: e6-relay [backup NEW_FILE | restore BACKUP_FILE]\n\
+const USAGE: &str = "Usage: e6-relay [backup NEW_FILE | restore BACKUP_FILE | --version | --release-info]\n\
     Set E6PAINT_RELAY_DB to select the relay database (default ./e6paint-relay.db).\n\
     Restore requires a new database path in an existing directory.";
 
@@ -20,6 +20,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [] => serve(db_path),
         [cmd] if cmd == "--help" => {
             println!("{USAGE}");
+            Ok(())
+        }
+        [cmd] if cmd == "--version" => {
+            println!("e6-relay {}", e6_release_info::VERSION);
+            Ok(())
+        }
+        [cmd] if cmd == "--release-info" => {
+            println!("{}", e6_release_info::metadata("e6-relay"));
             Ok(())
         }
         [cmd, output] if cmd == "backup" => {
@@ -91,7 +99,7 @@ async fn serve(db_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     };
     tokio::pin!(services);
     tokio::select! {
-        signal = shutdown_signal() => {
+        signal = e6_relay::shutdown_signal() => {
             signal?;
             stopping.send_replace(true);
             match tokio::time::timeout(Duration::from_secs(8), services).await {
@@ -107,21 +115,5 @@ async fn serve(db_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
 async fn wait_for_shutdown(mut stopped: watch::Receiver<bool>) {
     if stopped.wait_for(|requested| *requested).await.is_err() {
         log::warn!("Relay shutdown coordinator exited");
-    }
-}
-
-async fn shutdown_signal() -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        tokio::select! {
-            pressed = tokio::signal::ctrl_c() => pressed,
-            _ = terminate.recv() => Ok(()),
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        tokio::signal::ctrl_c().await
     }
 }

@@ -18,26 +18,31 @@ use another terminal for commands. [Token-protected example](README.md#cli)
 
 | Command | Board owner |
 | --- | --- |
-| `e6paint` | Desktop editor with networking disabled |
-| `e6paint --api` | Desktop editor with a loopback listener |
+| `e6paint-desktop` | Desktop editor with networking disabled |
+| `e6paint-desktop --api` | Desktop editor with a loopback listener |
+| `e6paint-server serve` | Persistent server board backed by SQLite |
+| `e6paint-server serve --browser-board` | [An explicitly attached tab on the server website](deploy/README.md#automate-a-browser-board) |
 | `e6paint-cli serve` | Headless board with a 1280 × 800 viewport |
 | `e6paint-mcp` | Private headless MCP server over stdio |
 | `e6paint-mcp --connect` | MCP stdio adapter for a running local host |
 | `e6paint-cli bridge` | A local browser tab attached explicitly below |
 
 From source, use `cargo build --locked -p e6-app --features native-tools --bins`.
-The desktop binary is `target/debug/e6-app` in source builds.
+The desktop binary is `target/debug/e6paint-desktop` in source builds.
 
 The default listener is `127.0.0.1:7456`. Set `E6PAINT_PORT` on both the server
 and CLI to change it. With no token, local processes can read, change, export or
 reset the board. Set `E6PAINT_API_TOKEN` to a strong random secret on both ends
 to require `Authorization: Bearer <token>`. The bridge requires this variable.
-Keep the listener on loopback. The server checks Host and Origin and accepts
+The packaged server requires a token and binds to loopback. See
+[how to deploy it behind HTTPS and Shauth](deploy/README.md#public-origin-and-shauth).
+The automation hosts check Host and Origin and accept
 request bodies up to 16 MiB. A timed-out command may have already run. Read the
 board before retrying a mutation.
 
-Headless boards are in memory by default. Set `E6PAINT_BOARD_DIR` to load and
-save `board.e6p` in a dedicated directory. Use one process per directory.
+Standalone CLI and stdio headless boards are in memory by default. Set
+`E6PAINT_BOARD_DIR` to load and save `board.e6p` in a dedicated directory.
+Use one process per directory. The packaged server uses `E6PAINT_SERVER_DB`.
 Use `--api` to edit the same live desktop board from multiple clients.
 
 ## Send commands
@@ -170,13 +175,13 @@ await send({op: "toolbar", command: "Fit"})
 | Reorder a frame | `{"op":"toolbar","command":{"OrderFrame":[7,-1]}}` moves frame ID 7 one step earlier |
 | Present | Create elements of kind `Frame`. Use `{"op":"toolbar","command":{"BeginPresentation":0}}` with a zero-based path index. String commands include `Overview`, `AutoPlay`, `PreviousSlide` and `ExitPresentation`. `PreviousSlide` and `previous` rewind scripted camera moves before stepping through the slide path. |
 | Import | Send `image` with `base64` PNG or JPEG bytes, or `code` with `source`, `mermaid` and `expand`. Images larger than 2,048 pixels per side are resized proportionally. |
-| Open an editable board file | `{"op":"open_board","base64":"…","confirm":true}` replaces the current local board after validating the snapshot. Use `e6paint-cli open-board --replace FILE.e6p` or MCP tool `board_open_board`. |
-| Export | `{"op":"export","format":"svg"}` returns `svg`. Formats `png`, `pdf`, `png_zip`, and `snapshot` return `base64`. Embedded HTML returns `html` and `json` returns the document dump. |
+| Open an editable board file | `{"op":"open_board","base64":"…","confirm":true}` validates an `.e6p` or JSON file before replacing the current local board. Use `e6paint-cli open-board --replace FILE` or MCP tool `board_open_board`. |
+| Export | `{"op":"export","format":"svg"}` returns `svg`. Formats `png`, `pdf`, `png_zip`, and `snapshot` return `base64`. Embedded HTML returns `html` and `json` returns the editable board description. |
 
 Use `rename` and `image` for title changes and image input. The GUI handles file
 pickers, clipboard permissions and download destinations. API exports return
-data. Use `e6paint-cli save-board FILE.e6p` to write the snapshot bytes from the
-running host to a file. The browser uses its raster worker for PNG, PDF,
+data. Use `e6paint-cli save-board FILE.e6p` to write a snapshot or
+`e6paint-cli save-board FILE.json` to write the editable JSON board. The browser uses its raster worker for PNG, PDF,
 and ZIP exports.
 
 Set `scope` to choose what to export. The whole board is the default.
@@ -192,6 +197,21 @@ Set `scope` to choose what to export. The whole board is the default.
 
 Scene exports crop to the authored frame. Presentation exports keep deck order
 and skip hidden slides. See the [editor export guide](UX.md#save-and-export).
+
+### Board JSON
+
+The JSON file has a `version`, board `title`, `sketch` setting,
+`presentations` indexed by stable deck keys, and an `elements` array in paint
+order. `next_id` reserves the next local identifier. Elements carry geometry,
+styles, group and scene membership, connector references, scripts, camera
+steps, and editable shape operands. Image elements carry their PNG or JPEG
+bytes in `image_base64`. Large IDs are decimal strings so JavaScript can
+preserve them exactly. Fill colors use `#AARRGGBB`.
+
+Open the JSON from the **Open board file** menu or with
+`e6paint-cli open-board --replace FILE.json`. Opening starts a fresh undo
+history. Use the original `.e6p` file or re-export the source board to recover
+images from older JSON dumps, which omitted image data.
 
 The browser exposes room save status under `read.room`.
 

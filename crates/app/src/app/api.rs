@@ -317,7 +317,7 @@ pub enum BoardCommand {
         #[serde(default)]
         scope: ExportScope,
     },
-    /// Replace the current local board with a base64-encoded .e6p file after confirmation.
+    /// Replace the current local board with a base64-encoded .e6p or JSON board file after confirmation.
     OpenBoard { base64: String, confirm: bool },
 }
 
@@ -527,6 +527,7 @@ impl BoardApi {
                             | H::ExportPng
                             | H::ExportSvg
                             | H::ExportJson
+                            | H::ExportArtwork(..)
                             | H::Focus(_)
                     }
             )
@@ -552,25 +553,16 @@ impl BoardApi {
             Toolbar {
                 command: H::OpenBoardFile | H::SaveBoardFile,
             } => return Err("Use open_board or export with snapshot format".into()),
-            Toolbar {
-                command: H::ExportJson,
-            } => Export {
-                format: ExportFormat::Json,
-                scope: ExportScope::Board,
-            },
-            Toolbar {
-                command: H::ExportSvg,
+            Toolbar { command } if let Some((scope, format)) = artwork::toolbar_export(command) => {
+                Export { format, scope }
             }
-            | Shortcut {
+            Shortcut {
                 action: ShortcutAction::ExportSvg,
             } => Export {
                 format: ExportFormat::Svg,
                 scope: ExportScope::Board,
             },
-            Toolbar {
-                command: H::ExportPng,
-            }
-            | Shortcut {
+            Shortcut {
                 action: ShortcutAction::ExportPng,
             } => Export {
                 format: ExportFormat::Png,
@@ -1619,10 +1611,21 @@ export function installWake(callback) {
     canvasSizeObserver.observe(canvas, {attributes: true, attributeFilter: ["width", "height"]});
 }
 function attach(port, token) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+        return Promise.reject(new Error("Provide a loopback port and API token"));
+    return attachSocket("ws://127.0.0.1:"+port+"/api/v1/browser", token);
+}
+function attachHosted(token) {
+    if (window.e6paintDeployment?.browserAutomation !== true)
+        return Promise.reject(new Error("This site has no browser automation bridge"));
+    const url = new URL("/api/v1/browser", location.origin);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    return attachSocket(url, token);
+}
+function attachSocket(url, token) {
     return new Promise((resolve,reject) => {
-        if (!Number.isInteger(port) || port < 1 || port > 65535 || !token)
-            throw new Error("Provide a loopback port and API token");
-        const ws = new WebSocket("ws://127.0.0.1:"+port+"/api/v1/browser");
+        if (!token) throw new Error("Provide the API token");
+        const ws = new WebSocket(url);
         ws.onopen = () => ws.send("Bearer "+token);
         ws.onclose = () => reject(new Error("Bridge connection closed"));
         ws.onerror = () => reject(new Error("Cannot reach e6paint bridge"));
@@ -1653,7 +1656,7 @@ export function finishCapture(id, output, ok) {
     else item.reject(new Error(output));
 }
 export function nextCommand() {
-    if (!window.e6paint) window.e6paint = {attach,command(body) {
+    if (!window.e6paint) window.e6paint = {attach,attachHosted,command(body) {
         return new Promise((resolve,reject) => {
             queue.push({body:JSON.stringify(body) ?? "null",resolve,reject});
             wake();
@@ -1763,6 +1766,26 @@ pub(super) fn drain_browser(api: &mut BoardApi, ctx: &egui::Context) {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl BoardApi {
+    pub(crate) fn headless_snapshot(snapshot: Option<&[u8]>) -> Result<Self, String> {
+        let mut api = Self::empty();
+        if let Some(snapshot) = snapshot {
+            api.doc = BoardDoc::from_snapshot(snapshot).map_err(error)?;
+        }
+        api.fit_camera(api.last_viewport);
+        Ok(api)
+    }
+
+    pub(crate) fn persist_snapshot(
+        &mut self,
+        save: impl FnOnce(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.dirty || self.doc.has_pending_local_edits() {
+            save(&self.doc.snapshot().map_err(error)?)?;
+            self.dirty = false;
+        }
+        Ok(())
+    }
+
     pub(crate) fn headless() -> Result<Self, String> {
         let mut api = Self::empty();
         if std::env::var_os("E6PAINT_BOARD_DIR").is_some() {

@@ -1417,7 +1417,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "e6-app"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1428,6 +1428,7 @@ dependencies = [
  "e6-dsl",
  "e6-editor",
  "e6-layout",
+ "e6-release-info",
  "e6-render",
  "e6-scene",
  "e6-ui",
@@ -1441,6 +1442,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "subtle",
  "tempfile",
  "tokio",
  "vello",
@@ -1452,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "e6-collab"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "e6-scene",
  "serde",
@@ -1462,8 +1464,9 @@ dependencies = [
 
 [[package]]
 name = "e6-doc"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
+ "base64 0.22.1",
  "e6-scene",
  "image",
  "loro",
@@ -1474,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "e6-dsl"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "e6-layout",
  "e6-scene",
@@ -1483,7 +1486,7 @@ dependencies = [
 
 [[package]]
 name = "e6-editor"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "e6-scene",
  "schemars",
@@ -1492,7 +1495,7 @@ dependencies = [
 
 [[package]]
 name = "e6-layout"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "e6-scene",
  "proptest",
@@ -1500,9 +1503,10 @@ dependencies = [
 
 [[package]]
 name = "e6-relay"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "axum",
+ "e6-release-info",
  "env_logger",
  "futures-util",
  "http-body-util",
@@ -1520,8 +1524,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "e6-release-info"
+version = "1.2.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "e6-render"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "criterion",
@@ -1539,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "e6-scene"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "proptest",
  "schemars",
@@ -1548,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "e6-ui"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "e6-editor",
  "e6-render",
@@ -1559,6 +1570,20 @@ dependencies = [
  "schemars",
  "serde",
  "web-time",
+]
+
+[[package]]
+name = "e6paint-server"
+version = "1.2.0"
+dependencies = [
+ "axum",
+ "e6-app",
+ "e6-relay",
+ "e6-release-info",
+ "env_logger",
+ "log",
+ "rusqlite",
+ "tokio",
 ]
 
 [[package]]
@@ -4802,7 +4827,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "render-worker"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "e6-render",
  "js-sys",

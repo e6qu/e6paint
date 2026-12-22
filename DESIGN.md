@@ -41,7 +41,8 @@ Each of these interfaces has a [different trust boundary](SECURITY.md).
 
 Core crates return data and errors. The shell handles input, storage, network
 access, GPU submission and error reporting. The relay shares a wire protocol
-with the app and builds independently. See the [dependency rules](AGENTS.md#workspace-dag).
+with the app and builds independently. The desktop editor uses eframe and
+egui with Vello rendering. See the [dependency rules](AGENTS.md#workspace-dag).
 
 ```mermaid
 flowchart LR
@@ -77,6 +78,29 @@ A private MCP process owns its board. [Board hosts and connection modes](API.md#
 | [app](crates/app/src) | Shell | Board API, web and native hosts, presentation, persistence, CLI and MCP |
 | [render-worker](crates/render-worker) | Shell | WebAssembly worker for browser PNG export |
 | [relay](crates/relay/src/lib.rs) | Shell | Room access, WebSocket messages, durable update journal and checkpoints |
+| [server](crates/server/src/main.rs) | Shell | Embedded website, authenticated automation, SQLite automation snapshots and relay wiring |
+| [release-info](crates/release-info/src/lib.rs) | Build metadata | Shared version, build revision, release tag and platform fields |
+
+### Packaged server
+
+```mermaid
+flowchart LR
+    Browser["Browser editor"] -->|Static assets| Web["Embedded web build"]
+    Browser -->|WebSocket room| Relay["Room relay"]
+    Relay --> DB[("Server SQLite database")]
+    Tools["CLI, HTTP API, MCP"] -->|Bearer token| Router["Automation router"]
+    Router -->|Default| Board["Headless board owner"]
+    Board -->|Committed snapshot| DB
+    Router -->|Browser-board mode| Browser
+```
+
+The packaged server composes the existing board and relay routers on one
+loopback listener. In default mode it serializes commands on a dedicated
+board thread. Commands acknowledge document changes only after the snapshot
+commits. A failed commit shuts down the automation host so later requests
+cannot observe uncommitted board changes. Browser-board mode delegates to
+one authenticated same-origin socket. The tab retains ownership of its board
+and collaboration grants. [Single-binary deployment](deploy/README.md#single-binary-server)
 
 ## 5. Data model
 
@@ -113,6 +137,10 @@ maps three root containers to a materialized `BoardState`.
   validates it into a new document before replacing the current local board.
   GUI and API confirmation guard the replacement. Room sessions can save
   snapshots to files and open them from a local board.
+- The [editable JSON format](API.md#board-json) describes the board in paint
+  order, including encoded images and presentation settings. Import builds a
+  fresh Loro document using the same element fields as native editing and
+  validates the read model before replacing the active board.
 - New PNG and JPEG assets retain at most 2,048 pixels on their longest side.
   The document stores the resized bytes and loads its preview from those
   bytes so it renders consistently after reopening. Existing image assets

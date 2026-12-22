@@ -22,6 +22,10 @@ on:
 permissions:
   contents: read
 
+env:
+  E6PAINT_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+  E6PAINT_RELEASE_REVISION: ${{ github.sha }}
+
 jobs:
   version:
     runs-on: ubuntu-24.04
@@ -60,7 +64,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   native-release:
-    needs: version
+    needs: [version, web-release]
     strategy:
       fail-fast: false
       matrix:
@@ -90,6 +94,7 @@ jobs:
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_PLATFORM: ${{ matrix.platform }}
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
+      E6PAINT_WEB_DIST: ${{ github.workspace }}/release-web
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
@@ -101,9 +106,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Build the native editor, CLI and MCP executables
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deployment-web
+          path: release-web
+      - name: Build the desktop, server, CLI and MCP executables
         shell: bash
-        run: cargo build --locked --release --target "$RELEASE_TARGET" -p e6-app --features native-tools --bins
+        run: cargo build --locked --release --target "$RELEASE_TARGET" -p e6-app -p e6paint-server --features e6-app/native-tools --bins
       - name: Package and exercise each executable from its own archive
         shell: bash
         run: python deploy/release/package.py "$RELEASE_VERSION" "$RELEASE_TARGET" "$RELEASE_PLATFORM"
@@ -113,6 +122,46 @@ jobs:
           path: release-assets/
           compression-level: 0
           if-no-files-found: error
+      - name: Set up packaged Linux editor tests
+        if: matrix.platform == 'linux-amd64'
+        run: |
+          mkdir -p target/packaged
+          tar -xzf release-assets/e6paint-server-*-linux-amd64.tar.gz -C target/packaged
+          tar -xzf release-assets/e6paint-desktop-*-linux-amd64.tar.gz -C target/packaged
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Save desktop exports through the native file chooser
+        if: matrix.platform == 'linux-amd64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 mesa-vulkan-drivers xdotool zenity
+          timeout --kill-after=5s 3m xvfb-run -a bash deploy/release/desktop-export.sh target/packaged/e6paint-desktop
+      - name: Edit a room through the packaged website and automation API
+        if: matrix.platform == 'linux-amd64'
+        env:
+          E6PAINT_RELEASE_E2E: '1'
+          E6PAINT_PORT: '4173'
+          E6PAINT_SERVER_DB: target/packaged.db
+        run: |
+          unset E6PAINT_WEB_DIST
+          export E6PAINT_API_TOKEN
+          E6PAINT_API_TOKEN=$(openssl rand -hex 32)
+          echo "::add-mask::$E6PAINT_API_TOKEN"
+          export E6PAINT_PACKAGED_E2E_TOKEN="$E6PAINT_API_TOKEN"
+          target/packaged/e6paint-server serve --browser-board > target/packaged.log 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" 2>/dev/null || true
+            sleep 1
+            kill -KILL "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          if ! curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-max-time 25 --max-time 2 http://127.0.0.1:4173/healthz >/dev/null ||
+            ! timeout --kill-after=5s 3m npx playwright test e2e/packaged_server.spec.js; then
+            cat target/packaged.log
+            exit 1
+          fi
 
   templates:
     runs-on: ubuntu-latest
@@ -234,7 +283,7 @@ jobs:
             fi
           done
           if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
-            npx playwright test e2e/export.spec.js --grep 'exports scoped artwork'; then
+            npx playwright test e2e/export.spec.js; then
             cat target/web.log target/relay.log
             exit 1
           fi
@@ -358,7 +407,7 @@ jobs:
             extension=tar.gz
             if [[ "$os" == windows ]]; then extension=zip; fi
             for arch in amd64 arm64; do
-              for product in e6paint e6paint-cli e6paint-mcp; do
+              for product in e6paint-desktop e6paint-server e6paint-cli e6paint-mcp; do
                 archive="$product-$GITHUB_REF_NAME-$os-$arch.$extension"
                 test -s "$archive"
                 archives+=("$archive")
@@ -370,6 +419,7 @@ jobs:
           guide="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/releases.md"
           {
             printf '[Installation guide](%s) · [MCP setup for Codex, Claude Code, OpenCode, and Pi](%s#connect-an-agent)\n\n' "$guide" "$guide"
+            printf "The desktop executable is now \`e6paint-desktop\`. Use \`e6paint-server\` for the [single-binary website and API](%s#run-the-server). Run any native executable with \`--release-info\` to see its build information.\n\n" "$guide"
             printf '## SHA-256 checksums\n\n```text\n'
             cat SHA256SUMS
             printf '```\n'

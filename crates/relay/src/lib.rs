@@ -92,6 +92,23 @@ pub fn router(state: Arc<RelayState>) -> Router {
     }
 }
 
+/// Wait for a service-manager stop or an interactive interrupt.
+pub async fn shutdown_signal() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            pressed = tokio::signal::ctrl_c() => pressed,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await
+    }
+}
+
 async fn healthz() -> impl IntoResponse {
     (
         StatusCode::OK,

@@ -15,8 +15,8 @@ These rules **override convenience**.
    backoff for genuine network flakiness are allowed; they are not fallbacks.
 2. **Pure core, impure shell.** Core crates — `scene`, `doc`, `dsl`, `layout`, `render`,
    `editor`, `collab` — do no IO, no logging, no threads, and never call `panic!`, `unwrap`,
-   or `expect` (workspace lints deny these). Shell crates — `ui`, `app`, `relay` — own
-   GPU/DOM/network/storage and surface every error loudly.
+   or `expect` (workspace lints deny these). Shell crates — `ui`, `app`, `relay`, `server` —
+   own GPU/DOM/network/storage and surface every error loudly.
 3. **Don't guess.** Claims trace to source code, an official spec, official docs, or command
    output. Unverified library behavior is a marked *verify-in-spike* item (DESIGN §8, §14),
    never an assumption.
@@ -42,7 +42,9 @@ Arrows point at what a crate may import; importing upward is forbidden.
 ```
 scene  <-  { doc, dsl, layout, editor, collab }  <-  render  <-  { ui }  <-  app
                  (all of these may also import scene directly; ui also imports editor)
-relay  —  shares no code with the app graph; couples only over the wire protocol (DESIGN §9)
+relay  —  uses the same wire protocol as the app (DESIGN §9)
+{app, relay}  <-  server
+release-info  <-  {app, relay, server} (native build metadata only)
 ```
 
 ## Uniform make targets

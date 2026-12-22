@@ -12,6 +12,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+base64.workspace = true
 e6-scene.workspace = true
 loro.workspace = true
 serde.workspace = true

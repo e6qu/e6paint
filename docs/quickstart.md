@@ -46,7 +46,7 @@ to change playback order. [Arrange slides and play a presentation](../UX.md#buil
 | Goal | What to do |
 | --- | --- |
 | Continue on this device | Reopen the same site in the same browser profile. A normal local board autosaves. If saving pauses, export before closing. |
-| Keep an editable file | Choose **Main menu → Save board file**. Use **Open board file** from a local board to load the `.e6p` later. |
+| Keep an editable file | Choose **Save board file** for `.e6p` or **Export → JSON**. Use **Open board file** from a local board to load either format. |
 | Add a picture | Choose **Main menu → Upload image** to place a PNG or JPEG. The app resizes large images to fit. |
 | Send an image | Use Ctrl/Cmd + Shift + E for PNG or Ctrl/Cmd + E for SVG. |
 | Edit with someone | [Set up a relay and share a room link](../UX.md#share-a-board-or-a-view). Copying the address of a local board alone leaves its contents on your device. |

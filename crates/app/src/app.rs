@@ -282,8 +282,6 @@ pub struct BoardApi {
     announced: String,
     /// The dedicated PNG rasterization worker (created lazily on first export).
     #[cfg(target_arch = "wasm32")]
-    png_worker: Option<web_sys::Worker>,
-    #[cfg(target_arch = "wasm32")]
     artwork_notifications: std::rc::Rc<std::cell::RefCell<Vec<Result<(), String>>>>,
     editing: Option<ElementId>,
     editing_focused: bool,
@@ -466,8 +464,6 @@ impl BoardApi {
             #[cfg(target_arch = "wasm32")]
             announced: String::new(),
             #[cfg(target_arch = "wasm32")]
-            png_worker: None,
-            #[cfg(target_arch = "wasm32")]
             artwork_notifications: Default::default(),
             editing: None,
             editing_focused: false,
@@ -627,7 +623,7 @@ impl BoardApi {
             Ok(picker) => self.image_picker = Some(picker),
             Err(error) => log::error!("Image picker unavailable. {error}"),
         }
-        match create("e6_board_input", ".e6p") {
+        match create("e6_board_input", ".e6p,.json,application/json") {
             Ok(picker) => self.board_picker = Some(picker),
             Err(error) => log::error!("Board file picker unavailable. {error}"),
         }
@@ -837,30 +833,6 @@ impl BoardApi {
                 }
                 inflight.store(false, Ordering::SeqCst);
             });
-        }
-    }
-
-    fn export_json(&mut self) {
-        let dump = match self.doc.json_dump() {
-            Ok(dump) => dump,
-            Err(err) => {
-                log::error!("JSON dump failed: {err}");
-                return;
-            }
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let path = storage::native::json_path();
-            match storage::native::save_text(&path, &dump) {
-                Ok(()) => log::info!("board exported to {}", path.display()),
-                Err(err) => log::error!("export to {} failed: {err}", path.display()),
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            if let Err(err) = storage::web::download_text("e6paint-board.json", &dump) {
-                log::error!("JSON download failed: {err}");
-            }
         }
     }
 
@@ -1789,11 +1761,13 @@ impl BoardApi {
             HudCommand::ToggleGrid => self.show_grid = !self.show_grid,
             HudCommand::Align(mode) => self.apply_align(mode),
             HudCommand::Rotate(delta) => self.rotate_selection(delta),
-            HudCommand::ExportJson => self.export_json(),
-            HudCommand::ExportSvg => self.export_svg(),
-            HudCommand::ExportPng => self.export_png(),
-            HudCommand::ExportArtwork(target, format) => {
-                if let Err(message) = self.download_artwork(target.into(), format) {
+            HudCommand::ExportJson
+            | HudCommand::ExportSvg
+            | HudCommand::ExportPng
+            | HudCommand::ExportArtwork(..) => {
+                if let Some((scope, format)) = artwork::toolbar_export(command)
+                    && let Err(message) = self.download_artwork(scope, format)
+                {
                     self.fail(message);
                 }
             }
@@ -2779,112 +2753,6 @@ impl BoardApi {
     }
 
     /// Center of the canvas in world space.
-    /// Render the board to SVG and hand it to the platform (download / file).
-    fn export_svg(&mut self) {
-        let elements = match self.export_painted() {
-            Ok(elements) => elements,
-            Err(message) => return self.fail(message),
-        };
-        let svg = match e6_render::export_svg(&elements, &self.doc.title()) {
-            Ok(svg) => svg,
-            Err(err) => return self.fail(err),
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let path = storage::native::svg_path();
-            match storage::native::save_text(&path, &svg) {
-                Ok(()) => log::info!("board exported to {}", path.display()),
-                Err(err) => log::error!("SVG export to {} failed: {err}", path.display()),
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            log::info!(
-                "svg export: {} elements, {} bytes",
-                elements.len(),
-                svg.len()
-            );
-            if let Err(err) = storage::web::download_text("e6paint-board.svg", &svg) {
-                log::error!("SVG download failed: {err}");
-            }
-        }
-    }
-
-    /// Render the board to PNG and hand it to the platform (download / file).
-    /// Native rasterizes synchronously; web sends the SVG to the dedicated
-    /// raster worker so dense boards never freeze the page.
-    fn export_png(&mut self) {
-        let elements = match self.export_painted() {
-            Ok(elements) => elements,
-            Err(message) => return self.fail(message),
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let started = Instant::now();
-            match e6_render::export_png(&elements, &self.doc.title(), 2) {
-                Ok(bytes) => {
-                    log::info!(
-                        "png export: {} elements to {} bytes in {:.0} ms",
-                        elements.len(),
-                        bytes.len(),
-                        started.elapsed().as_millis()
-                    );
-                    let mut path = storage::native::json_path();
-                    path.set_extension("png");
-                    if let Err(err) = storage::native::save(&path, &bytes) {
-                        log::error!("PNG export to {} failed: {err}", path.display());
-                    } else {
-                        log::info!("board exported to {}", path.display());
-                    }
-                }
-                Err(err) => log::error!("PNG export failed: {err}"),
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let svg = match e6_render::export_svg(&elements, &self.doc.title()) {
-                Ok(svg) => svg,
-                Err(err) => return self.fail(err),
-            };
-            log::info!(
-                "png export: {} elements queued in the raster worker",
-                elements.len()
-            );
-            if self.png_worker.is_none() {
-                match storage::web::png_worker() {
-                    Ok(worker) => self.png_worker = Some(worker),
-                    Err(err) => {
-                        log::error!("png export unavailable: {err}");
-                        return;
-                    }
-                }
-            }
-            let Some(worker) = self.png_worker.as_ref() else {
-                return;
-            };
-            let message = js_sys::Object::new();
-            if let (Ok(svg), Ok(scale)) = (
-                js_sys::Reflect::set(
-                    &message,
-                    &js_sys::JsString::from("svg").into(),
-                    &js_sys::JsString::from(svg).into(),
-                ),
-                js_sys::Reflect::set(
-                    &message,
-                    &js_sys::JsString::from("scale").into(),
-                    &js_sys::Number::from(2).into(),
-                ),
-            ) {
-                let _ = (svg, scale);
-                if let Err(err) = worker.post_message(&message) {
-                    log::error!("png export dispatch failed: {err:?}");
-                }
-            } else {
-                log::error!("png export: failed to build the worker message");
-            }
-        }
-    }
-
     fn viewport_center_world(&self) -> Point {
         Point::new(
             self.camera.origin.x + self.last_viewport.width / (2.0 * self.camera.zoom),

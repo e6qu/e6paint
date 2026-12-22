@@ -58,7 +58,7 @@ async fn receive(ws: &mut WebSocket) -> Result<String, String> {
     }
 }
 async fn serve(mut ws: WebSocket, bridge: Bridge, token: String) -> Result<(), String> {
-    if receive(&mut ws).await? != token {
+    if !bool::from(receive(&mut ws).await?.as_bytes().ct_eq(token.as_bytes())) {
         return Err("Invalid API token".into());
     }
     let mut rx = bridge.claim()?;

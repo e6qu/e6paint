@@ -17,6 +17,8 @@
 //! Geometry changes move or scale absolute path points together with their bounds.
 //! Compound bounds, rotation, and normalized operands share a CRDT register.
 
+mod json;
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -380,6 +382,69 @@ impl GeometryWrite {
         slot.points = self.points;
         Ok(())
     }
+}
+
+type EncodedAppearance = Option<(&'static str, String)>;
+
+fn element_encoding(spec: &ElementSpec) -> Result<(f32, EncodedAppearance), DocError> {
+    let rotation = Element::normalize_rotation(spec.rotation);
+    let appearance = spec.appearance.as_deref();
+    check_geometry(spec.bounds, rotation, appearance.is_some())?;
+    let compound = appearance.is_some_and(|fill| fill.compound.is_some());
+    let encoded = if compound {
+        Some((
+            COMPOUND_STATE,
+            encode_compound_state(spec.kind, spec.bounds, rotation, appearance)?,
+        ))
+    } else {
+        encode_appearance(spec.kind, appearance)?.map(|value| ("appearance", value))
+    };
+    Ok((rotation, encoded))
+}
+
+fn write_element_fields(
+    element: &LoroMap,
+    spec: &ElementSpec,
+    rotation: f32,
+    encoded: EncodedAppearance,
+) -> Result<(), DocError> {
+    element.insert("kind", kind_to_str(spec.kind))?;
+    let compound = encoded
+        .as_ref()
+        .is_some_and(|(field, _)| *field == COMPOUND_STATE);
+    if let Some((field, encoded)) = encoded {
+        element.insert(field, encoded.as_str())?;
+    }
+    if !spec.script.is_empty() {
+        element.insert("script", spec.script.as_str())?;
+    }
+    if !spec.button.is_empty() {
+        write_button(element, &spec.button)?;
+    }
+    if spec.diagram != Diagram::for_kind(spec.kind) {
+        write_diagram(element, spec.diagram)?;
+    }
+    if !compound {
+        write_bounds(element, spec.bounds)?;
+        element.insert("rot", f64::from(rotation))?;
+    }
+    element.insert("color", i64::from(spec.color))?;
+    element.insert("stroke_color", i64::from(spec.stroke_color))?;
+    element.insert("stroke_width", f64::from(spec.stroke_width))?;
+    element.insert("font_size", f64::from(spec.font_size))?;
+    if let Some(asset) = &spec.image {
+        element.insert("png", asset.encoded.as_ref().clone())?;
+    }
+    if !spec.points.is_empty() {
+        element.insert("points", flat_points(&spec.points))?;
+    }
+    if !spec.text.is_empty() {
+        element.insert("text", spec.text.as_str())?;
+    }
+    if let Some(provenance) = &spec.provenance {
+        element.insert("prov", provenance.as_str())?;
+    }
+    Ok(())
 }
 
 /// A fresh element to place; the document mints its id.
@@ -987,20 +1052,7 @@ impl BoardDoc {
     /// Insert a new element at the top of the paint order and return its minted id.
     /// No commit — group with the rest of the gesture.
     pub fn insert_element(&self, spec: &ElementSpec) -> Result<ElementId, DocError> {
-        let rotation = Element::normalize_rotation(spec.rotation);
-        let appearance = spec.appearance.as_deref();
-        check_geometry(spec.bounds, rotation, appearance.is_some())?;
-        let compound = appearance.is_some_and(|fill| fill.compound.is_some());
-        let encoded = if compound {
-            Some(encode_compound_state(
-                spec.kind,
-                spec.bounds,
-                rotation,
-                appearance,
-            )?)
-        } else {
-            encode_appearance(spec.kind, appearance)?
-        };
+        let (rotation, encoded) = element_encoding(spec)?;
         self.prepare_paint_order()?;
         let id = self.mint_id()?;
         let key = id_key(id);
@@ -1013,44 +1065,7 @@ impl BoardDoc {
             .doc
             .get_map("elements")
             .insert_container(&key, LoroMap::new())?;
-        element.insert("kind", kind_to_str(spec.kind))?;
-        if let Some(encoded) = encoded {
-            let field = if compound {
-                COMPOUND_STATE
-            } else {
-                "appearance"
-            };
-            element.insert(field, encoded.as_str())?;
-        }
-        if !spec.script.is_empty() {
-            element.insert("script", spec.script.as_str())?;
-        }
-        if !spec.button.is_empty() {
-            write_button(&element, &spec.button)?;
-        }
-        if spec.diagram != Diagram::for_kind(spec.kind) {
-            write_diagram(&element, spec.diagram)?;
-        }
-        if !compound {
-            write_bounds(&element, spec.bounds)?;
-            element.insert("rot", f64::from(rotation))?;
-        }
-        element.insert("color", i64::from(spec.color))?;
-        element.insert("stroke_color", i64::from(spec.stroke_color))?;
-        element.insert("stroke_width", f64::from(spec.stroke_width))?;
-        element.insert("font_size", f64::from(spec.font_size))?;
-        if let Some(asset) = &spec.image {
-            element.insert("png", asset.encoded.as_ref().clone())?;
-        }
-        if !spec.points.is_empty() {
-            element.insert("points", flat_points(&spec.points))?;
-        }
-        if !spec.text.is_empty() {
-            element.insert("text", spec.text.as_str())?;
-        }
-        if let Some(provenance) = &spec.provenance {
-            element.insert("prov", provenance.as_str())?;
-        }
+        write_element_fields(&element, spec, rotation, encoded)?;
         self.doc.get_movable_list("zorder").push(key.as_str())?;
         if let Some(frame) = &attached_frame {
             element.insert("frame", frame.as_str())?;
@@ -1815,18 +1830,6 @@ impl BoardDoc {
             .unwrap_or(false)
     }
 
-    /// Lossy pretty JSON dump of the materialized board (for grepping and git exports).
-    pub fn json_dump(&self) -> Result<String, DocError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
-        state.resolve_lanes();
-        let dump = serde_json::to_string_pretty(&DumpBoard::new(&state, &self.title()))
-            .map_err(|err| DocError::Loro(err.to_string()))?;
-        Ok(dump)
-    }
-
     // ---- read model ---------------------------------------------------------------
 
     /// Keep surviving list entries so concurrent layer edits can still address them.
@@ -2247,80 +2250,6 @@ fn field_i64(fields: &loro::LoroMapValue, key: &str) -> Result<i64, DocError> {
         _ => Err(DocError::Corrupt(format!(
             "field {key:?} missing or not an integer"
         ))),
-    }
-}
-
-#[derive(serde::Serialize)]
-struct DumpBoard {
-    title: String,
-    elements: Vec<DumpElement>,
-}
-
-#[derive(serde::Serialize)]
-struct DumpElement {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    appearance: Option<Appearance>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    button: Vec<CameraStep>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    script: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    alias: String,
-    locked: bool,
-    hidden: bool,
-    rotation: f32,
-    frame: Option<String>,
-    group: Option<String>,
-    diagram: Diagram,
-    font_size: f32,
-    stroke_color: u32,
-    stroke_width: f32,
-    id: ElementId,
-    kind: &'static str,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    color: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    points: Vec<[f32; 2]>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    text: String,
-}
-
-impl DumpBoard {
-    fn new(state: &BoardState, title: &str) -> Self {
-        Self {
-            title: title.to_owned(),
-            elements: state
-                .elements
-                .iter()
-                .map(|element| DumpElement {
-                    appearance: element.appearance.as_deref().cloned(),
-                    button: element.button.clone(),
-                    script: element.script.clone(),
-                    alias: element.alias.clone(),
-                    diagram: element.diagram,
-                    font_size: element.font_size,
-                    stroke_color: element.stroke_color,
-                    stroke_width: element.stroke_width,
-                    id: element.id,
-                    locked: element.locked,
-                    hidden: element.hidden,
-                    rotation: element.rotation,
-                    frame: element.frame.clone(),
-                    group: element.group.clone(),
-                    kind: kind_to_str(element.kind),
-                    x: element.bounds.min.x,
-                    y: element.bounds.min.y,
-                    w: element.bounds.size().width,
-                    h: element.bounds.size().height,
-                    color: format!("#{:08x}", element.color),
-                    points: element.points.iter().map(|p| [p.x, p.y]).collect(),
-                    text: element.text.clone(),
-                })
-                .collect(),
-        }
     }
 }
 

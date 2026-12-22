@@ -12,6 +12,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+e6-release-info.workspace = true
 axum = { workspace = true, features = ["ws"] }
 tokio = { workspace = true, features = ["signal"] }
 loro.workspace = true
