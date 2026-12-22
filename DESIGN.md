@@ -23,7 +23,7 @@ web app can open a separate room document synchronized through a relay.
 | D9 | Native Vello on wgpu, web egui meshes on WebGL 2 | Each target has one renderer. |
 | D10 | egui controls | The UI and board share a GPU surface. |
 | D11 | Rust layout | The layout provider consumes parsed diagram data. |
-| D12 | `.e6p` snapshots | Full snapshots are editable files. SVG, PNG and JSON serve as exports. |
+| D12 | Editable board files | `.e6p` stores the native snapshot. JSON stores the complete editable board in a portable text format. |
 | D13 | Typed diagram families | [BlockKind](crates/dsl/src/ast.rs) defines the supported set. |
 | D14 | Direct manipulation | Tools, inspector actions and remote commands share an editor. |
 | D15 | [AGPL-3.0-or-later](LICENSE) | Bundled assets must have compatible licenses and pinned sources. |
@@ -268,7 +268,8 @@ changed URL. Browser API calls wake the editor when commands arrive.
 - **Text** — egui draws rotated labels above the scene. Text being edited is drawn once by the inline editor.
 - **Export** — the SVG writer serializes scene objects. PNG uses resvg in a dedicated web worker or in-process on native.
   The web raster buffer is capped at 256 MiB. SVG embeds uploaded PNG and JPEG data.
-  The rasterizer loads the same Ubuntu Light font bundled with egui. JSON is a lossy scene dump for inspection (D12).
+  The rasterizer loads the same Ubuntu Light font bundled with egui. See the
+  [board JSON contract](API.md#board-json) for editable export and import.
 
 ### Templates, paths and camera motion
 
