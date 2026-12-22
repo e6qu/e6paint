@@ -62,9 +62,13 @@ save_artwork ctrl+e exported.svg
 save_artwork ctrl+shift+e exported.png
 python3 - <<'PY'
 from pathlib import Path
+from xml.etree import ElementTree
 
-svg = Path("exported.svg").read_text()
-assert svg.startswith("<svg") and "Desktop export check" in svg
+ns = "{http://www.w3.org/2000/svg}"
+svg = ElementTree.parse("exported.svg").getroot()
+assert svg.tag == f"{ns}svg" and svg.find(f"{ns}rect") is not None
+label = " ".join("".join(line.itertext()) for line in svg.iter(f"{ns}text"))
+assert label == "Desktop export check"
 assert Path("exported.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 assert not Path("board/board.svg").exists()
 assert not Path("board/board.png").exists()
