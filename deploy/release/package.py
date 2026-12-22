@@ -172,10 +172,10 @@ def smoke_server(binary: Path) -> None:
         if json.loads(http("/api/v1/schema", authenticated=True)[1]) != json.loads(run("cli", "schema")):
             raise RuntimeError("The packaged CLI and HTTP schema differ")
         created = json.loads(run("cli", "create", json.dumps({
-            "name": "release-smoke", "kind": "Rect",
+            "name": "release_smoke", "kind": "Rect",
             "bounds": {"min": {"x": 0, "y": 0}, "max": {"x": 120, "y": 80}},
         })))
-        command = {"op": "search", "query": "@release-smoke"}
+        command = {"op": "search", "query": "@release_smoke"}
         expected = json.loads(http("/api/v1/command", authenticated=True, payload=command)[1])
         if [match["id"] for match in expected["matches"]] != [created["id"]]:
             raise RuntimeError("The embedded CLI and HTTP API did not share a board")
