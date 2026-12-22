@@ -10,6 +10,7 @@
     let message = "";
     let refreshPromise;
     let ready = false;
+    let sessionKnown = !enabled;
 
     window.e6paintHostedAccount = () => enabled;
     window.e6paintCanUseMultiplayer = () => !enabled || user !== null;
@@ -22,7 +23,7 @@
     function render() {
         const panel = document.getElementById("account");
         if (!ready || !panel) return;
-        panel.hidden = !enabled;
+        panel.hidden = !enabled || !sessionKnown;
         document.getElementById("account-login").hidden = user !== null;
         const name = document.getElementById("account-user");
         name.textContent = user?.username ?? "";
@@ -71,6 +72,7 @@
             message = error.message || "Sign-in is temporarily unavailable.";
             return;
         } finally {
+            sessionKnown = true;
             render();
         }
         if (revision !== null) return;

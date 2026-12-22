@@ -18,13 +18,13 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to rebuild and publish from main
+        type: string
 
 permissions:
   contents: read
-
-env:
-  E6PAINT_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-  E6PAINT_RELEASE_REVISION: ${{ github.sha }}
 
 jobs:
   version:
@@ -33,34 +33,56 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       image-tag: ${{ steps.version.outputs.image-tag }}
+      release-tag: ${{ steps.version.outputs.release-tag }}
+      revision: ${{ steps.version.outputs.revision }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Resolve the package version and image tag
         id: version
+        env:
+          REQUESTED_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::Cargo.toml must contain a three-part release version"
             exit 1
           fi
-          image_tag=${GITHUB_SHA:0:12}
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+          revision=$(git rev-parse HEAD)
+          image_tag=${revision:0:12}
+          release_tag=
+          if [[ -n "$REQUESTED_RELEASE_TAG" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "::error::Run release recovery from main"
+              exit 1
+            fi
+            release_tag=$REQUESTED_RELEASE_TAG
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            release_tag=$GITHUB_REF_NAME
+          fi
+          if [[ -n "$release_tag" ]]; then
+            if [[ "$release_tag" != "v$version" ]]; then
               echo "::error::The release tag must match v$version from Cargo.toml"
               exit 1
             fi
-            if ! git merge-base --is-ancestor HEAD origin/main; then
+            if [[ "$(git rev-parse --verify "refs/tags/$release_tag^{commit}")" != "$revision" ]]; then
+              echo "::error::The checkout must match the release tag"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$revision" origin/main; then
               echo "::error::The release commit must be in main"
               exit 1
             fi
-            image_tag=$GITHUB_REF_NAME
+            image_tag=$release_tag
           fi
           {
             echo "version=$version"
             echo "image-tag=$image_tag"
+            echo "release-tag=$release_tag"
+            echo "revision=$revision"
           } >> "$GITHUB_OUTPUT"
 
   native-release:
@@ -95,8 +117,13 @@ jobs:
       RELEASE_PLATFORM: ${{ matrix.platform }}
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
       E6PAINT_WEB_DIST: ${{ github.workspace }}/release-web
+      E6PAINT_RELEASE_TAG: ${{ needs.version.outputs.release-tag }}
+      E6PAINT_RELEASE_REVISION: ${{ needs.version.outputs.revision }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           target: ${{ matrix.target }}
@@ -112,16 +139,14 @@ jobs:
           path: release-web
       - name: Build the desktop, server, CLI and MCP executables
         shell: bash
-        run: cargo build --locked --release --target "$RELEASE_TARGET" -p e6-app -p e6paint-server --features e6-app/native-tools --bins
+        run: |
+          if [[ "$RELEASE_PLATFORM" == macos-arm64 ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=11.0
+          fi
+          cargo build --locked --release --target "$RELEASE_TARGET" -p e6-app -p e6paint-server --features e6-app/native-tools --bins
       - name: Package and exercise each executable from its own archive
         shell: bash
         run: python deploy/release/package.py "$RELEASE_VERSION" "$RELEASE_TARGET" "$RELEASE_PLATFORM"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-release-${{ matrix.platform }}
-          path: release-assets/
-          compression-level: 0
-          if-no-files-found: error
       - name: Set up packaged Linux editor tests
         if: matrix.platform == 'linux-amd64'
         run: |
@@ -162,12 +187,22 @@ jobs:
             cat target/packaged.log
             exit 1
           fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-release-${{ matrix.platform }}
+          path: release-assets/
+          compression-level: 0
+          if-no-files-found: error
 
   templates:
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.15.8
@@ -194,21 +229,53 @@ jobs:
             --set relay.enabled=false --set relay.externalUrl=https://relay.example.com
       - run: ansible-playbook -i deploy/ansible/inventory/example.yml deploy/ansible/site.yml --syntax-check
 
-  web-release:
+  web-tools:
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - name: Compile the pinned web build tools
+        run: |
+          cargo install --locked --root "$RUNNER_TEMP/web-tools" trunk --version 0.21.14
+          cargo install --locked --root "$RUNNER_TEMP/web-tools" wasm-bindgen-cli --version 0.2.129
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deployment-web-tools
+          path: |
+            ${{ runner.temp }}/web-tools/bin/trunk
+            ${{ runner.temp }}/web-tools/bin/wasm-bindgen
+          if-no-files-found: error
+
+  web-release:
+    needs: [version, web-tools]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           target: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: Install web build tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deployment-web-tools
+          path: ${{ runner.temp }}/web-tools
+      - name: Enable the pinned web build tools
         run: |
-          cargo install --locked trunk --version 0.21.14
-          cargo install --locked wasm-bindgen-cli --version 0.2.129
+          chmod +x "$RUNNER_TEMP/web-tools/trunk" "$RUNNER_TEMP/web-tools/wasm-bindgen"
+          echo "$RUNNER_TEMP/web-tools" >> "$GITHUB_PATH"
       - run: trunk build --release --public-url /
         working-directory: crates/app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -218,6 +285,7 @@ jobs:
           if-no-files-found: error
 
   relay-release:
+    needs: version
     strategy:
       fail-fast: false
       matrix: &release-platforms
@@ -234,8 +302,13 @@ jobs:
       CARGO_BUILD_JOBS: "2"
       # Compile bundled SQLite for the same baseline as the Linux relay.
       CFLAGS: ${{ matrix.cflags }}
+      E6PAINT_RELEASE_TAG: ${{ needs.version.outputs.release-tag }}
+      E6PAINT_RELEASE_REVISION: ${{ needs.version.outputs.revision }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked --release -p e6-relay
@@ -246,11 +319,14 @@ jobs:
           if-no-files-found: error
 
   web-export-browser:
-    needs: [web-release, relay-release]
+    needs: [version, web-release, relay-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: deployment-web
@@ -308,6 +384,9 @@ jobs:
       IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: deployment-web
@@ -326,7 +405,7 @@ jobs:
           done
           deploy/images/smoke.sh e6paint-web:check e6paint-relay:check
       - name: Publish the verified architecture images
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -341,21 +420,109 @@ jobs:
               jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' > "release-digests/$component"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
         with:
           name: release-digests-${{ matrix.arch }}
           path: release-digests/
           if-no-files-found: error
 
+  server-images:
+    needs: [version, web-release]
+    strategy:
+      fail-fast: false
+      matrix: *release-platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    env:
+      RELEASE_ARCH: ${{ matrix.arch }}
+      RELEASE_VERSION: ${{ needs.version.outputs.version }}
+      RELEASE_REVISION: ${{ needs.version.outputs.revision }}
+      IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
+      - name: Wait for the verified Linux release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deadline=$((SECONDS + 2100))
+          while ((SECONDS < deadline)); do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq ".jobs[]|select(.name|endswith(\", linux-$RELEASE_ARCH)\"))|.conclusion // \"pending\"")
+            case "$result" in
+              success) exit 0 ;;
+              failure|cancelled|timed_out|skipped)
+                echo "::error::The native Linux $RELEASE_ARCH package did not pass"
+                exit 1
+                ;;
+            esac
+            sleep 15
+          done
+          echo "::error::Timed out waiting for the native Linux $RELEASE_ARCH package"
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-release-linux-${{ matrix.arch }}
+          path: release-assets
+      - name: Build and verify the native server image
+        run: |
+          set -o pipefail
+          context=$(mktemp -d)
+          trap 'rm -rf -- "$context"' EXIT
+          tar -xzf "release-assets/e6paint-server-v$RELEASE_VERSION-linux-$RELEASE_ARCH.tar.gz" -C "$context" e6paint-server
+          docker buildx build --load -f deploy/images/Server.Dockerfile -t e6paint-server:check "$context"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' e6paint-server:check)" = "linux/$RELEASE_ARCH"
+          docker run --rm e6paint-server:check --release-info | jq -e \
+            --arg version "$RELEASE_VERSION" --arg revision "$RELEASE_REVISION" \
+            '.binary == "e6paint-server" and .version == $version and .revision == $revision'
+          port=7456
+          server=$(docker run --rm -d --network host \
+            --env E6PAINT_PORT="$port" --env E6PAINT_API_TOKEN="native-image-smoke" \
+            --env E6PAINT_SERVER_DB=/tmp/e6paint-smoke.db e6paint-server:check serve)
+          trap 'docker rm -f "$server" >/dev/null 2>&1 || true; rm -rf -- "$context"' EXIT
+          if ! curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-max-time 25 --max-time 2 "http://127.0.0.1:$port/healthz"; then
+            docker logs "$server"
+            exit 1
+          fi
+      - name: Publish the verified server image
+        if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/$GITHUB_REPOSITORY-server:$IMAGE_TAG-$RELEASE_ARCH"
+          docker tag e6paint-server:check "$image"
+          docker push "$image"
+          mkdir server-digests
+          docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' |
+            jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' > server-digests/server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
+        with:
+          name: server-digests-${{ matrix.arch }}
+          path: server-digests/
+          if-no-files-found: error
+
   publish:
     needs: [version, images]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-digests-*
@@ -365,23 +532,37 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
           IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
         run: |
-          set -o pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          for component in web relay; do
-            repository="ghcr.io/$GITHUB_REPOSITORY-$component"
-            image="$repository:$IMAGE_TAG"
-            amd64=$(cat "release-digests/release-digests-amd64/$component")
-            arm64=$(cat "release-digests/release-digests-arm64/$component")
-            docker buildx imagetools create --tag "$image" "$repository@$amd64" "$repository@$arm64"
-            docker buildx imagetools inspect "$image" --raw |
-              jq -e --arg amd64 "$amd64" --arg arm64 "$arm64" '
-                [.manifests[] | [.platform.os, .platform.architecture, .digest]] | sort ==
-                [["linux", "amd64", $amd64], ["linux", "arm64", $arm64]]'
-          done
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash deploy/images/publish-index.sh "$IMAGE_TAG" release-digests/release-digests web relay
+
+  publish-server:
+    needs: [version, server-images]
+    if: github.event_name == 'push' || needs.version.outputs.release-tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-digests-*
+          path: server-digests
+      - name: Publish and verify the Linux server manifest
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
+        run: |
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash deploy/images/publish-index.sh "$IMAGE_TAG" server-digests/server-digests server
 
   github-release:
-    needs: [native-release, publish, web-export-browser]
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, native-release, publish, publish-server, web-export-browser]
+    if: needs.version.outputs.release-tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -399,8 +580,9 @@ jobs:
       - name: Publish the verified downloads and checksums
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.release-tag }}
         run: |
-          (cd web && zip -qr "../release-assets/e6paint-$GITHUB_REF_NAME-web.zip" .)
+          (cd web && zip -qr "../release-assets/e6paint-$RELEASE_TAG-web.zip" .)
           cd release-assets
           archives=()
           for os in linux macos windows; do
@@ -408,15 +590,15 @@ jobs:
             if [[ "$os" == windows ]]; then extension=zip; fi
             for arch in amd64 arm64; do
               for product in e6paint-desktop e6paint-server e6paint-cli e6paint-mcp; do
-                archive="$product-$GITHUB_REF_NAME-$os-$arch.$extension"
+                archive="$product-$RELEASE_TAG-$os-$arch.$extension"
                 test -s "$archive"
                 archives+=("$archive")
               done
             done
           done
-          archives+=("e6paint-$GITHUB_REF_NAME-web.zip")
+          archives+=("e6paint-$RELEASE_TAG-web.zip")
           sha256sum "${archives[@]}" > SHA256SUMS
-          guide="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/releases.md"
+          guide="https://github.com/$GITHUB_REPOSITORY/blob/$RELEASE_TAG/docs/releases.md"
           {
             printf '[Installation guide](%s) · [MCP setup for Codex, Claude Code, OpenCode, and Pi](%s#connect-an-agent)\n\n' "$guide" "$guide"
             printf "The desktop executable is now \`e6paint-desktop\`. Use \`e6paint-server\` for the [single-binary website and API](%s#run-the-server). Run any native executable with \`--release-info\` to see its build information.\n\n" "$guide"
@@ -424,7 +606,7 @@ jobs:
             cat SHA256SUMS
             printf '```\n'
           } > release-notes.md
-          gh release create "$GITHUB_REF_NAME" "${archives[@]}" SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "E6Paint $GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" "${archives[@]}" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "E6Paint $RELEASE_TAG" \
             --notes-file release-notes.md \
             --generate-notes

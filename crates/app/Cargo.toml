@@ -48,7 +48,12 @@ vello.workspace = true
 log.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-e6-release-info.workspace = true
+e6-release-info = { workspace = true, features = ["update"] }
+oauth2.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+toml.workspace = true
+url.workspace = true
 eframe = { workspace = true, features = ["default"] }
 env_logger.workspace = true
 axum.workspace = true

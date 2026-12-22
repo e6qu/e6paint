@@ -3,7 +3,7 @@
 use super::*;
 use std::{
     collections::HashMap,
-    io::BufRead,
+    io::{BufRead, Read},
     sync::{
         Weak,
         atomic::{AtomicBool, Ordering},

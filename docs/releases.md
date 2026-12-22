@@ -95,6 +95,20 @@ JSON with its name, version, OS, CPU architecture, Git revision, Git tag, and
 release URL. Builds without a release tag report `null` for the tag and URL.
 Unstamped source builds also report `null` for the revision.
 
+## Update an installed executable
+
+Run `e6paint-desktop update`, `e6paint-server update`, `e6paint-cli update`,
+or `e6paint-mcp update` to install the latest stable E6Paint release of that
+executable. Append `--check` to see whether a newer release is available
+without modifying the installation. On Windows, use the corresponding
+`.exe` command.
+
+The updater selects the archive for your operating system and CPU, verifies
+its SHA-256 digest from GitHub Releases, and replaces the executable in place.
+It requires write access to the installation directory. Restart a running
+desktop, server, or MCP process to use the new version. Use the deployment's
+normal image update procedure for containers.
+
 ## Run the server
 
 Extract the `e6paint-server` archive for your platform. It embeds the website
@@ -138,6 +152,61 @@ Run `./e6paint-cli --help` or `.\e6paint-cli.exe --help` to list commands.
 Use `e6paint-cli serve` for a headless board or `e6paint-desktop --api` for the
 desktop editor with its local HTTP interface. [CLI walkthrough](../README.md#cli)
 
+### Choose a CLI instance
+
+Run `e6paint-cli config init` to create the file and `e6paint-cli config path`
+to locate it. Use the same commands with `e6paint-cli.exe` on Windows.
+
+| Operating system | Default configuration file |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/e6paint/config.toml`, or `~/.config/e6paint/config.toml` |
+| macOS | `~/Library/Application Support/e6paint/config.toml` |
+| Windows | `%APPDATA%\e6paint\config.toml` |
+
+For example, configure the local editor and the public server in one file.
+
+```toml
+default_instance = "desktop"
+
+[instances.desktop]
+kind = "desktop"
+url = "http://127.0.0.1:7456"
+
+[instances.scaleway]
+kind = "server"
+url = "https://paint.dev.e6qu.dev"
+
+[instances.scaleway.shauth]
+issuer = "https://auth.dev.e6qu.dev"
+client_id = "e6paint-cli"
+callback_port = 17652
+```
+
+Open the desktop with `e6paint-desktop --api`, then run `e6paint-cli read`.
+The default profile is used unless you select another one for a command.
+
+```sh
+e6paint-cli --instance scaleway login
+e6paint-cli --instance scaleway read
+```
+
+For browser login, open the printed Shauth URL on the computer running the
+CLI. It uses an authorization code with S256 PKCE and a callback bound to
+IPv4 loopback. On a headless machine use
+`e6paint-cli --instance scaleway login --device-code`, then open the displayed
+verification page and enter the code. Both flows use the same signed-in
+account and saved board. Saving an account board can return a conflict if
+another editor or CLI changed it first. Read its current state before
+retrying changes.
+
+A profile without Shauth uses the desktop or server's local API bearer,
+supplied by `E6PAINT_API_TOKEN` when needed. The configuration file contains
+instance coordinates only. Shauth access and refresh tokens are stored
+separately in the operating system's per-user local application data.
+`E6PAINT_CONFIG_FILE` and `E6PAINT_CREDENTIALS_DIR` can set absolute paths for
+isolated installations. See [server setup](../deploy/README.md#shauth-cli-access)
+for registering another E6Paint server.
+
 ### Connect an agent
 
 Extract the `e6paint-mcp` archive. From the extracted directory, set the
@@ -171,7 +240,7 @@ board or edits shared with the desktop, browser, or CLI, see the
 
 ## Containers
 
-Both images use Linux `amd64` and `arm64` manifests. Use the plain version
+The images use Linux `amd64` and `arm64` manifests. Use the plain version
 tag to let the container runtime pick the platform, or append the architecture
 to select a single image.
 
@@ -179,6 +248,7 @@ to select a single image.
 | --- | --- | --- | --- |
 | Web | `ghcr.io/e6qu/e6paint-web:v1.2.3` | `ghcr.io/e6qu/e6paint-web:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-web:v1.2.3-arm64` |
 | Relay | `ghcr.io/e6qu/e6paint-relay:v1.2.3` | `ghcr.io/e6qu/e6paint-relay:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-relay:v1.2.3-arm64` |
+| Server | `ghcr.io/e6qu/e6paint-server:v1.2.3` | `ghcr.io/e6qu/e6paint-server:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-server:v1.2.3-arm64` |
 
 The [deployment guide](../deploy/README.md) covers
 volumes, environment variables, and how the images work together.

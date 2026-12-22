@@ -78,17 +78,8 @@ pub(crate) fn subject(
 
 async fn load(State(state): State<Arc<RelayState>>, headers: HeaderMap) -> Result<Response, Error> {
     let subject = account_subject(&state, &headers, false)?;
-    let (version, snapshot): (i64, Vec<u8>) = state
-        .db
-        .read(move |db| {
-            db.query_row(
-                "SELECT revision, snapshot FROM account_boards WHERE subject = ?1",
-                [&subject],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|error| error.to_string())
-        })
+    let (version, snapshot) = state
+        .load_account_board(subject)
         .await
         .map_err(database_error)?
         .ok_or_else(no_board)?;
@@ -145,34 +136,77 @@ async fn save(
                 "Read the saved board revision before saving",
             )
         })?;
-    let changed = state.db.run(move |db| {
-        if loro::LoroDoc::new().import(&snapshot).is_err() {
-            return Ok(None);
-        }
-        let changed = if version == 0 {
-            db.execute("INSERT INTO account_boards (subject, snapshot, revision) VALUES (?1, ?2, 1) ON CONFLICT(subject) DO NOTHING", params![subject, &snapshot[..]])
-        } else {
-            db.execute("UPDATE account_boards SET snapshot = ?2, revision = revision + 1 WHERE subject = ?1 AND revision = ?3", params![subject, &snapshot[..], version])
-        }.map_err(|error| error.to_string())?;
-        Ok(Some(changed))
-    }).await.map_err(database_error)?;
-    match changed {
-        Some(1) => Ok((
+    match state
+        .save_account_board(subject, version, snapshot)
+        .await
+        .map_err(database_error)?
+    {
+        AccountSave::Saved => Ok((
             StatusCode::NO_CONTENT,
             [
                 (REVISION, (version + 1).to_string()),
                 ("cache-control", "no-store".into()),
             ],
+            (),
         )
             .into_response()),
-        Some(_) => Err(error(
+        AccountSave::Conflict => Err(error(
             StatusCode::CONFLICT,
             "The saved board changed. Open the saved board before replacing it.",
         )),
-        None => Err(error(
+        AccountSave::Invalid => Err(error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "The board snapshot is invalid",
         )),
+    }
+}
+
+pub enum AccountSave {
+    Saved,
+    Conflict,
+    Invalid,
+}
+
+impl RelayState {
+    /// Load the saved snapshot for an already authenticated subject.
+    pub async fn load_account_board(
+        &self,
+        subject: String,
+    ) -> Result<Option<(i64, Vec<u8>)>, String> {
+        self.db
+            .read(move |db| {
+                db.query_row(
+                    "SELECT revision, snapshot FROM account_boards WHERE subject = ?1",
+                    [&subject],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|error| error.to_string())
+            })
+            .await
+    }
+
+    /// Save a complete snapshot when the caller's known revision still matches.
+    pub async fn save_account_board(
+        &self,
+        subject: String,
+        version: i64,
+        snapshot: Bytes,
+    ) -> Result<AccountSave, String> {
+        if !(0..i64::MAX).contains(&version) || snapshot.len() > MAX_SNAPSHOT_BYTES {
+            return Ok(AccountSave::Invalid);
+        }
+        self.db.run(move |db| {
+            if loro::LoroDoc::new().import(&snapshot).is_err() {
+                return Ok(AccountSave::Invalid);
+            }
+            let changed = if version == 0 {
+                db.execute("INSERT INTO account_boards (subject, snapshot, revision) VALUES (?1, ?2, 1) ON CONFLICT(subject) DO NOTHING", params![subject, &snapshot[..]])
+            } else {
+                db.execute("UPDATE account_boards SET snapshot = ?2, revision = revision + 1 WHERE subject = ?1 AND revision = ?3", params![subject, &snapshot[..], version])
+            }.map_err(|error| error.to_string())?;
+            Ok(if changed == 1 { AccountSave::Saved } else { AccountSave::Conflict })
+        }).await
     }
 }
 

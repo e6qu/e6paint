@@ -1,5 +1,8 @@
 //! Metadata shared by the released native executables.
 
+#[cfg(feature = "update")]
+pub mod update;
+
 use serde_json::{Value, json};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

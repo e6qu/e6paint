@@ -9,6 +9,8 @@
 
 mod access;
 mod account;
+
+pub use account::AccountSave;
 mod delivery;
 pub mod monitoring;
 mod outbound;

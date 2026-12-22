@@ -78,6 +78,37 @@ remote MCP clients, route `/api/v1/*` and `/mcp` over HTTPS with the external
 Host preserved and the API bearer token passed through. WebSocket upgrade
 forwarding on `/api/v1/browser` is required for browser attachment.
 
+## Shauth CLI access
+
+Register a native OAuth client with Shauth. Give it authorization-code,
+refresh-token and device-authorization grants, a loopback redirect URI, and an
+audience equal to the E6Paint HTTPS origin. Grant the resource scope
+`e6paint.cli`. Inject the introspection credential only into the server.
+
+| Setting | Purpose |
+| --- | --- |
+| `E6PAINT_PUBLIC_ORIGIN` | HTTPS origin and access-token audience |
+| `E6PAINT_SHAUTH_ISSUER` | Exact issuer from Shauth discovery |
+| `E6PAINT_SHAUTH_CLIENT_ID` | Registered native OAuth client identifier |
+| `E6PAINT_SHAUTH_INTROSPECTION_URL` | Shauth OAuth introspection endpoint |
+| `E6PAINT_SHAUTH_INTROSPECTION_USER` and `E6PAINT_SHAUTH_INTROSPECTION_PASSWORD` | Server-side introspection credentials |
+
+The server checks the token's current Shauth session, issuer, audience,
+scope, expiry, and client on each request. The account API edits the same saved
+board as the signed-in browser editor. It commits changes using the board
+revision and reports a conflict if another client saves a newer revision.
+
+For a split web and relay deployment, run the `e6paint-server` image with
+`serve --account-api`. Set `E6PAINT_ACCOUNT_RELAY_URL` to the relay's
+loopback origin and place the account API in the relay and gateway's trusted
+network namespace. The account API uses the relay's existing board storage.
+Route `/api/v1/account/session` and `/api/v1/account/command` through the public
+TLS proxy to this API. Continue routing browser traffic through its existing
+cookie-based gateway. The API listens on `127.0.0.1:7456` by default. Set
+`E6PAINT_ACCOUNT_API_ADDR` when the trusted proxy uses another interface.
+
+[Configure an E6Paint CLI instance](../docs/releases.md#choose-a-cli-instance)
+
 ## Relay topology and storage
 
 ```mermaid
@@ -149,7 +180,7 @@ Shauth. The listener serves only observations.
 
 ## Build the images
 
-The deployment workflow publishes `e6paint-web` and `e6paint-relay` to
+The deployment workflow publishes `e6paint-web`, `e6paint-relay`, and `e6paint-server` to
 GitHub Container Registry with 12-character commit tags from `main` and
 version tags from GitHub releases. Each manifest includes `linux/amd64`
 and `linux/arm64`. Both images pass a smoke test on native runners

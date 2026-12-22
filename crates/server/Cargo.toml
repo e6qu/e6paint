@@ -14,7 +14,11 @@ workspace = true
 [dependencies]
 e6-app = { path = "../app" }
 e6-relay = { path = "../relay" }
-e6-release-info.workspace = true
+e6-release-info = { workspace = true, features = ["update"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
 axum.workspace = true
 env_logger.workspace = true
 log.workspace = true
