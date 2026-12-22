@@ -100,7 +100,7 @@ jobs:
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             platform: macos-amd64
-          - runner: macos-26
+          - runner: macos-15
             target: aarch64-apple-darwin
             platform: macos-arm64
           - runner: windows-2025
@@ -147,12 +147,6 @@ jobs:
       - name: Package and exercise each executable from its own archive
         shell: bash
         run: python deploy/release/package.py "$RELEASE_VERSION" "$RELEASE_TARGET" "$RELEASE_PLATFORM"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-release-${{ matrix.platform }}
-          path: release-assets/
-          compression-level: 0
-          if-no-files-found: error
       - name: Set up packaged Linux editor tests
         if: matrix.platform == 'linux-amd64'
         run: |
@@ -193,6 +187,12 @@ jobs:
             cat target/packaged.log
             exit 1
           fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-release-${{ matrix.platform }}
+          path: release-assets/
+          compression-level: 0
+          if-no-files-found: error
 
   templates:
     needs: version
@@ -427,13 +427,14 @@ jobs:
           if-no-files-found: error
 
   server-images:
-    needs: [version, native-release]
+    needs: [version, web-release]
     strategy:
       fail-fast: false
       matrix: *release-platforms
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
+      actions: read
       contents: read
       packages: write
     env:
@@ -446,6 +447,25 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.revision }}
           persist-credentials: false
+      - name: Wait for the verified Linux release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deadline=$((SECONDS + 2100))
+          while ((SECONDS < deadline)); do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq ".jobs[]|select(.name|endswith(\", linux-$RELEASE_ARCH)\"))|.conclusion // \"pending\"")
+            case "$result" in
+              success) exit 0 ;;
+              failure|cancelled|timed_out|skipped)
+                echo "::error::The native Linux $RELEASE_ARCH package did not pass"
+                exit 1
+                ;;
+            esac
+            sleep 15
+          done
+          echo "::error::Timed out waiting for the native Linux $RELEASE_ARCH package"
+          exit 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: native-release-linux-${{ matrix.arch }}
