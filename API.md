@@ -383,7 +383,8 @@ shows live playback and supports editor screenshots.
 | Action kind | Extra fields and result |
 | --- | --- |
 | `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. Once the scene is ready, `example` and `edit` use the practice objects’ current `@name` references. The response includes the argument pattern in `syntax`, instructions in `task` and the line number in `location`. |
-| `open`, `close` | Open the tutorial categories or return to the board. |
+| `open`, `close` | Open or resume the active workshop lesson, or return to the board. |
+| `home` | Open the tutorial category chooser. |
 | `category` | Choose `shapes`, `agile`, `animations` or `shaders`. |
 | `select` | Select `lesson` 1–18 for animation or 19 for shaders. The draft stays editable and runs on request. |
 | `tour` | Start the visual board tour in the editor. |

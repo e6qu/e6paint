@@ -265,6 +265,11 @@ impl Course {
         use LessonAction::*;
         match action {
             Open => {
+                self.open = true;
+                self.page = Page::Workshop;
+                Ok(())
+            }
+            Home => {
                 self.close();
                 self.open = true;
                 self.page = Page::Home;

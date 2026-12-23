@@ -25,6 +25,7 @@ pub use workshop::{Drawing, Workshop, name};
 pub enum LessonAction {
     Read,
     Open,
+    Home,
     Close,
     Category {
         category: TutorialCategory,
@@ -203,7 +204,7 @@ impl LessonView<'_> {
         header_ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             if glyph(ui, Icon::Home, "Tutorial categories", false, 36.).clicked() {
-                action = Some(Open);
+                action = Some(Home);
             }
             if !narrow {
                 ui.label(RichText::new(self.category.label()).size(17.).strong());

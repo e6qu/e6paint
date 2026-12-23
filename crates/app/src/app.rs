@@ -1430,7 +1430,7 @@ impl BoardApi {
         match command {
             HudCommand::None => {}
             HudCommand::Tutorial => {
-                if let Err(message) = self.tutorial(e6_ui::LessonAction::Open) {
+                if let Err(message) = self.tutorial(e6_ui::LessonAction::Home) {
                     self.fail(message)
                 }
             }

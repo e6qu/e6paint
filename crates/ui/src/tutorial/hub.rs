@@ -125,7 +125,7 @@ pub fn tutorial_hub(ui: &mut Ui, guide: Option<TutorialCategory>) -> Option<Less
         if guide.is_some()
             && chrome::glyph(ui, Icon::Back, "Tutorial categories", false, 36.).clicked()
         {
-            action = Some(LessonAction::Open);
+            action = Some(LessonAction::Home);
         }
         ui.heading(guide.map_or("Tutorial", TutorialCategory::label));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

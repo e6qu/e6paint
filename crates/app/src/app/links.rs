@@ -622,7 +622,7 @@ impl BoardApi {
                         .map(|_| ())
                 })
         } else if hash == "#demo/tutorial" {
-            self.tutorial(e6_ui::LessonAction::Open).map(|_| ())
+            self.tutorial(e6_ui::LessonAction::Home).map(|_| ())
         } else if let Some(slug) = hash.strip_prefix("#demo/tutorial/") {
             e6_ui::TutorialCategory::ALL
                 .into_iter()
