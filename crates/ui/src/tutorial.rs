@@ -10,10 +10,13 @@ use e6_editor::{
     tutorial::{Lesson, Scene, Step},
 };
 use e6_scene::{Element, ElementId, ElementKind};
+mod hub;
+pub(super) mod tour;
 mod workshop;
 use egui::{
     Align, Align2, Color32, FontId, Key, Layout, Rect, RichText, Stroke, Ui, UiBuilder, vec2,
 };
+pub use hub::{TutorialCategory, tutorial_hub};
 pub use workshop::{Drawing, Workshop, name};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -22,7 +25,12 @@ pub use workshop::{Drawing, Workshop, name};
 pub enum LessonAction {
     Read,
     Open,
+    Home,
     Close,
+    Category {
+        category: TutorialCategory,
+    },
+    Tour,
     /// Lesson numbers start at one.
     Select {
         lesson: usize,
@@ -82,15 +90,7 @@ pub enum LessonAction {
 }
 
 pub(super) fn launch(ui: &mut Ui, cmd: &mut HudCommand) {
-    if glyph(
-        ui,
-        Icon::Tutorial,
-        "Interactive animation tutorial",
-        false,
-        32.,
-    )
-    .clicked()
-    {
+    if glyph(ui, Icon::Tutorial, "Tutorial", false, 32.).clicked() {
         *cmd = HudCommand::Tutorial;
     }
 }
@@ -129,13 +129,15 @@ pub(super) fn button(ui: &mut Ui) -> bool {
     );
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Open the interactive animation tutorial")
+        .on_hover_text("Open tutorials and the board tour")
         .clicked()
 }
 
 pub struct LessonView<'a> {
     pub lessons: &'a [Lesson],
     pub current: usize,
+    pub range: std::ops::Range<usize>,
+    pub category: TutorialCategory,
     pub completed: &'a [bool],
     pub draft: &'a mut String,
     pub last_run: &'a str,
@@ -181,6 +183,8 @@ impl LessonView<'_> {
         let play = key(Key::Space);
         let escape = key(Key::Escape);
         let run = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+        let count = self.range.len();
+        let number = self.current - self.range.start + 1;
         let dark = ui.visuals().dark_mode;
         let paper = ui.visuals().panel_fill;
         let tint = if dark {
@@ -199,32 +203,34 @@ impl LessonView<'_> {
         let header_ui = &mut region(ui, "course header", header.shrink2(vec2(10., 9.)));
         header_ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
-            if !narrow {
-                let r = ui.allocate_space(vec2(34., 34.)).1;
-                super::icons::paint(ui.painter(), r, Icon::Tutorial, tint);
-                ui.label(RichText::new("Animation tutorial").size(17.).strong());
-                ui.add_space(16.);
+            if glyph(ui, Icon::Home, "Tutorial categories", false, 36.).clicked() {
+                action = Some(Home);
             }
-            let w = (ui.available_width() - 134.).clamp(90., 280.);
+            if !narrow {
+                ui.label(RichText::new(self.category.label()).size(17.).strong());
+                ui.add_space(10.);
+            }
+            let w = (ui.available_width() - 126.).clamp(78., 280.);
             ui.spacing_mut().interact_size.y = 34.;
             egui::ComboBox::from_id_salt("course contents")
                 .width(w)
                 .truncate()
-                .selected_text(if bounds.width() < 510. {
-                    format!("Lesson {} of {}", self.current + 1, self.lessons.len())
+                .selected_text(if count == 1 {
+                    self.lessons[self.current].title.to_owned()
+                } else if bounds.width() < 510. {
+                    format!("{number} of {count}")
                 } else {
                     format!(
                         "{:02} / {}   {}",
-                        self.current + 1,
-                        self.lessons.len(),
-                        self.lessons[self.current].section
+                        number, count, self.lessons[self.current].section
                     )
                 })
                 .height((bounds.height() - 90.).clamp(140., 660.))
                 .show_ui(ui, |ui| {
                     ui.set_min_width(239.);
                     let mut group = "";
-                    for (n, item) in self.lessons.iter().enumerate() {
+                    for n in self.range.clone() {
+                        let item = &self.lessons[n];
                         if item.section != group {
                             group = item.section;
                             ui.add_space(5.);
@@ -244,44 +250,31 @@ impl LessonView<'_> {
                     }
                 });
             if !narrow {
-                let done = self.completed.iter().filter(|v| **v).count();
-                ui.weak(format!("  {done} of {} solved", self.lessons.len()));
+                let done = self.completed[self.range.clone()]
+                    .iter()
+                    .filter(|v| **v)
+                    .count();
+                ui.weak(format!("{done} of {count} solved"));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if glyph(ui, Icon::Close, "Return to board   Esc", false, 36.).clicked() || escape {
                     action = Some(Close);
                 }
-                let last = self.current + 1 == self.lessons.len();
-                if glyph(
-                    ui,
-                    if last { Icon::Home } else { Icon::Next },
-                    if last {
-                        "Finish tutorial"
-                    } else {
-                        "Next lesson   →"
-                    },
-                    true,
-                    36.,
-                )
-                .clicked()
-                    || (forward && !last)
+                if self.current + 1 < self.range.end
+                    && (glyph(ui, Icon::Next, "Next lesson   →", true, 36.).clicked() || forward)
                 {
-                    action = Some(if last {
-                        Close
-                    } else {
-                        Select {
-                            lesson: self.current + 2,
-                        }
+                    action = Some(Select {
+                        lesson: self.current + 2,
                     });
                 }
                 if (ui
-                    .add_enabled_ui(self.current > 0, |ui| {
+                    .add_enabled_ui(self.current > self.range.start, |ui| {
                         glyph(ui, Icon::Back, "Previous lesson   ←", false, 36.)
                     })
                     .inner
                     .clicked()
                     || back)
-                    && self.current > 0
+                    && self.current > self.range.start
                 {
                     action = Some(Select {
                         lesson: self.current,
@@ -735,8 +728,13 @@ impl LessonView<'_> {
         } else if let Some(Ok(solved)) = self.feedback {
             if *solved {
                 ui.label(RichText::new("✓ Goal reached").strong().color(tint));
-                if let Some(next) = self.lessons.get(self.current + 1)
-                    && ui.button(format!("Next   →   {}", next.title)).clicked()
+                if self.current + 1 < self.range.end
+                    && ui
+                        .button(format!(
+                            "Next   →   {}",
+                            self.lessons[self.current + 1].title
+                        ))
+                        .clicked()
                 {
                     action = Some(Select {
                         lesson: self.current + 2,

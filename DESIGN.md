@@ -421,7 +421,9 @@ tick so cycles consume no recursive stack. The player carries overshoot
 up to one destination clip duration to avoid accumulating frame delays. Navigation stores at most 32 prior
 animation poses. Source errors reach the author before save or preview.
 
-The tutorial embeds runnable examples, syntax and suggested edits in
+The tutorial groups the board tour and drawing and agile guides alongside the
+animation and shader workshops. The tour highlights the measured bounds of
+live editor controls. The workshops embed runnable examples, syntax and suggested edits in
 [TUTORIAL.md](TUTORIAL.md). A separate local controller owns an initially empty
 document, camera, playhead and per-lesson drafts. The editor identifies
 the elements needed for each lesson, remaps both examples and edits to
@@ -430,7 +432,7 @@ only offers to load a starting example into an empty draft. The host uses
 the same document operations, compiler, validation, playback and renderer
 as a presentation. Only an explicit Keep command copies a checked scene
 to the board. It goes through template placement and handle remapping as
-one undoable edit. The URL carries the lesson number. Drafts, practice
+one undoable edit. The URL carries the category or lesson number. Drafts, practice
 artwork and progress last for the current session.
 
 Presentation membership lives on frames. The navigator and the API derive

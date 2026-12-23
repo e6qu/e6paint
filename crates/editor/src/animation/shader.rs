@@ -348,6 +348,20 @@ impl Shader {
     pub fn accepts(e: &Element) -> bool {
         e.text.is_empty() && Appearance::accepts(e)
     }
+
+    pub(crate) fn uses_playhead(&self) -> bool {
+        let mut timed = [false; LIMIT];
+        for (reg, op) in self.code.iter().enumerate() {
+            timed[reg] = match *op {
+                Op::Input(Input::Time | Input::Progress) | Op::Fluid(..) => true,
+                Op::Unary(_, a) => timed[a],
+                Op::Binary(_, a, b) => timed[a] || timed[b],
+                Op::Ternary(_, a, b, c) => timed[a] || timed[b] || timed[c],
+                Op::Constant(_) | Op::Input(_) => false,
+            };
+        }
+        self.channels.iter().any(|&reg| timed[reg])
+    }
 }
 
 #[derive(Clone, PartialEq)]

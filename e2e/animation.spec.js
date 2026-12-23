@@ -757,6 +757,8 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   await waitForFrame(page);
   const board = await read(page);
   await click(page, 438, 36); // Tutorial in the board toolbar
+  await expect(page).toHaveURL(/#demo\/tutorial$/);
+  await practice(page, "category", {category: "animations"});
   await expect(page).toHaveURL(/#demo\/lesson\/1$/);
   const start = await practice(page, "read");
   expect(start.lessons).toHaveLength(18);
@@ -810,6 +812,29 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   await expect.poll(async () => (await practice(page, "read")).open).toBe(false);
   expect((await read(page)).elements).toEqual(board.elements);
   expect((await read(page)).view).toEqual(board.view);
+});
+
+test("shader tutorial runs the editable source on a shape drawn from scratch", async ({page}) => {
+  await open(page, "/#demo/tutorial/shaders");
+  await expect(page).toHaveURL(/#demo\/lesson\/19$/);
+  await practice(page, "frame", {fill: 0xff252653});
+  const built = await practice(page, "draw", {shape: "rect", fill: 0xffecba42, x: 200, y: 120, width: 560, height: 300});
+  const original = built.example;
+  expect(original).toContain("shader id=");
+  await practice(page, "run", {source: original});
+  await practice(page, "seek", {time_ms: 1000});
+  await waitForFrame(page);
+  const clip = {x: 215, y: 260, width: 330, height: 210};
+  const before = await page.screenshot({clip});
+  const lines = original.split("\n");
+  lines.splice(built.replace[0], built.replace[1] - built.replace[0], built.edit);
+  const changed = lines.join("\n");
+  const edited = await practice(page, "run", {source: changed});
+  expect(edited.source).toBe(changed);
+  expect(edited.solved).toBe(true);
+  await practice(page, "seek", {time_ms: 1000});
+  await waitForFrame(page);
+  expect(await page.screenshot({clip})).not.toEqual(before);
 });
 
 test("tutorial previews the example and checks the learner's own edit", async ({page}) => {

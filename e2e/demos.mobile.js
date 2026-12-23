@@ -250,10 +250,10 @@ for (const [boardType, url, helpX] of [
     await expect.poll(async () => (await read(page)).panel).toBe("Help");
     await waitForFrame(page);
     await page.touchscreen.tap(190, 145);
-    await expect(page).toHaveURL(/#demo\/lesson\/1$/);
+    await expect(page).toHaveURL(/#demo\/tutorial$/);
     await waitForFrame(page);
     await page.touchscreen.tap(292, 28);
-    await expect(page).not.toHaveURL(/#demo\/lesson/);
+    await expect(page).not.toHaveURL(/#demo\/tutorial/);
     const restored = await read(page);
     expect(restored.panel).toBeNull();
     expect(restored.elements).toEqual(board.elements);
@@ -307,10 +307,10 @@ test("rotate the phone with Help open and use both tool layouts", async ({page})
   await rotate(landscape);
   await expect.poll(async () => (await read(page)).panel).toBe("Help");
   await page.touchscreen.tap(280, 145);
-  await expect(page).toHaveURL(/#demo\/lesson\/1$/);
+  await expect(page).toHaveURL(/#demo\/tutorial$/);
   await waitForFrame(page);
-  await page.touchscreen.tap(752, 28);
-  await expect(page).not.toHaveURL(/#demo\/lesson/);
+  await page.touchscreen.tap(724, 28);
+  await expect(page).not.toHaveURL(/#demo\/tutorial/);
   await waitForFrame(page);
   await page.touchscreen.tap(108, 325);
   await expect.poll(async () => (await read(page)).tool).toBe("Sticky");

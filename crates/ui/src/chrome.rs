@@ -1,5 +1,6 @@
 //! The board surface never resizes when a menu, selection, or inspector opens.
 use super::*;
+use crate::tutorial::tour::{Target as TourTarget, Tour};
 use egui::{Align2, Color32, Context, Frame, Rect, Response, Sense, Stroke, Ui, Vec2, vec2};
 use icons::Icon;
 
@@ -164,6 +165,52 @@ pub(super) fn glyph(ui: &mut Ui, icon: Icon, label: &str, active: bool, side: f3
     glyph_with_sense(ui, icon, label, active, side, Sense::click())
 }
 
+fn trash_button(ui: &mut Ui, side: f32, labelled: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(if labelled { 72. } else { side }, side),
+        Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, "Trash · Clear local data…")
+    });
+    let (base, hover, ink) = if ui.visuals().dark_mode {
+        (
+            Color32::from_rgb(86, 39, 61),
+            Color32::from_rgb(111, 44, 73),
+            Color32::from_rgb(255, 195, 205),
+        )
+    } else {
+        (
+            Color32::from_rgb(255, 233, 238),
+            Color32::from_rgb(255, 217, 226),
+            Color32::from_rgb(153, 32, 63),
+        )
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 7., if response.hovered() { hover } else { base });
+    if response.has_focus() {
+        painter.rect_stroke(rect, 7., Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+    }
+    icons::paint(
+        painter,
+        Rect::from_min_size(rect.min, Vec2::splat(side)),
+        Icon::Trash,
+        ink,
+    );
+    if labelled {
+        painter.text(
+            rect.left_center() + vec2(side - 2., 0.),
+            Align2::LEFT_CENTER,
+            "Trash",
+            egui::FontId::proportional(13.),
+            ink,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Trash · Clear local data…")
+}
+
 fn glyph_with_sense(
     ui: &mut Ui,
     icon: Icon,
@@ -326,6 +373,8 @@ pub struct Chrome {
     pub projecting: bool,
     pub system_reduced_motion: bool,
     help_seen: bool,
+    tour: Option<Tour>,
+    ai: Option<crate::ai::Setup>,
     pub name_edit: Option<(ElementId, String)>,
     pub(super) motion_index: usize,
     pub(super) motion_original: Option<(String, Vec<e6_scene::CameraStep>)>,
@@ -394,6 +443,24 @@ pub struct BoardView<'a> {
 }
 
 impl Chrome {
+    pub fn start_tour(&mut self) {
+        self.panel = None;
+        self.ai = None;
+        self.tour = Some(Tour::default());
+    }
+
+    pub fn open_ai(&mut self) {
+        self.panel = None;
+        self.tour = None;
+        self.ai.get_or_insert_with(crate::ai::Setup::default);
+    }
+
+    fn tour_mark(&mut self, view: &BoardView<'_>, target: TourTarget, rect: Rect) {
+        if let Some(tour) = &mut self.tour {
+            tour.mark(view, target, rect);
+        }
+    }
+
     pub fn reset_defaults(&mut self) {
         self.drawing = DrawingDefaults {
             pins: self.drawing.pins,
@@ -418,6 +485,8 @@ impl Chrome {
             || self.people_open
             || self.panel == Some(DrawerTab::Library)
             || self.button_editor.is_some()
+            || self.tour.is_some()
+            || self.ai.is_some()
     }
 
     pub fn note_color(&self) -> u32 {
@@ -471,6 +540,9 @@ impl Chrome {
     }
 
     pub fn draw(&mut self, ctx: &Context, view: &BoardView<'_>) -> HudCommand {
+        if let Some(tour) = &mut self.tour {
+            tour.begin_frame(view);
+        }
         if self.panel != Some(DrawerTab::Presentations) {
             self.navigator.rename = None;
         }
@@ -545,6 +617,7 @@ impl Chrome {
                     self.renaming = true;
                 }
                 let menu = glyph(ui, Icon::Menu, "Main menu", false, 32.);
+                self.tour_mark(view, TourTarget::Menu, menu.rect);
                 egui::Popup::menu(&menu).show(|ui| {
                     ui.set_min_width(196.);
                     let file_button = |label| {
@@ -656,8 +729,12 @@ impl Chrome {
                     if !view.read_only && ui.button("Reset drawing defaults").clicked() {
                         self.reset_defaults();
                     }
-                    if ui.button("Animation tutorial").clicked() {
+                    if ui.button("Tutorial").clicked() {
                         cmd = HudCommand::Tutorial;
+                        ui.close();
+                    }
+                    if ui.button("AI setup").clicked() {
+                        cmd = HudCommand::Ai;
                         ui.close();
                     }
                     if ui.button("Help and keyboard shortcuts").clicked() {
@@ -687,9 +764,8 @@ impl Chrome {
                             }
                         });
                 }
-                if size.x >= 600. && super::tutorial::button(ui) {
-                    self.panel = None;
-                    cmd = HudCommand::Tutorial;
+                if size.x >= 670. {
+                    self.learning_buttons(ui, view, &mut cmd);
                 }
             });
         });
@@ -719,12 +795,12 @@ impl Chrome {
                     {
                         self.toggle(DrawerTab::Scenes);
                     }
-                    if !view.in_room
-                        && !view.temporary_demo
-                        && !view.read_only
-                        && glyph(ui, Icon::Trash, "Clear local data…", false, side).clicked()
-                    {
-                        self.confirm_reset = Some(HudCommand::ClearLocal);
+                    if !view.in_room && !view.temporary_demo && !view.read_only {
+                        let trash = trash_button(ui, side, size.x >= 1120.);
+                        self.tour_mark(view, TourTarget::Trash, trash.rect);
+                        if trash.clicked() {
+                            self.confirm_reset = Some(HudCommand::ClearLocal);
+                        }
                     }
                     let (icon, label) = if self.dark {
                         (Icon::Sun, "Switch to light mode")
@@ -792,6 +868,7 @@ impl Chrome {
                     }
                     ui.add_enabled_ui(a.can_present, |ui| {
                         let present = glyph(ui, Icon::Play, "Present", false, 34.);
+                        self.tour_mark(view, TourTarget::Present, present.rect);
                         if present
                             .on_disabled_hover_text("Create a frame to present")
                             .clicked()
@@ -806,6 +883,7 @@ impl Chrome {
                     } else {
                         glyph(ui, Icon::Share, "Share", true, 34.)
                     };
+                    self.tour_mark(view, TourTarget::Share, share.rect);
                     egui::Popup::menu(&share).show(|ui| {
                         ui.set_min_width(164.);
                         if cfg!(target_arch = "wasm32") {
@@ -866,10 +944,11 @@ impl Chrome {
                 });
             },
         );
-        if size.x < 600.
-            && self.panel.is_none()
-            && view.selection_rect.is_none()
-            && matches!(view.active, Tool::Select | Tool::Pan)
+        if size.x < 670.
+            && (self.tour.is_some()
+                || self.panel.is_none()
+                    && view.selection_rect.is_none()
+                    && matches!(view.active, Tool::Select | Tool::Pan))
         {
             bar(
                 ctx,
@@ -877,9 +956,7 @@ impl Chrome {
                 Align2::LEFT_TOP,
                 vec2(12., 65.),
                 |ui| {
-                    if super::tutorial::button(ui) {
-                        cmd = HudCommand::Tutorial;
-                    }
+                    ui.horizontal(|ui| self.learning_buttons(ui, view, &mut cmd));
                 },
             );
         }
@@ -991,6 +1068,13 @@ impl Chrome {
                 });
             });
         }
+        if self.ai.as_mut().is_some_and(|setup| setup.show(ctx)) {
+            self.ai = None;
+        }
+        if self.tour.as_mut().is_some_and(|tour| tour.show(ctx, view)) {
+            self.tour = None;
+            cmd = HudCommand::Tutorial;
+        }
         if !matches!(
             self.panel,
             Some(DrawerTab::Scenes | DrawerTab::Presentations)
@@ -1005,6 +1089,18 @@ impl Chrome {
             self.panel = None;
         }
         cmd
+    }
+
+    fn learning_buttons(&mut self, ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
+        if super::tutorial::button(ui) {
+            self.panel = None;
+            *cmd = HudCommand::Tutorial;
+        }
+        let ai = crate::ai::button(ui);
+        self.tour_mark(view, TourTarget::Ai, ai.rect);
+        if ai.clicked() {
+            *cmd = HudCommand::Ai;
+        }
     }
 
     fn view_options(&mut self, ui: &mut Ui, a: &HudAvailability, cmd: &mut HudCommand) {
@@ -1207,6 +1303,11 @@ impl Chrome {
                                     Sense::click()
                                 };
                                 let button = glyph_with_sense(ui, icon, label, on, side, sense);
+                                if icon == Icon::Shapes {
+                                    self.tour_mark(view, TourTarget::Drawing, button.rect);
+                                } else if icon == Icon::Templates {
+                                    self.tour_mark(view, TourTarget::Templates, button.rect);
+                                }
                                 // The rail doubles as a preview of the next mark.
                                 let sample = match tool {
                                     Some(Tool::Sticky) => Some(self.note_color()),
@@ -1372,6 +1473,7 @@ impl Chrome {
                             .frame(false),
                     );
                     let zoom = zoom.on_hover_text("Zoom and view options");
+                    self.tour_mark(view, TourTarget::Navigation, zoom.rect);
                     egui::Popup::menu(&zoom).show(|ui| {
                         if fold_zoom {
                             ui.horizontal(|ui| {
@@ -2098,7 +2200,7 @@ fn help_intro(ui: &mut Ui, view: &BoardView<'_>) -> bool {
     let tutorial = ui.add_sized(
         vec2(ui.available_width(), 38.),
         egui::Button::new(
-            egui::RichText::new("Animation tutorial")
+            egui::RichText::new("Browse tutorials")
                 .color(Color32::WHITE)
                 .strong(),
         )
@@ -2120,7 +2222,7 @@ fn help_intro(ui: &mut Ui, view: &BoardView<'_>) -> bool {
         }
         ui.label("Pan with two fingers. Pinch to zoom.");
     } else {
-        ui.label("Build a scene and make it move on a private practice canvas.");
+        ui.label("Take the board tour or pick a drawing, agile, animation or shader lesson.");
         ui.separator();
         ui.strong("On the board");
         if !view.read_only {

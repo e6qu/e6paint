@@ -1430,10 +1430,11 @@ impl BoardApi {
         match command {
             HudCommand::None => {}
             HudCommand::Tutorial => {
-                if let Err(message) = self.tutorial(e6_ui::LessonAction::Open) {
+                if let Err(message) = self.tutorial(e6_ui::LessonAction::Home) {
                     self.fail(message)
                 }
             }
+            HudCommand::Ai => self.chrome.open_ai(),
             HudCommand::ShowSlideCode => {
                 if let Some(a) = &mut self.animation
                     && let Some(source) = &a.source

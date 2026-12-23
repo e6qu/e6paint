@@ -19,6 +19,7 @@ mod decks;
 mod diagram;
 mod gallery;
 pub use gallery::{inset_in, scene_inset};
+mod ai;
 mod fill;
 mod icons;
 mod motion;
@@ -31,7 +32,7 @@ pub use diagram::{Pins, Shortcut};
 pub use fill::{FillEditor, presentation_fills};
 pub use playback_code::{PlaybackCode, PlaybackCodeView};
 pub use timeline::animation_controls;
-pub use tutorial::{Drawing, LessonAction, LessonView, Workshop};
+pub use tutorial::{Drawing, LessonAction, LessonView, TutorialCategory, Workshop, tutorial_hub};
 
 pub use canvas::CanvasViewport;
 
@@ -197,6 +198,7 @@ pub enum ArtworkTarget {
 pub enum HudCommand {
     None,
     Tutorial,
+    Ai,
     ShowSlideCode,
     EditSlide,
     EditSlideCode,

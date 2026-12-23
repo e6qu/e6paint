@@ -691,10 +691,13 @@ impl Chrome {
                     if super::tutorial::button(ui) {
                         *cmd = HudCommand::Tutorial;
                     }
+                    if crate::ai::button(ui).clicked() {
+                        *cmd = HudCommand::Ai;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = glyph(ui, Icon::Close, "Close templates", false, 30.).clicked();
                         if !compact || short {
-                            submit = self.template_field(ui, (width - 228.).min(260.));
+                            submit = self.template_field(ui, (width - 271.).min(260.));
                         }
                     });
                 });

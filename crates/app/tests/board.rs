@@ -1601,7 +1601,14 @@ fn tutorial_uses_real_clips_and_keeps_practice_off_the_board() -> TestResult<()>
     run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
     let before = run(&mut api, json!({"op":"read"}))?;
     let mut action = |a: Value| run(&mut api, json!({"op":"tutorial","action":a}));
+    let home = action(json!({"kind":"home"}))?;
+    assert_eq!(
+        home["categories"],
+        json!(["shapes", "agile", "animations", "shaders"])
+    );
+    assert!(home["category"].is_null());
     let start = action(json!({"kind":"open"}))?;
+    assert_eq!(start["category"], "animations");
     assert_eq!(start["lesson"], 1);
     assert_eq!(start["source"], "");
     assert_eq!(start["elements"], json!([]));

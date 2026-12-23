@@ -22,6 +22,7 @@ pub enum Goal {
     Dive,
     Link,
     Bend,
+    Shader,
 }
 
 fn changes(track: &Track) -> impl Iterator<Item = &Key> {
@@ -69,11 +70,11 @@ pub fn rise(clip: &Timeline) -> Option<(ElementId, u32, f32)> {
 }
 
 impl Goal {
-    const ALL: [Self; 18] = {
+    const ALL: [Self; 19] = {
         use Goal::*;
         [
             Rise, Zoom, Pan, Turn, Wait, Curves, Together, Group, Reveal, Timer, Locate, Variable,
-            Path, Reverse, Skew, Dive, Link, Bend,
+            Path, Reverse, Skew, Dive, Link, Bend, Shader,
         ]
     };
 
@@ -178,6 +179,9 @@ impl Goal {
                     && objects.any(|t| changes(t).count() >= 2)
             }
             Reverse => moves && clip.mode == Mode::PingPong,
+            Shader => clip.events.iter().any(|(_, action)| {
+                matches!(action, Action::Shader { program, .. } if program.uses_playhead())
+            }),
             Skew => {
                 end.shear == 0.
                     && camera.is_some_and(|t| t.keys.iter().any(|k| k.shear != 0. && k.scale > 1.))
@@ -355,6 +359,7 @@ pub struct Scene<'a> {
 pub enum Step {
     Frame,
     Shape,
+    Surface,
     Partner,
     Label,
     Destination,
@@ -366,6 +371,7 @@ impl Step {
         match self {
             Self::Frame => "Create your first frame",
             Self::Shape => "Draw your first shape",
+            Self::Surface => "Draw an unlabelled rectangle or ellipse",
             Self::Partner => "Draw a second shape beside the first",
             Self::Label => "Add a text label",
             Self::Destination => "Create a second frame",
@@ -388,13 +394,23 @@ impl<'a> Scene<'a> {
             })
         };
         let shapes = artwork(0)
-            .filter(|e| e.kind != ElementKind::Text)
+            .filter(|e| {
+                if goal == Goal::Shader {
+                    crate::animation::Shader::accepts(e)
+                } else {
+                    e.kind != ElementKind::Text
+                }
+            })
             .collect::<Vec<_>>();
         let label = artwork(0).find(|e| e.kind == ElementKind::Text);
         let needs = if frames.is_empty() {
             Some(Step::Frame)
         } else if shapes.is_empty() {
-            Some(Step::Shape)
+            Some(if goal == Goal::Shader {
+                Step::Surface
+            } else {
+                Step::Shape
+            })
         } else if goal == Goal::Group && shapes.len() < 2 {
             Some(Step::Partner)
         } else if matches!(goal, Goal::Reveal | Goal::Timer) && label.is_none() {
