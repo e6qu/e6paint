@@ -2,7 +2,7 @@
 
 [CLI quickstart](README.md#cli) · [MCP setup](MCP.md) · [Terminology](docs/terminology.md)
 
-[Commands](#send-commands) · [Names](#address-elements-by-name) · [Screenshots](#see-the-current-board) · [Drawing](#draw-and-present) · [Styles](#resize-and-reuse-a-style) · [Presentations](#arrange-presentations) · [Scenes](#inspect-scenes) · [Scripts](#animation-programs) · [Lessons](#interactive-lessons)
+[Commands](#send-commands) · [Names](#address-elements-by-name) · [Screenshots](#see-the-current-board) · [Drawing](#draw-and-present) · [Styles](#resize-and-reuse-a-style) · [Work area](#create-and-browse-the-work-area) · [Presentations](#arrange-presentations) · [Scenes](#inspect-scenes) · [Scripts](#animation-programs) · [Lessons](#interactive-lessons)
 
 Every board host accepts the same JSON command objects. A command acts on the
 current board, including its selection, camera, undo history and presentation.
@@ -245,6 +245,48 @@ The top-level `projection` field of `read` is `off`, `choosing`, `connecting`,
 `window`, `device` or `unavailable`. Native and headless hosts return
 `unavailable` and reject `choose` and `stop`. The browser also reports
 `unavailable` if the display controller failed to load.
+
+## Create and browse the work area
+
+Open the panel with `{"op":"panel","tab":"WorkArea"}`. The read-only
+`work_area` command works without opening any panel. CLI and MCP expose
+the same arguments, with the operation name supplied separately.
+
+| Operation | Result |
+| --- | --- |
+| `create_presentation` | `deck` and `slide` for one blank slide. Optional `name` and world-space `origin` as in [deck creation](#arrange-presentations). |
+| `create_animation` | `id` and `reference` of a new frame with a working three-key object track. Optional `name`. Pass the ID to `get_script` or `edit_presentation` with `editor` set to `motion`. |
+| `create_shader` | Shape `id`, `reference`, zero-based layer `index` and `line` flag. Supply an existing shape `id` to append or omit it to create a rectangle. Optional `name`, `line` (default false) and either `source` or `gradient`. |
+| `convert_to_shader` | Replaces one visual gradient with its editable `source`. Pass `id`, `index`, optional `line` and optional `operand` from the saved layer. |
+| `work_area` | Arrays of `presentations`, `animations` and `shaders` across the board, including hidden owners and disabled layers. |
+
+Presentations use the [deck format](#arrange-presentations). Animations are
+[scene entries](#inspect-scenes) with a script or camera steps. For a
+`timeline` shader, `id` owns the script, `index` addresses the compiled event
+and `target` receives the effect. For `fill` and `line`, `id` owns the appearance.
+Follow the zero-based `operand` path through `compound.operands[i].appearance`,
+then use `layers[index]` or `line_layers[index]`. An empty path means the root.
+Use `get_appearance` and `set_appearance` to inspect and replace the full stack.
+
+```js
+await send({op: "create_presentation", name: "Orbit"})
+await send({op: "create_animation", name: "Moonrise"})
+const {id, index} = await send({
+  op: "create_shader", line: true, name: "Horizon",
+  gradient: {from: 0xff5346d7, to: 0xff28cfbc, direction: "diagonal"}
+})
+await send({op: "convert_to_shader", id, index, line: true})
+await send({op: "work_area"})
+```
+
+Gradient colors are unsigned ARGB integers. Directions are `across` (default),
+`down`, `diagonal` and `radial`. Line shaders use the shape's stroke color,
+width and pattern. Set a positive stroke width first on a borderless shape.
+
+For pointer gestures, click an already selected ungrouped shape to switch
+between resize and rotation handles. The `read.rotation_owner` field identifies
+the shape in rotation mode. Drag a handle with `shift:true` to snap in 15°
+steps. Element rotations and toolbar `Rotate` deltas are in radians.
 
 ## Arrange presentations
 

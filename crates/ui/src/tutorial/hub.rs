@@ -64,7 +64,7 @@ impl TutorialCategory {
                 (
                     Icon::Shapes,
                     "Draw and label two shapes",
-                    "Choose Shapes and lines. Drag on the board to size each shape. Double-click or double-tap inside one to type a label.",
+                    "Choose Shapes and lines. Drag on the board to size each shape. Select one and use the text button or Enter to add a label. Click a selected shape to rotate it.",
                 ),
                 (
                     Icon::Route,

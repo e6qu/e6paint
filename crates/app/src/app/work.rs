@@ -1,0 +1,243 @@
+//! Authoring shortcuts create ordinary document elements in one undo step.
+use super::*;
+use e6_editor::animation::{check_fill, gradient::Gradient};
+use e6_scene::appearance::{Appearance, Blend, ShaderLayer};
+use serde_json::{Value, json};
+
+impl BoardApi {
+    pub(super) fn work_area(&self) -> Value {
+        let presentations = self.decks();
+        self.doc.with_elements(|es| {
+            let (page, shaders) = e6_editor::scenes::work_area(es);
+            let animations = page
+                .entries
+                .iter()
+                .filter(|e| e.triggered())
+                .collect::<Vec<_>>();
+            json!({"presentations":presentations, "animations":animations,"shaders":shaders})
+        })
+    }
+
+    pub(super) fn create_animation(&mut self, name: Option<String>) -> Result<Value, String> {
+        if self.present.is_some() {
+            return Err("Exit playback before creating an animation".into());
+        }
+        let name = decks::title(
+            name.unwrap_or_else(|| format!("Animation {}", self.doc.frames().len() + 1)),
+        )?;
+        let size = Size::new(800., 450.);
+        let mut frame = Element::new(
+            ElementId::from_raw(1),
+            ElementKind::Frame,
+            Aabb::from_min_size(Point::ZERO, size),
+            0,
+        )
+        .outlined(0xff7777e2, 2.)
+        .with_text(name, 20.);
+        let actor = Element::new(
+            ElementId::from_raw(2),
+            ElementKind::Ellipse,
+            Aabb::from_min_size(Point::new(336., 161.), Size::new(128., 128.)),
+            0xff5346d7,
+        );
+        frame.script = "frame 1\nloop pingpong\nobject 2\nat 0 1 0 -0.3 0 smooth\nat 900 1.4 0 0 -0.18 smooth\nat 1800 1 0 0.3 0 smooth".into();
+        e6_editor::animation::compile(&frame.script)?;
+        self.keep_demo_copy()?;
+        let frames =
+            self.insert_layout(vec![frame, actor], size, None, self.chrome.scheme, false)?;
+        let id = frames.first().ok_or("Missing animation frame")?;
+        Ok(json!({"id":id, "reference":self.element(*id)?.reference()}))
+    }
+
+    pub(super) fn create_shader(
+        &mut self,
+        id: Option<ElementId>,
+        name: Option<String>,
+        line: bool,
+        source: Option<String>,
+        gradient: Option<Gradient>,
+    ) -> Result<Value, String> {
+        if self.present.is_some() {
+            return Err("Exit playback before creating a shader".into());
+        }
+        let source = match (source, gradient) {
+            (Some(_), Some(_)) => return Err("Provide either source or gradient".into()),
+            (Some(code), None) => code,
+            (None, Some(ramp)) => ramp.source(),
+            (None, None) => "return vec3(uv.x, uv.y, 0.5 + 0.5 * sin(time));".to_owned(),
+        };
+        let mut shape = if let Some(id) = id {
+            let e = self.editable(id)?;
+            if !Appearance::accepts(&e) {
+                return Err("Choose a rectangle or ellipse".into());
+            }
+            if line && e.stroke_width == 0. {
+                return Err("Set a nonzero line width first".into());
+            }
+            e
+        } else {
+            let size = Size::new(480., 300.);
+            let origin = self.layout_origin(size);
+            let bounds = Aabb::from_min_size(origin, size);
+            api::check_bounds(bounds)?;
+            Element::new(ElementId::from_raw(0), ElementKind::Rect, bounds, 0)
+                .outlined(0xff5346d7, if line { 18. } else { 0. })
+        };
+        let mut appearance = shape.appearance.as_deref().cloned().unwrap_or_default();
+        let layers = if line {
+            &mut appearance.line_layers
+        } else {
+            &mut appearance.layers
+        };
+        let index = layers.len();
+        let label = if gradient.is_some() {
+            "Gradient"
+        } else {
+            "Shader"
+        };
+        let name = decks::title(name.unwrap_or_else(|| format!("{label} {}", index + 1)))?;
+        layers.push(ShaderLayer {
+            name,
+            source,
+            blend: if index == 0 {
+                Blend::Replace
+            } else {
+                Blend::Over
+            },
+            opacity: 1.,
+            enabled: true,
+            start_ms: 0,
+            end_ms: 10000,
+        });
+        check_fill(&appearance)?;
+        shape.appearance = Some(Arc::new(appearance.clone()));
+        self.fills.get_mut().image(&shape, 0, 384)?;
+        self.keep_demo_copy()?;
+        let id = if let Some(id) = id {
+            self.save_appearance(id, appearance)?;
+            id
+        } else {
+            let id = self
+                .doc
+                .insert_element(&ElementSpec::of(&shape))
+                .map_err(api::error)?;
+            self.doc.commit();
+            self.dirty = true;
+            self.apply_tool(Tool::Select);
+            self.selection.set([id]);
+            self.deck_fit(shape.bounds);
+            id
+        };
+        Ok(json!({"id":id,"reference":self.element(id)?.reference(),"index":index,"line":line}))
+    }
+
+    pub(super) fn convert_gradient(
+        &mut self,
+        id: ElementId,
+        line: bool,
+        operand: &[usize],
+        index: usize,
+    ) -> Result<Value, String> {
+        let e = self.editable(id)?;
+        let mut paint = e
+            .appearance
+            .as_deref()
+            .cloned()
+            .ok_or("Shape has no paint stack")?;
+        let mut current = &mut paint;
+        for &i in operand {
+            current = &mut current
+                .compound
+                .as_mut()
+                .and_then(|c| c.operands.get_mut(i))
+                .ok_or("Unknown operand")?
+                .appearance;
+        }
+        let layers = if line {
+            &mut current.line_layers
+        } else {
+            &mut current.layers
+        };
+        let layer = layers.get_mut(index).ok_or("Unknown layer")?;
+        let source = Gradient::read(&layer.source)
+            .ok_or("Choose a gradient layer")?
+            .shader();
+        layer.source.clone_from(&source);
+        self.save_appearance(id, paint)?;
+        Ok(json!({"id":id,"source":source}))
+    }
+}
+
+impl BoardApi {
+    pub(super) fn run_work_action(&mut self, action: e6_ui::WorkAction) -> Result<(), String> {
+        use e6_ui::WorkAction::*;
+        match action {
+            Presentation => {
+                self.keep_demo_copy()?;
+                self.chrome.panel = Some(DrawerTab::Presentations);
+                self.execute(BoardCommand::CreatePresentation {
+                    name: None,
+                    origin: None,
+                })?;
+            }
+            Animation => {
+                self.execute(BoardCommand::CreateAnimation { name: None })?;
+                self.edit_presentation(None, PresentationEditor::Motion, None)?;
+            }
+            Shader(target) => {
+                let index = match target {
+                    Some(id) => self
+                        .element(id)?
+                        .appearance
+                        .as_ref()
+                        .map_or(0, |p| p.layers.len()),
+                    None => 0,
+                };
+                self.execute(BoardCommand::CreateShader {
+                    id: target.map(Into::into),
+                    name: None,
+                    line: false,
+                    source: None,
+                    gradient: None,
+                })?;
+                let id = self.edit_presentation(target, PresentationEditor::Fill, None)?;
+                self.select_paint(id, false, vec![], index)?;
+            }
+            Paint {
+                id,
+                line,
+                operand,
+                index,
+            } => {
+                self.edit_presentation(Some(id), PresentationEditor::Fill, None)?;
+                self.select_paint(id, line, operand, index)?;
+            }
+            Motion { id, code } => {
+                self.edit_presentation(
+                    Some(id),
+                    if code {
+                        PresentationEditor::Code
+                    } else {
+                        PresentationEditor::Motion
+                    },
+                    None,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn select_paint(
+        &mut self,
+        id: ElementId,
+        line: bool,
+        operand: Vec<usize>,
+        index: usize,
+    ) -> Result<(), String> {
+        self.fill_editor
+            .as_mut()
+            .filter(|editor| editor.id == id)
+            .ok_or("Missing paint editor")?
+            .select_layer(line, operand, index)
+    }
+}

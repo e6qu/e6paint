@@ -6,7 +6,13 @@ use super::{
     layer_name,
     timeline::script_editor,
 };
-use e6_editor::{animation::FillCache, catalog::SHADERS};
+use e6_editor::{
+    animation::{
+        FillCache,
+        gradient::{Direction, Gradient},
+    },
+    catalog::SHADERS,
+};
 use e6_scene::{
     Element, ElementId, FillStyle, Form, Point, Size,
     appearance::{Appearance, Basis, Blend, BooleanOp, Outline, ShaderLayer, Transform},
@@ -20,6 +26,8 @@ pub struct FillEditor {
     original: Appearance,
     operand: Vec<usize>,
     layer: usize,
+    line: bool,
+    line_width: f32,
     preview_ms: u32,
     cache: FillCache,
 }
@@ -32,7 +40,7 @@ pub struct FillEditorAction {
 }
 
 impl FillEditor {
-    pub fn new(id: ElementId, draft: Appearance) -> Self {
+    pub fn new(id: ElementId, draft: Appearance, line_width: f32) -> Self {
         Self {
             id,
             original: draft.clone(),
@@ -40,9 +48,44 @@ impl FillEditor {
             error: None,
             operand: Vec::new(),
             layer: 0,
+            line: false,
+            line_width,
             preview_ms: 0,
             cache: FillCache::default(),
         }
+    }
+
+    pub fn select_layer(
+        &mut self,
+        line: bool,
+        operand: Vec<usize>,
+        index: usize,
+    ) -> Result<(), String> {
+        let mut current = &self.draft;
+        for &i in &operand {
+            current = &current
+                .compound
+                .as_ref()
+                .and_then(|c| c.operands.get(i))
+                .ok_or("Missing paint operand")?
+                .appearance;
+        }
+        let stack = if line {
+            &current.line_layers
+        } else {
+            &current.layers
+        };
+        if index >= stack.len() {
+            return Err("Missing paint layer".into());
+        }
+        self.line = line;
+        self.operand = operand;
+        self.layer = index;
+        Ok(())
+    }
+
+    pub fn line_tab(&mut self) {
+        self.line = true;
     }
 
     pub fn matches_saved(&self, saved: Option<&Appearance>) -> bool {
@@ -152,6 +195,9 @@ impl FillEditor {
             ui.label("Select an operand to edit it.");
             return;
         };
+        let line_width = operand
+            .as_ref()
+            .map_or(self.line_width, |o| o.outline.width);
         if let Some(operand) = operand {
             operand.controls(ui, appearance.compound.is_none());
         }
@@ -175,18 +221,52 @@ impl FillEditor {
             });
         }
         ui.horizontal(|ui| {
-            ui.strong("Fill stack");
+            let previous = self.line;
+            ui.selectable_value(&mut self.line, false, "Fill");
+            ui.selectable_value(&mut self.line, true, "Line");
+            if self.line != previous {
+                self.layer = 0;
+            }
+        });
+        if self.line && line_width == 0. {
+            ui.label(if self.operand.is_empty() {
+                "Set a width in Line style to see line paint."
+            } else {
+                "Increase the operand outline width to see line paint."
+            });
+            if appearance.line_layers.is_empty() {
+                return;
+            }
+        }
+        let layers = if self.line {
+            &mut appearance.line_layers
+        } else {
+            &mut appearance.layers
+        };
+        ui.horizontal(|ui| {
+            if ui.button("+ Gradient").clicked() {
+                self.layer = layers.len();
+                layers.push(ShaderLayer {
+                    name: "Gradient".into(),
+                    source: Gradient::default().source(),
+                    blend: Blend::Replace,
+                    opacity: 1.,
+                    enabled: true,
+                    start_ms: 0,
+                    end_ms: 10000,
+                });
+                self.error = None;
+            }
             ui.menu_button("+ Shader", |ui| {
                 let mut add = |ui: &mut Ui, name: &str, source: &str| {
                     if ui.button(name).clicked() {
-                        let blend = if appearance.layers.is_empty() && appearance.compound.is_none()
-                        {
+                        let blend = if layers.is_empty() && appearance.compound.is_none() {
                             Blend::Replace
                         } else {
                             Blend::Over
                         };
-                        self.layer = appearance.layers.len();
-                        appearance.layers.push(ShaderLayer {
+                        self.layer = layers.len();
+                        layers.push(ShaderLayer {
                             name: name.into(),
                             source: source.into(),
                             blend,
@@ -209,12 +289,12 @@ impl FillEditor {
                     });
             });
         });
-        if appearance.layers.is_empty() {
-            ui.weak("Add a shader to paint this shape.");
+        if layers.is_empty() {
+            ui.weak("Add a gradient or shader to this stack.");
             return;
         }
-        self.layer = self.layer.min(appearance.layers.len() - 1);
-        for (index, layer) in appearance.layers.iter_mut().enumerate() {
+        self.layer = self.layer.min(layers.len() - 1);
+        for (index, layer) in layers.iter_mut().enumerate() {
             ui.push_id(index, |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut layer.enabled, "")
@@ -235,24 +315,21 @@ impl FillEditor {
                 .add_enabled(at > 0, egui::Button::new("Move up"))
                 .clicked()
             {
-                appearance.layers.swap(at, at - 1);
+                layers.swap(at, at - 1);
                 self.layer -= 1;
             }
             if ui
-                .add_enabled(
-                    at + 1 < appearance.layers.len(),
-                    egui::Button::new("Move down"),
-                )
+                .add_enabled(at + 1 < layers.len(), egui::Button::new("Move down"))
                 .clicked()
             {
-                appearance.layers.swap(self.layer, self.layer + 1);
+                layers.swap(self.layer, self.layer + 1);
                 self.layer += 1;
             }
             if ui.button("Remove shader").clicked() {
-                appearance.layers.remove(self.layer);
+                layers.remove(self.layer);
             }
         });
-        let Some(layer) = appearance.layers.get_mut(self.layer) else {
+        let Some(layer) = layers.get_mut(self.layer) else {
             return;
         };
         ui.horizontal_wrapped(|ui| {
@@ -287,7 +364,34 @@ impl FillEditor {
                     .suffix(" ms"),
             );
         });
-        ui.push_id((&self.operand, self.layer), |ui| {
+        if let Some(mut ramp) = Gradient::read(&layer.source) {
+            let previous = ramp;
+            ui.horizontal_wrapped(|ui| {
+                for (value, label) in [
+                    (Direction::Across, "Across"),
+                    (Direction::Down, "Down"),
+                    (Direction::Diagonal, "Diagonal"),
+                    (Direction::Radial, "Radial"),
+                ] {
+                    ui.selectable_value(&mut ramp.direction, value, label);
+                }
+            });
+            for (label, color) in [("From", &mut ramp.from), ("To", &mut ramp.to)] {
+                ui.push_id(label, |ui| {
+                    ui.strong(label);
+                    if let Some(c) = super::diagram::custom_color(ui, *color, true) {
+                        *color = c;
+                    }
+                });
+            }
+            if ui.button("Convert to shader").clicked() {
+                layer.source = ramp.shader();
+            } else if ramp != previous {
+                layer.source = ramp.source();
+            }
+            return;
+        }
+        ui.push_id((&self.operand, self.line, self.layer), |ui| {
             if script_editor(ui, &mut layer.source, &[], None, width - 16., 8).changed() {
                 self.error = None;
             }

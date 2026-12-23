@@ -77,6 +77,7 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                             ),
                         ],
                         selection: &selection,
+                        rotation_owner: None,
                         selection_rect: state.selected.then(|| {
                             egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(100.))
                         }),

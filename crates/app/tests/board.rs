@@ -1984,3 +1984,138 @@ fn author_a_sticky_counter_and_detach_it_by_editing_the_label() -> TestResult<()
     assert_eq!(value(&mut api)?, "Waiting");
     Ok(())
 }
+
+#[test]
+fn work_area_tracks_creation_edits_and_undo() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let list = json!({"op":"work_area"});
+    assert_eq!(
+        run(&mut api, list.clone())?,
+        json!({"presentations":[],"animations":[],"shaders":[]})
+    );
+    run(&mut api, json!({"op":"create_presentation","name":"Talk"}))?;
+    let clip = run(&mut api, json!({"op":"create_animation","name":"Bounce"}))?;
+    let page = run(&mut api, list.clone())?;
+    assert_eq!(page["presentations"][0]["name"], "Talk");
+    assert_eq!(page["animations"][0]["id"], clip["id"]);
+    assert_eq!(page["animations"][0]["keys"], 3);
+    assert!(page["animations"][0]["issue"].is_null());
+    let saved = run(&mut api, json!({"op":"get_script","id":clip["reference"]}))?;
+    assert!(
+        saved["script"]
+            .as_str()
+            .ok_or("Missing source")?
+            .contains("object ")
+    );
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(run(&mut api, list.clone())?["animations"], json!([]));
+    assert_eq!(snapshot(&mut api)?.elements().len(), 1);
+    let invalid = json!({"op":"create_shader","source":"bad"});
+    assert!(run(&mut api, invalid).is_err());
+    assert_eq!(snapshot(&mut api)?.elements().len(), 1);
+    let ramp = json!({"from":0xff0000ff_u32,"to":0xffff0000_u32,"direction":"radial"});
+    let paint = run(
+        &mut api,
+        json!({"op":"create_shader","line":true,"gradient":ramp}),
+    )?;
+    let owner = &paint["id"];
+    run(
+        &mut api,
+        json!({"op":"create_shader","id":paint["reference"],"name":"Wave"}),
+    )?;
+    let page = run(&mut api, list.clone())?;
+    assert_eq!(page["shaders"][0]["name"], "Wave");
+    assert_eq!(page["shaders"][1]["kind"], "line");
+    assert_eq!(page["shaders"][1]["gradient"], ramp);
+    let before = snapshot(&mut api)?;
+    let convert = json!({"op":"convert_to_shader","line":true,"id":owner,"index":0});
+    run(&mut api, convert.clone())?;
+    assert!(run(&mut api, convert).is_err());
+    assert!(run(&mut api, list.clone())?["shaders"][1]["gradient"].is_null());
+    let pixels = |board: &BoardDoc| -> TestResult<_> {
+        let shape = board.elements().pop().ok_or("Missing shape")?;
+        Ok(e6_editor::animation::FillCache::default()
+            .image(&shape, 0, 96)?
+            .ok_or("Missing pixels")?
+            .rgba)
+    };
+    let image = pixels(&before)?;
+    assert_eq!(image, pixels(&snapshot(&mut api)?)?);
+    assert_ne!(image[2], image[0]);
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(run(&mut api, list.clone())?["shaders"][1]["gradient"], ramp);
+    run(
+        &mut api,
+        json!({"op":"insert_template","template":"ShaderLab"}),
+    )?;
+    let page = run(&mut api, list)?;
+    assert!(
+        page["shaders"]
+            .as_array()
+            .ok_or("Missing shaders")?
+            .iter()
+            .any(|e| e["kind"] == "timeline" && e["id"] != e["target"])
+    );
+    Ok(())
+}
+
+#[test]
+fn second_click_rotates_and_third_click_restores_scaling() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let id = make(&mut api, "Rect", 100)?;
+    let click = json!({"op":"pointer","events":[{"Release":{"at":{"x":170,"y":95}}}]});
+    run(&mut api, click.clone())?;
+    let read = json!({"op":"read"});
+    assert_eq!(run(&mut api, read.clone())?["rotation_owner"], id);
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":240,"y":95}}},{"Move":{"at":{"x":230,"y":130}}},{"Release":{"at":{"x":170,"y":165}}}]}),
+    )?;
+    let board = run(&mut api, read.clone())?;
+    let shape = &board["elements"][0];
+    assert!(
+        (shape["rotation"].as_f64().ok_or("Missing angle")? - std::f64::consts::FRAC_PI_2).abs()
+            < 0.001
+    );
+    assert_eq!(shape["bounds"]["max"]["x"], 240.);
+    run(&mut api, click)?;
+    assert!(run(&mut api, read.clone())?["rotation_owner"].is_null());
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(run(&mut api, read)?["elements"][0]["rotation"], 0.);
+    Ok(())
+}
+
+#[test]
+fn work_area_addresses_shaders_inside_combined_shapes() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 100)?;
+    let b = make(&mut api, "Ellipse", 160)?;
+    let ramp = json!({"from":0xff0000ff_u32,"to":0xffff0000_u32,"direction":"down"});
+    for id in [&a, &b] {
+        run(
+            &mut api,
+            json!({"op":"create_shader","id":id,"gradient":ramp}),
+        )?;
+    }
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"CombineShapes":"union"}}),
+    )?;
+    let list = json!({"op":"work_area"});
+    let page = run(&mut api, list.clone())?;
+    let layers = &page["shaders"];
+    assert_eq!(layers[0]["operand"], json!([0]));
+    let second = &layers[1];
+    assert_eq!(second["operand"], json!([1]));
+    assert_eq!(layers[0]["id"], second["id"]);
+    run(
+        &mut api,
+        json!({"op":"convert_to_shader","id":second["id"],
+        "operand":second["operand"],"index":second["index"]}),
+    )?;
+    let saved = run(&mut api, list)?;
+    assert_eq!(saved["shaders"][0]["gradient"], ramp);
+    assert!(saved["shaders"][1]["gradient"].is_null());
+    Ok(())
+}

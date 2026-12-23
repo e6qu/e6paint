@@ -5,6 +5,7 @@
 //! and compact type menu dispatch the same alignment changes. Theme and stroke
 //! preferences are local to the editor. The tutorial, timeline and playback
 //! source views share one syntax highlighter and egui's scale-aware font cache.
+//! The work area opens the deck, motion and paint editors from a board-wide list.
 
 pub use e6_editor::Tool;
 use e6_scene::{Camera, Element, ElementId, ElementKind};
@@ -25,6 +26,8 @@ mod icons;
 mod motion;
 mod playback_code;
 mod scenes;
+mod work;
+pub use work::WorkAction;
 mod timeline;
 pub mod tutorial;
 pub use chrome::*;
@@ -204,6 +207,7 @@ pub enum HudCommand {
     EditSlideCode,
     KeepDemoCopy,
     EditFill(ElementId),
+    EditLinePaint(ElementId),
     CombineShapes(e6_scene::appearance::BooleanOp),
     AddStickyCounter(ElementId),
     Tool(Tool),
@@ -382,6 +386,7 @@ pub enum DrawerTab {
     Help,
     Layers,
     Scenes,
+    WorkArea,
     Presentations,
     Code,
 }

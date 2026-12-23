@@ -6,7 +6,7 @@ use e6_editor::{
 };
 use serde_json::{Value, json};
 
-fn title(name: String) -> Result<String, String> {
+pub(super) fn title(name: String) -> Result<String, String> {
     let n = name.trim();
     if n.is_empty() || n.chars().count() > 120 || n.chars().any(char::is_control) {
         return Err("Use a single line of 1–120 characters".into());

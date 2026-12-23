@@ -60,7 +60,7 @@ test("ribbon and rail drags place one object, including a fast drop", async ({ p
   expect((await read(page)).elements).toMatchObject([{ kind: "Rect", bounds: { min: { x: 240, y: 225 } } }]);
   await page.mouse.click(37, 350);
   await expect.poll(async () => (await read(page)).tool).toBe("Rect");
-  await quickDrag(page, 484, 91, 660, 390);
+  await quickDrag(page, 308, 91, 660, 390);
   const result = await read(page);
   expect(result.elements).toHaveLength(2);
   expect(result.elements[1]).toMatchObject({ diagram: { form: "Diamond" }, bounds: { min: { x: 660, y: 390 } } });
@@ -97,9 +97,9 @@ test("restore the outline when saved styles would make a shape invisible", async
   await expect.poll(async () => (await read(page)).tool).toBe("Rect");
   await page.mouse.click(310, 320);
   expect((await read(page)).elements).toHaveLength(0);
-  await page.mouse.click(908, 92);
+  await page.mouse.click(1040, 92);
   await waitForFrame(page);
-  await page.mouse.click(955, 165);
+  await page.mouse.click(1070, 165);
   await expect.poll(async () => (await read(page)).settings.defaults.borderless).toBe(false);
   await quickDrag(page, 250, 180, 520, 430);
   const state = await read(page);
@@ -125,9 +125,9 @@ test("move, resize and connect in quick succession without picking another tool"
 test("exit repeat mode, size a blank note and edit on double-click", async ({ page }) => {
   await page.keyboard.press("s");
   await waitForFrame(page);
-  await page.mouse.move(944, 90);
+  await page.mouse.move(1120, 90);
   await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(944, 90);
+  await page.mouse.click(1120, 90);
   await expect.poll(async () => (await read(page)).settings.repeat).toBe(true);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read(page)).settings.repeat).toBe(false);
@@ -210,4 +210,23 @@ test("returning from presentation restores the camera with no drawing tool armed
   expect(after.view.zoom).toBe(before.view.zoom);
   await page.mouse.click(1000, 545);
   expect((await read(page)).elements).toEqual(before.elements);
+});
+
+test("click a selected shape to rotate, then switch back to resize", async ({ page }) => {
+  await send(page, { op: "create", kind: "Rect", fill: 0xff2255aa,
+    bounds: { min: { x: 400, y: 300 }, max: { x: 600, y: 400 } } });
+  await send(page, { op: "select", ids: [] });
+  await waitForFrame(page);
+  await page.mouse.dblclick(500, 350, { delay: 50 });
+  const id = (await read(page)).elements[0].id;
+  await expect.poll(async () => (await read(page)).rotation_owner).toBe(id);
+  await quickDrag(page, 600, 350, 500, 450);
+  await expect.poll(async () => (await read(page)).elements[0].rotation).toBeCloseTo(Math.PI / 2);
+  await page.mouse.click(500, 350);
+  await expect.poll(async () => (await read(page)).rotation_owner).toBeNull();
+  await quickDrag(page, 500, 450, 500, 510);
+  await expect.poll(async () => {
+    const { min, max } = (await read(page)).elements[0].bounds;
+    return max.x - min.x;
+  }).toBeCloseTo(260);
 });

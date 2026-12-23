@@ -29,7 +29,7 @@ impl Target {
         match self {
             Self::Drawing => (
                 "Drawing tools",
-                "Choose Shapes and lines to draw. Select a shape and drag a violet dot to connect it to another.",
+                "Select a shape to change its fill and line. Drag a violet dot to connect shapes. Click a selected shape to rotate it, then click again to resize.",
             ),
             Self::Templates => (
                 "Templates",
@@ -41,7 +41,7 @@ impl Target {
             ),
             Self::Menu => (
                 "Main menu",
-                "Save or open an editable board file, upload an image or export artwork.",
+                "Open Work area to create or find presentations, animations and shaders. You can also save a board file, upload an image or export artwork.",
             ),
             Self::Present => (
                 "Present a frame",

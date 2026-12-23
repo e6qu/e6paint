@@ -383,7 +383,13 @@ at ms=4000 turn=15 scale=0.85
 
 ### Shape fill stacks
 
-Open **Arrange → Fill shaders…** on a shape to save shaders with the object.
+On a selected shape, open **Fill style** or **Line style** and choose
+**Gradients & shaders…**. Switch between the **Fill** and **Line** stacks.
+Line shaders use the stroke as their initial input and follow the outline
+width and dash pattern. Choose **+ Gradient** for two editable colors.
+**Convert to shader** reveals the equivalent program for editing. Choose
+**Save fill** to keep both stacks on the shape.
+
 Each part of a Boolean compound can have its own stack. In the **Shapes** tree,
 choose an operand to paint it, or select **Compound fill** to paint the result.
 

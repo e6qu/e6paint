@@ -20,14 +20,7 @@ impl BoardApi {
         )
     }
 
-    pub(super) fn insert_layout(
-        &mut self,
-        mut elements: Vec<Element>,
-        size: Size,
-        template: Option<Preset>,
-        scheme: Scheme,
-        present: bool,
-    ) -> Result<Vec<ElementId>, String> {
+    pub(super) fn layout_origin(&self, size: Size) -> Point {
         let center = self.viewport_center_world();
         let mut origin = Point::new(center.x - size.width * 0.5, center.y - size.height * 0.5);
         // Keep existing work outside the new presentation, even on a hidden layer.
@@ -39,6 +32,18 @@ impl BoardApi {
                 }
             }
         });
+        origin
+    }
+
+    pub(super) fn insert_layout(
+        &mut self,
+        mut elements: Vec<Element>,
+        size: Size,
+        template: Option<Preset>,
+        scheme: Scheme,
+        present: bool,
+    ) -> Result<Vec<ElementId>, String> {
+        let origin = self.layout_origin(size);
         let translate = |p: Point| Point::new(p.x + origin.x, p.y + origin.y);
         for e in &mut elements {
             e.bounds = Aabb {

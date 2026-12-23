@@ -1,6 +1,9 @@
 //! A page-wide view of playback, derived from the same elements and timelines
 //! as the player. A broken action must not prevent inspection of the others.
-use crate::{animation::compile, catalog::story_key};
+use crate::{
+    animation::{Action, compile, gradient::Gradient},
+    catalog::story_key,
+};
 use e6_scene::{CameraStep, Element, ElementId, ElementKind};
 use serde::Serialize;
 
@@ -41,9 +44,35 @@ impl Entry {
         self.scripted || !self.targets.is_empty()
     }
 
-    fn inspect(&mut self, e: &Element, all: &[Element]) -> Result<(), String> {
+    fn inspect(
+        &mut self,
+        e: &Element,
+        all: &[Element],
+        shaders: Option<&mut Vec<ShaderEntry>>,
+    ) -> Result<(), String> {
         if self.scripted {
             let clip = compile(&e.script)?;
+            if let Some(shaders) = shaders {
+                for (index, (start, action)) in clip.events.iter().enumerate() {
+                    if let Action::Shader { target, end, .. } = action {
+                        shaders.push(ShaderEntry {
+                            id: e.id,
+                            reference: self.reference.clone(),
+                            name: self.name.clone(),
+                            kind: ShaderKind::Timeline,
+                            index,
+                            operand: vec![],
+                            target: *target,
+                            start_ms: *start,
+                            end_ms: *end,
+                            enabled: true,
+                            hidden: e.hidden,
+                            locked: e.locked,
+                            gradient: None,
+                        });
+                    }
+                }
+            }
             self.targets.push(clip.frame);
             self.next = clip.next;
             self.objects = clip.objects().collect();
@@ -74,7 +103,83 @@ impl Entry {
     }
 }
 
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShaderKind {
+    Fill,
+    Line,
+    Timeline,
+}
+
+#[derive(Serialize)]
+pub struct ShaderEntry {
+    pub id: ElementId,
+    pub reference: String,
+    pub name: String,
+    pub kind: ShaderKind,
+    pub operand: Vec<usize>,
+    pub index: usize,
+    pub target: ElementId,
+    pub enabled: bool,
+    pub hidden: bool,
+    pub locked: bool,
+    pub start_ms: u32,
+    pub end_ms: u32,
+    pub gradient: Option<Gradient>,
+}
+
+fn collect_layers(
+    e: &Element,
+    paint: &e6_scene::appearance::Appearance,
+    path: &mut Vec<usize>,
+    list: &mut Vec<ShaderEntry>,
+) {
+    for (kind, layers) in [
+        (ShaderKind::Fill, &paint.layers),
+        (ShaderKind::Line, &paint.line_layers),
+    ] {
+        for (index, layer) in layers.iter().enumerate() {
+            list.push(ShaderEntry {
+                id: e.id,
+                reference: e.reference(),
+                name: layer.name.clone(),
+                kind,
+                operand: path.clone(),
+                index,
+                target: e.id,
+                enabled: layer.enabled,
+                hidden: e.hidden,
+                locked: e.locked,
+                start_ms: layer.start_ms,
+                end_ms: layer.end_ms,
+                gradient: Gradient::read(&layer.source),
+            });
+        }
+    }
+    if let Some(compound) = &paint.compound {
+        for (i, operand) in compound.operands.iter().enumerate() {
+            path.push(i);
+            collect_layers(e, &operand.appearance, path, list);
+            path.pop();
+        }
+    }
+}
+
+pub fn work_area(elements: &[Element]) -> (Inventory, Vec<ShaderEntry>) {
+    let mut shaders = Vec::new();
+    for e in elements {
+        if let Some(paint) = &e.appearance {
+            collect_layers(e, paint, &mut Vec::new(), &mut shaders);
+        }
+    }
+    (inspect_page(elements, Some(&mut shaders)), shaders)
+}
+
 pub fn inventory(elements: &[Element]) -> Inventory {
+    inspect_page(elements, None)
+}
+
+fn inspect_page(elements: &[Element], mut shaders: Option<&mut Vec<ShaderEntry>>) -> Inventory {
     let mut list = Inventory::default();
     let mut frames: Vec<_> = elements
         .iter()
@@ -130,7 +235,7 @@ pub fn inventory(elements: &[Element]) -> Inventory {
             scripted: !e.script.is_empty(),
             issue: None,
         };
-        item.issue = item.inspect(e, elements).err();
+        item.issue = item.inspect(e, elements, shaders.as_deref_mut()).err();
         list.issues += usize::from(item.issue.is_some());
         list.triggers += usize::from(item.triggered());
         list.scripts += usize::from(item.scripted);
