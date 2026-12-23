@@ -1,4 +1,4 @@
-//! Authoring data and coverage for non-destructive Boolean shapes.
+//! Fill and line paint stacks and coverage for primitive and Boolean shapes.
 use crate::{Aabb, Element, ElementKind, FillStyle, Form, Pattern, Point, Side, Size};
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +79,8 @@ pub fn shader_sample_elapsed(elapsed: u32, duration: u32) -> u32 {
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
     pub layers: Vec<ShaderLayer>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub line_layers: Vec<ShaderLayer>,
     pub compound: Option<Box<Compound>>,
 }
 
@@ -353,7 +355,7 @@ impl Element {
 
 impl Appearance {
     pub fn is_empty(&self) -> bool {
-        self.compound.is_none() && self.layers.is_empty()
+        self.compound.is_none() && self.layers.is_empty() && self.line_layers.is_empty()
     }
 
     /// Grow the sampling domain when edited operands extend past its edges.
@@ -419,10 +421,19 @@ impl Appearance {
         }
         extent
     }
+    pub fn shaders(&self) -> impl Iterator<Item = &ShaderLayer> {
+        self.layers.iter().chain(&self.line_layers)
+    }
+
+    pub fn samples_line(&self, ms: u32) -> bool {
+        self.line_layers
+            .iter()
+            .any(|layer| layer.sample_elapsed(ms).is_some())
+    }
+
     pub fn last_shader_time(&self) -> u32 {
         let last = self
-            .layers
-            .iter()
+            .shaders()
             .filter(|layer| layer.enabled && layer.opacity > 0.)
             .map(|layer| layer.end_ms)
             .max()
@@ -438,8 +449,7 @@ impl Appearance {
     pub fn sample_time(&self, ms: u32) -> u32 {
         // Every layer can reproduce its current sample at the latest layer tick.
         let last = self
-            .layers
-            .iter()
+            .shaders()
             .filter_map(|layer| {
                 layer
                     .sample_elapsed(ms)
@@ -457,6 +467,7 @@ impl Appearance {
 
     pub fn needs_sampling(&self, ms: u32) -> bool {
         self.compound.is_some()
+            || self.samples_line(ms)
             || self
                 .layers
                 .iter()
@@ -473,11 +484,11 @@ impl Appearance {
     }
 
     fn check_tree(&self, depth: u8, passes: &mut usize) -> Result<(), String> {
-        *passes += self.layers.len();
-        if depth > 4 || self.layers.len() > 8 || *passes > 16 {
-            return Err("Use up to four levels of composition, eight shaders per fill and sixteen per shape".into());
+        *passes += self.layers.len() + self.line_layers.len();
+        if depth > 4 || self.layers.len() > 8 || self.line_layers.len() > 8 || *passes > 16 {
+            return Err("Use up to four levels of composition, eight shaders per stack and sixteen per shape".into());
         }
-        for layer in &self.layers {
+        for layer in self.shaders() {
             if layer.source.is_empty()
                 || layer.source.len() > 4096
                 || layer.name.trim().is_empty()

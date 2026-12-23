@@ -390,6 +390,26 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
     let saved: Value =
         serde_json::from_str(&http(port, api, auth, &json!({"op":"get_script", "id":id}))?.1)?;
     assert_eq!(saved["script"], draft);
+    for op in [
+        "board_create_animation",
+        "board_create_presentation",
+        "board_create_shader",
+    ] {
+        let created = invoke(op, json!({}))?;
+        assert_eq!(created["isError"], false, "{created}");
+    }
+    let area = invoke("board_work_area", json!({}))?;
+    let list = cli().arg("work_area").output()?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&list.stdout)?,
+        area["structuredContent"]
+    );
+    assert_eq!(area["structuredContent"]["shaders"][0]["kind"], "fill");
     Ok(())
 }
 

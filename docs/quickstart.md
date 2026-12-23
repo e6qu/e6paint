@@ -21,18 +21,24 @@ Use two fingers to move around and pinch to zoom. See the [touch controls](../UX
    Hold Space and drag until you have a clear area. Hover over any icon for its name.
 2. **Add a note.** Press N and click once. The empty sticky is ready to move.
    Double-click it, type *First draft* and press Escape to finish.
-3. **Draw a step.** Press S and drag a rectangle beside the note. Select it,
-   press Enter, type *Review* and press Escape.
-4. **Connect the steps.** Select the rectangle. Click a violet dot to add
+3. **Draw a step.** Press S and drag a rectangle beside the note. With the
+   rectangle selected, press Enter, type *Review* and press Escape.
+4. **Connect the steps.** On the selected rectangle, click a violet dot to add
    a connected shape. Label the new shape *Publish*. Drag it to check that
    the line follows. Double-click the line to add *Approved*.
 5. **Adjust the view.** Pinch or use Ctrl/Cmd + wheel to zoom around the pointer.
    If you lose your drawing, use **Fit** at the bottom right or click the minimap.
 
 To undo a change, press Ctrl/Cmd + Z. To stop placing shapes, press Escape.
+Click a selected rectangle to rotate it. Click again to return to resizing
+and connecting. Open **Fill style** or **Line style** to try a gradient.
 [More drawing tools and shortcuts](../UX.md#draw-and-connect)
 
 ## Present the result
+
+For a fresh slide, animation or shader, choose **+ Create & browse** at the
+bottom left. The [work area](../UX.md#create-and-browse-the-work-area) also
+lists the work already on your board.
 
 Press F and drag a frame around the diagram. Select the frame and choose
 **Present** at the top right. Press Home for an overview, click the frame to

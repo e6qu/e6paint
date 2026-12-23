@@ -18,7 +18,7 @@ pub fn check_fill(appearance: &Appearance) -> Result<(), String> {
 }
 
 fn check_programs(appearance: &Appearance) -> Result<(), String> {
-    for layer in &appearance.layers {
+    for layer in appearance.shaders() {
         Shader::compile(&shader::without_comments(&layer.source))
             .map_err(|why| format!("{} · {why}", layer.name))?;
     }
@@ -163,7 +163,7 @@ impl FillCache {
                 style: element.diagram.fill_style,
                 outline: Outline {
                     color: element.stroke_color,
-                    width: if appearance.compound.is_some() {
+                    width: if appearance.compound.is_some() || appearance.samples_line(ms) {
                         element.stroke_width
                     } else {
                         0.
@@ -331,7 +331,12 @@ impl FillCache {
                 shape.kind = shape.diagram.form.kind();
                 shape.image = None;
             }
-            if shape.is_compound() {
+            if shape.is_compound()
+                || shape
+                    .appearance
+                    .as_ref()
+                    .is_some_and(|a| a.samples_line(ms))
+            {
                 shape.stroke_width = 0.;
             }
             output.push(shape);
@@ -470,7 +475,53 @@ impl Sampler<'_> {
             }
         }
 
-        for (layer, elapsed) in appearance.layers.iter().filter_map(|layer| {
+        self.stack(
+            &appearance.layers,
+            points,
+            &mask,
+            size,
+            brush.color,
+            &mut pixels,
+        )?;
+        let line = brush.outline;
+        if line.width > 0. && (line.color >> 24 > 0 || appearance.samples_line(self.ms)) {
+            let border =
+                outline::opacity(&inside, self.dims, line.width * self.density, line.pattern);
+            if appearance.samples_line(self.ms) {
+                let mut ink = vec![rgba(line.color); mask.len()];
+                let edge = (0..mask.len())
+                    .map(|i| mask[i] && border[i] > 0.)
+                    .collect::<Vec<_>>();
+                self.stack(
+                    &appearance.line_layers,
+                    points,
+                    &edge,
+                    size,
+                    line.color,
+                    &mut ink,
+                )?;
+                for i in visible() {
+                    pixels[i] = compose(pixels[i], ink[i], border[i], Blend::Over);
+                }
+            } else {
+                for i in visible() {
+                    pixels[i] = compose(pixels[i], rgba(line.color), border[i], Blend::Over);
+                }
+            }
+        }
+        Ok(pixels)
+    }
+
+    fn stack(
+        &mut self,
+        layers: &[e6_scene::appearance::ShaderLayer],
+        points: &[Point],
+        mask: &[bool],
+        size: Size,
+        color: u32,
+        pixels: &mut [Pixel],
+    ) -> Result<(), String> {
+        for (layer, elapsed) in layers.iter().filter_map(|layer| {
             layer
                 .sample_elapsed(self.ms)
                 .map(|elapsed| (layer, elapsed))
@@ -478,29 +529,18 @@ impl Sampler<'_> {
             let input = shader::FillInput {
                 points,
                 pixels: pixels.as_flattened(),
-                mask: &mask,
+                mask,
             };
             let image = self
                 .programs
-                .sample(layer, elapsed, self.dims, size, brush.color, input)
+                .sample(layer, elapsed, self.dims, size, color, input)
                 .map_err(|why| format!("{} · {why}", layer.name))?;
             let shade = image.rgba.as_chunks::<4>().0;
-            for i in visible() {
+            for i in (0..mask.len()).filter(|&i| mask[i]) {
                 pixels[i] = compose(pixels[i], shade[i], layer.opacity, layer.blend);
             }
         }
-        if brush.outline.width > 0. && brush.outline.color >> 24 > 0 {
-            let border = outline::opacity(
-                &inside,
-                self.dims,
-                brush.outline.width * self.density,
-                brush.outline.pattern,
-            );
-            for i in visible() {
-                pixels[i] = compose(pixels[i], rgba(brush.outline.color), border[i], Blend::Over);
-            }
-        }
-        Ok(pixels)
+        Ok(())
     }
 }
 
@@ -532,6 +572,61 @@ mod tests {
             start_ms: 0,
             end_ms: 10000,
         }
+    }
+
+    #[test]
+    fn gradient_conversion_keeps_fill_and_line_pixels() -> Result<(), String> {
+        use crate::animation::gradient::{Direction, Gradient};
+        for direction in [
+            Direction::Across,
+            Direction::Down,
+            Direction::Diagonal,
+            Direction::Radial,
+        ] {
+            let gradient = Gradient {
+                direction,
+                ..Default::default()
+            };
+            assert_eq!(Gradient::read(&gradient.source()), Some(gradient));
+            assert_eq!(Gradient::read(&gradient.shader()), None);
+            assert_eq!(Gradient::read(&(gradient.source() + " ")), None);
+            let mut cache = FillCache::default();
+            let mut rect = shape(1, 0., 10., 0).outlined(0xff00ff00, 2.);
+            let mut paint = Appearance {
+                layers: vec![shader("Ramp", &gradient.source(), Blend::Replace)],
+                line_layers: vec![shader(
+                    "Edge",
+                    "return vec3(1.0, 0.0, 0.0);",
+                    Blend::Replace,
+                )],
+                ..Default::default()
+            };
+            rect.appearance = Some(Arc::new(paint.clone()));
+            let original = cache.image(&rect, 0, 10)?.ok_or("Missing gradient")?;
+            assert_eq!(pixel(&original, 0, 5)?, [255, 0, 0, 255]);
+            let center = pixel(&original, 5, 5)?;
+            let corner = pixel(&original, 3, 3)?;
+            if direction == Direction::Radial {
+                assert!(center[1] < corner[1]);
+            } else {
+                assert!(center[1] > corner[1]);
+            }
+            paint.layers[0].source = gradient.shader();
+            rect.appearance = Some(Arc::new(paint.clone()));
+            let converted = cache.image(&rect, 0, 10)?.ok_or("Missing shader")?;
+            assert_eq!(original.rgba, converted.rgba);
+            for enabled in [true, false] {
+                paint.line_layers[0].enabled = enabled;
+                rect.appearance = Some(Arc::new(paint.clone()));
+                let (display, errors) = cache.display(std::slice::from_ref(&rect), 0, 10);
+                assert!(errors.is_empty());
+                assert_eq!(
+                    display.last().ok_or("Missing shape")?.stroke_width,
+                    if enabled { 0. } else { 2. }
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -696,6 +791,7 @@ mod tests {
         );
         tint.start_ms = 1013;
         result.appearance = Some(Arc::new(Appearance {
+            line_layers: vec![],
             compound: Some(Box::new(Compound {
                 operation: BooleanOp::Subtract,
                 operands: [

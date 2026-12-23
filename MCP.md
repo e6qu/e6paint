@@ -92,7 +92,22 @@ It reports an error if that host is missing or refuses access.
 
 ## Edit a demo presentation
 
-Use `board_scenes` to find slides and clickable objects, and `board_get_script`
+Start with `board_work_area` to list presentations, animation owners and
+individual shaders, including gradients. Use `board_create_presentation`,
+`board_create_animation` or `board_create_shader` with empty arguments for
+editable starters. Supply a gradient to `board_create_shader` and use
+`board_convert_to_shader` to edit the generated formula. The same calls are
+available from a terminal on a connected host.
+
+```sh
+e6paint-cli create_presentation '{"name":"Orbit"}'
+e6paint-cli create_animation '{"name":"Moonrise"}'
+e6paint-cli create_shader '{"name":"Horizon","gradient":{"from":4283647703,"to":4280864700}}'
+e6paint-cli work_area
+```
+
+See [work area operations](API.md#create-and-browse-the-work-area) for IDs
+and paint paths. Use `board_scenes` to find slides and clickable objects, and `board_get_script`
 or `board_get_appearance` to inspect their authored values.
 `board_rehearse_script` and `board_rehearse_appearance` update playback.
 Call `board_edit_presentation` to return to the board and focus the target.

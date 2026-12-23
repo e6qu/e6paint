@@ -100,3 +100,61 @@ fn help_is_available_while_drawing_selecting_or_viewing() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+#[test]
+fn drawing_has_independent_fill_and_line_controls() -> Result<(), Box<dyn std::error::Error>> {
+    for (button, choice) in [
+        ("Fill color", "Sticky color 3"),
+        ("Line color", "Ink color 4"),
+        ("Fill style", "Crosshatch"),
+        ("Line style", "Dashed"),
+    ] {
+        let mut h = board(Board {
+            active: Tool::Rect,
+            ..Default::default()
+        });
+        for label in [button, choice] {
+            h.get_by_label(label).click();
+            h.run();
+        }
+        let d = h.state().chrome.drawing;
+        match button {
+            "Fill color" => assert_eq!(d.fill, 0xffb3dedd),
+            "Line color" => assert_eq!(d.pen.color, 0xff2e5e8e),
+            "Fill style" => assert_eq!(d.fill_style, e6_scene::FillStyle::Crosshatch),
+            _ => assert_eq!(d.pattern, e6_scene::Pattern::Dashed),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn work_area_is_visible_to_viewers_and_creation_is_author_only()
+-> Result<(), Box<dyn std::error::Error>> {
+    for read_only in [false, true] {
+        let mut h = board(Board {
+            read_only,
+            ..Default::default()
+        });
+        h.get_by_label(if read_only {
+            "Work area"
+        } else {
+            "+ Create & browse"
+        })
+        .click();
+        h.run();
+        assert_eq!(h.state().chrome.panel, Some(e6_ui::DrawerTab::WorkArea));
+        for label in ["+ Presentation", "+ Animation", "+ Shader"] {
+            assert_eq!(h.query_by_label(label).is_some(), !read_only);
+        }
+        if !read_only {
+            h.get_by_label("+ Animation").click();
+            h.run();
+            assert!(matches!(
+                h.state().chrome.work_action,
+                Some(e6_ui::WorkAction::Animation)
+            ));
+        }
+    }
+    Ok(())
+}

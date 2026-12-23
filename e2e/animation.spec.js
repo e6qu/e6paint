@@ -36,7 +36,7 @@ test("edit the sun on the stage, then save an expression without expanding it", 
   const source = async () => (await read(page)).elements.find(e => e.id === frames[0]).script;
   const original = await source();
   await waitForFrame(page);
-  await click(page, 941, 92);
+  await click(page, 1050, 92);
   await waitForFrame(page);
   await click(page, 958, 590); // Sun at 3.8 s
   await click(page, 539, 314);
@@ -45,7 +45,7 @@ test("edit the sun on the stage, then save an expression without expanding it", 
   const moved = await source();
   const track = moved.split("object ")[1];
   expect(Math.abs(Number(track.match(/at 3800 1 0 (\S+)/)[1]))).toBeGreaterThan(0.1);
-  await click(page, 941, 92);
+  await click(page, 1050, 92);
   await waitForFrame(page);
   await click(page, 402, 175); // Code
   await click(page, 319, 350);
@@ -79,7 +79,7 @@ test("scrub a shader draft, edit its formula and play it on the slide", async ({
   const source = async () => (await send(page, { op: "get_script", id })).script;
   const original = await source();
   await waitForFrame(page);
-  await click(page, 941, 92); // Edit shader opens Code directly
+  await click(page, 1050, 92); // Edit shader opens Code directly
   const surface = () => page.screenshot({ clip: { x: 1020, y: 270, width: 100, height: 110 } });
   const first = await surface();
   await click(page, 986, 245);
@@ -191,7 +191,7 @@ test("save a demo opened from the board after an OPFS write failure", async ({ p
   await open(page);
   await send(page, { op: "settings", reduced_motion: true });
   const { frames: [id] } = await send(page, { op: "insert_template", template: "ShaderLab" });
-  await click(page, 941, 92); // Edit shader directly from the board
+  await click(page, 1050, 92); // Edit shader directly from the board
   await expect.poll(async () => (await read(page)).authoring.animation_editor?.id).toBe(id);
   await expect(page).toHaveURL(/[?&]draft=/);
   await expect.poll(async () => (await read(page)).authoring.copy_save_error)
@@ -310,11 +310,11 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
     stroke: { color: 0xff29384c, width: 4 }, pattern: "Dashed",
   });
   await send(page, { op: "select", ids: [a, b] });
-  await click(page, 985, 91); // Arrange
-  await page.mouse.move(1040, 132, { steps: 5 }); // Combine shapes
+  await click(page, 1016, 91); // Arrange
+  await page.mouse.move(1071, 132, { steps: 5 }); // Combine shapes
   await page.waitForTimeout(400); // egui opens the nested menu after a hover delay.
-  await page.mouse.move(1223, 132, { steps: 5 });
-  await click(page, 1223, 240); // Exclude (XOR)
+  await page.mouse.move(1254, 132, { steps: 5 });
+  await click(page, 1254, 240); // Exclude (XOR)
   await expect.poll(async () => (await read(page)).elements.some(e => e.appearance?.compound))
     .toBe(true);
   const { selection: [id] } = await read(page);
@@ -358,13 +358,13 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   const surface = () => page.screenshot({ clip: { x: 300, y: 280, width: 60, height: 60 } });
   const first = await surface();
   await click(page, 60, 35); // Fill shaders
-  await click(page, 330, 562);
+  await click(page, 330, 612);
   await page.keyboard.press(modKey + "+a");
   await page.keyboard.press(modKey + "+c");
   await expect.poll(() => page.evaluate(() => window.copiedSource)).toBe(source);
   await page.keyboard.type("return vec4(0.0, 0.0, 1.0, input.a);");
-  await click(page, 298, 737); // Run code
-  await click(page, 1075, 103); // Done
+  await click(page, 298, 755); // Run code
+  await click(page, 1075, 85); // Done
   await expect.poll(async () => (await surface()).equals(first)).toBe(false);
   expect(await appearance()).toEqual(saved);
   await toolbar(page, "ExitPresentation");
@@ -412,15 +412,15 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect((await read(page)).presentation.shear).toBeCloseTo(0.1);
 
   await click(page, 60, 35); // Fill shaders
-  await click(page, 330, 562);
+  await click(page, 330, 612);
   await page.keyboard.press(modKey + "+a");
   const savedVariation = "return vec4(0.0, 0.0, 1.0, input.a);";
   await page.keyboard.type(savedVariation);
-  await click(page, 403, 737); // Edit saved fill
+  await click(page, 403, 755); // Edit saved fill
   await expect.poll(async () => (await read(page)).presentation.index).toBeNull();
   await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
   expect(await appearance()).toEqual(saved);
-  await click(page, 296, 729); // Save fill
+  await click(page, 296, 746); // Save fill
   await expect.poll(async () => (await appearance()).layers[0].source).toBe(savedVariation);
 });
 
@@ -933,4 +933,23 @@ test("tutorial drag at a paused time writes a reversible position key", async ({
   expect(end.source).toContain("position id=@circle1 ms=1500 x=");
   expect(end.source).toMatch(/y=-0\.2/);
   expect((await practice(page, "undo_drag")).source).toBe(start.example);
+});
+
+test("convert a gradient from Fill style and save its editable shader", async ({ page }) => {
+  await open(page);
+  await send(page, { op: "panel", tab: null });
+  const gradient = { from: 0xff2542ff, to: 0xff23ffff, direction: "diagonal" };
+  const { id } = await send(page, { op: "create_shader", name: "Horizon", gradient });
+  const layer = async () => (await send(page, { op: "work_area" })).shaders[0];
+  await expect.poll(layer).toMatchObject({ id, gradient });
+  await click(page, 408, 90); // Fill style
+  await click(page, 435, 270); // Gradients & shaders
+  await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
+  await click(page, 330, 656); // Convert to shader
+  await click(page, 290, 658); // Save fill
+  await expect.poll(layer).toMatchObject({ id, gradient: null });
+  const saved = (await read(page)).elements.find(e => e.id === id);
+  expect(saved.appearance.layers[0].source).toContain("return vec4(");
+  await toolbar(page, "Undo");
+  await expect.poll(layer).toMatchObject({ id, gradient });
 });

@@ -398,6 +398,8 @@ pub struct Chrome {
     pub(super) scenes: crate::scenes::ScenePanel,
     pub(super) navigator: crate::decks::Navigator,
     pub decks: Vec<e6_editor::decks::Deck>,
+    pub work_action: Option<WorkAction>,
+    pub(super) browser: crate::work::Browser,
     pub deck_action: Option<e6_editor::decks::Action>,
     minutes: u32,
 }
@@ -428,6 +430,7 @@ pub struct BoardView<'a> {
     pub elements: &'a [Element],
     pub selection: &'a e6_editor::Selection,
     pub selection_rect: Option<Rect>,
+    pub rotation_owner: Option<ElementId>,
     pub people: &'a [PersonView],
     pub local_name: &'a str,
     pub role: &'a str,
@@ -697,6 +700,10 @@ impl Chrome {
                             }
                         }
                     });
+                    if ui.button("Work area · Create & browse").clicked() {
+                        self.panel = Some(DrawerTab::WorkArea);
+                        ui.close();
+                    }
                     if ui.button("Find on board").clicked() {
                         self.search.clear();
                         self.focus_search = true;
@@ -960,6 +967,7 @@ impl Chrome {
                 },
             );
         }
+        self.work_button(ctx, view);
         let navigation_width = self.navigation(ctx, view, &mut cmd);
         if !view.read_only {
             self.rail(ctx, view, &mut cmd, navigation_width);
@@ -1077,7 +1085,7 @@ impl Chrome {
         }
         if !matches!(
             self.panel,
-            Some(DrawerTab::Scenes | DrawerTab::Presentations)
+            Some(DrawerTab::Scenes | DrawerTab::Presentations | DrawerTab::WorkArea)
         ) && (matches!(
             cmd,
             HudCommand::Panel(PanelAction::Insert(_))
@@ -1421,7 +1429,7 @@ impl Chrome {
     fn navigation(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) -> f32 {
         let mut width = 0.;
         let size = ctx.content_rect().size();
-        let fold_zoom = compact_landscape(size) && size.x < 760.;
+        let fold_zoom = size.x < 380. || (compact_landscape(size) && size.x < 760.);
         let side = if size.x < 400. || fold_zoom { 28. } else { 34. };
         bar(
             ctx,
@@ -1596,6 +1604,7 @@ impl Chrome {
         use DrawerTab::*;
         let Some(tab) = self.panel else { return };
         let (title, right) = match tab {
+            WorkArea => return self.work_panel(ctx, view, cmd),
             Scenes => return self.scene_panel(ctx, view, cmd),
             Presentations => return self.deck_panel(ctx, view, cmd),
             Library => ("Templates", false),
@@ -1667,7 +1676,7 @@ impl Chrome {
                         .id_salt((title, searching && !self.search.is_empty()))
                         .max_height((size.y - reserve - 220.).max(60.))
                         .show(ui, |ui| match tab {
-                            Scenes | Presentations | Help => {}
+                            Scenes | Presentations | WorkArea | Help => {}
                             Library => {
                                 if let Some(action) = draw_library_content(ui) {
                                     *cmd = HudCommand::Panel(action);
@@ -1921,11 +1930,38 @@ impl Chrome {
 
     fn selection_bar(&mut self, ctx: &Context, view: &BoardView<'_>, cmd: &mut HudCommand) {
         let size = ctx.content_rect().size();
-        let compact = size.x < 760. || compact_landscape(size);
+        let compact = size.x < 890. || compact_landscape(size);
         let selected = view
             .elements
             .iter()
             .filter(|e| view.selection.contains(e.id));
+        if let Some(e) = selected
+            .clone()
+            .next()
+            .filter(|e| view.rotation_owner == Some(e.id) && view.selection.len() == 1 && !e.locked)
+        {
+            bar(ctx, "rotation", Align2::CENTER_TOP, vec2(0., 68.), |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(format!("Rotate  {:.1}°", e.rotation.to_degrees()));
+                    for (label, delta) in [
+                        ("−15°", -15_f32.to_radians()),
+                        ("+15°", 15_f32.to_radians()),
+                        ("Reset", -e.rotation),
+                    ] {
+                        if ui
+                            .add(egui::Button::new(label).min_size(vec2(40., 32.)))
+                            .clicked()
+                        {
+                            *cmd = HudCommand::Rotate(delta);
+                        }
+                    }
+                    if !compact {
+                        ui.weak("Drag a handle · Shift snaps · Click shape to resize");
+                    }
+                });
+            });
+            return;
+        }
         let motion = selected.clone().next().filter(|e| {
             !e.locked
                 && view.selection.len() == 1
@@ -1985,7 +2021,7 @@ impl Chrome {
                                         | ElementKind::Comment
                                 )
                             }) {
-                                crate::diagram::fill_button(ui, first, cmd, false);
+                                crate::diagram::fill_button(ui, first, cmd);
                             }
                             if selected.clone().all(|e| e.can_label()) {
                                 let sample = selected
@@ -2218,7 +2254,7 @@ fn help_intro(ui: &mut Ui, view: &BoardView<'_>) -> bool {
     if compact_landscape(ui.ctx().content_rect().size()) {
         ui.add_space(4.);
         if !view.read_only {
-            ui.label("Tap to place. Drag to size. Double-tap to edit a label.");
+            ui.label("Tap to place. Drag to size. Tap a selected shape to rotate it.");
         }
         ui.label("Pan with two fingers. Pinch to zoom.");
     } else {
@@ -2226,8 +2262,11 @@ fn help_intro(ui: &mut Ui, view: &BoardView<'_>) -> bool {
         ui.separator();
         ui.strong("On the board");
         if !view.read_only {
-            ui.label("Choose a tool, then click or tap to place an object. Drag to set its size. Double-click or double-tap to edit its label.");
+            ui.label("Drag to size a shape. Click it again to rotate. Use the text button or Enter to edit its label.");
         }
+        ui.label(
+            "Open Work area from the main menu to find presentations, animations and shaders.",
+        );
         ui.label("Drag with two fingers or hold Space and drag to pan. Pinch to zoom.");
     }
     tutorial.clicked()

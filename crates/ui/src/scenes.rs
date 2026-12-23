@@ -23,7 +23,7 @@ pub(super) struct ScenePanel {
     query: String,
 }
 
-fn detail(item: &Entry, page: &Inventory) -> String {
+pub(super) fn detail(item: &Entry, page: &Inventory) -> String {
     if item.hidden {
         return "Hidden on the board".into();
     }

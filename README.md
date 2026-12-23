@@ -35,6 +35,7 @@ docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/e6qu/e6paint-web:v1.2.1
 | If you want to | Start here |
 | --- | --- |
 | Draw, present, share, or export | [Quickstart](docs/quickstart.md) · [Board guide](UX.md) · [Terminology](docs/terminology.md) |
+| Create or find presentations, animations and shaders | [Work area](UX.md#create-and-browse-the-work-area) · [Shape paint and rotation](UX.md#paint-and-rotate-a-shape) · [API commands](API.md#create-and-browse-the-work-area) |
 | Learn the editor | [Tutorial and board tour](https://e6qu.github.io/e6paint/#demo/tutorial) · [Animation and shader workshops](TUTORIAL.md) |
 | Install the editor or automate a board | [Release downloads](docs/releases.md) · [CLI and API](API.md) · [MCP guide](MCP.md) · [Agent skill](.agents/skills/e6paint/SKILL.md) |
 | Self-host or understand multiplayer | [Single-binary server](deploy/README.md#single-binary-server) · [Deployment](deploy/README.md) · [Netcode](DESIGN.md#9-collaboration) · [Security](SECURITY.md) |

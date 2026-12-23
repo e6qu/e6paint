@@ -121,6 +121,33 @@ pub enum BoardCommand {
     KeepDemoCopy {},
     /// Query projection status, open the browser display chooser or stop projecting. The user selects the device.
     Projection { action: ProjectionAction },
+    /// List this board's presentations, animations (including camera moves), fill and line shaders, gradients and timeline shaders.
+    WorkArea {},
+    /// Create a presentation with one blank slide. Returns deck and slide.
+    CreatePresentation {
+        name: Option<String>,
+        origin: Option<Point>,
+    },
+    /// Create a frame and an editable three-key animation. Returns its owner id for get_script.
+    CreateAnimation { name: Option<String> },
+    /// Create a shader on a new shape or append to id. Set line for outline paint. Supply source or gradient with ARGB endpoints.
+    CreateShader {
+        id: Option<Target>,
+        name: Option<String>,
+        #[serde(default)]
+        line: bool,
+        source: Option<String>,
+        gradient: Option<e6_editor::animation::gradient::Gradient>,
+    },
+    /// Convert a gradient layer into editable shader source without changing its pixels. Use work_area for zero-based operand and index.
+    ConvertToShader {
+        id: Target,
+        #[serde(default)]
+        line: bool,
+        #[serde(default)]
+        operand: Vec<usize>,
+        index: usize,
+    },
     /// Inspect every scene, click target, entry action, script and broken link on the page.
     Scenes {},
     /// Open, practice or inspect an animation lesson on a separate canvas.
@@ -391,6 +418,7 @@ impl BoardApi {
         let chrome = &self.chrome;
         json!({
             "room": room, "title": self.doc.title(), "elements": elements,
+            "rotation_owner":self.gesture.rotate.filter(|id|self.selection.len()==1 && self.selection.contains(*id)),
             "selection": self.selection.iter().collect::<Vec<_>>(),
             "tool": self.gesture.tool, "editing": self.editing,
             "panel": chrome.panel, "search":chrome.search, "template_search":chrome.template_search, "sketch": self.doc.sketch(),
@@ -456,6 +484,7 @@ impl BoardApi {
                     | RehearseAppearance { .. }
                     | Projection { .. }
                     | Scenes {}
+                    | WorkArea {}
                     | Tutorial { .. }
                     | Presentations {}
                     | Deck {
@@ -479,6 +508,7 @@ impl BoardApi {
                                 DrawerTab::Help
                                     | DrawerTab::Comments
                                     | DrawerTab::Layers
+                                    | DrawerTab::WorkArea
                                     | DrawerTab::Scenes
                                     | DrawerTab::Presentations
                             )
@@ -668,6 +698,32 @@ impl BoardApi {
                 return Ok(json!({"projection":projection::state()}));
             }
             Tutorial { action } => return self.tutorial(action),
+            WorkArea {} => return Ok(self.work_area()),
+            CreatePresentation { name, origin } => {
+                return self.edit_deck(e6_editor::decks::Action::Create { name, origin });
+            }
+            CreateAnimation { name } => return self.create_animation(name),
+            CreateShader {
+                id,
+                name,
+                line,
+                source,
+                gradient,
+            } => {
+                return self.create_shader(
+                    id.map(|i| i.resolve(self)).transpose()?,
+                    name,
+                    line,
+                    source,
+                    gradient,
+                );
+            }
+            ConvertToShader {
+                id,
+                line,
+                operand,
+                index,
+            } => return self.convert_gradient(id.resolve(self)?, line, &operand, index),
             Presentations {} => return Ok(json!({"presentations":self.decks()})),
             Deck { action } => return self.edit_deck(action),
             Scenes {} => {
@@ -1062,7 +1118,7 @@ impl BoardApi {
                     && events.iter().any(|e| matches!(e, Release { .. }))
                 {
                     self.gesture.draft = None;
-                    return Err("Shape has no fill or outline. Open Drawing style to restore the outline or choose a fill.".into());
+                    return Err("Shape has no fill or outline. Open Line style to restore the outline or choose a fill.".into());
                 }
                 // Project the whole batch against the camera at press time.
                 let camera = self.camera;

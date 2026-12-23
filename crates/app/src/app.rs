@@ -49,6 +49,7 @@ mod projection;
 mod story;
 mod templates;
 mod tutorial;
+mod work;
 pub use api::{
     BoardCommand, ExportFormat, ExportScope, Navigation, PresentationEditor, ProjectionAction,
     Target,
@@ -1465,9 +1466,13 @@ impl BoardApi {
                     self.fail(message);
                 }
             }
-            HudCommand::EditFill(id) => {
+            HudCommand::EditFill(id) | HudCommand::EditLinePaint(id) => {
                 if let Err(message) = self.open_fill(id) {
                     self.fail(message);
+                } else if matches!(command, HudCommand::EditLinePaint(_))
+                    && let Some(editor) = &mut self.fill_editor
+                {
+                    editor.line_tab();
                 }
             }
             HudCommand::CombineShapes(operation) => {
@@ -1673,7 +1678,7 @@ impl BoardApi {
                         && viewport.width >= 620. * self.pixels_per_point;
                     let space = if matches!(
                         self.chrome.panel,
-                        Some(DrawerTab::Scenes | DrawerTab::Presentations)
+                        Some(DrawerTab::Scenes | DrawerTab::Presentations | DrawerTab::WorkArea)
                     ) && viewport.width >= 700. * self.pixels_per_point
                     {
                         Size::new(
@@ -3914,6 +3919,10 @@ impl BoardApi {
     /// this only performs the mutation and surfaces errors.
     fn apply_command(&mut self, command: e6_editor::gesture::Command) {
         match command {
+            gesture::Command::SetRotation { id, angle } => match self.doc.set_rotation(id, angle) {
+                Ok(()) => self.dirty = true,
+                Err(err) => self.fail(format!("rotate failed: {err}")),
+            },
             gesture::Command::Remove(id) => {
                 if let Err(err) = self.doc.remove_element(id) {
                     self.fail(format!("erase failed: {err}"));
@@ -4487,11 +4496,19 @@ impl BoardApi {
         let selected = elements
             .iter()
             .filter(|element| !element.hidden && self.selection.contains(element.id));
+        let rotating = self
+            .gesture
+            .rotate
+            .is_some_and(|id| self.selection.len() == 1 && self.selection.contains(id));
         let frame = resize::ResizeFrame::from_members(selected.clone());
         let accent = e6_ui::ACCENT;
         let selection_stroke = egui::Stroke::new(1.5, accent);
         if let Some(resizing) = &self.gesture.resize {
-            ui.ctx().set_cursor_icon(resize_cursor(resizing.handle));
+            ui.ctx().set_cursor_icon(if rotating {
+                egui::CursorIcon::Grabbing
+            } else {
+                resize_cursor(resizing.handle)
+            });
         } else if let Some(pos) = hover
             && self.gesture.tool == Tool::Select
             && self.gesture.drag.is_none()
@@ -4505,7 +4522,11 @@ impl BoardApi {
                     gesture::GRAB_PX * viewport.pixels_per_point / self.camera.zoom,
                 )
             }) {
-                ui.ctx().set_cursor_icon(resize_cursor(handle));
+                ui.ctx().set_cursor_icon(if rotating {
+                    egui::CursorIcon::Grab
+                } else {
+                    resize_cursor(handle)
+                });
             } else if let Some(element) =
                 gesture::topmost_at_zoom(elements, world, self.camera.zoom / self.pixels_per_point)
                 && !self.selection.contains(element.id)
@@ -4581,6 +4602,9 @@ impl BoardApi {
             }
             let handle =
                 project(frame.to_world(resize::handle_point(resizing.handle, frame.bounds)));
+            if rotating {
+                dimensions = format!("{:.1}°", frame.rotation.to_degrees());
+            }
             e6_ui::size_badge(&painter, viewport.rect, handle, &dimensions);
         }
         for element in selected {
@@ -4627,6 +4651,9 @@ impl BoardApi {
                         painter.circle(pos, if active { 7. } else { 5. }, white, selection_stroke);
                     }
                 };
+                if rotating {
+                    continue;
+                }
                 if element.is_node() {
                     for side in Side::ALL {
                         if let Some(handle) = e6_editor::connection::handle(
@@ -4659,6 +4686,15 @@ impl BoardApi {
             for point in frame.handle_points() {
                 let pos = project(point);
                 let active = hover.is_some_and(|p| p.distance(pos) < gesture::GRAB_PX);
+                if rotating {
+                    painter.circle(
+                        pos,
+                        if active { 7. } else { 5. },
+                        accent,
+                        egui::Stroke::new(1.5, egui::Color32::WHITE),
+                    );
+                    continue;
+                }
                 let handle = egui::Rect::from_center_size(
                     pos,
                     egui::Vec2::splat(if active { 11. } else { 8. }),
@@ -5218,7 +5254,10 @@ impl BoardApi {
         // this pass. Its remaining text events still belong to that field.
         let was_busy =
             self.chrome.keyboard_busy() || (self.editing.is_none() && ui.ctx().text_edit_focused());
-        if self.chrome.panel == Some(DrawerTab::Presentations) {
+        if matches!(
+            self.chrome.panel,
+            Some(DrawerTab::Presentations | DrawerTab::WorkArea)
+        ) {
             self.chrome.decks = self.decks();
         }
         let motion_owner = self.chrome.button_editor.as_ref().map(|(id, _)| *id);
@@ -5235,6 +5274,7 @@ impl BoardApi {
                 elements: &elements,
                 selection: &self.selection,
                 selection_rect,
+                rotation_owner: self.gesture.rotate,
                 people: &people,
                 local_name,
                 role,
@@ -5314,6 +5354,14 @@ impl BoardApi {
             });
         }
         self.run_hud_command(command);
+        if let Some(action) = self.chrome.work_action.take() {
+            if let Err(message) = self.run_work_action(action) {
+                self.fail(message);
+            }
+            ui.ctx().request_repaint();
+            self.paint(renderer, ui, viewport, &elements, None);
+            return;
+        }
         if self.draw_fill_editor(ui.ctx(), &elements) {
             self.paint(renderer, ui, viewport, &elements, None);
             return;
@@ -5355,7 +5403,7 @@ impl BoardApi {
         if response.drag_started() || response.clicked() {
             let tracking = matches!(
                 self.chrome.panel,
-                Some(DrawerTab::Scenes | DrawerTab::Presentations)
+                Some(DrawerTab::Scenes | DrawerTab::Presentations | DrawerTab::WorkArea)
             ) && viewport.rect.width() >= 700.;
             if !tracking && !matches!(self.chrome.panel, Some(DrawerTab::Code | DrawerTab::Layers))
             {

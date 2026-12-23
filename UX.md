@@ -21,6 +21,7 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 | Left | Select, draw, erase, add objects or frames, leave comments and undo. Open More tools for image upload and diagram code. |
 | Top center | Browse Templates on wide screens. Select an object to change its style, label, order, grouping or actions. |
 | Top right | Open Help, Presentations or Scenes, present, project, start a timer, view comments and participants, share or change theme. **Trash** opens the local-data confirmation. |
+| Bottom left | **+ Create & browse** opens the work area for presentations, animations and shaders. |
 | Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
 Open **AI** for CLI and MCP downloads and copyable setup commands for Codex,
@@ -45,7 +46,47 @@ its path. The bottom arrows move between slides and the house returns to the
 board. On an animated slide, use the top bar to pause, resume or scrub. Pinch
 to pause for a closer look. Resume to follow the scripted camera again.
 
+## Create and browse the work area
+
+Choose **+ Create & browse** at the bottom left, **+ Create** on a phone,
+or **Main menu → Work area** in landscape. Viewers can browse and play saved
+work. Editors can also start from a blank board.
+
+| Choose | What opens | What to try |
+| --- | --- | --- |
+| **+ Presentation** | A blank slide in Presentations | Rename the deck, add a second slide, then press Play. |
+| **+ Animation** | A new frame with a moving circle | Scrub the timeline, move the middle key and choose **Save animation**. |
+| **+ Shader** | A new rectangle with a shader | Change the formula, preview at a different time and choose **Save fill**. |
+
+Creation adds the starter immediately. Closing the editor leaves the starter
+on the board. Undo removes it. To paint existing artwork, select a shape and
+choose **Add shader to selected shape**.
+
+Use **All**, **Presentations**, **Animations** or **Shaders** and search by
+name or object reference. Choose a name to locate it, **Open** to arrange a
+deck, or **Edit** to change an action or a particular paint layer. A timeline
+shader also appears under its owning animation. Hidden objects stay in the
+list. Show them in **Frames and layers** to visit them.
+
 ## Draw and connect
+
+### Paint and rotate a shape
+
+The shape toolbar has four controls. **Fill color** paints the interior.
+**Fill style** selects a pattern or shading. **Line color** paints the
+outline. **Line style** controls its width and dash pattern. Choose them
+before drawing to set defaults or after selecting to change existing work.
+
+For a custom gradient, select a shape, open **Fill style** or **Line style**
+and choose **Gradients & shaders…**. Choose **+ Gradient**, pick a direction
+and two endpoint colors, then **Save fill**. Use **Convert to shader** to
+edit the equivalent formula. Set a positive line width to see line effects.
+An opaque shader can cover the base color. Disable the layer to see the base.
+
+Click a single ungrouped shape to select it. Click it again to switch from
+square resize handles to round rotation handles. Drag any round handle,
+holding Shift to snap to 15° increments, or use the rotation buttons.
+Click the shape once more to return to resizing.
 
 ### Combine shapes and paint the result
 
@@ -55,7 +96,7 @@ or **Exclude (XOR)**. Subtract starts with the back shape and cuts it with
 the front shape. Use **Swap operands** to reverse it. Combine the result with
 another shape to nest operations.
 
-Select a shape and open **Fill shaders…** from its fill color picker or
+Select a shape and open **Fill shaders…** from
 **Arrange**. In a compound, choose an operand to edit its geometry, fill
 and outline, or choose **Compound fill** to paint over the whole result.
 Turn off **Show operand paint** to keep an operand's geometry as a stencil.
@@ -88,7 +129,7 @@ Choose **Edit saved fill** to carry the current draft to the board, then
 
 ## Format text and lines
 
-Double-click an object or select it and press Enter or F2 to edit its label.
+Select an object and press Enter or F2 to edit its label. You can also use the text button or double-click a note or text box.
 This also works for lines. Press Shift + Enter for a new line in a note.
 Use Enter before typing a label that starts with a tool shortcut.
 
@@ -99,7 +140,7 @@ Resizing objects scales their text. Select several notes to format them together
 
 Choose a fill, pattern, stroke width, opacity and line style in the selection
 toolbar. New objects remember your choices. If a shape disappears because
-both fill and outline are hidden, choose **Drawing style → Restore outline**.
+both fill and outline are hidden, choose **Line style → Restore outline**.
 **Reset drawing defaults** keeps your pins. The trash icon at the top
 right clears the local board, undo history, pins and drawing preferences
 after confirmation. Export any work you want to keep first.
@@ -388,7 +429,7 @@ Use Ctrl on Windows and Linux or Cmd on macOS for the shortcuts below.
 | Duplicate | Alt/Option + drag or Ctrl/Cmd + D |
 | Group or ungroup | Ctrl/Cmd + G or Ctrl/Cmd + Shift + G |
 | Rotate or reorder | R rotates 15°. Use `]` to bring to front and `[` to send to back. |
-| Edit a label | Enter, F2 or double-click. Escape finishes editing. |
+| Edit a label | Enter or F2. Escape finishes editing. |
 | Bold, italic or underline | Ctrl/Cmd + B, I or U |
 | Undo or redo | Ctrl/Cmd + Z or Ctrl/Cmd + Shift + Z |
 | Search | Ctrl/Cmd + F |

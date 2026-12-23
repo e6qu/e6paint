@@ -332,7 +332,12 @@ copies. Cues, timers and event-only scripts share the same bounded clock,
 and the transport publishes cue timestamps and the sampled caption to remote
 clients. The player draws captions in screen space above the transport.
 They do not receive camera transforms or become clickable board objects.
-Editable Boolean geometry and saved shader fill stacks live in an optional
+The work area derives decks, animation owners, compiled shader events and
+recursive paint paths from the current board. The inspector and command API
+use the same analysis. Starters create normal frames, tracks and shapes.
+No separate inventory is persisted.
+
+Editable Boolean geometry and saved fill and outline shader stacks live in an optional
 shape appearance record. A binary tree stores each operand's affine transform,
 form and paint in its parent's coordinates. Union, intersection, subtraction
 and symmetric difference share a geometry predicate for picking and sampling.
@@ -349,6 +354,13 @@ attachable geometry, the connector stays linked and reappears when the
 geometry returns. The read model derives endpoints after appearance edits,
 reloads and animation sampling. Expanding the sampling bounds preserves the
 authored label size.
+
+A visual gradient is a generated fragment program. A comment describes the
+two colors and direction. The editor offers visual controls only when the
+whole program matches the generator. Converting to code removes the comment.
+Line layers sample the outline color inside the patterned boundary mask,
+after fill composition. The display copy suppresses its vector outline while
+a sampled outline is active. Each stack counts toward the shared shape budget.
 
 The shader evaluator samples layers in order with the previous pixel as an
 optional input. Each layer has a 40 ms grid measured from its own start. The

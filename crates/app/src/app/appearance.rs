@@ -170,7 +170,7 @@ impl BoardApi {
             animation.code = None;
         }
         let saved = shape.appearance.as_deref().cloned().unwrap_or_default();
-        let mut editor = e6_ui::FillEditor::new(id, saved);
+        let mut editor = e6_ui::FillEditor::new(id, saved, shape.stroke_width);
         if let Some(rehearsal) = self.preview_fills.get(&id) {
             editor.draft.clone_from(rehearsal);
         }

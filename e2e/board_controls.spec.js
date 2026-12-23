@@ -225,9 +225,9 @@ test("the browser API and canvas share diagram edits, navigation and playback", 
   await page.mouse.click(37, 350);
   await expect.poll(async () => (await read()).tool).toBe("Rect");
   expect((await read()).panel).toBeNull();
-  await page.mouse.move(484, 91);
+  await page.mouse.move(308, 91);
   await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(484, 91);
+  await page.mouse.click(308, 91);
   await expect.poll(async () => (await read()).settings.form).toBe("Diamond");
   await page.mouse.move(400, 310);
   await page.mouse.down();
@@ -399,7 +399,7 @@ test("format a note while editing and present an editable diagram", async ({ pag
   await expect.poll(async () => (await getNote()).text).toBe("Release\nplan");
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read()).editing).toBeNull();
-  await page.mouse.click(552, 90);
+  await page.mouse.click(583, 90);
   await page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   ));
@@ -499,12 +499,12 @@ test("one-click tools place objects and a pinned arrow survives reload", async (
   await page.keyboard.press("Escape");
   await page.mouse.click(37, 350);
   await expect.poll(async () => (await read()).tool).toBe("Rect");
-  await page.mouse.move(790, 90);
+  await page.mouse.move(615, 90);
   await expect(canvas).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(790, 90);
+  await page.mouse.click(615, 90);
   await expect.poll(async () => (await read()).tool).toBe("Connector");
   const pins = async () => (await read()).settings.defaults.pins;
-  await page.mouse.click(989, 90);
+  await page.mouse.click(1164, 90);
   await expect.poll(pins).toEqual(["Arrow"]);
   await page.reload();
   await ready();
@@ -514,9 +514,9 @@ test("one-click tools place objects and a pinned arrow survives reload", async (
   expect(arrow.diagram.tips).toEqual(["None", "Arrow"]);
   await page.mouse.click(37, 370);
   await expect.poll(async () => (await read()).tool).toBe("Connector");
-  await page.mouse.move(989, 90);
+  await page.mouse.move(1164, 90);
   await expect(canvas).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(989, 90);
+  await page.mouse.click(1164, 90);
   await expect.poll(pins).toEqual([]);
 });
 
@@ -604,7 +604,7 @@ test("align text from the toolbar, preserve preferences and confirm a local rese
     throw new Error("Missing note text");
   });
   let last = -120;
-  for (const [x, align] of [[778, "Left"], [811, "Center"], [844, "Right"]]) {
+  for (const [x, align] of [[809, "Left"], [842, "Center"], [875, "Right"]]) {
     await click(x, 90);
     await expect.poll(alignment).toBe(align);
     const ink = await firstInk();
@@ -619,6 +619,11 @@ test("align text from the toolbar, preserve preferences and confirm a local rese
   await count(1);
   expect(await alignment()).toBe("Right");
   expect((await read()).settings).toMatchObject({ dark: true, pen: { width: 10 } });
+  const savedSize = () => page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    return (await (await root.getFileHandle("board.e6p")).getFile()).size;
+  });
+  const noteSize = await savedSize();
   await click(1094, 35);
   await page.keyboard.press("Escape");
   await count(1);
@@ -627,6 +632,8 @@ test("align text from the toolbar, preserve preferences and confirm a local rese
   await page.mouse.click(631, 462);
   await count(0);
   expect((await read()).settings).toMatchObject({ dark: false, pen: { width: 3 } });
+  // The live region updates before the asynchronous empty snapshot reaches disk.
+  await expect.poll(savedSize).toBeLessThan(noteSize);
   await page.reload();
   await count(0);
   expect((await read()).can_undo).toBe(false);

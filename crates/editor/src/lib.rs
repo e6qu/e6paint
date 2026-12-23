@@ -3,6 +3,8 @@
 //! [`gesture`] is the pure interaction state machine: pointer events in,
 //! board commands out. The shell adapts egui input to events and applies the
 //! commands to the document.
+//! Selected shapes switch between scaling and rotation on a stationary click.
+//! The animation sampler evaluates gradient and custom shaders on fills and lines.
 
 pub mod align;
 pub mod animation;

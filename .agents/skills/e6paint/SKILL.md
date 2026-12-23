@@ -14,6 +14,10 @@ board, connect to the host that owns it and confirm its title with `board_read`.
   to find named elements, `board_scenes` to inspect frames and links, and
   `board_presentations` to inspect decks. Use the returned `@name` references
   or element IDs in later calls.
+- Use `board_work_area` to find presentations, animations and shaders.
+  Start one with `board_create_presentation`, `board_create_animation` or
+  `board_create_shader`. For a gradient, pass its owner ID, layer index,
+  operand path and line flag to `board_convert_to_shader` to edit the source.
 - Build with `board_create`, `board_label`, and `board_connect`. Read each
   tool's input schema before composing fields. Use board coordinates for
   geometry and `board_hit_test` with `screen: true` for a point from a screenshot.

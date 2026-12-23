@@ -630,6 +630,7 @@ mod tests {
             0,
         );
         let mut appearance = Appearance {
+            line_layers: vec![],
             layers: vec![ShaderLayer {
                 name: "Needs blue".into(),
                 source: "return vec3(sqrt(input.b - 0.5), 0.0, 1.0);".into(),

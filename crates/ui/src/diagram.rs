@@ -3,7 +3,8 @@ use super::chrome::{glyph, rgb, swatches};
 use super::icons::Icon;
 use crate::{HudCommand, PEN_COLORS, PanelAction, PenSettings, STICKY_COLORS, TextChange, Tool};
 use e6_scene::{
-    Aabb, Diagram, Element, ElementKind, Form, LabelPosition, Pattern, Point, Route, Size, Tip,
+    Aabb, Diagram, Element, ElementId, ElementKind, Form, LabelPosition, Pattern, Point, Route,
+    Size, Tip,
 };
 use egui::{Color32, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
@@ -747,16 +748,19 @@ pub(super) fn ribbon(
     let Some(current) = Shortcut::current(chrome, active) else {
         return;
     };
-    let count = if width >= 820. {
+    let count = if width >= 900. {
         10
-    } else if width >= 600. {
+    } else if width >= 670. {
         5
-    } else if width >= 440. {
+    } else if width >= 550. {
         3
     } else {
         1
     };
-    for (form, _) in Form::ALL.into_iter().take(count) {
+    for (form, _) in Form::ALL
+        .into_iter()
+        .take(if width < 390. { 0 } else { count })
+    {
         Shortcut::Shape(form).button(ui, chrome, active, cmd, 34., false);
     }
     if count < Form::ALL.len() {
@@ -770,23 +774,28 @@ pub(super) fn ribbon(
     }
     ui.separator();
     for t in LINES {
-        if width >= 440. || matches!(t, Shortcut::Arrow | Shortcut::Line) {
+        if width >= 550. || (width >= 420. && matches!(t, Shortcut::Arrow | Shortcut::Line)) {
             t.button(ui, chrome, active, cmd, 34., false);
         }
     }
     ui.separator();
-    let style = tile(ui, "Drawing style", false, 34.);
-    stroke_preview(
-        ui,
-        style.rect.shrink(5.),
-        chrome.drawing.pattern,
-        Stroke::new(
-            chrome.drawing.pen.width.clamp(1.5, 4.),
-            rgb(chrome.drawing.pen.color),
-        ),
-    );
+    // Keep the tools and pin in place when switching from a shape to a line.
+    ui.add_enabled_ui(matches!(active, Tool::Rect | Tool::Ellipse), |ui| {
+        if let Some(c) = colors(ui, chrome.drawing.fill, false, true) {
+            chrome.drawing.fill = c;
+        }
+        fill_style(ui, &mut chrome.drawing.fill_style, None, cmd);
+    });
+    if let Some(c) = colors(ui, chrome.drawing.pen.color, true, false) {
+        chrome.drawing.pen.color = c;
+        chrome.drawing.borderless = false;
+        if chrome.drawing.pen.width == 0. {
+            chrome.drawing.pen.width = PenSettings::default().width;
+        }
+    }
+    let style = line_button(ui, chrome.drawing.pattern, chrome.drawing.pen);
     if matches!(active, Tool::Rect | Tool::Ellipse) && !chrome.drawing.shape_visible() {
-        let r = style.rect.shrink(5.);
+        let r = Rect::from_center_size(style.rect.left_center() + vec2(16., 0.), Vec2::splat(21.));
         ui.painter().line_segment(
             [r.left_bottom(), r.right_top()],
             Stroke::new(2., ui.visuals().error_fg_color),
@@ -798,9 +807,9 @@ pub(super) fn ribbon(
         if ui.selectable_label(sketch, "Sketch outlines").clicked() {
             *cmd = HudCommand::ToggleSketch;
         }
-        if width < 440. {
+        if width < 550. {
             ui.horizontal(|ui| {
-                for t in [Shortcut::Elbow, Shortcut::Curve] {
+                for t in LINES {
                     t.button(ui, chrome, active, cmd, 34., false);
                 }
             });
@@ -824,19 +833,130 @@ pub(super) fn ribbon(
     }
 }
 
-fn color_button(ui: &mut Ui, label: &str, color: u32) -> Response {
-    let b = tile(ui, label, false, 32.);
-    let c = b.rect.center();
-    if color >> 24 != 0 {
-        ui.painter().circle_filled(c, 9., rgb(color));
-    } else {
-        ui.painter().line_segment(
-            [c + vec2(-6., 6.), c + vec2(6., -6.)],
-            Stroke::new(1.5, Color32::RED),
+fn paint_button(ui: &mut Ui, label: &str) -> (Response, Rect) {
+    let wide = ui.ctx().content_rect().width() >= 1080.;
+    let (r, hit) = ui.allocate_exact_size(vec2(if wide { 94. } else { 32. }, 32.), Sense::click());
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let visuals = ui.style().interact(&hit);
+    ui.painter().rect_filled(r, 6., visuals.weak_bg_fill);
+    if hit.has_focus() {
+        ui.painter()
+            .rect_stroke(r, 6., visuals.fg_stroke, egui::StrokeKind::Inside);
+    }
+    if wide {
+        ui.painter().text(
+            r.left_center() + vec2(31., 0.),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(12.),
+            visuals.text_color(),
         );
     }
-    ui.painter()
-        .circle_stroke(c, 9., Stroke::new(1., Color32::from_black_alpha(90)));
+    (
+        hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(label),
+        Rect::from_center_size(r.left_center() + vec2(16., 0.), Vec2::splat(21.)),
+    )
+}
+
+fn color_button(ui: &mut Ui, label: &str, color: u32, line: bool) -> Response {
+    let (b, r) = paint_button(ui, label);
+    let p = ui.painter();
+    let edge = ui.visuals().weak_text_color();
+    p.circle_stroke(r.center(), 10., Stroke::new(1., edge));
+    if color >> 24 == 0 {
+        p.line_segment(
+            [
+                r.left_bottom() + vec2(3., -3.),
+                r.right_top() + vec2(-3., 3.),
+            ],
+            Stroke::new(1.7, Color32::RED),
+        );
+    } else if line {
+        p.circle_stroke(r.center(), 7.5, Stroke::new(4., rgb(color)));
+        p.circle_stroke(r.center(), 5., Stroke::new(1., edge));
+    } else {
+        p.circle_filled(r.center(), 9., rgb(color));
+    }
+    b
+}
+
+fn colors(ui: &mut Ui, current: u32, line: bool, clear: bool) -> Option<u32> {
+    let label = if line { "Line color" } else { "Fill color" };
+    let b = color_button(ui, label, current, line);
+    let mut picked = None;
+    style_popup(&b).show(|ui| {
+        ui.set_width(230.);
+        ui.strong(label);
+        for (name, palette) in [("Sticky", &STICKY_COLORS), ("Ink", &PEN_COLORS)] {
+            if let Some(c) = swatches(ui, name, current, palette) {
+                picked = Some(c);
+            }
+        }
+        if let Some(c) = custom_color(ui, current, true) {
+            picked = Some(c);
+        }
+        if ui.button("White").clicked() {
+            picked = Some(u32::MAX);
+        }
+        if clear && ui.button("No fill").clicked() {
+            picked = Some(0);
+        }
+    });
+    picked
+}
+
+fn fill_style(
+    ui: &mut Ui,
+    style: &mut e6_scene::FillStyle,
+    owner: Option<ElementId>,
+    cmd: &mut HudCommand,
+) {
+    let (b, r) = paint_button(ui, "Fill style");
+    let ink = ui.visuals().text_color();
+    ui.painter().rect_stroke(
+        r.shrink(1.),
+        3.,
+        Stroke::new(1.5, ink),
+        egui::StrokeKind::Inside,
+    );
+    for i in [5., 10., 15.] {
+        ui.painter().line_segment(
+            [
+                r.left_bottom() + vec2(2., -i),
+                r.left_bottom() + vec2(i, -2.),
+            ],
+            Stroke::new(1.3, ink),
+        );
+    }
+    style_popup(&b).show(|ui| {
+        ui.set_width(216.);
+        ui.strong("Fill style");
+        ui.horizontal_wrapped(|ui| {
+            for (value, label) in e6_scene::FillStyle::ALL {
+                ui.selectable_value(style, value, label);
+            }
+        });
+        if let Some(id) = owner
+            && ui.button("Gradients & shaders…").clicked()
+        {
+            *cmd = HudCommand::EditFill(id);
+            ui.close();
+        }
+    });
+}
+
+fn line_button(ui: &mut Ui, pattern: Pattern, pen: PenSettings) -> Response {
+    let (b, r) = paint_button(ui, "Line style");
+    stroke_preview(
+        ui,
+        r,
+        pattern,
+        Stroke::new(
+            pen.width.clamp(1.5, 4.),
+            super::chrome::preview_ink(ui, pen.color),
+        ),
+    );
     b
 }
 
@@ -865,7 +985,10 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
             ElementKind::Sticky | ElementKind::Frame | ElementKind::Comment
         )
     {
-        fill_button(ui, e, cmd, true);
+        fill_button(ui, e, cmd);
+    }
+    if shape {
+        fill_style(ui, &mut diagram.fill_style, Some(e.id), cmd);
     }
     if shape
         || matches!(
@@ -873,22 +996,24 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
             ElementKind::Stroke | ElementKind::Connector | ElementKind::Frame
         )
     {
-        let b = tile(ui, "Line style", false, 34.);
-        stroke_preview(
-            ui,
-            b.rect.shrink(5.),
-            diagram.pattern,
-            Stroke::new(
-                e.stroke_width.clamp(1.5, 4.),
-                super::chrome::preview_ink(ui, e.stroke_color),
-            ),
-        );
+        let mut pen = PenSettings {
+            color: e.stroke_color,
+            width: e.stroke_width,
+        };
+        if let Some(color) = colors(ui, e.stroke_color, true, false) {
+            *cmd = HudCommand::Outline(PenSettings {
+                color,
+                width: if pen.width == 0. {
+                    PenSettings::default().width
+                } else {
+                    pen.width
+                },
+            });
+        }
+        let b = line_button(ui, diagram.pattern, pen);
         style_popup(&b).show(|ui| {
             ui.set_width(230.);
-            let mut pen = PenSettings {
-                color: e.stroke_color,
-                width: e.stroke_width,
-            };
+            ui.strong("Line style");
             let original = pen;
             crate::pen_settings(ui, &mut pen);
             if let Some(c) = custom_color(ui, pen.color, true) {
@@ -912,6 +1037,15 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
                 });
             }
             pattern_options(ui, &mut diagram.pattern);
+            if shape
+                && ui
+                    .add_enabled(pen.width > 0., egui::Button::new("Gradients & shaders…"))
+                    .on_disabled_hover_text("Choose a line width first")
+                    .clicked()
+            {
+                *cmd = HudCommand::EditLinePaint(e.id);
+                ui.close();
+            }
             if shape && ui.button("No border").clicked() {
                 *cmd = HudCommand::Outline(PenSettings { width: 0., ..pen });
             }
@@ -980,47 +1114,11 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
     }
 }
 
-pub fn fill_button(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, single: bool) {
+pub fn fill_button(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
     let shape = matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse);
-    let b = color_button(ui, "Fill color", e.color);
-    style_popup(&b).show(|ui| {
-        ui.set_width(230.);
-        ui.strong("Fill");
-        if shape && single {
-            use e6_scene::FillStyle;
-            ui.horizontal_wrapped(|ui| {
-                for (style, name) in FillStyle::ALL {
-                    if ui
-                        .selectable_label(e.diagram.fill_style == style, name)
-                        .clicked()
-                    {
-                        *cmd = HudCommand::Diagram(Diagram {
-                            fill_style: style,
-                            ..e.diagram
-                        });
-                    }
-                }
-            });
-            if ui.button("Fill shaders…").clicked() {
-                *cmd = HudCommand::EditFill(e.id);
-                ui.close();
-            }
-        }
-        for (name, palette) in [("Sticky", &STICKY_COLORS), ("Ink", &PEN_COLORS)] {
-            if let Some(c) = swatches(ui, name, e.color, palette) {
-                *cmd = HudCommand::Panel(PanelAction::SetColor(c));
-            }
-        }
-        if let Some(c) = custom_color(ui, e.color, true) {
-            *cmd = HudCommand::Panel(PanelAction::SetColor(c));
-        }
-        if ui.button("White").clicked() {
-            *cmd = HudCommand::Panel(PanelAction::SetColor(0xFFFF_FFFF));
-        }
-        if (shape || e.kind == ElementKind::Frame) && ui.button("No fill").clicked() {
-            *cmd = HudCommand::Panel(PanelAction::SetColor(0));
-        }
-    });
+    if let Some(c) = colors(ui, e.color, false, shape || e.kind == ElementKind::Frame) {
+        *cmd = HudCommand::Panel(PanelAction::SetColor(c));
+    }
 }
 
 pub fn starters(ui: &mut Ui) -> Option<e6_editor::templates::Template> {

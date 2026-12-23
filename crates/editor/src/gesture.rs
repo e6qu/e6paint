@@ -66,6 +66,7 @@ pub struct GestureState {
     pub tool: Tool,
     pub drag: Option<Drag>,
     pub resize: Option<ResizeGesture>,
+    pub rotate: Option<ElementId>,
     pub marquee: Option<Marquee>,
     pub draft: Option<Draft>,
     /// Raw press for placement, or the last unsnapped sample for a selection drag.
@@ -87,6 +88,7 @@ pub struct Drag {
 #[derive(Debug, Clone)]
 pub struct ResizeGesture {
     pub handle: resize::ResizeHandle,
+    pub start_angle: Option<f32>,
     pub uniform: bool,
     pub original: Aabb,
     pub rotation: f32,
@@ -133,6 +135,10 @@ pub enum Draft {
 /// A pure mutation the shell applies to the document or selection.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    SetRotation {
+        id: ElementId,
+        angle: f32,
+    },
     Translate {
         id: ElementId,
         dx: f32,
@@ -203,7 +209,14 @@ pub fn step(
     if matches!(state.draft, Some(Draft::Connector { .. })) {
         return crate::connection::step(state, elements, view, event);
     }
+    if state
+        .rotate
+        .is_some_and(|id| selection.len() != 1 || !selection.contains(id))
+    {
+        state.rotate = None;
+    }
     if state.tool == Tool::Select
+        && state.rotate.is_none()
         && let Some(commands) =
             crate::connection::start_handle(state, elements, selection, view, event)
     {
@@ -226,6 +239,7 @@ pub fn step(
 /// clear the selection.
 pub fn cancel(state: &mut GestureState) -> Vec<Command> {
     state.press = None;
+    state.rotate = None;
     state.guides_x.clear();
     state.guides_y.clear();
     if state.drag.take().is_some() || state.resize.take().is_some() {
@@ -405,6 +419,18 @@ fn snapped_delta(
     (snap.dx, snap.dy, snap.guides_x, snap.guides_y)
 }
 
+fn toggle_rotation(state: &mut GestureState, e: &Element) {
+    state.rotate = (state.rotate != Some(e.id)).then_some(e.id);
+}
+
+fn rotatable(e: &Element) -> bool {
+    matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse) && e.group.is_none()
+}
+
+fn angle(center: Point, at: Point) -> f32 {
+    (at.y - center.y).atan2(at.x - center.x)
+}
+
 fn select_step(
     state: &mut GestureState,
     elements: &[Element],
@@ -415,6 +441,10 @@ fn select_step(
     let mut commands = Vec::new();
     match event {
         PointerEvent::DoubleClick { at } => match topmost_at_zoom(elements, at, view.zoom) {
+            Some(element) if rotatable(element) && !view.shift => {
+                toggle_rotation(state, element);
+                commands.push(Command::Select(vec![element.id]));
+            }
             Some(element) if element.can_label() => {
                 commands.push(Command::Select(vec![element.id]));
                 commands.push(Command::BeginEditing(element.id));
@@ -438,6 +468,28 @@ fn select_step(
                 state.press = Some(at);
             }
             if let Some(resize) = state.resize.as_ref() {
+                if let Some(start) = resize.start_angle {
+                    let center = resize.original.center();
+                    if at != center
+                        && let Some((id, _)) = resize.members.first()
+                        && selection.len() == 1
+                        && selection.contains(*id)
+                        && elements
+                            .iter()
+                            .any(|e| e.id == *id && !e.locked && !e.hidden)
+                    {
+                        let mut rotation = resize.rotation + angle(center, at) - start;
+                        if view.shift {
+                            let step = 15_f32.to_radians();
+                            rotation = (rotation / step).round() * step;
+                        }
+                        commands.push(Command::SetRotation {
+                            id: *id,
+                            angle: rotation,
+                        });
+                    }
+                    return commands;
+                }
                 let at = Point::new(at.x - resize.grab_offset.x, at.y - resize.grab_offset.y);
                 let mut target = if resize.rotation == 0. {
                     resize::resize_bounds(resize.original, resize.handle, at)
@@ -544,14 +596,26 @@ fn select_step(
             // clicked, never drag_started): select what is under the pointer.
             if state.drag.is_none() && state.resize.is_none() && state.marquee.is_none() {
                 match topmost_at_zoom(elements, at, view.zoom) {
+                    Some(e)
+                        if !view.shift
+                            && rotatable(e)
+                            && selection.len() == 1
+                            && selection.contains(e.id) =>
+                    {
+                        toggle_rotation(state, e)
+                    }
                     Some(element) => {
+                        state.rotate = None;
                         if view.shift {
                             commands.push(Command::ToggleSelect(element.id));
                         } else {
                             commands.push(Command::Select(group_members(elements, element.id)));
                         }
                     }
-                    None => commands.push(Command::ClearSelection),
+                    None => {
+                        state.rotate = None;
+                        commands.push(Command::ClearSelection);
+                    }
                 }
                 return commands;
             }
@@ -597,6 +661,7 @@ fn select_press(
         let handle_point = frame.to_world(resize::handle_point(handle, frame.bounds));
         state.resize = Some(ResizeGesture {
             handle,
+            start_angle: state.rotate.map(|_| angle(frame.bounds.center(), at)),
             original: frame.bounds,
             uniform: frame.uniform,
             rotation: frame.rotation,
