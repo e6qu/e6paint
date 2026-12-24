@@ -1,4 +1,4 @@
-import Outbox
+import RoomSync
 
 open Outbox
 
@@ -10,9 +10,9 @@ def main : IO Unit := do
       ("Retry", [Record.First, .Later], [.First, .Later], some 2),
       ("FirstConfirmed", [Record.Later], [], none)] do
     for (event, echoed) in events do
-      let matching := id == some echoed
-      let deleted := pending.filter (deletable captured matching)
-      let after := pending.filter (fun record => !deletable captured matching record)
+      let remove := RoomSync.prunable 0 (id.map (fun n => (n, n))) echoed captured
+      let deleted := pending.filter (remove)
+      let after := pending.filter (fun record => !remove record)
       let gate := if after.length = 2 then "Both" else if after.isEmpty then "None" else "Later"
       let effect := if deleted.length = 2 then "PruneBoth"
                     else if deleted.isEmpty then "Keep" else "PruneFirst"

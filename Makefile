@@ -38,7 +38,8 @@ run-web:
 check: fmt-check lint test
 
 formal:
-	python3 formal/check.py
+	python3 -B formal/test_guard.py
+	python3 -B formal/check.py
 
 clean:
 	cargo clean

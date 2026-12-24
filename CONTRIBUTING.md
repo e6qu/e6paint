@@ -184,17 +184,22 @@ reopens that session for saving.
 
 The [collaboration architecture](DESIGN.md#9-collaboration) shows the runtime
 queues. The [formal runner](formal/check.py) links finite policy decisions to
-compiled Rust, and exercises storage models separately.
+compiled Rust. A shared room model then exercises those decisions against the
+same journal transitions used for storage checks.
 
 ```mermaid
 flowchart TD
     accTitle: Formal checks and implementation evidence
-    accDescr: The runner compares decisions from audited Lean policies with compiled Rust, then gives the Rust decisions to TLC. Separate models and host tests cover storage and real I/O.
+    accDescr: The runner compares decisions from audited Lean policies with compiled Rust, then gives the Rust decisions to TLC. A client and journal share a trace. Host tests exercise real storage and sockets.
     Lean["Lean policy and theorem audit"] --> Match["Compare finite decisions"]
     Rust["Compiled production Rust policy"] --> Match
     Match --> Emit["Export Rust transition table"]
     Emit --> TLC["TLC traces and violation checks"]
-    Models["Separate storage models"] --> TLC
+    Emit --> Session["RoomSync"]
+    Journal["RoomJournal"] --> Session
+    Session --> TLC
+    Journal --> TLC
+    Storage["Pinned replay and checkpoint jobs"] --> TLC
     Host["Production relay and browser"] --> IO["WebSocket, SQLite, and IndexedDB tests"]
 ```
 
@@ -205,6 +210,7 @@ flowchart TD
 | Browser outbox | [Record and leave policies](crates/collab/src/outbox.rs), [host handoff](crates/app/src/room_outbox.rs), [IndexedDB adapter](crates/app/src/room_outbox.js) | [Lean](formal/lean/Outbox.lean), [Rust probe](formal/outbox_probe.rs), [TLA+](formal/tla/Outbox.tla). Deletion uses the keys captured at send time, even when another edit arrives before the receipt. |
 | Delivery | [Interruption policy](crates/relay/src/delivery.rs), [socket writer](crates/relay/src/outbound.rs) | [Lean](formal/lean/Delivery.lean), [Rust probe](formal/delivery_probe.rs), [TLA+](formal/tla/Delivery.tla). Edit gaps require a new snapshot. Cursor gaps can be skipped. |
 | Room access | [Role policy](crates/relay/src/access.rs) after credential lookup in [store.rs](crates/relay/src/store.rs) | [Lean](formal/lean/RoomAccess.lean), [Rust probe](formal/access_probe.rs), [TLA+](formal/tla/RoomAccess.tla). Mutations allow viewer writes, admin-to-admin invitations, or sharing owner credentials. Each must fail. |
+| Receipt across reconnect | `flush_sync`, `retry_room` and `TAG_COMMITTED` in [app.rs](crates/app/src/app.rs) | [Lean composition](formal/lean/RoomSync.lean), [TLA+ session](formal/tla/RoomSync.tla), [Rust retry regression](crates/collab/tests/room_sync.rs). Send IDs remain distinct from journal positions even when a rejected or interrupted first write leaves the retry at position one. |
 | Durable publication | `accept` in [room.rs](crates/relay/src/room.rs), then `run_connection` in [lib.rs](crates/relay/src/lib.rs) for the wire receipt | [TLA+ room journal](formal/tla/RoomJournal.tla) keeps disk state separate from reply stages and network delivery. TLC rejects publication or receipt before commit and pruning before a replacement checkpoint. |
 | Pinned replay and joins | `read_view` and `replay` in [store.rs](crates/relay/src/store.rs), snapshot cache in [room.rs](crates/relay/src/room.rs) | [TLA+ relay storage](formal/tla/RelayStorage.tla) rejects a split read and a join using a stale cache. SQLite tests read across a concurrent checkpoint and writes to another room. |
 | Checkpoint prefix | `start_checkpoint` in [room.rs](crates/relay/src/room.rs), `checkpoint_source` and `checkpoint` in [store.rs](crates/relay/src/store.rs) | [TLA+ checkpoint prefixes](formal/tla/CheckpointPrefix.tla) tests writes during preparation, stale jobs, and encoding or pruning past the captured sequence. |
@@ -221,15 +227,51 @@ Run the matching production tests when changing these boundaries.
   checks reserved capacity at the minimum pool size. Acquire the narrowest
   permit first so waiting checkpoint jobs leave shared capacity available.
 
+#### Review a formal change
+
+Start from an observable failure and trace its path through production. For
+example, after a retry, an old receipt must leave the new capture intact.
+Read the theorem **and its definitions** before looking at the proof. Check
+that its premises can hold on a real input. A proof of a weaker statement
+can pass every kernel check. The [Lean validation guide](https://lean-lang.org/doc/reference/latest/ValidatingProofs/)
+and [benchmark audit](https://arxiv.org/abs/2606.29493) explain this distinction.
+
+- The [reviewed inventory](formal/guard.py) lists the required theorem names,
+  decision counts, model bounds and invariants. Each Lean theorem needs a
+  separate type check and a dependency audit. The runner replays compiled
+  declarations using the pinned toolchain's `leanchecker` and independently
+  checks transitive dependencies against an allowlist of just `propext`.
+  It compiles two bad versions of a receipt theorem. The audit must reject
+  both the custom axiom and the extra premise that assumes the conclusion.
+  Avoid [native proof shortcuts](https://lean-lang.org/doc/reference/latest/Axioms)
+  and changes to the elaborator or kernel settings.
+- Inspect the reachable state graph and the traces. [TLC state constraints](https://dl.tlapl.us/tlatoolbox/doc/model/spec-options-page.html)
+  can discard entire behaviors. The runner rejects unreviewed configuration
+  directives and requires completed exploration with a minimum state count
+  for each model. It then deliberately asks TLC
+  to disprove claims that risky states are unreachable. Each injected fault
+  must produce the named violation with a multi-state trace. A syntax error,
+  a crash or a failure at initialization fails the check.
+- Treat changes to an audit, the runner, workflow, bounds, guards or expected
+  failures as specification changes. Review those diffs independently from
+  generated proofs. A contributor able to replace both the checks and the
+  implementation can also remove safeguards. The source checks detect common
+  shortcuts and cannot establish the intent of arbitrary code.
+
 #### Assumptions and limits
 
-- Lean audits check each theorem's statement and transitive axiom dependencies.
-  The allowlist is empty or limited to `propext`. The runner replaces a receipt
-  proof with an axiom and requires the audit to reject it.
-- Rust probes exhaust the finite policy tables for recovery, handshake,
-  receipt, outbox, delivery, and room access. TLC checks event orderings and
-  rejects injected policy violations. These checks cover the policy decisions.
-  Host tests exercise how Rust and JavaScript classify outcomes and apply effects.
+- The six component probes exercise finite Rust decisions. The composed
+  Lean probe checks all 16 combinations of role, lane and interruption against
+  the compiled access, session and delivery tables. The outbox probe uses
+  the receipt transition to decide whether to release captured keys.
+- RoomSync bounds one tracked client to two sends and two journal entries.
+  A second edit follows the first capture. A retry sends both keys after
+  reconnect. TLC must reach a stale receipt during retry, a later edit left
+  behind by a valid receipt and a checkpointed retry after a staged crash.
+  Interruptions are inputs. Queue overflow is explored in Delivery. The
+  Rust test adds a third edit during retry and exercises the leave warning.
+  The host wiring, transaction boundaries and event classification still
+  need browser and relay tests.
 - The journal and replay models track one room and three edits. The checkpoint
   model tracks four edits and includes overlapping jobs. The delivery model
   uses a two-entry queue and four edits. The storage models assume atomic SQLite
