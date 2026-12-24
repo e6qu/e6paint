@@ -290,7 +290,7 @@ test("standalone Merge joins three selected shapes including a paper sticker", a
   }
   await send(page, { op: "select", ids });
   await expect.poll(async () => (await read(page)).selection).toEqual(ids);
-  await waitForFrame(page);
+  await expect.poll(() => pixel(page, 61, 805)).toEqual([83, 70, 215, 255]);
   await page.mouse.click(75, 805, { delay: 50 }); // Merge beside Work area
   await waitForFrame(page);
   await page.mouse.click(83, 758, { delay: 50 }); // Union
@@ -318,10 +318,12 @@ test("Split disconnected pieces keeps the merged object selected on undo", async
   await send(page, { op: "toolbar", command: { MergeShapes: "union" } });
   const merged = (await read(page)).elements[0];
   expect(merged.appearance.contours).toHaveLength(3);
-  await page.mouse.click(540, 620);
-  await page.mouse.click(1050, 360);
+  await expect.poll(() => pixel(page, 403, 91)).toEqual([133, 201, 246, 255]);
+  await page.mouse.click(540, 620, { delay: 50 });
+  await expect.poll(async () => (await read(page)).selection).toEqual([]);
+  await page.mouse.click(1050, 360, { delay: 50 });
   await expect.poll(async () => (await read(page)).selection).toEqual([merged.id]);
-  await waitForFrame(page);
+  await expect.poll(() => pixel(page, 403, 91)).toEqual([133, 201, 246, 255]);
   await page.mouse.click(368, 91, { delay: 50 }); // Split disconnected pieces
   await expect.poll(async () => (await read(page)).selection.length).toBe(3);
   const parts = (await read(page)).elements;
