@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { collector, waitPainted, waitForFrame, modKey } = require("./helpers");
+const { collector, waitPainted, waitForFrame, modKey, pixel } = require("./helpers");
 
 test.use({
   viewport: { width: 1360, height: 840 },
@@ -35,17 +35,6 @@ async function click(page, x, y) {
   await page.mouse.click(x, y, { delay: 50 });
   await read(page);
   await waitForFrame(page);
-}
-
-async function pixel(page, x, y) {
-  const sample = await page.screenshot();
-  return page.evaluate(async ({ base64, x, y }) => {
-    const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
-    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
-    ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
-    bitmap.close();
-    return [...ctx.getImageData(0, 0, 1, 1).data];
-  }, { base64: sample.toString("base64"), x, y });
 }
 
 test("edit the sun on the stage, then save an expression without expanding it", async ({ page }) => {
