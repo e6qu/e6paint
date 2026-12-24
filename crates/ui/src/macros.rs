@@ -36,7 +36,7 @@ impl Editor {
             let at = if narrow {
                 vec2(12., -66.)
             } else {
-                vec2(164., -12.)
+                vec2(110., -12.)
             };
             bar(ctx, "macro controls", Align2::LEFT_BOTTOM, at, |ui| {
                 let label = if self.recording {
@@ -44,15 +44,15 @@ impl Editor {
                 } else {
                     "Macros".into()
                 };
-                let mut button =
-                    Button::new(RichText::new(label).strong()).min_size(vec2(78., 34.));
-                if self.recording {
-                    button = button.fill(ui.visuals().error_fg_color);
-                }
-                if ui
-                    .add(button)
-                    .on_hover_text("Record board actions and edit the generated code")
-                    .clicked()
+                if super::chrome::glyph(
+                    ui,
+                    super::icons::Icon::Macro(self.recording),
+                    &label,
+                    self.recording,
+                    36.,
+                )
+                .on_hover_text("Record board actions and edit the generated code")
+                .clicked()
                 {
                     self.action = Some(if self.recording {
                         Action::Stop

@@ -437,7 +437,9 @@ impl BoardApi {
         let chrome = &self.chrome;
         json!({
             "room": room, "title": self.doc.title(), "elements": elements,
-            "rotation_owner":self.gesture.rotate.filter(|id|self.selection.len()==1 && self.selection.contains(*id)),
+            "rotation_owner":self.gesture.rotation_owner(&self.selection),
+            "selection_pivot":self.gesture.rotation_owner(&self.selection).and(self.gesture.multi_rotation.as_ref()).map(|m|m.pivot),
+            "selection_angle":self.gesture.rotation_owner(&self.selection).and(self.gesture.multi_rotation.as_ref()).map(|m|m.angle),
             "selection": self.selection.iter().collect::<Vec<_>>(),
             "tool": self.gesture.tool, "editing": self.editing,
             "panel": chrome.panel, "search":chrome.search, "template_search":chrome.template_search, "sketch": self.doc.sketch(),
@@ -1121,6 +1123,8 @@ impl BoardApi {
                     command,
                     H::Delete
                         | H::Rotate(_)
+                        | H::FlipHorizontal
+                        | H::FlipVertical
                         | H::Outline(_)
                         | H::FillColor(_)
                         | H::LineColor(_)

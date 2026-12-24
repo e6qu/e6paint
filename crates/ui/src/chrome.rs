@@ -165,11 +165,8 @@ pub(super) fn glyph(ui: &mut Ui, icon: Icon, label: &str, active: bool, side: f3
     glyph_with_sense(ui, icon, label, active, side, Sense::click())
 }
 
-fn trash_button(ui: &mut Ui, side: f32, labelled: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(if labelled { 72. } else { side }, side),
-        Sense::click(),
-    );
+fn trash_button(ui: &mut Ui, side: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, "Trash · Clear local data…")
     });
@@ -197,15 +194,6 @@ fn trash_button(ui: &mut Ui, side: f32, labelled: bool) -> Response {
         Icon::Trash,
         ink,
     );
-    if labelled {
-        painter.text(
-            rect.left_center() + vec2(side - 2., 0.),
-            Align2::LEFT_CENTER,
-            "Trash",
-            egui::FontId::proportional(13.),
-            ink,
-        );
-    }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Trash · Clear local data…")
@@ -253,6 +241,50 @@ fn glyph_with_sense(
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label)
+}
+
+pub(super) fn merge_button(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
+    let selected = view
+        .elements
+        .iter()
+        .filter(|e| view.selection.contains(e.id));
+    let reason = if view.selection.len() < 2 {
+        Some("Select two or more shapes or stickers")
+    } else if selected.clone().any(|e| e.group.is_some()) {
+        Some("Ungroup first to merge separate shapes")
+    } else if selected.clone().any(|e| e.locked || e.hidden) {
+        Some("Unlock and show all selected shapes")
+    } else if selected.clone().any(|e| e.kind == ElementKind::Frame) {
+        Some("Select shapes inside the frame")
+    } else {
+        None
+    };
+    let button = glyph(
+        ui,
+        Icon::Combine,
+        "Merge / Combine shapes",
+        reason.is_none(),
+        34.,
+    );
+    if let Some(reason) = reason {
+        let button = button.on_hover_text(reason);
+        egui::Popup::menu(&button).show(|ui| {
+            ui.label(reason);
+        });
+        return;
+    }
+    egui::Popup::menu(&button)
+        .frame(surface(ui.ctx(), 6))
+        .show(|ui| {
+            ui.horizontal(|ui| {
+                for (operation, title) in e6_scene::appearance::BooleanOp::ALL {
+                    if glyph(ui, Icon::Boolean(operation), title, false, 40.).clicked() {
+                        *cmd = HudCommand::CombineShapes(operation);
+                        ui.close();
+                    }
+                }
+            });
+        });
 }
 
 fn item(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> bool {
@@ -433,7 +465,7 @@ pub struct BoardView<'a> {
     pub elements: &'a [Element],
     pub selection: &'a e6_editor::Selection,
     pub selection_rect: Option<Rect>,
-    pub rotation_owner: Option<ElementId>,
+    pub rotation_angle: Option<f32>,
     pub people: &'a [PersonView],
     pub local_name: &'a str,
     pub role: &'a str,
@@ -809,7 +841,7 @@ impl Chrome {
                         self.toggle(DrawerTab::Scenes);
                     }
                     if !view.in_room && !view.temporary_demo && !view.read_only {
-                        let trash = trash_button(ui, side, size.x >= 1120.);
+                        let trash = trash_button(ui, side);
                         self.tour_mark(view, TourTarget::Trash, trash.rect);
                         if trash.clicked() {
                             self.confirm_reset = Some(HudCommand::ClearLocal);
@@ -973,7 +1005,7 @@ impl Chrome {
                 },
             );
         }
-        self.work_button(ctx, view);
+        self.work_button(ctx, view, &mut cmd);
         self.macros.show(ctx, view.read_only);
         if view.read_only {
             self.project = None;
@@ -1952,15 +1984,13 @@ impl Chrome {
             .elements
             .iter()
             .filter(|e| view.selection.contains(e.id));
-        if let Some(e) = selected
-            .clone()
-            .next()
-            .filter(|e| view.rotation_owner == Some(e.id) && view.selection.len() == 1 && !e.locked)
+        if let Some(rotation) = view.rotation_angle
+            && !view.available.any_selected_locked
         {
             bar(ctx, "rotation", Align2::CENTER_TOP, vec2(0., 68.), |ui| {
                 ui.horizontal(|ui| {
-                    angle_dial(ui, e.rotation, cmd);
-                    let mut degrees = e.rotation.to_degrees();
+                    angle_dial(ui, rotation, cmd);
+                    let mut degrees = rotation.to_degrees();
                     if ui
                         .add(
                             egui::DragValue::new(&mut degrees)
@@ -1971,12 +2001,12 @@ impl Chrome {
                         .on_hover_text("Drag to adjust the angle or click to enter degrees")
                         .changed()
                     {
-                        *cmd = HudCommand::Rotate(degrees.to_radians() - e.rotation);
+                        *cmd = HudCommand::Rotate(degrees.to_radians() - rotation);
                     }
                     for (icon, label, delta) in [
                         (Icon::Rotate(false), "Rotate −15°", -15_f32.to_radians()),
                         (Icon::Rotate(true), "Rotate +15°", 15_f32.to_radians()),
-                        (Icon::Undo, "Reset angle", -e.rotation),
+                        (Icon::Undo, "Reset angle", -rotation),
                     ] {
                         if glyph(ui, icon, label, false, 32.).clicked() {
                             *cmd = HudCommand::Rotate(delta);
@@ -1993,13 +2023,6 @@ impl Chrome {
         let grouped = multiple
             && selected.clone().next().is_some_and(|first| {
                 first.group.is_some() && selected.clone().all(|e| e.group == first.group)
-            });
-        let can_combine = view.selection.len() == 2
-            && selected.clone().all(|e| {
-                !e.locked
-                    && !e.hidden
-                    && e.group.is_none()
-                    && e6_scene::appearance::Appearance::accepts(e)
             });
         let motion = selected.clone().next().filter(|e| {
             !e.locked
@@ -2046,31 +2069,7 @@ impl Chrome {
                             crate::diagram::toolbar(ui, first, cmd, compact);
                         } else {
                             crate::diagram::selection_colors(ui, selected.clone(), cmd);
-                            if can_combine {
-                                let combine = glyph(ui, Icon::Combine, "Combine shapes", true, 34.);
-                                egui::Popup::menu(&combine)
-                                    .frame(surface(ui.ctx(), 6))
-                                    .show(|ui| {
-                                        ui.horizontal(|ui| {
-                                            for (operation, title) in
-                                                e6_scene::appearance::BooleanOp::ALL
-                                            {
-                                                if glyph(
-                                                    ui,
-                                                    Icon::Boolean(operation),
-                                                    title,
-                                                    false,
-                                                    40.,
-                                                )
-                                                .clicked()
-                                                {
-                                                    *cmd = HudCommand::CombineShapes(operation);
-                                                    ui.close();
-                                                }
-                                            }
-                                        });
-                                    });
-                            }
+                            merge_button(ui, view, cmd);
                             if selected.clone().all(|e| e.can_label()) {
                                 let sample = selected
                                     .clone()
@@ -2493,6 +2492,16 @@ fn arrange(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand, grouped: boo
             Icon::Rotate(false),
             "Rotate counterclockwise",
             HudCommand::Rotate(-std::f32::consts::FRAC_PI_2),
+        ),
+        (
+            Icon::Flip(false),
+            "Flip horizontally",
+            HudCommand::FlipHorizontal,
+        ),
+        (
+            Icon::Flip(true),
+            "Flip vertically",
+            HudCommand::FlipVertical,
         ),
         (Icon::Up, "Bring to front", HudCommand::BringToFront),
         (Icon::Down, "Send to back", HudCommand::SendToBack),

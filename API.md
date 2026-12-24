@@ -294,6 +294,28 @@ top left. Use `{"Pivot":null}` to reset. Multi-selection toolbar commands
 include `{"Grid":{"rows":2,"columns":3,"gap":24}}`, `{"FillColor":4294967295}`
 and `{"LineColor":4278190080}`. Colors use unsigned ARGB.
 
+Clicking the shared selection border switches to rotation mode. While active,
+`read.selection_pivot` is a world point and `read.selection_angle` is the
+relative rotation in radians. `Pivot` uses fractions of the shared bounds.
+The shared pivot lasts for this selection. Individual pivots persist.
+
+After `select`, send these through the same toolbar command in the API, CLI,
+MCP or macro recorder.
+
+```json
+{"op":"toolbar","command":"FlipHorizontal"}
+{"op":"toolbar","command":"FlipVertical"}
+{"op":"toolbar","command":{"CombineShapes":"union"}}
+```
+
+Merge operates in layer order. Operations are `union`, `intersect`, `exclude`
+and `subtract` (bottom minus the union of the rest). Select 2–16 separate
+visible, unlocked shapes in one frame, up to 9 for subtraction. Existing
+compound depth counts toward four levels. Frames, groups, links and action
+dependencies must be resolved first. Sampled operands store bounded
+row-major `stamp` runs of exclusive end index and unsigned RGBA. See the
+[merge guide](UX.md#combine-shapes-and-paint-the-result) for editing limits.
+
 ## Projects and scheduling
 
 `project` without an ID creates a managed frame. Include the frame's `id`

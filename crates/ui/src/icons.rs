@@ -13,8 +13,12 @@ pub enum Icon {
     Share,
     Project,
     Repeat,
+    Work,
+    Agent,
+    Macro(bool),
     Pivot,
     Rotate(bool),
+    Flip(bool),
     Combine,
     Boolean(e6_scene::appearance::BooleanOp),
     Grid,
@@ -95,6 +99,37 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Work => {
+            rect(2., 2., 8., 8.);
+            rect(14., 2., 8., 8.);
+            rect(2., 14., 8., 8.);
+            path(&[(14., 18.), (22., 18.)]);
+            path(&[(18., 14.), (18., 22.)]);
+        }
+        Icon::Agent => {
+            path(&[
+                (10., 4.),
+                (13., 11.),
+                (20., 14.),
+                (13., 17.),
+                (10., 24.),
+                (7., 17.),
+                (0., 14.),
+                (7., 11.),
+                (10., 4.),
+            ]);
+            path(&[(19., 1.), (19., 9.)]);
+            path(&[(15., 5.), (23., 5.)]);
+        }
+        Icon::Macro(recording) => {
+            path(&[(6., 3.), (2., 3.), (2., 21.), (6., 21.)]);
+            path(&[(18., 3.), (22., 3.), (22., 21.), (18., 21.)]);
+            if recording {
+                p.rect_filled(Rect::from_min_max(pt(7., 7.), pt(17., 17.)), 2., color);
+            } else {
+                p.circle_filled(pt(12., 12.), 5. * s, Color32::from_rgb(227, 67, 87));
+            }
+        }
         Icon::Pivot => {
             circle(12., 12., 7.);
             path(&[(12., 1.), (12., 23.)]);
@@ -114,6 +149,20 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
                 (x(17.), 20.),
                 (x(20.), 16.),
             ]);
+        }
+        Icon::Flip(vertical) => {
+            let at = |x, y| if vertical { pt(y, x) } else { pt(x, y) };
+            for x in [2., 22.] {
+                let edge = if x < 12. { 9. } else { 15. };
+                p.add(Shape::convex_polygon(
+                    vec![at(x, 19.), at(edge, 5.), at(edge, 19.)],
+                    if x < 12. { color } else { Color32::TRANSPARENT },
+                    stroke,
+                ));
+            }
+            for y in [2., 8., 14., 20.] {
+                p.line_segment([at(12., y), at(12., y + 2.)], stroke);
+            }
         }
         Icon::Combine => {
             rect(2., 2., 13., 13.);

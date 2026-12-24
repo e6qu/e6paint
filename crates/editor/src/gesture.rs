@@ -67,6 +67,7 @@ pub struct GestureState {
     pub drag: Option<Drag>,
     pub resize: Option<ResizeGesture>,
     pub rotate: Option<ElementId>,
+    pub multi_rotation: Option<SelectionRotation>,
     pub pivot_drag: Option<(ElementId, Point)>,
     pub marquee: Option<Marquee>,
     pub draft: Option<Draft>,
@@ -76,6 +77,33 @@ pub struct GestureState {
     pub guides_x: Vec<f32>,
     /// World y positions of the active horizontal alignment guides.
     pub guides_y: Vec<f32>,
+}
+
+/// A temporary shared pivot belongs to exactly one set of members. Saved
+/// per-shape pivots stay in their own local coordinate systems.
+#[derive(Clone, Debug)]
+pub struct SelectionRotation {
+    pub members: Selection,
+    pub pivot: Point,
+    pub angle: f32,
+}
+
+impl GestureState {
+    pub fn rotation_owner(&self, selection: &Selection) -> Option<ElementId> {
+        self.rotate.filter(|id| {
+            selection.contains(*id)
+                && match &self.multi_rotation {
+                    Some(m) => m.members.iter().eq(selection.iter()),
+                    None => selection.len() == 1,
+                }
+        })
+    }
+
+    pub fn end_rotation(&mut self) {
+        self.rotate = None;
+        self.multi_rotation = None;
+        self.pivot_drag = None;
+    }
 }
 
 /// An element move in progress.
@@ -139,6 +167,9 @@ pub enum Command {
     SetPivot {
         id: ElementId,
         pivot: Point,
+    },
+    RotateSelection {
+        delta: f32,
     },
     SetRotation {
         id: ElementId,
@@ -214,11 +245,8 @@ pub fn step(
     if matches!(state.draft, Some(Draft::Connector { .. })) {
         return crate::connection::step(state, elements, view, event);
     }
-    if state
-        .rotate
-        .is_some_and(|id| selection.len() != 1 || !selection.contains(id))
-    {
-        state.rotate = None;
+    if state.rotation_owner(selection).is_none() {
+        state.end_rotation();
     }
     if state.tool == Tool::Select
         && state.rotate.is_none()
@@ -245,6 +273,7 @@ pub fn step(
 pub fn cancel(state: &mut GestureState) -> Vec<Command> {
     state.press = None;
     state.rotate = None;
+    state.multi_rotation = None;
     state.guides_x.clear();
     state.guides_y.clear();
     if state.pivot_drag.take().is_some() {
@@ -429,11 +458,15 @@ fn snapped_delta(
 }
 
 fn toggle_rotation(state: &mut GestureState, e: &Element) {
+    state.multi_rotation = None;
     state.rotate = (state.rotate != Some(e.id)).then_some(e.id);
 }
 
 fn rotatable(e: &Element) -> bool {
-    matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse) && e.group.is_none()
+    matches!(
+        e.kind,
+        ElementKind::Rect | ElementKind::Ellipse | ElementKind::Sticky | ElementKind::Image
+    ) && e.group.is_none()
 }
 
 /// A painted edge straddles the geometry. Only clicks get this extra reach,
@@ -453,7 +486,7 @@ fn click_target<'a>(
         .iter()
         .rev()
         .find(|e| {
-            if e.locked || !e.visible_on_canvas() || !rotatable(e) {
+            if e.locked || !e.visible_on_canvas() || (!rotatable(e) && e.group.is_none()) {
                 return false;
             }
             let p = e.to_local(at);
@@ -491,7 +524,9 @@ fn select_step(
     if let Some((id, offset)) = state.pivot_drag {
         if let PointerEvent::Move { at } | PointerEvent::Release { at } = event {
             let mut edits = Vec::new();
-            if state.rotate == Some(id)
+            if let Some(m) = &mut state.multi_rotation {
+                m.pivot = Point::new(at.x - offset.x, at.y - offset.y);
+            } else if state.rotate == Some(id)
                 && let Some(e) = elements
                     .iter()
                     .find(|e| e.id == id && !e.locked && !e.hidden && rotatable(e))
@@ -518,14 +553,46 @@ fn select_step(
     }
     if let PointerEvent::Press { at } = event
         && let Some(id) = state.rotate
-        && let Some(e) = elements
-            .iter()
-            .find(|e| e.id == id && !e.locked && !e.hidden && rotatable(e))
+        && let Some(p) = state.multi_rotation.as_ref().map(|m| m.pivot).or_else(|| {
+            elements
+                .iter()
+                .find(|e| e.id == id && !e.locked && !e.hidden && rotatable(e))
+                .map(Element::rotation_center)
+        })
     {
-        let p = e.rotation_center();
         let offset = Point::new(at.x - p.x, at.y - p.y);
         if offset.x.hypot(offset.y) * view.zoom <= 9. {
             state.pivot_drag = Some((id, offset));
+            return Vec::new();
+        }
+    }
+    if let PointerEvent::DoubleClick { at } | PointerEvent::Release { at } = event
+        && !view.shift
+        && selection.len() > 1
+        && state.press.is_none()
+        && state.drag.is_none()
+        && state.resize.is_none()
+        && state.marquee.is_none()
+    {
+        let members = elements.iter().filter(|e| selection.contains(e.id));
+        if members.clone().all(|e| !e.locked && !e.hidden)
+            && let Some(frame) = resize::ResizeFrame::from_members(members)
+            && (frame
+                .handle_at(at, CLICK_SLOP_PX / view.zoom.max(0.01))
+                .is_some()
+                || click_target(elements, selection, at, view.zoom)
+                    .is_some_and(|e| selection.contains(e.id)))
+        {
+            if state.multi_rotation.is_some() {
+                state.end_rotation();
+            } else {
+                state.rotate = selection.iter().next();
+                state.multi_rotation = Some(SelectionRotation {
+                    members: selection.clone(),
+                    pivot: frame.bounds.center(),
+                    angle: 0.,
+                });
+            }
             return Vec::new();
         }
     }
@@ -534,14 +601,14 @@ fn select_step(
         PointerEvent::DoubleClick { at } => {
             match click_target(elements, selection, at, view.zoom) {
                 Some(element) if view.shift => {
-                    state.rotate = None;
+                    state.end_rotation();
                     commands.push(Command::ToggleSelect(element.id));
                 }
                 Some(element) if element.group.is_some() => {
-                    state.rotate = None;
+                    state.end_rotation();
                     commands.push(Command::Select(group_members(elements, element.id)));
                 }
-                Some(element) if rotatable(element) => {
+                Some(element) if rotatable(element) && element.kind != ElementKind::Sticky => {
                     toggle_rotation(state, element);
                     commands.push(Command::Select(vec![element.id]));
                 }
@@ -573,7 +640,7 @@ fn select_step(
                     let center = resize.anchor;
                     if at != center
                         && let Some((id, _)) = resize.members.first()
-                        && selection.len() == 1
+                        && state.rotation_owner(selection).is_some()
                         && selection.contains(*id)
                         && elements
                             .iter()
@@ -584,10 +651,16 @@ fn select_step(
                             let step = 15_f32.to_radians();
                             rotation = (rotation / step).round() * step;
                         }
-                        commands.push(Command::SetRotation {
-                            id: *id,
-                            angle: rotation,
-                        });
+                        if let Some(m) = &state.multi_rotation {
+                            commands.push(Command::RotateSelection {
+                                delta: rotation - m.angle,
+                            });
+                        } else {
+                            commands.push(Command::SetRotation {
+                                id: *id,
+                                angle: rotation,
+                            });
+                        }
                     }
                     return commands;
                 }
@@ -706,7 +779,7 @@ fn select_step(
                         toggle_rotation(state, e)
                     }
                     Some(element) => {
-                        state.rotate = None;
+                        state.end_rotation();
                         if view.shift {
                             commands.push(Command::ToggleSelect(element.id));
                         } else {
@@ -714,7 +787,7 @@ fn select_step(
                         }
                     }
                     None => {
-                        state.rotate = None;
+                        state.end_rotation();
                         commands.push(Command::ClearSelection);
                     }
                 }
@@ -760,16 +833,21 @@ fn select_press(
         && let Some(handle) = frame.handle_at(at, GRAB_PX / view.zoom)
     {
         let handle_point = frame.to_world(resize::handle_point(handle, frame.bounds));
-        let pivot = state
-            .rotate
-            .and_then(|id| members.clone().find(|e| e.id == id))
-            .map(Element::rotation_center);
+        let pivot = state.multi_rotation.as_ref().map(|m| m.pivot).or_else(|| {
+            state
+                .rotate
+                .and_then(|id| members.clone().find(|e| e.id == id))
+                .map(Element::rotation_center)
+        });
         state.resize = Some(ResizeGesture {
             handle,
             start_angle: pivot.map(|p| angle(p, at)),
             original: frame.bounds,
             uniform: frame.uniform,
-            rotation: frame.rotation,
+            rotation: state
+                .multi_rotation
+                .as_ref()
+                .map_or(frame.rotation, |m| m.angle),
             anchor: pivot
                 .unwrap_or_else(|| frame.to_world(resize::anchor_point(handle, frame.bounds))),
             grab_offset: Point::new(at.x - handle_point.x, at.y - handle_point.y),

@@ -390,7 +390,7 @@ pub(super) fn preview_image(
     let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
     mesh.add_rect_with_uv(uv, uv, Color32::WHITE);
     for (v, q) in mesh.vertices.iter_mut().zip(corners) {
-        v.pos = project(rotate_about(q, b.center(), e.rotation));
+        v.pos = project(rotate_about(e.reflect_local(q), b.center(), e.rotation));
     }
     painter.add(mesh);
     true
@@ -410,7 +410,7 @@ pub(super) fn preview_element(
         return;
     }
     let b = e.bounds;
-    let project = |p| px(rotate_about(p, b.center(), e.rotation));
+    let project = |p| px(rotate_about(e.reflect_local(p), b.center(), e.rotation));
     let area = Rect::from_points(&e.rotated_corners().map(px));
     if area.width().max(area.height()) < 0.6 {
         return;
@@ -422,7 +422,19 @@ pub(super) fn preview_element(
         ));
         return;
     }
-    if e.kind != ElementKind::Text
+    if e.kind == ElementKind::Sticky {
+        e6_render::sticky::paint(
+            e,
+            area.width().min(area.height()) >= 72.,
+            |points, color| {
+                painter.add(egui::Shape::convex_polygon(
+                    points.iter().copied().map(project).collect(),
+                    rgb(color),
+                    Stroke::NONE,
+                ));
+            },
+        );
+    } else if e.kind != ElementKind::Text
         && (e.color >> 24 > 0 || e.stroke_width > 0. && e.stroke_color >> 24 > 0)
     {
         let polygon = e.diagram.form.polygon(b);

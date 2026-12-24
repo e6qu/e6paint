@@ -202,16 +202,16 @@ test("create from the work area and reopen saved work on a phone", async ({page}
   await open(page);
   const area = () => send(page, { op: "work_area" });
   await send(page, {op:"panel", tab:null});
-  await click(page, 80, 805);
+  await click(page, 35, 805);
   await expect.poll(async () => (await read(page)).panel).toBe("WorkArea");
   await click(page, 1060, 128);
   await expect.poll(async () => (await area()).presentations.length).toBe(1);
-  await click(page, 80, 805);
+  await click(page, 35, 805);
   await click(page, 1160, 128);
   await expect.poll(async () => (await read(page)).authoring.animation_editor?.id).toBe((await area()).animations[0].id);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read(page)).authoring.animation_editor).toBeNull();
-  await click(page, 80, 805);
+  await click(page, 35, 805);
   await click(page, 1240, 128);
   await expect.poll(async () => (await area()).shaders.length).toBe(1);
   const id = (await area()).shaders[0].id;
@@ -230,7 +230,7 @@ test("create from the work area and reopen saved work on a phone", async ({page}
 test("create a managed agile board from the work area and reopen its settings", async ({page}) => {
   await open(page);
   await send(page, { op: "panel", tab: null });
-  await click(page, 80, 805);
+  await click(page, 35, 805);
   await click(page, 1070, 170);
   await click(page, 330, 630);
   const projects = async () => (await send(page, { op: "work_area" })).projects;

@@ -91,6 +91,8 @@ fn permitted(command: &BoardCommand) -> bool {
                 | H::Ungroup
                 | H::Align(_)
                 | H::Rotate(_)
+                | H::FlipHorizontal
+                | H::FlipVertical
                 | H::Pivot(_)
                 | H::Delete
                 | H::Duplicate
@@ -262,6 +264,10 @@ impl BoardApi {
                 trial.last_viewport = self.last_viewport;
                 trial.gesture.tool = self.gesture.tool;
                 trial.gesture.rotate = self.gesture.rotate;
+                trial
+                    .gesture
+                    .multi_rotation
+                    .clone_from(&self.gesture.multi_rotation);
                 trial.chrome.controls = self.chrome.controls;
                 replay(&mut trial, &steps)?;
                 drop(trial);

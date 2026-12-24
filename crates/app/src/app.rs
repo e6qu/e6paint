@@ -1756,6 +1756,20 @@ impl BoardApi {
                 self.dirty = true;
             }
             HudCommand::Pivot(pivot) => {
+                if self.selection.len() > 1
+                    && self.gesture.rotation_owner(&self.selection).is_some()
+                {
+                    if let Some(bounds) = self.selection_bounds()
+                        && let Some(m) = &mut self.gesture.multi_rotation
+                    {
+                        let p = pivot.unwrap_or(Point::new(0.5, 0.5));
+                        m.pivot = Point::new(
+                            bounds.min.x + bounds.size().width * p.x,
+                            bounds.min.y + bounds.size().height * p.y,
+                        );
+                    }
+                    return;
+                }
                 let selected = self.selection.iter().next();
                 if let Some(id) = selected.filter(|_| self.selection.len() == 1) {
                     if let Err(message) = self.set_pivot(id, pivot) {
@@ -1802,6 +1816,7 @@ impl BoardApi {
                     Err(err) => self.fail(format!("{name} failed: {err}")),
                     Ok(false) => {}
                     Ok(true) => {
+                        self.gesture.end_rotation();
                         // Undo can remove an insertion or restore a hidden layer.
                         // Keep the toolbar attached only to surviving visible members.
                         let ids = self.doc.with_elements(|es| {
@@ -1834,7 +1849,15 @@ impl BoardApi {
                 self.apply_layout(|items| Ok(e6_editor::align::align_items(items, mode)))
             }
             HudCommand::Grid(grid) => self.apply_layout(|items| grid.deltas(items)),
-            HudCommand::Rotate(delta) => self.rotate_selection(delta),
+            HudCommand::Rotate(delta) => {
+                self.transform_selection(e6_doc::SelectionTransform::Rotate(delta), true)
+            }
+            HudCommand::FlipHorizontal => {
+                self.transform_selection(e6_doc::SelectionTransform::FlipHorizontal, true)
+            }
+            HudCommand::FlipVertical => {
+                self.transform_selection(e6_doc::SelectionTransform::FlipVertical, true)
+            }
             HudCommand::ExportJson
             | HudCommand::ExportSvg
             | HudCommand::ExportPng
@@ -1981,10 +2004,16 @@ impl BoardApi {
             )
         };
         let result = match entry {
-            LibraryEntry::Stamp(text, color) => self.doc.insert_element(
-                &ElementSpec::simple(ElementKind::Text, place((-40., -40.), (80., 80.)), color)
-                    .with_text(text.into(), 64.),
-            ),
+            LibraryEntry::Stamp(text, color) => {
+                let mut stamp = ElementSpec::simple(
+                    ElementKind::Sticky,
+                    place((-40., -40.), (80., 80.)),
+                    0xfffff5bc,
+                )
+                .with_text(text.into(), 44.);
+                stamp.diagram.label_color = Some(color);
+                self.doc.insert_element(&stamp)
+            }
             LibraryEntry::Sticky => {
                 let half = gesture::STICKY_SIZE * 0.5;
                 return self.send(BoardCommand::Place {
@@ -3134,7 +3163,10 @@ impl BoardApi {
                 self.gesture.tool = Tool::Select;
             }
             ShortcutAction::DeleteSelection => self.delete_selection(),
-            ShortcutAction::RotateSelection => self.rotate_selection(15_f32.to_radians()),
+            ShortcutAction::RotateSelection => self.transform_selection(
+                e6_doc::SelectionTransform::Rotate(15_f32.to_radians()),
+                true,
+            ),
             ShortcutAction::NudgeSelection { dx, dy } => {
                 // Screen pixels -> world units; the burst commits as one
                 // undo step after the arrows settle.
@@ -3392,10 +3424,9 @@ impl BoardApi {
         self.announced = summary;
     }
 
-    /// Rotate every selected element by `delta` radians (counter-clockwise).
     fn set_pivot(&mut self, id: ElementId, pivot: Option<Point>) -> Result<(), String> {
         let e = self.editable(id)?;
-        if !e6_scene::appearance::Appearance::accepts(&e) || e.group.is_some() {
+        if !e.points.is_empty() || e.group.is_some() {
             return Err("Select an ungrouped shape to set its rotation center".into());
         }
         let mut diagram = e.diagram;
@@ -3405,16 +3436,53 @@ impl BoardApi {
         Ok(())
     }
 
-    fn rotate_selection(&mut self, delta: f32) {
-        let elements = self.doc.elements();
-        for id in self.selection.iter().collect::<Vec<_>>() {
-            if let Some(element) = elements.iter().find(|e| e.id == id)
-                && let Err(err) = self.doc.set_rotation(id, element.rotation + delta)
-            {
-                self.fail(format!("rotate failed: {err}"));
+    fn selection_bounds(&self) -> Option<Aabb> {
+        self.doc.with_elements(|es| {
+            es.iter()
+                .filter(|e| self.selection.contains(e.id))
+                .filter_map(|e| Aabb::from_points(&e.rotated_corners()))
+                .reduce(Aabb::union)
+        })
+    }
+
+    fn transform_selection(&mut self, kind: e6_doc::SelectionTransform, commit: bool) {
+        use e6_doc::SelectionTransform::Rotate;
+        let Some(bounds) = self.selection_bounds() else {
+            return self.fail("Select shapes to transform");
+        };
+        let active = self.gesture.rotation_owner(&self.selection).is_some();
+        let mut center = bounds.center();
+        if let Rotate(_) = kind {
+            if self.selection.len() == 1 {
+                if let Some(e) = self.doc.with_elements(|es| {
+                    es.iter()
+                        .find(|e| self.selection.contains(e.id))
+                        .map(Element::rotation_center)
+                }) {
+                    center = e;
+                }
+            } else if active && let Some(m) = &self.gesture.multi_rotation {
+                center = m.pivot;
             }
         }
-        self.doc.commit();
+        let edits = self
+            .selection
+            .iter()
+            .map(|id| (id, e6_doc::GeometryEdit::Transform { center, kind }))
+            .collect::<Vec<_>>();
+        if let Err(err) = self.doc.edit_geometry(&edits) {
+            return self.fail(format!("Transform failed: {err}"));
+        }
+        if active && let Some(m) = &mut self.gesture.multi_rotation {
+            m.pivot = kind.map(m.pivot, center);
+            m.angle = Element::normalize_rotation(match kind {
+                Rotate(delta) => m.angle + delta,
+                _ => -m.angle,
+            });
+        }
+        if commit {
+            self.doc.commit();
+        }
         self.dirty = true;
     }
 
@@ -4018,7 +4086,16 @@ impl BoardApi {
             return;
         }
         match self.move_project_parts(edits) {
-            Ok(()) => self.dirty = true,
+            Ok(()) => {
+                if let Some(m) = &mut self.gesture.multi_rotation
+                    && let Some((_, e6_doc::GeometryEdit::Translate { dx, dy })) = edits.first()
+                    && edits.iter().all(|(id, _)| m.members.contains(*id))
+                {
+                    m.pivot.x += dx;
+                    m.pivot.y += dy;
+                }
+                self.dirty = true
+            }
             Err(error) => self.fail(error),
         }
     }
@@ -4031,6 +4108,9 @@ impl BoardApi {
                 if let Err(message) = self.set_pivot(id, Some(pivot)) {
                     self.fail(message);
                 }
+            }
+            gesture::Command::RotateSelection { delta } => {
+                self.transform_selection(e6_doc::SelectionTransform::Rotate(delta), false)
             }
             gesture::Command::SetRotation { id, angle } => match self.doc.set_rotation(id, angle) {
                 Ok(()) => self.dirty = true,
@@ -4609,10 +4689,7 @@ impl BoardApi {
         let selected = elements
             .iter()
             .filter(|element| !element.hidden && self.selection.contains(element.id));
-        let rotating = self
-            .gesture
-            .rotate
-            .is_some_and(|id| self.selection.len() == 1 && self.selection.contains(id));
+        let rotating = self.gesture.rotation_owner(&self.selection).is_some();
         let frame = resize::ResizeFrame::from_members(selected.clone());
         let accent = e6_ui::ACCENT;
         let selection_stroke = egui::Stroke::new(1.5, accent);
@@ -4716,15 +4793,25 @@ impl BoardApi {
             let handle =
                 project(frame.to_world(resize::handle_point(resizing.handle, frame.bounds)));
             if rotating {
-                dimensions = format!("{:.1}°", frame.rotation.to_degrees());
+                dimensions = format!(
+                    "{:.1}°",
+                    self.gesture
+                        .multi_rotation
+                        .as_ref()
+                        .map_or(frame.rotation, |m| m.angle)
+                        .to_degrees()
+                );
             }
             e6_ui::size_badge(&painter, viewport.rect, handle, &dimensions);
         }
-        let pivot = selected
-            .clone()
-            .next()
-            .filter(|_| rotating)
-            .map(|e| project(e.rotation_center()));
+        let pivot = selected.clone().next().filter(|_| rotating).map(|e| {
+            project(
+                self.gesture
+                    .multi_rotation
+                    .as_ref()
+                    .map_or_else(|| e.rotation_center(), |m| m.pivot),
+            )
+        });
         let grouped = frame.is_some_and(|f| f.multiple)
             && selected.clone().next().is_some_and(|first| {
                 first.group.is_some() && selected.clone().all(|e| e.group == first.group)
@@ -5404,7 +5491,14 @@ impl BoardApi {
                 elements: &elements,
                 selection: &self.selection,
                 selection_rect,
-                rotation_owner: self.gesture.rotate,
+                rotation_angle: self.gesture.rotation_owner(&self.selection).and_then(|id| {
+                    elements.iter().find(|e| e.id == id).map(|e| {
+                        self.gesture
+                            .multi_rotation
+                            .as_ref()
+                            .map_or(e.rotation, |m| m.angle)
+                    })
+                }),
                 people: &people,
                 local_name,
                 role,

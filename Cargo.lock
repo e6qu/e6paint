@@ -1576,6 +1576,7 @@ dependencies = [
 name = "e6-render"
 version = "1.2.1"
 dependencies = [
+ "ab_glyph_rasterizer",
  "base64 0.22.1",
  "criterion",
  "e6-scene",

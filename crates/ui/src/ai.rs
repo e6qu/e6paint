@@ -1,5 +1,5 @@
 use crate::{chrome, icons::Icon};
-use egui::{Color32, Context, Id, Modal, RichText, Ui, vec2};
+use egui::{Context, Id, Modal, RichText, Ui};
 
 const RELEASES: &str = "https://github.com/e6qu/e6paint/releases/latest";
 const INSTALL: &str = "https://github.com/e6qu/e6paint/blob/main/docs/releases.md#cli-and-mcp";
@@ -77,11 +77,8 @@ impl Default for Setup {
 }
 
 pub(crate) fn button(ui: &mut Ui) -> egui::Response {
-    ui.add_sized(
-        vec2(42., 32.),
-        egui::Button::new(RichText::new("AI").strong().color(Color32::WHITE)).fill(chrome::ACCENT),
-    )
-    .on_hover_text("Download CLI and MCP tools and connect an agent")
+    chrome::glyph(ui, Icon::Agent, "AI", true, 32.)
+        .on_hover_text("Download CLI and MCP tools and connect an agent")
 }
 
 impl Setup {

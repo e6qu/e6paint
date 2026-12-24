@@ -778,7 +778,7 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   await page.keyboard.press("Escape");
   await waitForFrame(page);
   const board = await read(page);
-  await click(page, 438, 36); // Tutorial in the board toolbar
+  await click(page, 410, 36); // Tutorial in the board toolbar
   await expect(page).toHaveURL(/#demo\/tutorial$/);
   await practice(page, "category", {category: "animations"});
   await expect(page).toHaveURL(/#demo\/lesson\/1$/);

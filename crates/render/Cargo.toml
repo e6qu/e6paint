@@ -18,6 +18,7 @@ resvg.workspace = true
 base64.workspace = true
 epaint_default_fonts.workspace = true
 ttf-parser.workspace = true
+ab_glyph_rasterizer.workspace = true
 unicode-segmentation.workspace = true
 flate2.workspace = true
 pdf-writer.workspace = true

@@ -2552,3 +2552,135 @@ fn mermaid_dag_uses_node_weights_and_rejects_cycles_before_mutation() -> TestRes
     assert_eq!(r, run(&mut api, json!({"op":"get_project","id":r["id"]}))?);
     Ok(())
 }
+
+#[test]
+fn merge_many_shapes_and_stickers_preserves_coverage_order_and_undo() -> TestResult<()> {
+    for op in ["union", "subtract", "intersect", "exclude"] {
+        let mut api = BoardApi::empty();
+        let a = make(&mut api, "Rect", 100)?;
+        let b = make(&mut api, "Sticky", 150)?;
+        run(&mut api, json!({"op":"label","id":b,"text":"WIP"}))?;
+        let c = make(&mut api, "Ellipse", 190)?;
+        let d = make(&mut api, "Rect", 210)?;
+        let before = snapshot(&mut api)?.elements();
+        run(&mut api, json!({"op":"select","ids":[d,b,c,a]}))?;
+        let reply = run(
+            &mut api,
+            json!({"op":"toolbar","command":{"CombineShapes":op}}),
+        )?;
+        assert_eq!(
+            reply["selection"]
+                .as_array()
+                .ok_or("Selection missing")?
+                .len(),
+            1
+        );
+        let merged = snapshot(&mut api)?.elements();
+        assert_eq!(merged.len(), 1);
+        let shape = &merged[0];
+        let covers = |x| shape.contains_shape_at(e6_scene::Point::new(x, 95.));
+        assert_eq!(covers(120.), op != "intersect");
+        assert_eq!(covers(170.), op == "union");
+        assert_eq!(covers(200.), matches!(op, "union" | "exclude"));
+        assert_eq!(covers(220.), matches!(op, "union" | "intersect"));
+        assert_eq!(covers(345.), matches!(op, "union" | "exclude"));
+        run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+        assert_eq!(snapshot(&mut api)?.elements(), before);
+    }
+    Ok(())
+}
+
+#[test]
+fn selection_rotates_about_a_draggable_shared_pivot_and_flips_across_world_axes() -> TestResult<()>
+{
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 100)?;
+    let b = make(&mut api, "Ellipse", 300)?;
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    let read = json!({"op":"read"});
+    let click = json!({"op":"pointer","events":[{"Release":{"at":{"x":270,"y":50}}}]});
+    run(&mut api, click.clone())?;
+    assert_eq!(
+        run(&mut api, read.clone())?["selection_pivot"],
+        json!({"x":270.,"y":95.})
+    );
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":270,"y":95}}},{"Move":{"at":{"x":250,"y":95}}},{"Release":{"at":{"x":250,"y":95}}}]}),
+    )?;
+    assert_eq!(run(&mut api, read.clone())?["selection_pivot"]["x"], 250.);
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":440,"y":95}}},{"Move":{"at":{"x":360,"y":205}}},{"Release":{"at":{"x":250,"y":285}}}]}),
+    )?;
+    let elements = snapshot(&mut api)?.elements();
+    for (shape, y) in elements.iter().zip([15., 215.]) {
+        assert!((shape.bounds.center().x - 250.).abs() < 0.001);
+        assert!((shape.bounds.center().y - y).abs() < 0.001);
+        assert!((shape.rotation - std::f32::consts::FRAC_PI_2).abs() < 0.001);
+    }
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(snapshot(&mut api)?.elements()[0].bounds.min.x, 100.);
+    run(&mut api, json!({"op":"toolbar","command":"FlipHorizontal"}))?;
+    let first = snapshot(&mut api)?.elements()[0].clone();
+    assert_eq!(first.bounds.min.x, 300.);
+    assert!(first.diagram.flip_x);
+    run(&mut api, json!({"op":"toolbar","command":"FlipVertical"}))?;
+    let doc = snapshot(&mut api)?;
+    assert!(
+        doc.elements()
+            .iter()
+            .all(|e| e.diagram.flip_x && e.diagram.flip_y)
+    );
+    assert!(e6_render::export_svg(&doc.elements(), "")?.contains("scale(-1 -1)"));
+    run(&mut api, click.clone())?;
+    run(&mut api, click)?;
+    assert!(run(&mut api, read)?["rotation_owner"].is_null());
+    Ok(())
+}
+
+#[test]
+fn merge_accepts_every_library_sticker_and_its_legacy_text_equivalent() -> TestResult<()> {
+    for stamp in ["★", "♥", "✓", "!", "?"] {
+        let mut api = BoardApi::empty();
+        let ink = 0xff35a881_u32;
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"Panel":{"Insert":{"Stamp":[stamp,ink]}}}}),
+        )?;
+        let paper = snapshot(&mut api)?
+            .elements()
+            .into_iter()
+            .next()
+            .ok_or("Missing sticker")?;
+        assert_eq!(paper.kind, e6_scene::ElementKind::Sticky);
+        assert_eq!(paper.diagram.label_color, Some(ink));
+        let legacy = run(
+            &mut api,
+            json!({"op":"create","kind":"Text","text":stamp,"fill":ink,"font_size":64,
+            "bounds":{"min":{"x":200,"y":100},"max":{"x":280,"y":180}}}),
+        )?["id"]
+            .clone();
+        run(&mut api, json!({"op":"select","ids":[paper.id,legacy]}))?;
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"CombineShapes":"union"}}),
+        )?;
+        let doc = snapshot(&mut api)?;
+        let shapes = doc.elements();
+        assert_eq!(shapes.len(), 1);
+        let merged = shapes[0]
+            .appearance
+            .as_ref()
+            .and_then(|a| a.compound.as_ref())
+            .ok_or("Missing merged sticker")?;
+        for operand in &merged.operands {
+            let paint = operand.stamp.as_ref().ok_or("Missing sticker pixels")?;
+            assert!(
+                paint.runs.iter().any(|r| r.1 == ink.rotate_left(8)),
+                "Missing {stamp} ink"
+            );
+        }
+    }
+    Ok(())
+}

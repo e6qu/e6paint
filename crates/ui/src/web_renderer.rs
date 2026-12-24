@@ -59,7 +59,10 @@ impl WebRenderer {
             count += 1;
             let b = e.bounds;
             let project = |p| {
-                let mut q = view.project(camera, rotate_about(p, b.center(), e.rotation));
+                let mut q = view.project(
+                    camera,
+                    rotate_about(e.reflect_local(p), b.center(), e.rotation),
+                );
                 q.x += style.shear * (q.y - view.rect.center().y);
                 q
             };

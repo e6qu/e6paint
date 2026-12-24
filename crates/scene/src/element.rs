@@ -327,10 +327,14 @@ impl Element {
         let Some(p) = self.diagram.pivot else {
             return c;
         };
-        if !matches!(self.kind, ElementKind::Rect | ElementKind::Ellipse) {
+        if !self.points.is_empty() {
             return c;
         }
         let size = self.bounds.size();
+        let p = Point::new(
+            if self.diagram.flip_x { 1. - p.x } else { p.x },
+            if self.diagram.flip_y { 1. - p.y } else { p.y },
+        );
         let (x, y) = crate::geom::rotate_vec(
             (p.x - 0.5) * size.width,
             (p.y - 0.5) * size.height,
@@ -354,10 +358,25 @@ impl Element {
         )
     }
 
+    /// A reflection is its own inverse, so paint and hit tests share this map.
+    pub fn reflect_local(&self, mut p: Point) -> Point {
+        if self.diagram.flip_x {
+            p.x = self.bounds.min.x + (self.bounds.max.x - p.x);
+        }
+        if self.diagram.flip_y {
+            p.y = self.bounds.min.y + (self.bounds.max.y - p.y);
+        }
+        p
+    }
+
     /// Map a world point into this element's local (unrotated) frame: the inverse
     /// of the rotation about the bounds center.
     pub fn to_local(&self, world: Point) -> Point {
-        crate::geom::unrotate_about(world, self.bounds.center(), self.rotation)
+        self.reflect_local(crate::geom::unrotate_about(
+            world,
+            self.bounds.center(),
+            self.rotation,
+        ))
     }
 
     /// The four bounds corners rotated about the bounds center (the outline a

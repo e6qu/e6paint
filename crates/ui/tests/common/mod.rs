@@ -9,6 +9,7 @@ pub struct Board {
     pub can_undo: bool,
     pub read_only: bool,
     pub selected: bool,
+    pub multiple: bool,
 }
 
 impl Default for Board {
@@ -20,6 +21,7 @@ impl Default for Board {
             can_undo: true,
             read_only: false,
             selected: false,
+            multiple: false,
         }
     }
 }
@@ -60,6 +62,9 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                 let mut selection = e6_editor::Selection::new();
                 if state.selected {
                     selection.set([element.id]);
+                    if state.multiple {
+                        selection.toggle(ElementId::from_raw(2));
+                    }
                 }
                 let command = state.chrome.draw(
                     ui.ctx(),
@@ -71,13 +76,17 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                             element,
                             Element::new(
                                 ElementId::from_raw(2),
-                                ElementKind::Frame,
+                                if state.multiple {
+                                    ElementKind::Ellipse
+                                } else {
+                                    ElementKind::Frame
+                                },
                                 Aabb::from_min_size(Point::ZERO, Size::new(300., 200.)),
                                 0,
                             ),
                         ],
                         selection: &selection,
-                        rotation_owner: None,
+                        rotation_angle: None,
                         selection_rect: state.selected.then(|| {
                             egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(100.))
                         }),

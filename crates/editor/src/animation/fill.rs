@@ -441,6 +441,10 @@ impl Sampler<'_> {
                     .get(y * seed.width as usize + x)
                     .ok_or("The animated image has invalid fill pixels")?;
             }
+        } else if let Coverage::Stamp(stamp) = coverage {
+            for i in visible() {
+                pixels[i] = stamp.pixel(points[i]);
+            }
         } else {
             if let (Some(compound), Coverage::Boolean(_, children)) =
                 (&appearance.compound, coverage)

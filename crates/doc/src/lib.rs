@@ -323,9 +323,31 @@ fn resolve_links(elements: &mut [Element], changed: Option<ElementId>) {
     e6_scene::diagram::resolve_connector_ports(elements, changed, Element::is_node);
 }
 
+/// A rigid motion of the entire selection, in world coordinates.
+#[derive(Clone, Copy)]
+pub enum SelectionTransform {
+    Rotate(f32),
+    FlipHorizontal,
+    FlipVertical,
+}
+
+impl SelectionTransform {
+    pub fn map(self, p: Point, center: Point) -> Point {
+        match self {
+            Self::Rotate(delta) => e6_scene::geom::rotate_about(p, center, delta),
+            Self::FlipHorizontal => Point::new(center.x + (center.x - p.x), p.y),
+            Self::FlipVertical => Point::new(p.x, center.y + (center.y - p.y)),
+        }
+    }
+}
+
 /// A world-space change to a shape's bounds and absolute path points.
 #[derive(Clone, Copy)]
 pub enum GeometryEdit {
+    Transform {
+        center: Point,
+        kind: SelectionTransform,
+    },
     Translate {
         dx: f32,
         dy: f32,
@@ -339,6 +361,25 @@ pub enum GeometryEdit {
 impl GeometryEdit {
     fn geometry(self, slot: &Element) -> (Aabb, Vec<Point>, Option<ResizeOrigin>) {
         match self {
+            Self::Transform { center, kind } => {
+                let points = slot
+                    .points
+                    .iter()
+                    .map(|&p| kind.map(p, center))
+                    .collect::<Vec<_>>();
+                let c = slot.bounds.center();
+                let next = kind.map(c, center);
+                let bounds = Aabb::from_points(&points).unwrap_or_else(|| {
+                    Aabb::from_min_size(
+                        Point::new(
+                            slot.bounds.min.x + (next.x - c.x),
+                            slot.bounds.min.y + (next.y - c.y),
+                        ),
+                        slot.bounds.size(),
+                    )
+                });
+                (bounds, points, None)
+            }
             Self::Translate { dx, dy } => {
                 let bounds = Aabb::from_min_size(
                     Point::new(slot.bounds.min.x + dx, slot.bounds.min.y + dy),
@@ -379,6 +420,8 @@ impl GeometryEdit {
 }
 
 struct GeometryWrite {
+    rotation: f32,
+    diagram: Diagram,
     map: LoroMap,
     bounds: Aabb,
     points: Vec<Point>,
@@ -393,16 +436,42 @@ impl GeometryWrite {
         bounds: Aabb,
         points: Vec<Point>,
         origin: Option<ResizeOrigin>,
+        edit: Option<GeometryEdit>,
     ) -> Result<Self, DocError> {
+        let mut diagram = slot.diagram;
+        let mut rotation = slot.rotation;
+        if let Some(GeometryEdit::Transform { kind, .. }) = edit {
+            if slot.locked || slot.hidden {
+                return Err(DocError::Corrupt(
+                    "Unlock and show all shapes before transforming".into(),
+                ));
+            }
+            if slot.points.is_empty() {
+                rotation = Element::normalize_rotation(match kind {
+                    SelectionTransform::Rotate(delta) => rotation + delta,
+                    SelectionTransform::FlipHorizontal => {
+                        diagram.flip_x = !diagram.flip_x;
+                        -rotation
+                    }
+                    SelectionTransform::FlipVertical => {
+                        diagram.flip_y = !diagram.flip_y;
+                        -rotation
+                    }
+                });
+            } else {
+                // Lines store absolute endpoints, but their bend is a vector.
+                diagram.bend = diagram.bend.map(|p| kind.map(p, Point::ZERO));
+            }
+        }
         let compound = if has_compound_state(&map, slot) {
             Some(encode_compound_state(
                 slot.kind,
                 bounds,
-                slot.rotation,
+                rotation,
                 slot.appearance.as_deref(),
             )?)
         } else {
-            check_geometry(bounds, slot.rotation, slot.appearance.is_some())?;
+            check_geometry(bounds, rotation, slot.appearance.is_some())?;
             None
         };
         let font = origin
@@ -410,6 +479,8 @@ impl GeometryWrite {
             .map(|origin| origin.font_at(bounds, slot.is_line()))
             .filter(|font| *font != slot.font_size);
         Ok(Self {
+            rotation,
+            diagram,
             map,
             bounds,
             points,
@@ -423,6 +494,14 @@ impl GeometryWrite {
             self.map.insert(COMPOUND_STATE, compound.as_str())?;
         } else {
             write_bounds(&self.map, self.bounds)?;
+            if self.rotation != slot.rotation {
+                self.map.insert("rot", f64::from(self.rotation))?;
+            }
+        }
+        slot.rotation = self.rotation;
+        if self.diagram != slot.diagram {
+            write_diagram(&self.map, self.diagram)?;
+            slot.diagram = self.diagram;
         }
         if let Some(font) = self.font {
             self.map.insert("font_size", f64::from(font))?;
@@ -1242,7 +1321,9 @@ impl BoardDoc {
     pub fn edit_geometry(&self, edits: &[(ElementId, GeometryEdit)]) -> Result<(), DocError> {
         match edits {
             [] => return Ok(()),
-            [(id, edit)] => return self.update_geometry(*id, |slot| edit.geometry(slot)),
+            [(id, edit)] if !matches!(edit, GeometryEdit::Transform { .. }) => {
+                return self.update_geometry(*id, |slot| edit.geometry(slot));
+            }
             _ => {}
         }
         let mut state = self
@@ -1267,7 +1348,7 @@ impl BoardDoc {
             let map = self.element_container(&id_key(id))?;
             let slot = &state.elements[index];
             let (bounds, points, origin) = edit.geometry(slot);
-            let plan = GeometryWrite::prepare(map, slot, bounds, points, origin)?;
+            let plan = GeometryWrite::prepare(map, slot, bounds, points, origin, Some(edit))?;
             plans.push((index, plan));
         }
         for (index, plan) in plans {
@@ -1298,7 +1379,7 @@ impl BoardDoc {
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
         let (bounds, points, origin) = update(slot);
-        GeometryWrite::prepare(map, slot, bounds, points, origin)?.apply(slot)?;
+        GeometryWrite::prepare(map, slot, bounds, points, origin, None)?.apply(slot)?;
         let changed = slot.is_node().then_some(id);
         state.lanes_dirty = true;
         resolve_links(&mut state.elements, changed);

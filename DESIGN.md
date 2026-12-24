@@ -342,7 +342,14 @@ Editable Boolean geometry and saved fill and outline shader stacks live in an op
 shape appearance record. A binary tree stores each operand's affine transform,
 form and paint in its parent's coordinates. Union, intersection, subtraction
 and symmetric difference share a geometry predicate for picking and sampling.
-Each operand retains its fill style and outline on surviving regions. The
+Multi-selection builds balanced subtrees in layer order, except that
+subtraction uses the bottom shape and a union of cutters. Non-analytic
+operands use a bounded run-length sample of local RGBA paint. Picking,
+connection ports and shader sampling read the same alpha mask. Shapes
+reflect in local coordinates before rotation. Shared gestures transform
+each center or absolute path about a single world pivot, preflight the
+batch and resolve links once. Individual pivots remain local.
+Each vector operand retains its fill style and outline on surviving regions. The
 compound may apply another stack to the combined paint and place its outline
 along the resulting boundary. Moving an operand past the sampling domain
 rebases the tree into expanded bounds while preserving its world placement.

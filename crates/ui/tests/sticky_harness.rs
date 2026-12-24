@@ -61,3 +61,52 @@ fn sticky_typography_dispatches_individual_properties() -> Result<(), Box<dyn st
     }
     Ok(())
 }
+
+#[test]
+fn separate_paper_and_shape_show_both_merge_entries_and_a_shared_color_menu()
+-> Result<(), Box<dyn std::error::Error>> {
+    let multi = || {
+        board(Board {
+            selected: true,
+            multiple: true,
+            ..Default::default()
+        })
+    };
+    const MERGE: &str = "Merge / Combine shapes";
+    let blank = board(Board::default());
+    assert_eq!(blank.query_all_by_label(MERGE).count(), 1);
+    for index in 0..2 {
+        let mut h = multi();
+        assert_eq!(h.query_all_by_label(MERGE).count(), 2);
+        h.query_all_by_label(MERGE)
+            .nth(index)
+            .ok_or("Missing standalone Merge")?
+            .click();
+        h.run();
+        h.get_by_label("Union").click();
+        h.run();
+        assert_eq!(
+            h.state().command,
+            HudCommand::CombineShapes(e6_scene::appearance::BooleanOp::Union)
+        );
+    }
+    for (name, cmd) in [
+        ("Fill color", HudCommand::FillColor(0xFFB3_DEDD)),
+        ("Line color", HudCommand::LineColor(0xFFB3_DEDD)),
+        ("Flip horizontally", HudCommand::FlipHorizontal),
+        ("Flip vertically", HudCommand::FlipVertical),
+    ] {
+        let mut h = multi();
+        let labels = if name.starts_with("Flip") {
+            vec!["Arrange", name]
+        } else {
+            vec!["Color", name, "Sticky color 3"]
+        };
+        for label in labels {
+            h.get_by_label(label).click();
+            h.run();
+        }
+        assert_eq!(h.state().command, cmd);
+    }
+    Ok(())
+}

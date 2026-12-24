@@ -299,6 +299,8 @@ pub enum HudCommand {
     Reset,
     /// Rotate the selection by the given delta (radians; negative = clockwise).
     Rotate(f32),
+    FlipHorizontal,
+    FlipVertical,
     Pivot(Option<e6_scene::Point>),
     ExportJson,
     BringToFront,

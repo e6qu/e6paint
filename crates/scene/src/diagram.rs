@@ -191,6 +191,11 @@ pub struct Anchor {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Diagram {
+    /// Reflect local paint before applying the world-space rotation.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub flip_x: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub flip_y: bool,
     /// Local fractions of width and height, measured from the unrotated top left.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pivot: Option<Point>,
@@ -448,7 +453,10 @@ impl Element {
             _ => 0.5,
         };
         rotate_about(
-            Point::new(c.x + d.x * s.width * half, c.y + d.y * s.height * 0.5),
+            self.reflect_local(Point::new(
+                c.x + d.x * s.width * half,
+                c.y + d.y * s.height * 0.5,
+            )),
             c,
             self.rotation,
         )
@@ -464,7 +472,11 @@ impl Element {
                 self.bounds.min.x + size.width * p.x,
                 self.bounds.min.y + size.height * p.y,
             );
-            Some(rotate_about(p, self.bounds.center(), self.rotation))
+            Some(rotate_about(
+                self.reflect_local(p),
+                self.bounds.center(),
+                self.rotation,
+            ))
         } else {
             Some(self.port(side))
         }

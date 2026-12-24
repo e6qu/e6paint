@@ -143,16 +143,22 @@ and two endpoint colors, then **Save fill**. Use **Convert to shader** to
 edit the equivalent formula. Set a positive line width to see line effects.
 An opaque shader can cover the base color. Disable the layer to see the base.
 
-Hover over an icon for its name. Select several objects to change **Fill
-color** and **Line color** together. Sticky notes have a separate **Text
-color** button marked A. Choose **Automatic** to restore contrast.
+Hover over an icon for its name. Select several objects and open **Color**.
+Choose the solid disk for fill or the ring for line color. Split swatches
+show mixed colors. New stickers and sticky notes have folded paper, a
+shadow, and a separate **Text color** control for the symbol or label.
+Choose **Automatic** to restore contrast.
 
 Click the border of an ungrouped shape to select it. Click the border again
 at your own pace to switch from square resize handles to round rotation
 handles. Drag the crosshair to move the pivot. Drag the dial or a round
 handle for continuous rotation, hold Shift for 15° steps, or type an angle in
 degrees. **Reset rotation center** recenters the pivot. Click the shape
-again to return to resizing.
+again to return to resizing. With multiple shapes selected, click the outer
+border to rotate the selection around one draggable pivot. The dial starts
+at zero for that selection. The individual shapes retain their saved pivots.
+Use **Arrange → Flip horizontally** or **Flip vertically** to mirror the
+selection across its center.
 
 Group a selection to give it one bounding box. For a table, select objects
 and choose **Arrange → Grid**. Set rows, columns and gap, then apply the
@@ -160,12 +166,22 @@ preview. Each group uses one cell.
 
 ### Combine shapes and paint the result
 
-Select two separate unlabelled shapes on the same board or slide. Ungroup
-them first if necessary. Choose **Combine shapes** on the selection toolbar
-(the overlapping square and circle). Choose **Union**, **Intersect**, **Subtract**,
-or **Exclude (XOR)**. Subtract starts with the back shape and cuts it with
-the front shape. Use **Swap operands** to reverse it. Combine the result with
-another shape to nest operations.
+Select two or more separate objects on one board or slide. Look for the
+**Merge / Combine shapes** icon, an overlapping square and circle, beside
+Work area at the bottom left or in the selection toolbar above the canvas.
+The icon turns purple when ready. Ungroup first to work with group members.
+Show hidden items, unlock locked items and remove links, actions or counters first.
+
+Choose **Union** to join, **Intersect** to keep the shared area, **Subtract**
+to cut every upper object from the back one, or **Exclude (XOR)** to keep
+areas covered an odd number of times. Merge up to 16 simple objects, or
+subtract up to eight cutters. Nested shapes share the four-level limit.
+Use Undo once to restore all originals.
+
+Vector shapes retain editable paint. Their labels become one label.
+Stickers, notes, text, paths and images contribute sampled artwork, including
+their visible ink. They lose independent text editing and can look pixelated
+when enlarged. Keep a copy to preserve full resolution.
 
 Select a shape and open **Fill shaders…** from
 **Arrange**. In a compound, choose an operand to edit its geometry, fill

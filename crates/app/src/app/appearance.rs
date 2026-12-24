@@ -2,6 +2,75 @@
 use super::*;
 use e6_scene::appearance::{Appearance, BooleanOp, Compound, Operand};
 
+/// Keep operand nesting logarithmic and preserve paint order. Subtraction
+/// applies the union of every cutter to the bottom shape in one pass.
+fn merge_tree(
+    items: &[&Element],
+    operation: BooleanOp,
+    budget: usize,
+) -> Result<(Aabb, Appearance), String> {
+    let split = if operation == BooleanOp::Subtract {
+        1
+    } else {
+        items.len() / 2
+    };
+    let (left, right) = items.split_at(split);
+    let bounds = Aabb::from_points(
+        &items
+            .iter()
+            .flat_map(|e| e.rotated_corners())
+            .collect::<Vec<_>>(),
+    )
+    .ok_or("Missing operand geometry")?;
+    api::check_bounds(bounds)?;
+    let operand = |part: &[&Element]| -> Result<Operand, String> {
+        let first = part.first().ok_or("Missing merge operand")?;
+        if part.len() == 1 {
+            let mut operand = Operand::from_element(first, bounds, first.reference());
+            if !Appearance::accepts(first) {
+                // Keep mixed selections within the document's paint budget.
+                let mut edge = 128;
+                let sample = loop {
+                    let sample = e6_render::sample_operand(first, edge)?;
+                    if sample.runs.len() <= budget {
+                        break sample;
+                    }
+                    if edge <= 16 {
+                        return Err("The selected artwork exceeds the merge paint budget".into());
+                    }
+                    edge /= 2;
+                };
+                operand.stamp = Some(sample);
+                operand.outline = Default::default();
+            }
+            return Ok(operand);
+        }
+        let op = if operation == BooleanOp::Subtract {
+            BooleanOp::Union
+        } else {
+            operation
+        };
+        let (region, paint) = merge_tree(part, op, budget)?;
+        let mut subtree = Element::new(first.id, ElementKind::Rect, region, 0);
+        subtree.appearance = Some(std::sync::Arc::new(paint));
+        Ok(Operand::from_element(
+            &subtree,
+            bounds,
+            format!("{} shapes", part.len()),
+        ))
+    };
+    Ok((
+        bounds,
+        Appearance {
+            compound: Some(Box::new(Compound {
+                operation,
+                operands: [operand(left)?, operand(right)?],
+            })),
+            ..Default::default()
+        },
+    ))
+}
+
 impl BoardApi {
     pub(super) fn save_appearance(
         &mut self,
@@ -43,30 +112,65 @@ impl BoardApi {
             return Err("Combine shapes on the board".into());
         }
         let elements = self.doc.elements();
-        let selected = elements
+        let mut shapes = elements
             .iter()
             .filter(|e| self.selection.contains(e.id))
+            .cloned()
             .collect::<Vec<_>>();
-        let [a, b] = selected.as_slice() else {
-            return Err("Select two shapes to combine".into());
-        };
-        let eligible = |e: &Element| {
-            Appearance::accepts(e)
-                && !e.locked
-                && !e.hidden
-                && e.text.is_empty()
-                && e.button.is_empty()
-                && e.script.is_empty()
-                && e.group.is_none()
-        };
-        if !eligible(a) || !eligible(b) || a.frame != b.frame {
-            return Err(
-                "Choose two visible, unlabelled, unlocked shapes outside groups in one frame"
-                    .into(),
-            );
+        if shapes.len() < 2 || shapes.len() != self.selection.len() {
+            return Err("Select two or more separate shapes or stickers to merge".into());
         }
-        let on_operand = |id| id == a.id || id == b.id;
-        let names = [a.reference(), b.reference()];
+        if shapes.len()
+            > if operation == BooleanOp::Subtract {
+                9
+            } else {
+                16
+            }
+        {
+            return Err("Merge up to 16 shapes or subtract up to eight cutters at once".into());
+        }
+        for e in &mut shapes {
+            if e.group.is_some() {
+                return Err("Ungroup first to merge separate shapes".into());
+            }
+            if e.kind == ElementKind::Frame
+                || e.locked
+                || e.hidden
+                || !e.button.is_empty()
+                || !e.script.is_empty()
+                || e.diagram.counter_for.is_some()
+            {
+                return Err(
+                    "Choose visible unlocked shapes without actions or counters inside one frame"
+                        .into(),
+                );
+            }
+            if matches!(e.kind, ElementKind::Connector | ElementKind::Stroke) {
+                if e.stroke_width == 0. {
+                    e.stroke_width = 2.;
+                }
+                let path = e.path();
+                let mut b = Aabb::from_points(&path).ok_or("Empty path")?;
+                let pad = e.stroke_width
+                    * if e.kind == ElementKind::Connector {
+                        5.
+                    } else {
+                        0.5
+                    };
+                b.min = Point::new(b.min.x - pad, b.min.y - pad);
+                b.max = Point::new(b.max.x + pad, b.max.y + pad);
+                e.bounds = b;
+            }
+            api::check_bounds(e.bounds)?;
+        }
+        let selected = shapes.iter().collect::<Vec<_>>();
+        let a = selected.first().ok_or("Missing first shape")?;
+        let b = selected.last().ok_or("Missing last shape")?;
+        if selected.iter().any(|e| e.frame != a.frame) {
+            return Err("Merge shapes on the same board or slide".into());
+        }
+        let on_operand = |id| self.selection.contains(id);
+        let names = selected.iter().map(|e| e.reference()).collect::<Vec<_>>();
         for element in &elements {
             let mut in_script = false;
             e6_editor::animation::rewrite_refs(&element.script, |reference, _| {
@@ -91,20 +195,8 @@ impl BoardApi {
                 );
             }
         }
-        let points = a
-            .rotated_corners()
-            .into_iter()
-            .chain(b.rotated_corners())
-            .collect::<Vec<_>>();
-        let bounds = Aabb::from_points(&points).ok_or("Missing operand geometry")?;
-        api::check_bounds(bounds)?;
-        let appearance = Appearance {
-            compound: Some(Box::new(Compound {
-                operation,
-                operands: [a, b].map(|e| Operand::from_element(e, bounds, e.reference())),
-            })),
-            ..Default::default()
-        };
+        let samples = selected.iter().filter(|e| !Appearance::accepts(e)).count();
+        let (bounds, appearance) = merge_tree(&selected, operation, 3400 / samples.max(1))?;
         e6_editor::animation::check_fill(&appearance)?;
         let parent = a
             .frame
@@ -125,13 +217,20 @@ impl BoardApi {
         }
         let mut spec = ElementSpec::simple(ElementKind::Rect, bounds, 0);
         spec.appearance = Some(std::sync::Arc::new(appearance));
+        spec.text = selected
+            .iter()
+            .filter(|e| Appearance::accepts(e) && !e.text.is_empty())
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         let id = self.doc.insert_element(&spec).map_err(api::error)?;
         if let Some(frame) = parent {
             self.doc.attach_copy(id, frame).map_err(api::error)?;
         }
         self.doc.move_to_layer(id, b.id).map_err(api::error)?;
-        self.doc.remove_element(a.id).map_err(api::error)?;
-        self.doc.remove_element(b.id).map_err(api::error)?;
+        for shape in selected {
+            self.doc.remove_element(shape.id).map_err(api::error)?;
+        }
         self.doc.commit();
         self.dirty = true;
         self.selection.set([id]);

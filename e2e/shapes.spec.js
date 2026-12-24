@@ -253,7 +253,7 @@ test("two separate border clicks, draggable pivot and a third click to resize", 
 });
 
 test("record a drawing with the macro buttons and replay it", async ({ page }) => {
-  await page.mouse.click(193, 805);
+  await page.mouse.click(133, 805);
   await page.waitForTimeout(300);
   await waitForFrame(page);
   await page.mouse.click(351, 222);
@@ -261,11 +261,38 @@ test("record a drawing with the macro buttons and replay it", async ({ page }) =
   await expect.poll(async () => (await recording()).recording).toBe(true);
   await page.keyboard.press("s");
   await quickDrag(page, 400, 300, 600, 400);
-  await page.mouse.click(193, 805);
+  await page.mouse.click(133, 805);
   await page.waitForTimeout(300);
   await expect.poll(async () => (await recording()).recording).toBe(false);
   expect((await recording()).source).toContain('"bind"');
   await waitForFrame(page);
   await page.mouse.click(355, 681);
   await expect.poll(async () => (await read(page)).elements.length).toBe(2);
+});
+
+test("standalone Merge joins three selected shapes including a paper sticker", async ({ page }) => {
+  const ids = [];
+  for (const [kind, x, fill, text] of [
+    ["Rect", 330, 0xff85c9f6, ""],
+    ["Ellipse", 525, 0xff36ae92, ""],
+    ["Sticky", 720, 0xffffee88, "★"],
+  ]) {
+    const { id } = await send(page, {
+      op: "create", kind, fill, text,
+      bounds: { min: { x, y: 260 }, max: { x: x + 235, y: 495 } },
+    });
+    ids.push(id);
+  }
+  await send(page, { op: "select", ids });
+  await expect.poll(async () => (await read(page)).selection).toEqual(ids);
+  await waitForFrame(page);
+  await page.mouse.click(75, 805, { delay: 50 }); // Merge beside Work area
+  await waitForFrame(page);
+  await page.mouse.click(83, 758, { delay: 50 }); // Union
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  const merged = (await read(page)).elements[0];
+  expect(merged.appearance.compound.operation).toBe("union");
+  expect(merged.appearance.compound.operands[1].appearance.compound.operands[1].stamp.runs.length).toBeGreaterThan(1);
+  await send(page, { op: "toolbar", command: "Undo" });
+  expect((await read(page)).elements.map(e => e.id)).toEqual(ids);
 });

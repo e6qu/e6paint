@@ -175,7 +175,12 @@ impl<'a> Item<'a> {
 }
 
 impl Chrome {
-    pub(super) fn work_button(&mut self, ctx: &Context, view: &BoardView<'_>) {
+    pub(super) fn work_button(
+        &mut self,
+        ctx: &Context,
+        view: &BoardView<'_>,
+        cmd: &mut HudCommand,
+    ) {
         let size = ctx.content_rect().size();
         if compact_landscape(size) {
             return;
@@ -186,29 +191,30 @@ impl Chrome {
             Align2::LEFT_BOTTOM,
             vec2(12., -12.),
             |ui| {
-                let label = if view.read_only {
-                    "Work area"
-                } else if size.x < 540. {
-                    "+ Create"
-                } else {
-                    "+ Create & browse"
-                };
-                if ui
-                    .add(
-                        egui::Button::selectable(
-                            self.panel == Some(DrawerTab::WorkArea),
-                            egui::RichText::new(label).strong(),
-                        )
-                        .wrap_mode(egui::TextWrapMode::Extend)
-                        .min_size(vec2(68., 34.)),
+                ui.horizontal(|ui| {
+                    let label = if view.read_only {
+                        "Work area"
+                    } else if size.x < 540. {
+                        "+ Create"
+                    } else {
+                        "+ Create & browse"
+                    };
+                    if glyph(
+                        ui,
+                        Icon::Work,
+                        label,
+                        self.panel == Some(DrawerTab::WorkArea),
+                        36.,
                     )
-                    .on_hover_text(
-                        "Work area · Presentations, animations, shaders, boards and diagrams",
-                    )
+                    .on_hover_text("Presentations, animations, shaders, boards and diagrams")
                     .clicked()
-                {
-                    self.toggle(DrawerTab::WorkArea);
-                }
+                    {
+                        self.toggle(DrawerTab::WorkArea);
+                    }
+                    if !view.read_only {
+                        super::chrome::merge_button(ui, view, cmd);
+                    }
+                });
             },
         );
     }

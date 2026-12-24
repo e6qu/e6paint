@@ -103,7 +103,7 @@ pub(super) fn launch(ui: &mut Ui, cmd: &mut HudCommand) {
 
 pub(super) fn button(ui: &mut Ui) -> bool {
     let ink = Color32::from_rgb(25, 45, 50);
-    let (rect, response) = ui.allocate_exact_size(vec2(92., 32.), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(34., 32.), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Tutorial"));
     let fill = if response.hovered() || response.has_focus() {
         Color32::from_rgb(166, 248, 219)
@@ -126,16 +126,9 @@ pub(super) fn button(ui: &mut Ui) -> bool {
         Icon::Tutorial,
         ink,
     );
-    painter.text(
-        rect.left_center() + vec2(34., 0.),
-        Align2::LEFT_CENTER,
-        "Tutorial",
-        FontId::proportional(14.),
-        ink,
-    );
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Open tutorials and the board tour")
+        .on_hover_text("Tutorial · Open lessons and the board tour")
         .clicked()
 }
 

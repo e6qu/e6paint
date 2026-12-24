@@ -58,6 +58,17 @@ pub fn line_wrap_width(e: &Element) -> f32 {
     280. * (e.font_size / 16.)
 }
 
+// Keep the embedded font data in one code generation unit for both
+// layout and sampled operands. Inlining duplicates both fonts in wasm.
+#[inline(never)]
+pub(super) fn face(family: Family) -> Result<ttf_parser::Face<'static>, String> {
+    let bytes = match family {
+        Family::Sans => epaint_default_fonts::UBUNTU_LIGHT,
+        Family::Mono => epaint_default_fonts::HACK_REGULAR,
+    };
+    ttf_parser::Face::parse(bytes, 0).map_err(|err| err.to_string())
+}
+
 pub fn layout(e: &Element) -> Result<Label, String> {
     let bounds = e.bounds.size();
     let t = e.diagram.typography;
@@ -87,11 +98,7 @@ pub fn layout(e: &Element) -> Result<Label, String> {
         label.text.clone_from(&e.text);
         return Ok(label);
     }
-    let bytes = match t.family {
-        Family::Sans => epaint_default_fonts::UBUNTU_LIGHT,
-        Family::Mono => epaint_default_fonts::HACK_REGULAR,
-    };
-    let face = ttf_parser::Face::parse(bytes, 0).map_err(|err| err.to_string())?;
+    let face = face(t.family)?;
     // Reserve a full em for characters outside the bundled face.
     let advance = |c| {
         face.glyph_index(c)

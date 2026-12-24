@@ -108,10 +108,49 @@ impl Compound {
     }
 }
 
+/// A bounded sample of an operand without an analytic form. Each run stores
+/// its exclusive end pixel and straight RGBA, in row-major order.
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stamp {
+    pub width: u16,
+    pub height: u16,
+    pub runs: Vec<(u16, u32)>,
+}
+
+impl Stamp {
+    pub fn check(&self) -> Result<(), String> {
+        if !(1..=192).contains(&self.width)
+            || !(1..=192).contains(&self.height)
+            || self.runs.first().is_none_or(|r| r.0 == 0)
+            || self.runs.windows(2).any(|w| w[0].0 >= w[1].0)
+            || self
+                .runs
+                .last()
+                .is_none_or(|r| r.0 != self.width * self.height)
+            || !self.runs.iter().any(|r| r.1 & 255 != 0)
+        {
+            return Err("Merge requires a nonempty sticker or path with valid pixels".into());
+        }
+        Ok(())
+    }
+
+    pub fn pixel(&self, p: Point) -> [u8; 4] {
+        let axis = |v: f32, n: u16| ((v * f32::from(n)) as u16).min(n.saturating_sub(1));
+        let index = u32::from(axis(p.y, self.height)) * u32::from(self.width)
+            + u32::from(axis(p.x, self.width));
+        let i = self.runs.partition_point(|r| u32::from(r.0) <= index);
+        self.runs.get(i).map_or([0; 4], |r| r.1.to_be_bytes())
+    }
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Operand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<Stamp>,
     pub name: String,
     pub form: Form,
     pub color: u32,
@@ -269,9 +308,9 @@ impl Transform {
         if points
             .iter()
             .any(|p| !(-4.0..=4.0).contains(&p.x) || !(-4.0..=4.0).contains(&p.y))
-            || self.basis().determinant() <= 0.
+            || self.basis().determinant() == 0.
         {
-            return Err("Use a finite operand position and positive dimensions".into());
+            return Err("Use a finite operand position and nonzero dimensions".into());
         }
         Ok(())
     }
@@ -279,7 +318,11 @@ impl Transform {
 
 impl Operand {
     pub fn from_element(element: &Element, parent: Aabb, name: String) -> Self {
-        let [a, ..] = element.rotated_corners();
+        let a = crate::geom::rotate_about(
+            element.reflect_local(element.bounds.min),
+            element.bounds.center(),
+            element.rotation,
+        );
         let size = parent.size();
         let shape = element.bounds.size();
         let axis = |x, y| {
@@ -288,6 +331,7 @@ impl Operand {
             Point::new(x / size.width + 0., y / size.height + 0.)
         };
         Self {
+            stamp: None,
             name,
             form: element.diagram.form,
             color: element.color,
@@ -306,8 +350,22 @@ impl Operand {
             paint: true,
             transform: Transform {
                 origin: unit_point(parent, a),
-                x_axis: axis(shape.width, 0.),
-                y_axis: axis(0., shape.height),
+                x_axis: axis(
+                    if element.diagram.flip_x {
+                        -shape.width
+                    } else {
+                        shape.width
+                    },
+                    0.,
+                ),
+                y_axis: axis(
+                    0.,
+                    if element.diagram.flip_y {
+                        -shape.height
+                    } else {
+                        shape.height
+                    },
+                ),
             },
             appearance: element.appearance.as_deref().cloned().unwrap_or_default(),
         }
@@ -506,6 +564,12 @@ impl Appearance {
         if let Some(compound) = &self.compound {
             for operand in &compound.operands {
                 operand.transform.validate()?;
+                if let Some(stamp) = &operand.stamp {
+                    stamp.check()?;
+                    if operand.appearance.compound.is_some() {
+                        return Err("A sampled operand cannot also be a compound".into());
+                    }
+                }
                 if !operand.outline.width.is_finite() || operand.outline.width < 0. {
                     return Err("Use a finite, non-negative operand outline width".into());
                 }
@@ -527,9 +591,13 @@ impl Appearance {
             let children = compound.operands.each_ref().map(|operand| {
                 (
                     operand.transform,
-                    operand
-                        .appearance
-                        .coverage_in(operand.form, basis.compose(operand.transform)),
+                    if let Some(stamp) = &operand.stamp {
+                        Coverage::Stamp(stamp.clone())
+                    } else {
+                        operand
+                            .appearance
+                            .coverage_in(operand.form, basis.compose(operand.transform))
+                    },
                 )
             });
             Coverage::Boolean(compound.operation, Box::new(children))
@@ -557,6 +625,7 @@ fn unit_bounds() -> Aabb {
 
 #[derive(PartialEq)]
 pub enum Coverage {
+    Stamp(Stamp),
     Ellipse,
     Polygon(Vec<Point>),
     Boolean(BooleanOp, Box<[(Transform, Coverage); 2]>),
@@ -568,6 +637,7 @@ impl Coverage {
             return false;
         }
         match self {
+            Self::Stamp(s) => s.pixel(p)[3] != 0,
             Self::Ellipse => (2. * p.x - 1.).powi(2) + (2. * p.y - 1.).powi(2) <= 1.,
             Self::Polygon(points) => points
                 .iter()
@@ -619,7 +689,7 @@ impl Coverage {
             bounds.size().is_positive().then_some(bounds)
         };
         match self {
-            Self::Ellipse => Some(unit_bounds()),
+            Self::Ellipse | Self::Stamp(_) => Some(unit_bounds()),
             Self::Polygon(points) => Aabb::from_points(points),
             Self::Boolean(op, operands) => {
                 if matches!(op, BooleanOp::Subtract | BooleanOp::Exclude)
@@ -673,6 +743,15 @@ impl Coverage {
             }
         };
         match self {
+            Self::Stamp(stamp) => {
+                for (n, from, d) in [(stamp.width, start.x, dx), (stamp.height, start.y, dy)] {
+                    if d != 0. {
+                        for i in 0..=n {
+                            push((f64::from(i) / f64::from(n) - f64::from(from)) / d);
+                        }
+                    }
+                }
+            }
             Self::Ellipse => {
                 let x = f64::from(start.x) - 0.5;
                 let y = f64::from(start.y) - 0.5;
