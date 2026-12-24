@@ -236,6 +236,8 @@ pub struct Element {
     /// Generator provenance key (e.g. `mol:0:gate`), used by re-apply to match
     /// regenerated content against its source statement.
     pub provenance: Option<String>,
+    /// Source and generated geometry for a managed frame.
+    pub project: Option<std::sync::Arc<crate::project::Project>>,
 }
 
 /// Decoded, straight-alpha RGBA8 pixels for an [`ElementKind::Image`].
@@ -302,6 +304,7 @@ impl Element {
             link_pending: false,
             image: None,
             provenance: None,
+            project: None,
         }
     }
 
@@ -310,11 +313,45 @@ impl Element {
     pub fn normalize_rotation(rotation: f32) -> f32 {
         let tau = core::f32::consts::TAU;
         let wrapped = rotation.rem_euclid(tau);
-        if wrapped < 0.01 || tau - wrapped < 0.01 {
+        if wrapped < 1e-5 || tau - wrapped < 1e-5 {
             0.0
         } else {
             wrapped
         }
+    }
+
+    /// The stored bounds still describe center-based rendering. Orbit their
+    /// center around this point to rotate without changing the renderer.
+    pub fn rotation_center(&self) -> Point {
+        let c = self.bounds.center();
+        let Some(p) = self.diagram.pivot else {
+            return c;
+        };
+        if !matches!(self.kind, ElementKind::Rect | ElementKind::Ellipse) {
+            return c;
+        }
+        let size = self.bounds.size();
+        let (x, y) = crate::geom::rotate_vec(
+            (p.x - 0.5) * size.width,
+            (p.y - 0.5) * size.height,
+            self.rotation,
+        );
+        Point::new(c.x + x, c.y + y)
+    }
+
+    pub fn bounds_at_rotation(&self, rotation: f32) -> Aabb {
+        if self.diagram.pivot.is_none() || self.rotation == rotation {
+            return self.bounds;
+        }
+        let c = self.bounds.center();
+        let next = crate::geom::rotate_about(c, self.rotation_center(), rotation - self.rotation);
+        Aabb::from_min_size(
+            Point::new(
+                self.bounds.min.x + (next.x - c.x),
+                self.bounds.min.y + (next.y - c.y),
+            ),
+            self.bounds.size(),
+        )
     }
 
     /// Map a world point into this element's local (unrotated) frame: the inverse

@@ -1,4 +1,5 @@
 //! The canvas application: document, camera, tool gestures, and per-frame painting.
+//! The command boundary also drives project regeneration and macro recording and replay.
 
 #[cfg(target_arch = "wasm32")]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,10 +43,12 @@ mod decks;
 mod files;
 #[cfg(target_arch = "wasm32")]
 mod links;
+mod macros;
 #[cfg(target_arch = "wasm32")]
 mod multiplayer;
 mod preferences;
 mod projection;
+mod projects;
 mod story;
 mod templates;
 mod tutorial;
@@ -247,6 +250,7 @@ struct Renderer {
 
 /// One board controller shared by native, browser and headless hosts.
 pub struct BoardApi {
+    recorder: macros::Recorder,
     tutorial: Option<Box<tutorial::Course>>,
     inline_stage: bool,
     overview: bool,
@@ -435,6 +439,7 @@ impl E6App {
 impl BoardApi {
     pub fn empty() -> Self {
         Self {
+            recorder: Default::default(),
             tutorial: None,
             inline_stage: false,
             pending_capture: None,
@@ -838,6 +843,9 @@ impl BoardApi {
     }
 
     fn replace_doc(&mut self, doc: BoardDoc) {
+        self.recorder = Default::default();
+        self.chrome.macros.recording = false;
+        self.chrome.project = None;
         #[cfg(target_arch = "wasm32")]
         {
             self.links = Default::default();
@@ -1658,6 +1666,15 @@ impl BoardApi {
             HudCommand::Code(action) => match action {
                 e6_ui::CodeAction::None => {}
                 e6_ui::CodeAction::ImportMermaid => self.import_mermaid(),
+                e6_ui::CodeAction::EditMermaid => {
+                    let mut editor = e6_ui::projects::Editor::new(e6_ui::projects::Kind::Mermaid);
+                    if let e6_scene::project::Source::Mermaid { source, .. } =
+                        &mut editor.spec.content
+                    {
+                        source.clone_from(&self.chrome.code.text);
+                    }
+                    self.chrome.project = Some(editor);
+                }
                 e6_ui::CodeAction::Expand => self.expand_mol(),
             },
             HudCommand::Focus(id) => {
@@ -1700,6 +1717,54 @@ impl BoardApi {
                             2. / self.camera.zoom,
                         );
                     }
+                }
+            }
+            HudCommand::FillColor(color) | HudCommand::LineColor(color) => {
+                let line = matches!(command, HudCommand::LineColor(_));
+                let targets = self.doc.with_elements(|es| {
+                    es.iter()
+                        .filter(|e| {
+                            self.selection.contains(e.id)
+                                && if line {
+                                    e6_ui::accepts_outline(e.kind)
+                                } else {
+                                    e6_ui::accepts_fill(e.kind)
+                                }
+                        })
+                        .map(|e| (e.id, e.stroke_width))
+                        .collect::<Vec<_>>()
+                });
+                if targets.is_empty() {
+                    return self.fail("No selected object supports this color");
+                }
+                for (id, width) in targets {
+                    let result = if line {
+                        let width = if width > 0. {
+                            width
+                        } else {
+                            e6_ui::PenSettings::default().width
+                        };
+                        self.doc.set_outline(id, color, width)
+                    } else {
+                        self.doc.set_color(id, color)
+                    };
+                    if let Err(message) = result {
+                        return self.fail(message);
+                    }
+                }
+                self.doc.commit();
+                self.dirty = true;
+            }
+            HudCommand::Pivot(pivot) => {
+                let selected = self.selection.iter().next();
+                if let Some(id) = selected.filter(|_| self.selection.len() == 1) {
+                    if let Err(message) = self.set_pivot(id, pivot) {
+                        self.fail(message);
+                    } else {
+                        self.doc.commit();
+                    }
+                } else {
+                    self.fail("Select one shape to set its rotation center");
                 }
             }
             HudCommand::Outline(pen) => {
@@ -1765,7 +1830,10 @@ impl BoardApi {
                 self.dirty = true;
             }
             HudCommand::ToggleGrid => self.show_grid = !self.show_grid,
-            HudCommand::Align(mode) => self.apply_align(mode),
+            HudCommand::Align(mode) => {
+                self.apply_layout(|items| Ok(e6_editor::align::align_items(items, mode)))
+            }
+            HudCommand::Grid(grid) => self.apply_layout(|items| grid.deltas(items)),
             HudCommand::Rotate(delta) => self.rotate_selection(delta),
             HudCommand::ExportJson
             | HudCommand::ExportSvg
@@ -2766,15 +2834,19 @@ impl BoardApi {
         )
     }
 
-    fn apply_align(&mut self, mode: e6_editor::align::AlignMode) {
-        let ids: Vec<ElementId> = self.selection.iter().collect();
-        let elements = self.doc.elements();
-        let items: Vec<(ElementId, Aabb)> = elements
-            .iter()
-            .filter(|e| ids.contains(&e.id))
-            .map(|e| (e.id, e.bounds))
-            .collect();
-        let deltas = e6_editor::align::compute_deltas(&items, mode);
+    fn apply_layout(
+        &mut self,
+        layout: impl FnOnce(&[e6_editor::align::Item]) -> Result<Vec<(ElementId, Point)>, &'static str>,
+    ) {
+        let result = self.doc.with_elements(|es| {
+            let items =
+                e6_editor::align::items(es.iter().filter(|e| self.selection.contains(e.id)));
+            layout(&items)
+        });
+        let deltas = match result {
+            Ok(deltas) => deltas,
+            Err(message) => return self.fail(message),
+        };
         if deltas.is_empty() {
             return;
         }
@@ -3080,7 +3152,7 @@ impl BoardApi {
             ShortcutAction::DuplicateSelection => self.duplicate_selection(),
             ShortcutAction::CopySelection => self.clipboard = self.copy_set(),
             ShortcutAction::CutSelection => {
-                self.copy_selection();
+                self.clipboard = self.copy_set();
                 self.delete_selection();
             }
             ShortcutAction::Paste => self.paste_clipboard(),
@@ -3321,6 +3393,18 @@ impl BoardApi {
     }
 
     /// Rotate every selected element by `delta` radians (counter-clockwise).
+    fn set_pivot(&mut self, id: ElementId, pivot: Option<Point>) -> Result<(), String> {
+        let e = self.editable(id)?;
+        if !e6_scene::appearance::Appearance::accepts(&e) || e.group.is_some() {
+            return Err("Select an ungrouped shape to set its rotation center".into());
+        }
+        let mut diagram = e.diagram;
+        diagram.pivot = pivot;
+        self.doc.set_diagram(id, diagram).map_err(api::error)?;
+        self.dirty = true;
+        Ok(())
+    }
+
     fn rotate_selection(&mut self, delta: f32) {
         let elements = self.doc.elements();
         for id in self.selection.iter().collect::<Vec<_>>() {
@@ -3395,6 +3479,11 @@ impl BoardApi {
 
     fn duplicate_elements(&mut self, mut elements: Vec<Element>, offset: Point) {
         let mut ids = std::collections::HashMap::new();
+        let copied_frames = elements
+            .iter()
+            .filter(|e| e.project.is_some())
+            .map(|e| format!("el_{}", e.id.raw()))
+            .collect::<std::collections::HashSet<_>>();
         // Allocate all new handles before rebinding edges, independent of z order.
         for e in &mut elements {
             e.bounds = Aabb::from_min_size(
@@ -3406,6 +3495,17 @@ impl BoardApi {
                 p.y += offset.y;
             }
             let mut spec = ElementSpec::of(e);
+            if spec
+                .provenance
+                .as_deref()
+                .is_some_and(|p| p.starts_with("part:"))
+                && !e
+                    .frame
+                    .as_ref()
+                    .is_some_and(|key| copied_frames.contains(key))
+            {
+                spec.provenance = None;
+            }
             if e.story_frame()
                 && let Some(tag) = &e.provenance
                 && let Some((kind, raw)) = tag.rsplit_once(':')
@@ -3530,7 +3630,26 @@ impl BoardApi {
 
     /// Remove every selected element as one undo step.
     fn delete_selection(&mut self) {
-        let ids: Vec<ElementId> = self.selection.iter().collect();
+        let elements = self.doc.elements();
+        let projects = elements
+            .iter()
+            .filter(|e| e.project.is_some() && self.selection.contains(e.id))
+            .map(|e| format!("el_{}", e.id.raw()))
+            .collect::<std::collections::HashSet<_>>();
+        let mut ids = Vec::new();
+        for e in elements {
+            if self.selection.contains(e.id)
+                || (e.frame.as_ref().is_some_and(|tag| projects.contains(tag))
+                    && e.provenance
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("part:")))
+            {
+                if e.locked || e.hidden {
+                    return self.fail("Show and unlock all selected objects before deletion");
+                }
+                ids.push(e.id);
+            }
+        }
         for id in &ids {
             if let Err(err) = self.doc.remove_element(*id) {
                 self.fail(format!("delete failed: {err}"));
@@ -3539,17 +3658,6 @@ impl BoardApi {
         self.doc.commit();
         self.dirty = true;
         self.selection.clear();
-    }
-
-    /// Snapshot every selected element into the board clipboard (original
-    /// geometry; the paste offset applies at paste time).
-    fn copy_selection(&mut self) {
-        let elements = self.doc.elements();
-        self.clipboard = elements
-            .iter()
-            .filter(|e| self.selection.contains(e.id))
-            .cloned()
-            .collect();
     }
 
     /// Insert clipboard copies offset by 24 pt, select them, and re-offset the
@@ -3909,7 +4017,7 @@ impl BoardApi {
         if edits.is_empty() {
             return;
         }
-        match self.doc.edit_geometry(edits) {
+        match self.move_project_parts(edits) {
             Ok(()) => self.dirty = true,
             Err(error) => self.fail(error),
         }
@@ -3919,6 +4027,11 @@ impl BoardApi {
     /// this only performs the mutation and surfaces errors.
     fn apply_command(&mut self, command: e6_editor::gesture::Command) {
         match command {
+            gesture::Command::SetPivot { id, pivot } => {
+                if let Err(message) = self.set_pivot(id, Some(pivot)) {
+                    self.fail(message);
+                }
+            }
             gesture::Command::SetRotation { id, angle } => match self.doc.set_rotation(id, angle) {
                 Ok(()) => self.dirty = true,
                 Err(err) => self.fail(format!("rotate failed: {err}")),
@@ -4607,8 +4720,17 @@ impl BoardApi {
             }
             e6_ui::size_badge(&painter, viewport.rect, handle, &dimensions);
         }
+        let pivot = selected
+            .clone()
+            .next()
+            .filter(|_| rotating)
+            .map(|e| project(e.rotation_center()));
+        let grouped = frame.is_some_and(|f| f.multiple)
+            && selected.clone().next().is_some_and(|first| {
+                first.group.is_some() && selected.clone().all(|e| e.group == first.group)
+            });
         for element in selected {
-            if !element.is_line() {
+            if !grouped && !element.is_line() {
                 painter.add(viewport.outline(&self.camera, element, selection_stroke));
             }
             if self.selection.len() == 1
@@ -4706,6 +4828,14 @@ impl BoardApi {
                 );
                 painter.rect_stroke(handle, 2.0, selection_stroke, egui::StrokeKind::Middle);
             }
+        }
+        if let Some(pos) = pivot {
+            let active = hover.is_some_and(|p| p.distance(pos) < 9.);
+            if active || self.gesture.pivot_drag.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+                e6_ui::size_badge(&painter, viewport.rect, pos, "Drag rotation center");
+            }
+            e6_ui::draw_pivot(&painter, pos, if active { 10. } else { 8. });
         }
     }
 }
@@ -5354,6 +5484,8 @@ impl BoardApi {
             });
         }
         self.run_hud_command(command);
+        self.macro_action();
+        self.project_action(ui.ctx());
         if let Some(action) = self.chrome.work_action.take() {
             if let Err(message) = self.run_work_action(action) {
                 self.fail(message);

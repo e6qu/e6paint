@@ -26,3 +26,5 @@ crates/app/static/worker/render_worker.d.ts
 *.tfstate
 *.tfstate.*
 *.tfplan
+crates/app/static/worker/diagrams.js
+crates/app/static/worker/diagrams_bg.wasm

@@ -115,15 +115,23 @@ impl WebRenderer {
                     }
                     painter.add(mesh);
                 }
-                ElementKind::Sticky | ElementKind::Comment
-                    if e.rotation == 0. && style.shear == 0. =>
-                {
+                ElementKind::Sticky => {
+                    let size = b.size();
+                    e6_render::sticky::paint(
+                        e,
+                        size.width.min(size.height) * scale >= 72.,
+                        |points, color| {
+                            painter.add(Shape::convex_polygon(
+                                points.iter().copied().map(project).collect(),
+                                rgb(color),
+                                Stroke::NONE,
+                            ));
+                        },
+                    );
+                }
+                ElementKind::Comment if e.rotation == 0. && style.shear == 0. => {
                     let rect = Rect::from_two_pos(project(b.min), project(b.max));
-                    let radius = if e.kind == ElementKind::Sticky {
-                        2.
-                    } else {
-                        10.
-                    };
+                    let radius = 10.;
                     for (offset, alpha) in [(3., 12), (1., 16)] {
                         painter.rect_filled(
                             rect.translate(vec2(0., offset)),

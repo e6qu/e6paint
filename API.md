@@ -258,7 +258,7 @@ the same arguments, with the operation name supplied separately.
 | `create_animation` | `id` and `reference` of a new frame with a working three-key object track. Optional `name`. Pass the ID to `get_script` or `edit_presentation` with `editor` set to `motion`. |
 | `create_shader` | Shape `id`, `reference`, zero-based layer `index` and `line` flag. Supply an existing shape `id` to append or omit it to create a rectangle. Optional `name`, `line` (default false) and either `source` or `gradient`. |
 | `convert_to_shader` | Replaces one visual gradient with its editable `source`. Pass `id`, `index`, optional `line` and optional `operand` from the saved layer. |
-| `work_area` | Arrays of `presentations`, `animations` and `shaders` across the board, including hidden owners and disabled layers. |
+| `work_area` | Arrays of `presentations`, `animations`, `shaders` and `projects` across the board, including hidden owners and disabled layers. |
 
 Presentations use the [deck format](#arrange-presentations). Animations are
 [scene entries](#inspect-scenes) with a script or camera steps. For a
@@ -287,6 +287,79 @@ For pointer gestures, click an already selected ungrouped shape to switch
 between resize and rotation handles. The `read.rotation_owner` field identifies
 the shape in rotation mode. Drag a handle with `shift:true` to snap in 15°
 steps. Element rotations and toolbar `Rotate` deltas are in radians.
+
+Set a pivot with `{"op":"toolbar","command":{"Pivot":{"x":0,"y":0}}}`.
+Coordinates are local fractions of the unrotated width and height from the
+top left. Use `{"Pivot":null}` to reset. Multi-selection toolbar commands
+include `{"Grid":{"rows":2,"columns":3,"gap":24}}`, `{"FillColor":4294967295}`
+and `{"LineColor":4278190080}`. Colors use unsigned ARGB.
+
+## Projects and scheduling
+
+`project` without an ID creates a managed frame. Include the frame's `id`
+to replace its specification. `get_project` reads the saved `spec`, `origin`,
+schedule, `original` geometry by source key and each part's `current` document
+ID and geometry. Bounds and route points are relative to the frame's top left.
+A bend is an offset from the line's live midpoint. Keep IDs stable on updates
+to preserve manual node offsets and bends. Set `reset:true` to reapply layout.
+`delete_project` takes the frame ID. Generated parts share one undo step.
+
+```js
+const spec = {name:"Release", content:{kind:"mermaid", source:"flowchart LR\n A[Plan] --> B[Ship]"}}
+const {id, current} = await send({op:"project", spec})
+await send({op:"select", ids:[current.A.id]})
+await send({op:"move", dx:0, dy:50})
+spec.content.source += "\n B --> C[Measure]"
+await send({op:"project", id, spec})
+await send({op:"get_project", id})
+```
+
+| Content kind | Fields |
+| --- | --- |
+| `mermaid` | `source` in Mermaid syntax. Graphs use board primitives and specialized charts are source-backed images. Mermaid Gantt times are elapsed days. For an acyclic flowchart, set `analyze:true` and optionally supply `durations` keyed by node ID. Each omitted weight is one. |
+| `bpmn` | `source` containing BPMN XML. `export_bpmn` takes the saved frame ID and returns `source` with a single DI plane for the current shapes and paths. Keep IDs on flows. |
+| `agile` | `board` with ordered `lanes` and `categories` (each with string `id`, `name`, ARGB `color` and optional lane `limit`) and `cards` (string `id`, `title`, `lane`, `category`, optional `owner` and `detail`). Editing reflows the cards. |
+| `gantt`, `dag` | `tasks` in the same format as `critical_path`. |
+
+```js
+const tasks = [
+  {id:"plan",duration:2}, {id:"build",duration:5,after:["plan"]},
+  {id:"docs",duration:2,after:["plan"]}, {id:"ship",duration:0,after:["build","docs"]}
+]
+const timing = await send({op:"critical_path",tasks})
+await send({op:"project",spec:{name:"Release",content:{kind:"gantt",tasks}}})
+```
+
+The dependency analysis accepts 1–10,000 tasks with unique string IDs,
+nonnegative durations, optional `label`, earliest `start` and finish-to-start
+predecessor IDs in `after`. The result includes project `duration`, per-task
+`early`, `finish`, `late`, `slack` and `critical`, and all `critical_edges`.
+Missing or repeated dependencies and cycles are errors. Drawing limits are
+smaller than analysis limits. Use up to 64 KiB of source, 500 nodes and 1,500
+connections for automatic graph layout.
+
+## Macros
+
+```js
+const macro = action => send({op:"macro", action})
+await macro({kind:"start"})
+await send({op:"create_animation",name:"Orbit"})
+const {source} = await macro({kind:"stop"})
+const edited = source.replace("Orbit","Orbit copy")
+await macro({kind:"check",source:edited})
+await macro({kind:"run",source:edited})
+```
+
+`read` returns the current recording state, step count and code. Use one JSON
+command per line. Blank lines and lines beginning with `#` are ignored.
+The recorder captures board commands including pointer gestures in world
+coordinates. A creation line can carry `bind:[1,2]` to map the first two
+new objects to IDs 1 and 2 in subsequent commands and script references.
+`move` translates the selection by `dx` and `dy` in board units. Replay
+validates on a private snapshot first. Each command keeps its normal undo
+boundary. Macros exclude host actions, file access, sharing, nested macros
+and history manipulation. Limit each macro to 10,000 commands and 2 MiB.
+Recording state belongs to a running editor session.
 
 ## Arrange presentations
 

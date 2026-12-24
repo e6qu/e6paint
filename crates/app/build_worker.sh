@@ -14,3 +14,13 @@ for f in render_worker.js render_worker_bg.wasm render_worker_bg.wasm.d.ts; do
     cp "target/worker-gen/$f" "static/worker/$f"
   fi
 done
+
+# Loaded only when a source diagram or agile board is requested.
+cargo build -p e6-diagrams --target wasm32-unknown-unknown --release --target-dir target
+wasm-bindgen --target web --out-dir target/worker-gen --out-name diagrams \
+  target/wasm32-unknown-unknown/release/e6_diagrams.wasm
+for f in diagrams.js diagrams_bg.wasm; do
+  if ! cmp -s "target/worker-gen/$f" "static/worker/$f"; then
+    cp "target/worker-gen/$f" "static/worker/$f"
+  fi
+done

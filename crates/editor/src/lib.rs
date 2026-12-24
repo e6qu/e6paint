@@ -1,4 +1,5 @@
 //! Tools, selection, and the pointer-gesture reducer.
+//! Grouped members share one layout cell. Border clicks toggle the movable pivot controls.
 //!
 //! [`gesture`] is the pure interaction state machine: pointer events in,
 //! board commands out. The shell adapts egui input to events and applies the

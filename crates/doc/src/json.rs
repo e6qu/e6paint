@@ -62,6 +62,8 @@ struct BoardElement {
     appearance: Option<Appearance>,
     #[serde(skip_serializing_if = "Option::is_none")]
     provenance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<e6_scene::project::Project>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image_base64: Option<String>,
 }
@@ -192,6 +194,7 @@ impl From<&Element> for BoardElement {
             button: element.button.clone(),
             appearance: element.appearance.as_deref().cloned(),
             provenance: element.provenance.clone(),
+            project: element.project.as_deref().cloned(),
             image_base64: element
                 .image
                 .as_ref()
@@ -265,6 +268,7 @@ impl BoardElement {
             button: self.button,
             appearance: self.appearance.map(Arc::new),
             provenance: self.provenance,
+            project: self.project.map(std::sync::Arc::new),
             image: None,
         };
         let (rotation, encoded) = element_encoding(&spec)?;

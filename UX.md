@@ -70,15 +70,62 @@ work. Editors can also start from a blank board.
 | **+ Animation** | A new frame with a moving circle | Scrub the timeline, move the middle key and choose **Save animation**. |
 | **+ Shader** | A new rectangle with a shader | Change the formula, preview at a different time and choose **Save fill**. |
 
-Creation adds the starter immediately. Closing the editor leaves the starter
+These three choices add the starter immediately. Closing the editor leaves the starter
 on the board. Undo removes it. To paint existing artwork, select a shape and
 choose **Add shader to selected shape**.
 
-Use **All**, **Presentations**, **Animations** or **Shaders** and search by
+Use **All**, **Presentations**, **Animations**, **Shaders** or **Projects** and search by
 name or object reference. Choose a name to locate it, **Open** to arrange a
 deck, or **Edit** to change an action or a particular paint layer. A timeline
 shader also appears under its owning animation. Hidden objects stay in the
 list. Show them in **Frames and layers** to visit them.
+
+### Manage an agile board
+
+Choose **+ Agile board**. Start in **Columns** to name and reorder stages.
+A limit of zero allows any number of cards. When a column exceeds its limit
+its header turns coral. In **Types**, give each category a name and a color.
+Open **Cards** to add work, assign a column, type and owner, and write details.
+Use the arrows to reorder entries. Move cards out of a column or type before
+removing it.
+
+Choose **Generate** to create a frame. Drag a card across the board so its
+center is under a different column. The header counts change immediately.
+Select the frame and choose the code icon, or open **Work area → Projects →
+Edit**. **Update** arranges cards in their assigned columns again. **Delete
+project** removes the generated objects together. Undo restores them.
+
+### Generate and edit diagrams
+
+- **+ Mermaid** opens an example picker and source editor. Try Flowchart,
+  Sequence, Class, State or Entity relationship. Choose **Generate** and drag
+  a node or drag the middle of a connection. Change a label in the source,
+  keep its ID, then **Update**. The node keeps its offset and a bent link
+  follows its endpoints. **Reset layout and styles** clears manual layout
+  offsets and reapplies generated paint. Enable **Highlight critical paths**
+  for an acyclic flowchart and reopen it to set per-node durations. Specialized charts such as pie,
+  radar and Sankey retain their source and render as a single image.
+- **+ BPMN** starts with an approval process. Paste a definitions document
+  or use **Insert** to add elements to the example. Connect two IDs with a
+  sequence flow. Generate, reposition the parts, reopen the editor and choose
+  **Copy saved BPMN with canvas layout**. Update source changes before copying.
+  The editor projects process elements onto board shapes. It does not execute
+  processes or reproduce every BPMN marker or lane convention.
+- **+ Gantt** and **+ DAG** have a common task editor. Enter durations and
+  earliest starts in the same units. Choose each task's dependencies. A duration
+  of zero represents a milestone. The timing list shows how much each task
+  can slip without delaying completion. All zero-slack tasks and their tight
+  dependencies are coral. Remove dependency cycles before generating.
+
+### Record a macro
+
+Choose **Macros** beside **+ Create & browse**, or open **+ Create** on a
+phone. Choose **Record**, draw a rectangle and move it. **Stop** opens the
+editable command list. Change a coordinate or add a line like
+`{"op":"move","dx":60,"dy":0}`. **Check code** rehearses on a copy.
+**Run macro** applies the commands to the current board. Undo follows the
+recorded steps. Use **Save locally** to keep a named copy on this device.
+The [macro reference](API.md#macros) explains references and limits.
 
 ## Draw and connect
 
@@ -95,15 +142,26 @@ and two endpoint colors, then **Save fill**. Use **Convert to shader** to
 edit the equivalent formula. Set a positive line width to see line effects.
 An opaque shader can cover the base color. Disable the layer to see the base.
 
-Click a single ungrouped shape to select it. Click it again to switch from
-square resize handles to round rotation handles. Drag any round handle,
-holding Shift to snap to 15° increments, or use the rotation buttons.
-Click the shape once more to return to resizing.
+Hover over an icon for its name. Select several objects to change **Fill
+color** and **Line color** together. Sticky notes have a separate **Text
+color** button marked A. Choose **Automatic** to restore contrast.
+
+Click the border of an ungrouped shape to select it. Click the border again
+at your own pace to switch from square resize handles to round rotation
+handles. Drag the crosshair to move the pivot. Drag the dial or a round
+handle for continuous rotation, hold Shift for 15° steps, or type an angle in
+degrees. **Reset rotation center** recenters the pivot. Click the shape
+again to return to resizing.
+
+Group a selection to give it one bounding box. For a table, select objects
+and choose **Arrange → Grid**. Set rows, columns and gap, then apply the
+preview. Each group uses one cell.
 
 ### Combine shapes and paint the result
 
-Select two unlabelled shapes on the same board or slide and open
-**Arrange → Combine shapes**. Choose **Union**, **Intersect**, **Subtract**,
+Select two separate unlabelled shapes on the same board or slide. Ungroup
+them first if necessary. Choose **Combine shapes** on the selection toolbar
+(the overlapping square and circle). Choose **Union**, **Intersect**, **Subtract**,
 or **Exclude (XOR)**. Subtract starts with the back shape and cuts it with
 the front shape. Use **Swap operands** to reverse it. Combine the result with
 another shape to nest operations.
@@ -173,7 +231,8 @@ flow "Review" {
 }
 ```
 
-You can also import Mermaid. After expansion, edit the objects on the board.
+For editable source and retained layout, use [**+ Mermaid**](#generate-and-edit-diagrams).
+The Code panel can also translate a flowchart subset to mol. After expansion, edit the objects on the board.
 Reapplying the source regenerates the diagram. Use the
 [animation editor](ANIMATION.md#write-a-script) for motion.
 

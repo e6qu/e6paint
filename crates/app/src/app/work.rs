@@ -14,7 +14,8 @@ impl BoardApi {
                 .iter()
                 .filter(|e| e.triggered())
                 .collect::<Vec<_>>();
-            json!({"presentations":presentations, "animations":animations,"shaders":shaders})
+            let projects=es.iter().filter_map(|e|e.project.as_ref().map(|p|json!({"id":e.id,"name":e.text,"family":p.family,"parts":p.original.len()}))).collect::<Vec<_>>();
+            json!({"projects":projects,"presentations":presentations, "animations":animations,"shaders":shaders})
         })
     }
 
@@ -172,6 +173,19 @@ impl BoardApi {
     pub(super) fn run_work_action(&mut self, action: e6_ui::WorkAction) -> Result<(), String> {
         use e6_ui::WorkAction::*;
         match action {
+            Project(kind) => {
+                self.chrome.project = Some(e6_ui::projects::Editor::new(kind));
+                self.chrome.panel = None;
+            }
+            EditProject(id) => {
+                self.editable(id)?;
+                let project = self
+                    .doc
+                    .project(id)
+                    .ok_or("Select an agile board or diagram")?;
+                self.chrome.project = Some(e6_ui::projects::Editor::edit(id, &project));
+                self.chrome.panel = None;
+            }
             Presentation => {
                 self.keep_demo_copy()?;
                 self.chrome.panel = Some(DrawerTab::Presentations);

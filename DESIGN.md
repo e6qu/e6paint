@@ -76,6 +76,7 @@ A private MCP process owns its board. [Board hosts and connection modes](API.md#
 | [collab](crates/collab/src/lib.rs) | Core | Presence, throttling, room links and transport interface |
 | [ui](crates/ui/src/lib.rs) | Shell | egui controls, panels, overlays and dialogs |
 | [app](crates/app/src) | Shell | Board API, web and native hosts, presentation, persistence, CLI and MCP |
+| [diagrams](crates/diagrams) | Shell | Source diagram parsing and projection into scene records, loaded on demand on the web |
 | [render-worker](crates/render-worker) | Shell | WebAssembly worker for browser PNG export |
 | [relay](crates/relay/src/lib.rs) | Shell | Room access, WebSocket messages, durable update journal and checkpoints |
 | [server](crates/server/src/main.rs) | Shell | Embedded website, authenticated automation, SQLite automation snapshots and relay wiring |
@@ -488,6 +489,21 @@ errors. Mermaid and DOT importers translate supported constructs into mol.
 Expansion uses layout output to create board elements and records their
 provenance for reapplication. [Animation scripts](ANIMATION.md) use a separate
 compiler and operate on existing objects.
+
+Managed projects use a frame with a single `project` register for the source,
+generated coordinates and schedule. Ordinary child elements carry frame-scoped
+`part:` provenance. Regeneration matches those keys and reapplies manual offsets
+relative to the old layout. Moving a bound connector sets its midpoint offset.
+Agile counts and membership derive from live card geometry. A separate
+WebAssembly module loads the diagram engine on demand. Native and browser
+clients consume the same drawing records. The engine uses Oxmaid for Mermaid
+parsing and chart rendering and roxmltree for BPMN XML. The process projection
+is a visual editor with partial BPMN notation coverage.
+
+The shell records a subset of typed board operations as editable JSON Lines.
+Replay resolves newly allocated IDs in creation order, checks commands on a
+private snapshot and applies them through the board API. Local macro libraries
+are device preferences. Recording state stays outside the replicated document.
 
 ## 8. Rendering backends
 

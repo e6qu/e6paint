@@ -1,4 +1,5 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! The Work area creates managed boards and diagrams. Macros expose editable commands.
 //!
 //! Canvas text is drawn above the native Vello or web mesh scene in egui points. The overlay and canvas
 //! input share the same pixel-aligned viewport as the scene. The selection strip
@@ -7,6 +8,7 @@
 //! source views share one syntax highlighter and egui's scale-aware font cache.
 //! The work area opens the deck, motion and paint editors from a board-wide list.
 //! Shader lessons present rendered examples, a code walkthrough and live pixel values.
+//! The selection toolbar exposes Boolean operations and a preview of row and column layout.
 
 pub use e6_editor::Tool;
 use e6_scene::{Camera, Element, ElementId, ElementKind};
@@ -20,6 +22,9 @@ mod chrome;
 mod decks;
 mod diagram;
 mod gallery;
+mod grid;
+pub mod macros;
+pub mod projects;
 pub use gallery::{inset_in, scene_inset};
 mod ai;
 mod fill;
@@ -196,6 +201,28 @@ pub enum ArtworkTarget {
     Presentation(ElementId),
 }
 
+pub fn accepts_fill(kind: ElementKind) -> bool {
+    matches!(
+        kind,
+        ElementKind::Rect
+            | ElementKind::Ellipse
+            | ElementKind::Frame
+            | ElementKind::Sticky
+            | ElementKind::Comment
+    )
+}
+
+pub fn accepts_outline(kind: ElementKind) -> bool {
+    matches!(
+        kind,
+        ElementKind::Rect
+            | ElementKind::Ellipse
+            | ElementKind::Frame
+            | ElementKind::Stroke
+            | ElementKind::Connector
+    )
+}
+
 /// A command the user pressed in the action bar.
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -238,6 +265,8 @@ pub enum HudCommand {
     Diagram(e6_scene::Diagram),
     OrderFrame(ElementId, i32),
     Outline(PenSettings),
+    FillColor(u32),
+    LineColor(u32),
     Zoom(f32),
     ActualSize,
     Fit,
@@ -270,10 +299,12 @@ pub enum HudCommand {
     Reset,
     /// Rotate the selection by the given delta (radians; negative = clockwise).
     Rotate(f32),
+    Pivot(Option<e6_scene::Point>),
     ExportJson,
     BringToFront,
     SendToBack,
     Align(e6_editor::align::AlignMode),
+    Grid(e6_editor::align::Grid),
     Group,
     Ungroup,
     ToggleLock,
@@ -648,6 +679,7 @@ pub enum CodeAction {
     None,
     Expand,
     ImportMermaid,
+    EditMermaid,
 }
 
 /// The mol code panel: source editor, Expand/Import buttons, located errors.
@@ -667,10 +699,13 @@ pub fn draw_code_content(ui: &mut egui::Ui, state: &mut CodePanelState) -> CodeA
         if row.button("Expand").clicked() {
             action = CodeAction::Expand;
         }
-        if row.button("Import Mermaid").clicked() {
+        if row.button("Flowchart to mol").clicked() {
             action = CodeAction::ImportMermaid;
         }
     });
+    if ui.button("Open as editable Mermaid diagram…").clicked() {
+        action = CodeAction::EditMermaid;
+    }
     for error in &state.errors {
         ui.label(egui::RichText::new(error).color(egui::Color32::from_rgb(255, 128, 128)));
     }

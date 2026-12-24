@@ -191,6 +191,12 @@ pub struct Anchor {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Diagram {
+    /// Local fractions of width and height, measured from the unrotated top left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<Point>,
+    /// Manual route offset relative to the midpoint of the two live ports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bend: Option<Point>,
     pub order: Option<u32>,
     /// A frame path authored on the board, separate from generator provenance.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -312,6 +318,10 @@ impl Diagram {
         let [a, b] = points else {
             return Cow::Borrowed(points);
         };
+        if let Some(bend) = self.bend {
+            let mid = Aabb::from_two_points(*a, *b).center();
+            return Cow::Owned(vec![*a, Point::new(mid.x + bend.x, mid.y + bend.y), *b]);
+        }
         if self.route == Route::Straight || a.x == b.x || a.y == b.y {
             return Cow::Borrowed(points);
         }
@@ -393,8 +403,10 @@ pub fn resolve_connector_ports(
             }
         }
         line.link_pending = pending;
-        if line.diagram.anchors != [None; 2] {
-            line.bounds = Aabb::from_two_points(line.points[0], line.points[1]);
+        if line.diagram.anchors != [None; 2]
+            && let Some(bounds) = Aabb::from_points(&line.path())
+        {
+            line.bounds = bounds;
         }
     }
 }

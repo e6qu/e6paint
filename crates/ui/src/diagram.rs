@@ -299,6 +299,47 @@ fn alignment(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
     }
 }
 
+fn text_colors(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
+    ui.strong("Text color");
+    if let Some(color) = swatches(ui, "Text", e.label_ink(), &PEN_COLORS) {
+        *cmd = HudCommand::Format(TextChange::Color(Some(color)));
+    }
+    if let Some(c) = custom_color(ui, e.label_ink(), false) {
+        *cmd = HudCommand::Format(TextChange::Color(Some(c)));
+    }
+    ui.horizontal(|ui| {
+        if ui.button("White").clicked() {
+            *cmd = HudCommand::Format(TextChange::Color(Some(0xFFFF_FFFF)));
+        }
+        if ui
+            .selectable_label(e.diagram.label_color.is_none(), "Automatic")
+            .clicked()
+        {
+            *cmd = HudCommand::Format(TextChange::Color(None));
+        }
+    });
+}
+
+fn text_ink(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
+    let (hit, r) = paint_button(ui, "Text color");
+    ui.painter().text(
+        r.center() - vec2(0., 2.),
+        egui::Align2::CENTER_CENTER,
+        "A",
+        egui::FontId::proportional(17.),
+        ui.visuals().text_color(),
+    );
+    let line = r.center() + vec2(0., 9.);
+    ui.painter().line_segment(
+        [line - vec2(9., 0.), line + vec2(9., 0.)],
+        Stroke::new(3., rgb(e.label_ink())),
+    );
+    style_popup(&hit).show(|ui| {
+        ui.set_width(244.);
+        text_colors(ui, e, cmd);
+    });
+}
+
 pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
     use e6_scene::Family;
     let t = e.diagram.typography;
@@ -417,24 +458,7 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
             ui.horizontal(|ui| alignment(ui, e, cmd));
         }
         ui.separator();
-        ui.strong("Text color");
-        if let Some(color) = swatches(ui, "Text", e.label_ink(), &PEN_COLORS) {
-            *cmd = HudCommand::Format(TextChange::Color(Some(color)));
-        }
-        if let Some(c) = custom_color(ui, e.label_ink(), false) {
-            *cmd = HudCommand::Format(TextChange::Color(Some(c)));
-        }
-        ui.horizontal(|ui| {
-            if ui.button("White").clicked() {
-                *cmd = HudCommand::Format(TextChange::Color(Some(0xFFFF_FFFF)));
-            }
-            if ui
-                .selectable_label(e.diagram.label_color.is_none(), "Automatic")
-                .clicked()
-            {
-                *cmd = HudCommand::Format(TextChange::Color(None));
-            }
-        });
+        text_colors(ui, e, cmd);
     });
     if !compact {
         step(ui, cmd, 2.);
@@ -834,23 +858,13 @@ pub(super) fn ribbon(
 }
 
 fn paint_button(ui: &mut Ui, label: &str) -> (Response, Rect) {
-    let wide = ui.ctx().content_rect().width() >= 1080.;
-    let (r, hit) = ui.allocate_exact_size(vec2(if wide { 94. } else { 32. }, 32.), Sense::click());
+    let (r, hit) = ui.allocate_exact_size(vec2(32., 32.), Sense::click());
     hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let visuals = ui.style().interact(&hit);
     ui.painter().rect_filled(r, 6., visuals.weak_bg_fill);
     if hit.has_focus() {
         ui.painter()
             .rect_stroke(r, 6., visuals.fg_stroke, egui::StrokeKind::Inside);
-    }
-    if wide {
-        ui.painter().text(
-            r.left_center() + vec2(31., 0.),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(12.),
-            visuals.text_color(),
-        );
     }
     (
         hit.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -986,6 +1000,9 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
         )
     {
         fill_button(ui, e, cmd);
+        if e.kind == ElementKind::Sticky {
+            text_ink(ui, e, cmd);
+        }
     }
     if shape {
         fill_style(ui, &mut diagram.fill_style, Some(e.id), cmd);
@@ -1111,6 +1128,28 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
     }
     if diagram != before {
         *cmd = HudCommand::Diagram(diagram);
+    }
+}
+
+pub fn selection_colors<'a>(
+    ui: &mut Ui,
+    mut selected: impl Iterator<Item = &'a Element> + Clone,
+    cmd: &mut HudCommand,
+) {
+    if let Some(first) = selected.clone().find(|e| crate::accepts_fill(e.kind))
+        && let Some(color) = colors(ui, first.color, false, true)
+    {
+        *cmd = HudCommand::FillColor(color);
+    }
+    if selected.clone().all(|e| e.can_label())
+        && let Some(note) = selected.clone().find(|e| e.kind == ElementKind::Sticky)
+    {
+        text_ink(ui, note, cmd);
+    }
+    if let Some(first) = selected.find(|e| crate::accepts_outline(e.kind))
+        && let Some(color) = colors(ui, first.stroke_color, true, false)
+    {
+        *cmd = HudCommand::LineColor(color);
     }
 }
 

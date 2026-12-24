@@ -1,0 +1,502 @@
+//! A macro is a sequence of typed board operations. Host, sharing and storage
+//! commands are deliberately outside the replay language.
+use super::*;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_STEPS: usize = 10_000;
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Start,
+    Stop,
+    Read,
+    Check { source: String },
+    Run { source: String },
+}
+
+#[derive(Default)]
+pub(super) struct Recorder {
+    active: bool,
+    nested: bool,
+    source: String,
+    steps: usize,
+    seen: BTreeSet<ElementId>,
+}
+
+fn permitted(command: &BoardCommand) -> bool {
+    use BoardCommand::*;
+    use HudCommand as H;
+    use e6_editor::shortcut::ShortcutAction as S;
+    match command {
+        Project { .. }
+        | DeleteProject { .. }
+        | Create { .. }
+        | Connect { .. }
+        | Style { .. }
+        | Label { .. }
+        | Geometry { .. }
+        | Move { .. }
+        | Select { .. }
+        | Grow { .. }
+        | Reconnect { .. }
+        | Place { .. }
+        | Pointer { .. }
+        | Pick { .. }
+        | Settings { .. }
+        | NameElement { .. }
+        | FinishEditing {}
+        | View { .. }
+        | Zoom { .. }
+        | Pan { .. }
+        | Code { .. }
+        | InsertTemplate { .. }
+        | CreatePresentation { .. }
+        | CreateAnimation { .. }
+        | CreateShader { .. }
+        | ConvertToShader { .. }
+        | SetAppearance { .. }
+        | SetScript { .. }
+        | SetButton { .. }
+        | Deck { .. }
+        | PreviewMoves { .. }
+        | PreviewScript { .. }
+        | ActivateButton { .. }
+        | Navigate { .. }
+        | RehearseScript { .. }
+        | RehearseAppearance { .. } => true,
+        Shortcut { action } => matches!(
+            action,
+            S::SelectAll
+                | S::Group
+                | S::Ungroup
+                | S::BringToFront
+                | S::SendToBack
+                | S::RotateSelection
+                | S::DuplicateSelection
+                | S::NudgeSelection { .. }
+                | S::ApplyTool(_)
+                | S::CancelGesture
+                | S::DeleteSelection
+        ),
+        Toolbar { command } => matches!(
+            command,
+            H::Tool(_)
+                | H::CombineShapes(_)
+                | H::Grid(_)
+                | H::Group
+                | H::Ungroup
+                | H::Align(_)
+                | H::Rotate(_)
+                | H::Pivot(_)
+                | H::Delete
+                | H::Duplicate
+                | H::AddStickyCounter(_)
+                | H::BringToFront
+                | H::SendToBack
+                | H::ToggleLock
+                | H::Panel(_)
+                | H::Format(_)
+                | H::FontSize(_)
+                | H::Diagram(_)
+                | H::Outline(_)
+                | H::FillColor(_)
+                | H::LineColor(_)
+                | H::OrderFrame(..)
+                | H::UseTemplate { .. }
+                | H::CreatePresentation
+                | H::ReleasePresentation
+                | H::Present
+                | H::BeginPresentation(_)
+                | H::PlayButton(_)
+                | H::Animation { .. }
+                | H::Playback { .. }
+                | H::ExitPresentation
+                | H::NextSlide
+                | H::PreviousSlide
+                | H::ParentSlide
+                | H::BackToMain
+                | H::Overview
+                | H::AutoPlay
+                | H::Fit
+                | H::Zoom(_)
+                | H::Focus(_)
+                | H::ActualSize
+        ),
+        _ => false,
+    }
+}
+
+fn ids(board: &BoardDoc) -> BTreeSet<ElementId> {
+    board.with_elements(|es| es.iter().map(|e| e.id).collect())
+}
+
+impl Recorder {
+    fn push(&mut self, command: BoardCommand, board: &BoardDoc) -> Result<(), String> {
+        let mut line = serde_json::to_value(&command).map_err(|e| e.to_string())?;
+        if let Some(fields) = line.as_object_mut() {
+            fields.retain(|_, v| !v.is_null());
+        }
+        // Only a completed gesture can insert an object, except Alt-drag.
+        if !matches!(&command, BoardCommand::Pointer { events, centered: false, .. }
+            if events.iter().all(|e| matches!(e, gesture::PointerEvent::Move {..} | gesture::PointerEvent::Press {..})))
+        {
+            let created = board.with_elements(|es| {
+                es.iter()
+                    .filter(|e| self.seen.insert(e.id))
+                    .map(|e| e.id)
+                    .collect::<Vec<_>>()
+            });
+            if !created.is_empty() {
+                line["bind"] = json!(created);
+            }
+        }
+        let text = serde_json::to_string(&line).map_err(|e| e.to_string())?;
+        if self.steps >= MAX_STEPS || self.source.len() + text.len() + 1 > MAX_BYTES {
+            return Err("Recording stopped at the macro limit of 10,000 steps or 2 MiB".into());
+        }
+        self.source.push_str(&text);
+        self.source.push('\n');
+        self.steps += 1;
+        Ok(())
+    }
+}
+
+impl BoardApi {
+    pub(super) fn record_dispatch(&mut self, command: BoardCommand) -> Result<Value, String> {
+        if !self.recorder.active
+            || self.recorder.nested
+            || matches!(command, BoardCommand::Macro { .. })
+        {
+            return self.apply_board_command(command);
+        }
+        self.command_error = None;
+        let mut recorded = command.clone();
+        match &mut recorded {
+            BoardCommand::Pointer { events, screen, .. } if *screen => {
+                for event in events {
+                    use gesture::PointerEvent::*;
+                    let (Press { at } | Move { at } | Release { at } | DoubleClick { at }) = event;
+                    *at = self.world_point(*at, true)?;
+                }
+                *screen = false;
+            }
+            BoardCommand::Toolbar {
+                command: HudCommand::Code(action),
+            } => {
+                recorded = BoardCommand::Code {
+                    source: self.chrome.code.text.clone(),
+                    mermaid: *action == e6_ui::CodeAction::ImportMermaid,
+                    expand: *action == e6_ui::CodeAction::Expand,
+                };
+            }
+            _ => {}
+        }
+        self.recorder.nested = true;
+        let result = self.apply_board_command(command);
+        self.recorder.nested = false;
+        if result.is_ok() && self.command_error.is_none() && permitted(&recorded) {
+            if let Err(message) = self.recorder.push(recorded, &self.doc) {
+                self.recorder.active = false;
+                self.chrome.macros.recording = false;
+                self.chrome.macros.source.clone_from(&self.recorder.source);
+                return Err(message);
+            }
+            self.chrome.macros.steps = self.recorder.steps;
+        }
+        result
+    }
+
+    pub(super) fn process_macro(&mut self, action: Action) -> Result<Value, String> {
+        if !self.can_author() {
+            return Err("Macros require an editable board".into());
+        }
+        let run = matches!(action, Action::Run { .. });
+        match action {
+            Action::Start => {
+                if self.recorder.active {
+                    return Err("Already recording".into());
+                }
+                self.recorder = Recorder {
+                    active: true,
+                    seen: ids(&self.doc),
+                    ..Default::default()
+                };
+                if self.gesture.tool != Tool::Select {
+                    self.recorder.push(
+                        BoardCommand::Toolbar {
+                            command: HudCommand::Tool(self.gesture.tool),
+                        },
+                        &self.doc,
+                    )?;
+                }
+                self.chrome.macros.recording = true;
+                self.chrome.macros.steps = self.recorder.steps;
+            }
+            Action::Stop => {
+                if !self.recorder.active {
+                    return Err("Start recording first".into());
+                }
+                self.recorder.active = false;
+                self.chrome.macros.recording = false;
+                self.chrome.macros.source.clone_from(&self.recorder.source);
+            }
+            Action::Read => {}
+            Action::Check { source } | Action::Run { source } => {
+                if self.recorder.active {
+                    return Err("Stop recording before replay".into());
+                }
+                if self.present.is_some() {
+                    return Err("Exit playback before running a macro".into());
+                }
+                let steps = parse(&source)?;
+                let mut trial = BoardApi::empty();
+                trial.doc = BoardDoc::from_snapshot(&self.doc.snapshot().map_err(api::error)?)
+                    .map_err(api::error)?;
+                trial.selection = self.selection.clone();
+                trial.camera = self.camera;
+                trial.pixels_per_point = self.pixels_per_point;
+                trial.last_viewport = self.last_viewport;
+                trial.gesture.tool = self.gesture.tool;
+                trial.gesture.rotate = self.gesture.rotate;
+                trial.chrome.controls = self.chrome.controls;
+                replay(&mut trial, &steps)?;
+                drop(trial);
+                if run {
+                    replay(self, &steps)?;
+                }
+                return Ok(
+                    json!({"steps":steps.len(),"ran":run,"selection":self.selection.iter().collect::<Vec<_>>()}),
+                );
+            }
+        }
+        Ok(
+            json!({"recording":self.recorder.active,"steps":self.recorder.steps,"source":self.recorder.source}),
+        )
+    }
+}
+
+struct Step {
+    number: usize,
+    command: Value,
+    bind: Vec<ElementId>,
+}
+
+fn parse(source: &str) -> Result<Vec<Step>, String> {
+    if source.len() > MAX_BYTES {
+        return Err("Keep macros within 2 MiB".into());
+    }
+    let mut steps = Vec::new();
+    for (i, line) in source.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if steps.len() == MAX_STEPS {
+            return Err("Keep macros within 10,000 steps".into());
+        }
+        let number = i + 1;
+        let mut command: Value =
+            serde_json::from_str(line).map_err(|e| format!("Line {number}: {e}"))?;
+        let bind = match command.as_object_mut().and_then(|v| v.remove("bind")) {
+            Some(ids) => serde_json::from_value(ids).map_err(|e| format!("Line {number}: {e}"))?,
+            None => Vec::new(),
+        };
+        steps.push(Step {
+            number,
+            command,
+            bind,
+        });
+    }
+    if steps.is_empty() {
+        return Err("Record or enter a board command first".into());
+    }
+    Ok(steps)
+}
+
+// IDs are minted by the destination board. Remap only reference fields, so a
+// coordinate, color or literal with the same number never changes.
+fn remap(value: &mut Value, key: &str, map: &BTreeMap<ElementId, ElementId>) {
+    match value {
+        Value::Array(values) => {
+            for (i, v) in values.iter_mut().enumerate() {
+                if key != "OrderFrame" || i == 0 {
+                    remap(v, key, map);
+                }
+            }
+        }
+        Value::Object(fields) => {
+            for (k, v) in fields {
+                remap(v, k, map);
+            }
+        }
+        _ if matches!(
+            key,
+            "id" | "ids"
+                | "frame"
+                | "target"
+                | "slide"
+                | "counter_for"
+                | "AddStickyCounter"
+                | "ToggleHidden"
+                | "ToggleLock"
+                | "OrderFrame"
+                | "PlayButton"
+                | "Focus"
+        ) =>
+        {
+            if let Ok(id) = serde_json::from_value::<ElementId>(value.clone())
+                && let Some(new) = map.get(&id)
+            {
+                *value = json!(new);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn replay(board: &mut BoardApi, steps: &[Step]) -> Result<(), String> {
+    let mut map = BTreeMap::new();
+    for step in steps {
+        let mut perform = || -> Result<(), String> {
+            let mut value = step.command.clone();
+            remap(&mut value, "", &map);
+            let mut command: BoardCommand =
+                serde_json::from_value(value).map_err(|e| e.to_string())?;
+            if !permitted(&command) {
+                return Err("This command is unavailable in macros".into());
+            }
+            if let BoardCommand::SetScript { source, .. }
+            | BoardCommand::PreviewScript { source, .. }
+            | BoardCommand::RehearseScript { source } = &mut command
+            {
+                *source = e6_editor::animation::rewrite_refs(source, |token, _| {
+                    let old = ElementId::from_raw(token.parse().ok()?);
+                    map.get(&old).map(|id| id.raw().to_string())
+                });
+            }
+            let before = (!step.bind.is_empty()).then(|| ids(&board.doc));
+            board.execute(command)?;
+            if let Some(before) = before {
+                let fresh = board.doc.with_elements(|es| {
+                    es.iter()
+                        .filter(|e| !before.contains(&e.id))
+                        .map(|e| e.id)
+                        .collect::<Vec<_>>()
+                });
+                if fresh.len() != step.bind.len() {
+                    return Err("The number of created objects differs from bind".into());
+                }
+                for (&old, new) in step.bind.iter().zip(fresh) {
+                    if map.insert(old, new).is_some() {
+                        return Err("Duplicate binding".into());
+                    }
+                }
+            }
+            Ok(())
+        };
+        perform().map_err(|e| format!("Line {}: {e}", step.number))?;
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+const KEY: &str = "e6paint.macros.v1";
+
+fn load() -> Result<BTreeMap<String, String>, String> {
+    #[cfg(target_arch = "wasm32")]
+    let bytes = preferences::local()?
+        .get_item(KEY)
+        .map_err(|e| format!("{e:?}"))?
+        .map(String::into_bytes);
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes =
+        storage::native::load(&storage::native::board_path().with_file_name("macros.json"))?;
+    match bytes {
+        Some(data) => serde_json::from_slice(&data).map_err(|err| err.to_string()),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+fn save(name: &str, source: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut list = load()?;
+    list.insert(name.trim().to_owned(), source.to_owned());
+    let json = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+    #[cfg(target_arch = "wasm32")]
+    preferences::local()?
+        .set_item(KEY, &json)
+        .map_err(|e| format!("{e:?}"))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    storage::native::save_text(
+        &storage::native::board_path().with_file_name("macros.json"),
+        &json,
+    )?;
+    Ok(list)
+}
+
+impl BoardApi {
+    pub(super) fn macro_action(&mut self) {
+        use e6_ui::macros::Action as Ui;
+        let Some(action) = self.chrome.macros.action.take() else {
+            return;
+        };
+        let editor = &mut self.chrome.macros;
+        editor.feedback = None;
+        match action {
+            Ui::Open => {
+                editor.open = true;
+                match load() {
+                    Ok(list) => editor.saved = list,
+                    Err(message) => editor.feedback = Some(Err(message)),
+                }
+            }
+            Ui::Save => match save(&editor.name, &editor.source) {
+                Ok(list) => {
+                    editor.saved = list;
+                    editor.feedback = Some(Ok("Saved on this device".into()));
+                }
+                Err(message) => editor.feedback = Some(Err(message)),
+            },
+            Ui::Record | Ui::Stop | Ui::Check | Ui::Run => {
+                let request = match action {
+                    Ui::Record => Action::Start,
+                    Ui::Stop => Action::Stop,
+                    Ui::Check => Action::Check {
+                        source: editor.source.clone(),
+                    },
+                    _ => Action::Run {
+                        source: editor.source.clone(),
+                    },
+                };
+                match self.execute(BoardCommand::Macro { action: request }) {
+                    Ok(result) => {
+                        let editor = &mut self.chrome.macros;
+                        let steps = &result["steps"];
+                        match action {
+                            Ui::Record => {
+                                editor.open = false;
+                                editor.name.clear();
+                            }
+                            Ui::Stop => {
+                                editor.open = true;
+                                editor.feedback = Some(Ok(format!("Recorded {steps} steps")));
+                            }
+                            Ui::Check => {
+                                editor.feedback =
+                                    Some(Ok(format!("Checked {steps} steps on a private copy")))
+                            }
+                            _ => {
+                                editor.open = false;
+                                self.notify(format!("Ran {steps} macro steps"));
+                            }
+                        }
+                    }
+                    Err(message) => self.chrome.macros.feedback = Some(Err(message)),
+                }
+            }
+        }
+    }
+}

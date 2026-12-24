@@ -1,4 +1,5 @@
 //! The board document: a Loro-backed CRDT scene store.
+//! Project frames persist source and initial coordinates. Card counts derive from live geometry.
 //!
 //! Container mapping:
 //!
@@ -42,11 +43,46 @@ pub struct BoardState {
     refresh_failed: bool,
 }
 
+fn project_parts(es: &[Element], id: ElementId) -> std::collections::BTreeMap<&str, &Element> {
+    let tag = id_key(id);
+    es.iter()
+        .filter(|e| e.frame.as_ref() == Some(&tag))
+        .filter_map(|e| Some((e.provenance.as_deref()?.strip_prefix("part:")?, e)))
+        .collect()
+}
+
 impl BoardState {
     // Counts belong to the read model. Writing them to Loro would create
     // extra undo steps and conflicting values on concurrent card moves.
     fn resolve_lanes(&mut self) {
-        if !std::mem::take(&mut self.lanes_dirty) || !self.elements.iter().any(is_counter) {
+        if !std::mem::take(&mut self.lanes_dirty) {
+            return;
+        }
+        let mut headers = Vec::new();
+        for frame in &self.elements {
+            let Some(project) = &frame.project else {
+                continue;
+            };
+            let e6_scene::project::Source::Agile { board } = &project.spec.content else {
+                continue;
+            };
+            let mut board = board.clone();
+            let parts = project_parts(&self.elements, frame.id);
+            board.reconcile(&parts);
+            for lane in board.lanes {
+                if let Some(header) = parts.get(format!("lane:{}", lane.id).as_str()) {
+                    let count = board.cards.iter().filter(|c| c.lane == lane.id).count() as u32;
+                    headers.push((header.id, lane.header(count)));
+                }
+            }
+        }
+        for (id, (text, color)) in headers {
+            if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
+                e.text = text;
+                e.color = color;
+            }
+        }
+        if !self.elements.iter().any(is_counter) {
             return;
         }
         let mut lanes = HashMap::<&str, Vec<(&str, Aabb, usize)>>::new();
@@ -130,7 +166,24 @@ fn write_button(map: &LoroMap, steps: &[CameraStep]) -> Result<(), DocError> {
     Ok(())
 }
 
+fn write_project(map: &LoroMap, project: &e6_scene::project::Project) -> Result<(), DocError> {
+    let json = serde_json::to_string(project).map_err(|e| DocError::Corrupt(e.to_string()))?;
+    map.insert("project", json.as_str())?;
+    Ok(())
+}
+
 fn write_diagram(map: &LoroMap, diagram: Diagram) -> Result<(), DocError> {
+    if diagram
+        .bend
+        .is_some_and(|p| !p.x.is_finite() || !p.y.is_finite())
+    {
+        return Err(DocError::Corrupt("Invalid route offset".into()));
+    }
+    if let Some(p) = diagram.pivot
+        && (!p.x.is_finite() || !p.y.is_finite())
+    {
+        return Err(DocError::Corrupt("Invalid rotation center".into()));
+    }
     if let Some(playback) = diagram.playback {
         playback.check().map_err(DocError::Corrupt)?;
     }
@@ -441,6 +494,9 @@ fn write_element_fields(
     if !spec.text.is_empty() {
         element.insert("text", spec.text.as_str())?;
     }
+    if let Some(project) = &spec.project {
+        write_project(element, project)?;
+    }
     if let Some(provenance) = &spec.provenance {
         element.insert("prov", provenance.as_str())?;
     }
@@ -467,6 +523,7 @@ pub struct ElementSpec {
     pub rotation: f32,
     /// Generator provenance key (e.g. `mol:0:gate`).
     pub provenance: Option<String>,
+    pub project: Option<Arc<e6_scene::project::Project>>,
 }
 
 impl ElementSpec {
@@ -492,6 +549,7 @@ impl ElementSpec {
             font_size: 24.0,
             rotation: 0.0,
             provenance: None,
+            project: None,
         }
     }
 
@@ -519,6 +577,7 @@ impl ElementSpec {
             font_size: element.font_size,
             rotation: element.rotation,
             provenance: element.provenance.clone(),
+            project: element.project.clone(),
         }
     }
 
@@ -979,6 +1038,14 @@ impl BoardDoc {
                 .iter()
                 .find(|e| e.id == id)
                 .ok_or(DocError::NoSuchElement(id))?;
+            if element.frame.is_some()
+                && element
+                    .provenance
+                    .as_deref()
+                    .is_some_and(|p| p.starts_with("part:"))
+            {
+                return Ok(false);
+            }
             (element.bounds.center(), element.kind == ElementKind::Frame)
         };
         if is_frame {
@@ -1098,6 +1165,7 @@ impl BoardDoc {
                     link_pending: false,
                     image: spec.image.clone(),
                     provenance: spec.provenance.clone(),
+                    project: spec.project.clone(),
                 });
             })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
@@ -1123,7 +1191,7 @@ impl BoardDoc {
         Ok(id)
     }
 
-    /// Set an element's rotation (radians, counter-clockwise about its center).
+    /// Rotate around the configured pivot in radians, moving the bounds to hold it fixed.
     pub fn set_rotation(&self, id: ElementId, rotation: f32) -> Result<(), DocError> {
         let rotation = Element::normalize_rotation(rotation);
         let map = self.element_container(&id_key(id))?;
@@ -1136,18 +1204,19 @@ impl BoardDoc {
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
+        let bounds = slot.bounds_at_rotation(rotation);
         if has_compound_state(&map, slot) {
-            let encoded = encode_compound_state(
-                slot.kind,
-                slot.bounds,
-                rotation,
-                slot.appearance.as_deref(),
-            )?;
+            let encoded =
+                encode_compound_state(slot.kind, bounds, rotation, slot.appearance.as_deref())?;
             map.insert(COMPOUND_STATE, encoded.as_str())?;
         } else {
-            check_geometry(slot.bounds, rotation, slot.appearance.is_some())?;
+            check_geometry(bounds, rotation, slot.appearance.is_some())?;
+            if bounds != slot.bounds {
+                write_bounds(&map, bounds)?;
+            }
             map.insert("rot", f64::from(rotation))?;
         }
+        slot.bounds = bounds;
         slot.rotation = rotation;
         resolve_links(&mut state.elements, Some(id));
         Ok(())
@@ -1351,8 +1420,9 @@ impl BoardDoc {
             map.insert("kind", kind_to_str(diagram.form.kind()))?;
             slot.kind = diagram.form.kind();
         }
-        let reconnect =
-            slot.diagram.form != diagram.form || slot.diagram.anchors != diagram.anchors;
+        let reconnect = slot.diagram.form != diagram.form
+            || slot.diagram.anchors != diagram.anchors
+            || slot.diagram.bend != diagram.bend;
         write_diagram(&map, diagram)?;
         let binding_changed = slot.diagram.counter_for != diagram.counter_for;
         slot.diagram = diagram;
@@ -1410,6 +1480,40 @@ impl BoardDoc {
         }
         resolve_links(&mut state.elements, Some(id));
         Ok(())
+    }
+
+    pub fn set_project(
+        &self,
+        id: ElementId,
+        project: e6_scene::project::Project,
+    ) -> Result<(), DocError> {
+        let map = self.element_container(&id_key(id))?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let frame = state
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id && e.kind == ElementKind::Frame)
+            .ok_or_else(|| DocError::Corrupt("Missing project frame".into()))?;
+        write_project(&map, &project)?;
+        frame.project = Some(Arc::new(project));
+        state.lanes_dirty = true;
+        Ok(())
+    }
+
+    /// Reconcile canvas edits without mutating the source register during a drag.
+    pub fn project(&self, id: ElementId) -> Option<e6_scene::project::Project> {
+        self.with_elements(|es| {
+            let frame = es.iter().find(|e| e.id == id)?;
+            let mut project = frame.project.as_deref()?.clone();
+            project.spec.name.clone_from(&frame.text);
+            if let e6_scene::project::Source::Agile { board } = &mut project.spec.content {
+                board.reconcile(&project_parts(es, id));
+            }
+            Some(project)
+        })
     }
 
     pub fn set_line(
@@ -2137,6 +2241,13 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
     };
     let locked = matches!(fields.get("locked"), Some(LoroValue::Bool(true)));
     let hidden = matches!(fields.get("hidden"), Some(LoroValue::Bool(true)));
+    let project = match fields.get("project") {
+        Some(LoroValue::String(raw)) if kind == ElementKind::Frame => Some(Arc::new(
+            serde_json::from_str(raw.as_str()).map_err(|e| DocError::Corrupt(e.to_string()))?,
+        )),
+        Some(_) => return Err(DocError::Corrupt("Invalid project frame".into())),
+        None => None,
+    };
     let provenance = match fields.get("prov") {
         Some(LoroValue::String(tag)) => Some(tag.as_str().to_owned()),
         Some(_) => return Err(DocError::Corrupt(format!("{key:?} prov is not a string"))),
@@ -2153,6 +2264,17 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
             .map_err(|err| DocError::Corrupt(format!("{key:?} diagram: {err}")))?,
         Some(_) => return Err(DocError::Corrupt(format!("{key:?} invalid diagram"))),
     };
+    if diagram
+        .bend
+        .is_some_and(|p| !p.x.is_finite() || !p.y.is_finite())
+    {
+        return Err(DocError::Corrupt("Invalid route offset".into()));
+    }
+    if let Some(p) = diagram.pivot
+        && (!p.x.is_finite() || !p.y.is_finite())
+    {
+        return Err(DocError::Corrupt("Invalid rotation center".into()));
+    }
     if let Some(playback) = diagram.playback {
         playback.check().map_err(DocError::Corrupt)?;
     }
@@ -2198,6 +2320,7 @@ fn build_element(key: &str, slot: loro::ValueOrContainer) -> Result<Element, Doc
         hidden,
         link_pending: false,
         provenance,
+        project,
         image,
     })
 }

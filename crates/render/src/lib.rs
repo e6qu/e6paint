@@ -1,4 +1,5 @@
 //! Shared scene geometry, Vello display lists, standalone SVG and rasterized PNG.
+//! Sticky folds, shadows and paper texture share deterministic geometry across backends.
 //!
 //! The shell owns GPU resources and the interactive label overlay. SVG carries
 //! text and uploaded images so the export worker needs no access to the board.
@@ -11,6 +12,7 @@ pub mod hatch;
 pub mod label;
 pub mod lcg;
 pub mod lighting;
+pub mod sticky;
 
 use vello::Scene;
 use vello::kurbo::{
@@ -276,13 +278,22 @@ pub fn build_display_list_themed(
                 scene.fill(Fill::NonZero, transform, &brush, None, &path);
             }
             ElementKind::Image => draw_image(scene, camera, element, transform),
-            ElementKind::Sticky | ElementKind::Comment => {
+            ElementKind::Sticky => {
+                let size = element.bounds.size();
+                sticky::paint(
+                    element,
+                    size.width.min(size.height) * camera.zoom >= 72.,
+                    |points, color| {
+                        let path = closed_path(
+                            points.iter().map(|&p| camera.world_to_screen(p)).collect(),
+                        );
+                        scene.fill(Fill::NonZero, transform, &brush_for(color), None, &path);
+                    },
+                );
+            }
+            ElementKind::Comment => {
                 let rect = screen_rect(camera, element.bounds);
-                let radius = if element.kind == ElementKind::Comment {
-                    10.0
-                } else {
-                    2.0
-                };
+                let radius = 10.;
                 for (offset, opacity) in [(3.0, 12), (1.0, 16)] {
                     let shadow =
                         RoundedRect::from_rect(rect + vello::kurbo::Vec2::new(0.0, offset), radius);
@@ -965,7 +976,12 @@ fn svg_document(
                     fill, stroke, stroke_width
                 ));
             }
-            ElementKind::Sticky | ElementKind::Comment => out.push_str(&format!(
+            ElementKind::Sticky => sticky::paint(element,true,|points,color| {
+                if let Some(path)=svg_polyline_path(points) {
+                    out.push_str(&format!(r#"<path d="{path} Z" fill="{}"/>"#,svg_color(color)));
+                }
+            }),
+            ElementKind::Comment => out.push_str(&format!(
                 "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"2\" fill=\"{}\"/>\n",
                 f64::from(element.bounds.min.x),
                 f64::from(element.bounds.min.y),

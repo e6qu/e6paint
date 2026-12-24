@@ -334,7 +334,7 @@ impl Timeline {
             let Some(&leader) = t.object.as_ref().and_then(|id| index.get(id)) else {
                 continue;
             };
-            let pivot = elements[leader].bounds.center();
+            let pivot = elements[leader].rotation_center();
             let k = t.sample(ms);
             let radians = k.turn.to_radians();
             for id in t.objects() {

@@ -98,6 +98,10 @@ pub enum PresentationEditor {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardCommand {
+    /// Record, inspect, check or run editable board commands, one JSON object per line.
+    Macro { action: super::macros::Action },
+    /// Translate the current selection by a world-space offset.
+    Move { dx: f32, dy: f32 },
     /// Inspect elements, selection, editing state, camera, tools and presentation path.
     Read {},
     /// Inspect a saved script, its named form and any simple camera steps by ID or @name.
@@ -123,6 +127,21 @@ pub enum BoardCommand {
     Projection { action: ProjectionAction },
     /// List this board's presentations, animations (including camera moves), fill and line shaders, gradients and timeline shaders.
     WorkArea {},
+    /// Generate or update an editable project. Stable source ids retain manual offsets unless reset.
+    Project {
+        id: Option<Target>,
+        spec: e6_scene::project::Spec,
+        #[serde(default)]
+        reset: bool,
+    },
+    /// Read source, task timings and original and current frame-local coordinates.
+    GetProject { id: Target },
+    /// Copy the saved BPMN model with current frame-local bounds and connector waypoints.
+    ExportBpmn { id: Target },
+    /// Remove a managed frame and its generated parts.
+    DeleteProject { id: Target },
+    /// Compute earliest/latest starts and zero-slack tasks and links.
+    CriticalPath { tasks: Vec<e6_scene::project::Task> },
     /// Create a presentation with one blank slide. Returns deck and slide.
     CreatePresentation {
         name: Option<String>,
@@ -485,6 +504,9 @@ impl BoardApi {
                     | Projection { .. }
                     | Scenes {}
                     | WorkArea {}
+                    | GetProject { .. }
+                    | ExportBpmn { .. }
+                    | CriticalPath { .. }
                     | Tutorial { .. }
                     | Presentations {}
                     | Deck {
@@ -618,7 +640,7 @@ impl BoardApi {
         }
     }
 
-    fn world_point(&self, point: Point, screen: bool) -> Result<Point, String> {
+    pub(super) fn world_point(&self, point: Point, screen: bool) -> Result<Point, String> {
         check_point(point)?;
         let at = if screen {
             self.unturn(self.camera.screen_to_world(point))
@@ -650,8 +672,32 @@ impl BoardApi {
             .ok_or_else(|| "This shape has no geometry for the connection".into())
     }
     fn dispatch(&mut self, command: BoardCommand) -> Result<Value, String> {
+        self.record_dispatch(command)
+    }
+
+    pub(super) fn apply_board_command(&mut self, command: BoardCommand) -> Result<Value, String> {
         use BoardCommand::*;
         match command {
+            Macro { action } => return self.process_macro(action),
+            Move { dx, dy } => {
+                check_point(Point::new(dx, dy))?;
+                if self.selection.is_empty() {
+                    return Err("Select objects to move".into());
+                }
+                let edits = self
+                    .selection
+                    .iter()
+                    .map(|id| {
+                        let e = self.editable(id)?;
+                        for p in [e.bounds.min, e.bounds.max] {
+                            check_point(Point::new(p.x + dx, p.y + dy))?;
+                        }
+                        Ok((id, e6_doc::GeometryEdit::Translate { dx, dy }))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                self.move_project_parts(&edits)?;
+                self.commit_edit();
+            }
             Read {} => return Ok(self.state()),
             GetScript { id } => {
                 let e = self.element(id.resolve(self)?)?;
@@ -699,6 +745,13 @@ impl BoardApi {
             }
             Tutorial { action } => return self.tutorial(action),
             WorkArea {} => return Ok(self.work_area()),
+            Project { id, spec, reset } => {
+                return self.update_project(id.map(|i| i.resolve(self)).transpose()?, spec, reset);
+            }
+            GetProject { id } => return self.project_state(id.resolve(self)?),
+            ExportBpmn { id } => return Ok(json!({"source":self.export_bpmn(id.resolve(self)?)?})),
+            CriticalPath { tasks } => return Ok(json!(e6_scene::project::critical_path(&tasks)?)),
+            DeleteProject { id } => self.delete_project(id.resolve(self)?)?,
             CreatePresentation { name, origin } => {
                 return self.edit_deck(e6_editor::decks::Action::Create { name, origin });
             }
@@ -1069,8 +1122,11 @@ impl BoardApi {
                     H::Delete
                         | H::Rotate(_)
                         | H::Outline(_)
+                        | H::FillColor(_)
+                        | H::LineColor(_)
                         | H::Diagram(_)
                         | H::Align(_)
+                        | H::Grid(_)
                         | H::Group
                         | H::Ungroup
                         | H::Panel(e6_ui::PanelAction::SetColor(_))
@@ -1712,8 +1768,29 @@ export function finishCapture(id, output, ok) {
     if (ok) item.resolve(JSON.parse(output));
     else item.reject(new Error(output));
 }
+let diagrams, pendingDiagrams;
+export function loadDiagrams() {
+    if (!pendingDiagrams) pendingDiagrams = import(new URL("worker/diagrams.js",document.baseURI).href)
+        .then(async m => {await m.default(); diagrams=m;})
+        .catch(error=>{pendingDiagrams=undefined;throw error;});
+    return pendingDiagrams;
+}
+let diagramError;
+export function diagramStatus() {
+    if (diagrams) return "ready";
+    if (diagramError) {const message=diagramError;diagramError=undefined;return message;}
+    if (!pendingDiagrams) loadDiagrams().catch(error=>{diagramError=String(error);});
+    return "loading";
+}
+export function bpmnXml(source,body) { return diagrams.with_layout(source,body); }
+export function generateProject(body) {
+    if(!diagrams) throw new Error("Diagram editor is still loading");
+    return diagrams.generate(body);
+}
 export function nextCommand() {
-    if (!window.e6paint) window.e6paint = {attach,attachHosted,command(body) {
+    if (!window.e6paint) window.e6paint = {attach,attachHosted,async command(body) {
+        if (body?.op==="project" || body?.op==="export_bpmn" || (body?.op==="macro" && body.action?.source?.includes('"project"')))
+            await loadDiagrams();
         return new Promise((resolve,reject) => {
             queue.push({body:JSON.stringify(body) ?? "null",resolve,reject});
             wake();
@@ -1777,6 +1854,11 @@ export function finishCommand(output,ok) {
 "#)]
 extern "C" {
     fn installWake(callback: wasm_bindgen::JsValue);
+    pub(super) fn diagramStatus() -> String;
+    #[wasm_bindgen::prelude::wasm_bindgen(catch)]
+    pub(super) fn generateProject(body: &str) -> Result<String, wasm_bindgen::JsValue>;
+    #[wasm_bindgen::prelude::wasm_bindgen(catch)]
+    pub(super) fn bpmnXml(source: &str, body: &str) -> Result<String, wasm_bindgen::JsValue>;
     fn nextCommand() -> Option<String>;
     fn beginCapture() -> u32;
     fn finishCapture(id: u32, output: &str, ok: bool);

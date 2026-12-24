@@ -1438,6 +1438,7 @@ dependencies = [
  "console_error_panic_hook",
  "dirs",
  "e6-collab",
+ "e6-diagrams",
  "e6-doc",
  "e6-dsl",
  "e6-editor",
@@ -1479,6 +1480,19 @@ dependencies = [
  "serde",
  "serde_json",
  "web-time",
+]
+
+[[package]]
+name = "e6-diagrams"
+version = "1.2.1"
+dependencies = [
+ "base64 0.22.1",
+ "e6-render",
+ "e6-scene",
+ "oxmaid",
+ "roxmltree 0.21.1",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -4224,6 +4238,12 @@ checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
 dependencies = [
  "ttf-parser",
 ]
+
+[[package]]
+name = "oxmaid"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfbd1e4f53ecb06993fd5e657244b78b7d63da7e866111a3e92291ff7eb69fa8"
 
 [[package]]
 name = "page_size"
