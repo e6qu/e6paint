@@ -319,8 +319,14 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   });
   await send(page, { op: "select", ids: [a, b] });
   await expect.poll(async () => (await read(page)).selection).toEqual([a, b]);
+  // The selection can be current while the browser still shows the gallery.
+  // Wait for the active Merge tile, the XOR glyph and the selected Layers tile.
+  const active = [83, 70, 215, 255];
+  await expect.poll(() => pixel(page, 438, 91)).toEqual(active);
   await click(page, 451, 91); // Combine
+  await expect.poll(() => pixel(page, 599, 129)).toEqual([35, 37, 58, 255]);
   await click(page, 662, 135); // Keep editable layers
+  await expect.poll(() => pixel(page, 649, 135)).toEqual(active);
   await click(page, 605, 135); // Exclude (XOR)
   await expect.poll(async () => (await read(page)).elements.some(e => e.appearance?.compound))
     .toBe(true);
