@@ -439,7 +439,12 @@ live editor controls. The workshops embed runnable examples, syntax and suggeste
 [TUTORIAL.md](TUTORIAL.md). A separate local controller owns an initially empty
 document, camera, playhead and per-lesson drafts. The editor identifies
 the elements needed for each lesson, remaps both examples and edits to
-learner artwork and checks motion, events and language constructs. The host
+learner artwork and checks motion, events and language constructs.
+Shader lessons pair each expression with a numbered explanation. The gallery
+samples the suggested edits through the timeline renderer. Goal checks follow
+dependencies from compiled expressions to the returned color channels.
+The pixel inspector reads the same sampled texture before camera projection.
+The host
 only offers to load a starting example into an empty draft. The host uses
 the same document operations, compiler, validation, playback and renderer
 as a presentation. Only an explicit Keep command copies a checked scene

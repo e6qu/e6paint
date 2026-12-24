@@ -1,6 +1,6 @@
 //! Practice owns a private document and playhead. Only Keep inserts into the host board.
 use super::*;
-use e6_editor::tutorial::{Goal, Lesson, Scene as Practice, Step, lessons};
+use e6_editor::tutorial::{Lesson, Scene as Practice, Step, lessons};
 use e6_ui::{Drawing, LessonAction, LessonView, TutorialCategory, Workshop};
 use serde_json::{Value, json};
 
@@ -20,6 +20,7 @@ pub(super) struct Course {
     pub(super) open: bool,
     pub(super) page: Page,
     building: bool,
+    gallery: bool,
     tools: Workshop,
     last_run: String,
     example_target: Option<ElementId>,
@@ -46,6 +47,7 @@ impl Course {
             open: false,
             page: Page::Home,
             building: true,
+            gallery: false,
             tools: Workshop::default(),
             last_run: String::new(),
             example_target: None,
@@ -63,11 +65,11 @@ impl Course {
 
     fn animation_count(&self) -> usize {
         self.lessons
-            .partition_point(|lesson| lesson.goal != Goal::Shader)
+            .partition_point(|lesson| !lesson.goal.is_shader())
     }
 
     fn workshop_category(&self) -> TutorialCategory {
-        if self.lessons[self.current].goal == Goal::Shader {
+        if self.lessons[self.current].goal.is_shader() {
             TutorialCategory::Shaders
         } else {
             TutorialCategory::Animations
@@ -83,6 +85,7 @@ impl Course {
     }
 
     fn edit(&mut self, building: bool, index: usize) {
+        self.gallery = false;
         self.building = building;
         self.stage.animation = None;
         self.stage.present = Some(index);
@@ -106,7 +109,45 @@ impl Course {
         self.page = Page::Workshop;
         let need = self.needs();
         self.edit(need.is_some(), usize::from(need == Some(Step::Artwork)));
+        self.gallery = self.lessons[n].goal.is_shader() && need == Some(Step::Frame);
         Ok(())
+    }
+
+    fn start_shader(&mut self, lesson: usize) -> Result<(), String> {
+        let n = lesson.checked_sub(1).ok_or("Lessons start at 1")?;
+        if !self.lessons.get(n).is_some_and(|l| l.goal.is_shader()) {
+            return Err("Choose a shader lesson".into());
+        }
+        self.select(n)?;
+        if self.needs() == Some(Step::Frame) {
+            self.apply(LessonAction::Frame { fill: 0xff252653 })?;
+        }
+        if self.needs() == Some(Step::Surface) {
+            self.apply(LessonAction::Draw {
+                shape: Drawing::Rect,
+                x: 48.,
+                y: 27.,
+                width: 864.,
+                height: 486.,
+                fill: 0xffffbd44,
+                text: String::new(),
+            })?;
+        }
+        self.edit(false, 0);
+        let source = if self.drafts[n].is_empty() {
+            self.stage
+                .doc
+                .with_elements(|es| {
+                    Practice::inspect(es, self.lessons[n].goal)
+                        .with_target(self.example_target)
+                        .remap(self.lessons[n].example)
+                })
+                .ok_or("Choose a shape for the shader")?
+        } else {
+            // Resume edits as written, including drafts with compiler errors.
+            self.drafts[n].clone()
+        };
+        self.apply(LessonAction::Run { source })
     }
 
     fn run(&mut self, source: &str) -> Result<(), String> {
@@ -140,13 +181,15 @@ impl Course {
             );
         }
         let solved = self.lessons[self.current].goal.achieved(&clip, source);
-        let at = self
-            .stage
-            .chrome
-            .reduced_motion
+        let still = self.lessons[self.current].goal.is_shader()
+            && clip.events.len() == 1
+            && clip.tracks.iter().all(|track| track.keys.len() <= 1)
+            && matches!(&clip.events[0], (0, e6_editor::animation::Action::Shader { program, .. }) if !program.uses_playhead());
+        let at = (self.stage.chrome.reduced_motion || still)
             .then(|| clip.mode.position(0, clip.duration()));
         self.stage.scripted_history.clear();
         self.stage.start_animation(clip, source, at)?;
+        self.gallery = false;
         self.building = false;
         self.last_run = source.into();
         self.completed[self.current] |= solved;
@@ -284,7 +327,9 @@ impl Course {
                     } else {
                         0
                     };
-                    self.select(lesson)
+                    self.select(lesson)?;
+                    self.gallery = category == TutorialCategory::Shaders;
+                    Ok(())
                 }
                 _ => {
                     self.close();
@@ -294,6 +339,7 @@ impl Course {
                 }
             },
             Tour => Err("The board tour requires an editor window".into()),
+            StartShader { lesson } => self.start_shader(lesson),
             Select { lesson } => self.select(lesson.checked_sub(1).ok_or("Lessons start at 1")?),
             Read => Ok(()),
             Close => {
@@ -494,6 +540,8 @@ impl Course {
             Page::Workshop => Some(self.workshop_category()),
         };
         json!({"open":self.open,"category":category,"categories":TutorialCategory::ALL,
+            "gallery":self.gallery && self.page == Page::Workshop,
+            "steps":l.steps.iter().map(|(code, explanation)|json!({"code":code,"explanation":explanation})).collect::<Vec<_>>(),
             "lesson":self.current+1,"section":l.section,"title":l.title,
             "intro":l.intro,"task":l.task,"watch":l.watch,"source":self.drafts[self.current],"example":scene.remap(l.example),
             "syntax":l.syntax,"location":l.location,"replace": [l.target.start,l.target.end],"edit":scene.remap(l.edit),
@@ -532,10 +580,14 @@ impl Course {
                 .with_target(self.example_target),
             elements: &objects,
             building: self.building,
+            gallery: self.gallery,
             tools: &mut self.tools,
             index: self.stage.present.unwrap_or_default(),
         };
         let (rect, mut action) = view.show(ui);
+        if self.gallery {
+            return action;
+        }
         let stage = &mut self.stage;
         let viewport = CanvasViewport::new(rect, ui.ctx().pixels_per_point());
         if viewport.rect.is_positive() && !objects.is_empty() {
@@ -555,6 +607,15 @@ impl Course {
             if let Err(message) = stage.filter_slide(&mut objects) {
                 self.feedback = Some(Err(message));
                 return None;
+            }
+            if self.lessons[self.current].goal.is_shader() && stage.animation.is_some() {
+                let point = ui
+                    .input(|i| i.pointer.hover_pos())
+                    .filter(|pos| rect.contains(*pos))
+                    .map(|pos| {
+                        stage.unturn(stage.camera.screen_to_world(viewport.local_pixels(pos)))
+                    });
+                e6_ui::tutorial::shader_inspector(ui, rect, &objects, point);
             }
             if action.is_none()
                 && self.drafts[self.current] == self.last_run

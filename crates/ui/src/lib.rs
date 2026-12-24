@@ -6,6 +6,7 @@
 //! preferences are local to the editor. The tutorial, timeline and playback
 //! source views share one syntax highlighter and egui's scale-aware font cache.
 //! The work area opens the deck, motion and paint editors from a board-wide list.
+//! Shader lessons present rendered examples, a code walkthrough and live pixel values.
 
 pub use e6_editor::Tool;
 use e6_scene::{Camera, Element, ElementId, ElementKind};

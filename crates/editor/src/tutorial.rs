@@ -1,5 +1,5 @@
 //! Goals check what a learner built, independent of the guide's IDs and timings.
-use crate::animation::{Action, Key, Mode, Timeline, Track};
+use crate::animation::{Action, Key, Mode, ShaderSkill, Timeline, Track};
 use e6_scene::{Element, ElementId, ElementKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub enum Goal {
     Dive,
     Link,
     Bend,
-    Shader,
+    Shader(ShaderSkill),
 }
 
 fn changes(track: &Track) -> impl Iterator<Item = &Key> {
@@ -70,11 +70,37 @@ pub fn rise(clip: &Timeline) -> Option<(ElementId, u32, f32)> {
 }
 
 impl Goal {
-    const ALL: [Self; 19] = {
+    pub fn is_shader(self) -> bool {
+        matches!(self, Self::Shader(_))
+    }
+
+    const ALL: [Self; 24] = {
         use Goal::*;
         [
-            Rise, Zoom, Pan, Turn, Wait, Curves, Together, Group, Reveal, Timer, Locate, Variable,
-            Path, Reverse, Skew, Dive, Link, Bend, Shader,
+            Rise,
+            Zoom,
+            Pan,
+            Turn,
+            Wait,
+            Curves,
+            Together,
+            Group,
+            Reveal,
+            Timer,
+            Locate,
+            Variable,
+            Path,
+            Reverse,
+            Skew,
+            Dive,
+            Link,
+            Bend,
+            Shader(ShaderSkill::Color),
+            Shader(ShaderSkill::Sunset),
+            Shader(ShaderSkill::Glow),
+            Shader(ShaderSkill::Window),
+            Shader(ShaderSkill::Wave),
+            Shader(ShaderSkill::Clouds),
         ]
     };
 
@@ -179,8 +205,8 @@ impl Goal {
                     && objects.any(|t| changes(t).count() >= 2)
             }
             Reverse => moves && clip.mode == Mode::PingPong,
-            Shader => clip.events.iter().any(|(_, action)| {
-                matches!(action, Action::Shader { program, .. } if program.uses_playhead())
+            Shader(skill) => clip.events.iter().any(|(_, action)| {
+                matches!(action, Action::Shader { program, .. } if program.demonstrates(skill))
             }),
             Skew => {
                 end.shear == 0.
@@ -280,6 +306,7 @@ pub struct Lesson {
     pub title: &'static str,
     pub intro: &'static str,
     pub task: &'static str,
+    pub steps: Vec<(&'static str, &'static str)>,
     pub example: &'static str,
     pub syntax: String,
     pub location: &'static str,
@@ -288,6 +315,43 @@ pub struct Lesson {
     pub edit: &'static str,
     pub watch: &'static str,
     pub goal: Goal,
+}
+
+impl Lesson {
+    pub fn suggested_source(&self) -> String {
+        let mut lines: Vec<_> = self.example.lines().collect();
+        lines.splice(self.target.clone(), self.edit.lines());
+        lines.join("\n")
+    }
+
+    /// The card shows the result of the same edit the learner will make.
+    pub fn shader_preview(&self) -> Result<e6_scene::ImageAsset, String> {
+        use crate::animation::{ShaderCache, compile, rewrite_refs};
+        use e6_scene::{Aabb, Point, Size};
+        let source = rewrite_refs(&self.suggested_source(), |name, _| match name {
+            "@frame1" => Some("1".into()),
+            "@circle1" => Some("2".into()),
+            _ => None,
+        });
+        let clip = compile(&source)?;
+        let bounds = Aabb::from_min_size(Point::ZERO, Size::new(192., 108.));
+        let mut shape = Element::new(
+            ElementId::from_raw(2),
+            ElementKind::Rect,
+            bounds,
+            0xffffbd44,
+        );
+        clip.transform_cached(
+            clip.duration() * 3 / 5,
+            bounds,
+            std::slice::from_mut(&mut shape),
+            &mut ShaderCache::default(),
+            192,
+        )?;
+        shape
+            .image
+            .ok_or_else(|| format!("No shader preview for {}", self.title))
+    }
 }
 
 pub fn lessons() -> Result<Vec<Lesson>, String> {
@@ -325,7 +389,30 @@ pub fn lessons() -> Result<Vec<Lesson>, String> {
                 return Err(format!("Incomplete tutorial instructions in {title}"));
             }
             let goal = *Goal::ALL.get(list.len()).ok_or("Missing goal")?;
+            let (intro, steps) = if goal.is_shader() {
+                let (intro, guide) = intro
+                    .split_once("**Steps**")
+                    .ok_or_else(|| format!("Missing steps in {title}"))?;
+                let mut steps = Vec::new();
+                for (i, line) in guide.trim().lines().enumerate() {
+                    let step = line
+                        .strip_prefix(&format!("{}. `", i + 1))
+                        .and_then(|line| line.split_once("` "))
+                        .filter(|(code, explanation)| {
+                            !code.is_empty() && !explanation.trim().is_empty()
+                        })
+                        .ok_or_else(|| format!("Invalid step in {title}"))?;
+                    steps.push(step);
+                }
+                if steps.is_empty() {
+                    return Err(format!("Missing steps in {title}"));
+                }
+                (intro, steps)
+            } else {
+                (intro, Vec::new())
+            };
             list.push(Lesson {
+                steps,
                 section: heading,
                 title,
                 intro: intro.trim(),
@@ -395,7 +482,7 @@ impl<'a> Scene<'a> {
         };
         let shapes = artwork(0)
             .filter(|e| {
-                if goal == Goal::Shader {
+                if goal.is_shader() {
                     crate::animation::Shader::accepts(e)
                 } else {
                     e.kind != ElementKind::Text
@@ -406,7 +493,7 @@ impl<'a> Scene<'a> {
         let needs = if frames.is_empty() {
             Some(Step::Frame)
         } else if shapes.is_empty() {
-            Some(if goal == Goal::Shader {
+            Some(if goal.is_shader() {
                 Step::Surface
             } else {
                 Step::Shape
@@ -493,6 +580,30 @@ mod tests {
                 lesson.title
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn shader_goals_check_returned_channels_and_render_every_thumbnail() -> Result<(), String> {
+        for lesson in lessons()?.iter().filter(|l| l.goal.is_shader()) {
+            let pixels = lesson.shader_preview()?;
+            assert!(
+                pixels
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel != &pixels.rgba[..4]),
+                "{}",
+                lesson.title
+            );
+            let unused = "frame 1\nshader 2 0 4000\nfloat unused = sin(time + length(p.x, p.y)) + mix(0, 1, uv.y) + fbm(p.x, p.y);\nreturn vec3(0, 1, 0);\nend";
+            assert!(!lesson.goal.achieved(&compile(unused)?, unused));
+        }
+        let custom = "frame 1\nshader 2 0 2000\nfloat sky = noise(uv.y, uv.x);\nreturn vec3(0, sky, 1);\nend";
+        let clip = compile(custom)?;
+        assert!(Goal::Shader(ShaderSkill::Clouds).achieved(&clip, custom));
+        assert!(!Goal::Shader(ShaderSkill::Window).achieved(&clip, custom));
         Ok(())
     }
 

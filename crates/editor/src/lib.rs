@@ -5,6 +5,7 @@
 //! commands to the document.
 //! Selected shapes switch between scaling and rotation on a stationary click.
 //! The animation sampler evaluates gradient and custom shaders on fills and lines.
+//! [Tutorials](tutorial) use the same timeline and shader programs for previews and goal checks.
 
 pub mod align;
 pub mod animation;

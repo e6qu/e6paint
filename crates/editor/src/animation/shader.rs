@@ -69,6 +69,16 @@ enum Ternary {
     Smooth,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ShaderSkill {
+    Color,
+    Sunset,
+    Glow,
+    Window,
+    Wave,
+    Clouds,
+}
+
 /// Only the source and element references are persisted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shader {
@@ -349,18 +359,55 @@ impl Shader {
         e.text.is_empty() && Appearance::accepts(e)
     }
 
-    pub(crate) fn uses_playhead(&self) -> bool {
-        let mut timed = [false; LIMIT];
-        for (reg, op) in self.code.iter().enumerate() {
-            timed[reg] = match *op {
-                Op::Input(Input::Time | Input::Progress) | Op::Fluid(..) => true,
-                Op::Unary(_, a) => timed[a],
-                Op::Binary(_, a, b) => timed[a] || timed[b],
-                Op::Ternary(_, a, b, c) => timed[a] || timed[b] || timed[c],
-                Op::Constant(_) | Op::Input(_) => false,
-            };
+    /// Trace dependencies through compiled registers. Unused locals never
+    /// contribute to a channel, even if they contain the requested operation.
+    fn depends(&self, matches: impl Fn(Op) -> bool) -> [bool; LIMIT] {
+        let mut found = [false; LIMIT];
+        for (reg, &op) in self.code.iter().enumerate() {
+            found[reg] = matches(op)
+                || match op {
+                    Op::Unary(_, a) => found[a],
+                    Op::Binary(_, a, b) | Op::Fluid(_, a, b) => found[a] || found[b],
+                    Op::Ternary(_, a, b, c) => found[a] || found[b] || found[c],
+                    Op::Constant(_) | Op::Input(_) => false,
+                };
         }
+        found
+    }
+
+    fn clock(&self) -> [bool; LIMIT] {
+        self.depends(|op| matches!(op, Op::Input(Input::Time | Input::Progress) | Op::Fluid(..)))
+    }
+
+    pub fn uses_playhead(&self) -> bool {
+        let timed = self.clock();
         self.channels.iter().any(|&reg| timed[reg])
+    }
+
+    pub(crate) fn demonstrates(&self, skill: ShaderSkill) -> bool {
+        use ShaderSkill::*;
+        let x = self.depends(|op| matches!(op, Op::Input(Input::U | Input::X)));
+        let y = self.depends(|op| matches!(op, Op::Input(Input::V | Input::Y)));
+        let time = self.clock();
+        if skill == Color {
+            return time[self.channels[2]];
+        }
+        if skill == Window {
+            let a = self.channels[3];
+            return x[a] && y[a];
+        }
+        let feature = self.depends(|op| match (skill, op) {
+            (Sunset, Op::Ternary(Ternary::Mix, _, _, t)) => y[t] && !x[t],
+            (Glow, Op::Binary(Binary::Length, a, b))
+            | (Clouds, Op::Binary(Binary::Noise | Binary::Fbm, a, b)) => {
+                (x[a] && y[b]) || (x[b] && y[a])
+            }
+            (Wave, Op::Unary(Unary::Sin | Unary::Cos, phase)) => {
+                time[phase] && (x[phase] || y[phase])
+            }
+            _ => false,
+        });
+        self.channels[..3].iter().any(|&reg| feature[reg])
     }
 }
 

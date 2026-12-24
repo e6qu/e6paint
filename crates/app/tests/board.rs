@@ -2119,3 +2119,57 @@ fn work_area_addresses_shaders_inside_combined_shapes() -> TestResult<()> {
     assert!(saved["shaders"][1]["gradient"].is_null());
     Ok(())
 }
+
+#[test]
+fn guided_shaders_reuse_the_practice_scene_and_keep_separate_drafts() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let before = run(&mut api, json!({"op":"read"}))?;
+    let mut action = |a: Value| run(&mut api, json!({"op":"tutorial","action":a}));
+    let home = action(json!({"kind":"category","category":"shaders"}))?;
+    assert_eq!(home["gallery"], true);
+    assert_eq!(home["elements"], json!([]));
+    let list = home["lessons"].as_array().ok_or("Missing shader list")?;
+    assert_eq!(list.len(), 6);
+    assert!(action(json!({"kind":"start_shader","lesson":1})).is_err());
+    let mut first = String::new();
+    for (i, item) in list.iter().enumerate() {
+        let n = i + 19;
+        assert_eq!(item["lesson"], n);
+        let lesson = action(json!({"kind":"start_shader","lesson":n}))?;
+        assert_eq!(lesson["category"], "shaders");
+        assert_eq!(lesson["gallery"], false);
+        assert_eq!(
+            lesson["elements"].as_array().ok_or("Missing scene")?.len(),
+            2
+        );
+        assert_eq!(lesson["steps"].as_array().ok_or("Missing guide")?.len(), 3);
+        assert_eq!(lesson["source"], lesson["example"]);
+        assert_eq!(lesson["solved"], false);
+        let mut lines = lesson["source"]
+            .as_str()
+            .ok_or("Missing starter")?
+            .lines()
+            .collect::<Vec<_>>();
+        let row = lesson["replace"][0].as_u64().ok_or("Missing edit range")? as usize;
+        lines[row] = lesson["edit"].as_str().ok_or("Missing edit")?;
+        let source = lines.join("\n");
+        let done = action(json!({"kind":"run","source":source}))?;
+        assert_eq!(done["solved"], true);
+        assert_eq!(done["completed"][n - 1], true);
+        assert_eq!(done["animation"]["playing"], false);
+        assert_eq!(
+            action(json!({"kind":"seek","time_ms":1000}))?["animation"]["time_ms"],
+            1000
+        );
+        if i == 0 {
+            first = source;
+        }
+    }
+    let resumed = action(json!({"kind":"start_shader","lesson":19}))?;
+    assert_eq!(resumed["source"], first);
+    assert_eq!(resumed["solved"], true);
+    action(json!({"kind":"close"}))?;
+    assert_eq!(run(&mut api, json!({"op":"read"}))?, before);
+    Ok(())
+}

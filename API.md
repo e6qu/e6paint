@@ -427,8 +427,9 @@ shows live playback and supports editor screenshots.
 | `read` | Get instructions, the required building step, elements, current frame ID, draft, completion flags and animation. Once the scene is ready, `example` and `edit` use the practice objects’ current `@name` references. The response includes the argument pattern in `syntax`, instructions in `task` and the line number in `location`. |
 | `open`, `close` | Open or resume the active workshop lesson, or return to the board. |
 | `home` | Open the tutorial category chooser. |
-| `category` | Choose `shapes`, `agile`, `animations` or `shaders`. |
-| `select` | Select `lesson` 1–18 for animation or 19 for shaders. The draft stays editable and runs on request. |
+| `category` | Choose `shapes`, `agile`, `animations` or `shaders`. The shader gallery lists its six entries in `lessons`. |
+| `select` | Select `lesson` 1–18 for animation or 19–24 for shaders. The draft stays editable and runs on request. |
+| `start_shader` | Choose a shader `lesson` (19–24). Run its draft or start with its example. Reuse the practice artwork, adding a frame and an unlabelled rectangle only as needed. |
 | `tour` | Start the visual board tour in the editor. |
 | `frame` | Choose an opaque ARGB `fill` to create a 960 × 540 frame. The practice canvas holds up to two frames. |
 | `build` | Edit the first or second frame by ordinal `frame` (1 or 2). |
@@ -446,6 +447,12 @@ shows live playback and supports editor screenshots.
 | `seek` | `time_ms` samples the active scene and pauses it. |
 | `follow` | Open the linked frame, including when reduced motion prevents automatic advance. |
 | `keep` | Insert a copy of the scene and current previewed script on your board as one undoable edit. Requires write access. |
+
+For example, open the glow exercise with
+`{"op":"tutorial","action":{"kind":"start_shader","lesson":21}}`.
+The result includes the ordered `steps`, each with `code` and `explanation`.
+The `gallery` flag indicates whether the lesson chooser is visible.
+Lesson IDs are global. The shader menu numbers these lessons 1–6.
 
 After selecting lesson one on an empty practice canvas, send these commands
 one at a time. Use the returned `elements[].reference` for script targets.

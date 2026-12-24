@@ -6,6 +6,7 @@
 //! HTTP, MCP, CLI and browser requests use the board controller. Live hosts schedule
 //! editor screenshots on the next settled frame. Headless views use the SVG rasterizer.
 //! The work area and creation commands share document IDs across all clients.
+//! Tutorial commands use a separate practice document and per-lesson drafts.
 
 pub mod app;
 pub mod collab_ws;

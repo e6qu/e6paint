@@ -8,6 +8,18 @@ Choose **Tutorial** to take the board tour or pick Shapes and Drawing, Agile
 Boards, Animations or Shaders. In the tour, **Next** highlights the next
 control, **Back** revisits it and **Skip** returns to the tutorials.
 Animations and Shaders include an [editable practice canvas](TUTORIAL.md).
+In **Tutorial → Shaders**, pick an effect to run a starter on a rectangle
+or choose **Draw my own**. The gallery shows what each suggested edit does.
+On a wide screen, move the pointer over the shape to inspect a pixel's
+coordinates and color. The R, G, B and A bars show red, green, blue and opacity.
+
+Read the numbered steps, change the code by hand or choose **Insert edit**,
+then select **Run shader**. The preview keeps the last successful run while
+you edit. On a phone the Run button stays below the scrolling instructions.
+Use **Restore example** to replace the current draft after confirmation.
+**All shaders** returns to the gallery. You can revisit each draft during
+the session. **Keep on board** copies the current scene and checked script.
+
 Click or tap **?** at the top right for gestures and keyboard shortcuts. The
 question mark stays in place when you select an object or draw.
 It glows for the first 30 seconds after opening the page or until you open Help.

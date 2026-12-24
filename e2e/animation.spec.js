@@ -814,6 +814,50 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   expect((await read(page)).view).toEqual(board.view);
 });
 
+test("shader tutorial gallery lets a beginner preview, edit and resume a lesson", async ({page}) => {
+  await open(page, "/#demo/tutorial/shaders");
+  const state = () => practice(page, "read");
+  await expect.poll(async () => (await state()).gallery).toBe(true);
+  expect((await state()).lessons.map(l => l.lesson)).toEqual([19, 20, 21, 22, 23, 24]);
+  await click(page, 330, 300); // Animate a color
+  await expect.poll(async () => (await state()).solved).toBe(false);
+  const start = await state();
+  expect(start.steps).toHaveLength(3);
+  expect(start.animation.playing).toBe(false);
+  expect(start.source).toBe(start.example);
+  await click(page, 930, 421); // Insert edit
+  await expect.poll(async () => (await state()).source).toContain(start.edit);
+  expect((await state()).solved).toBeNull();
+  await click(page, 941, 602); // Run shader
+  await expect.poll(async () => (await state()).solved).toBe(true);
+  const saved = await state();
+  await click(page, 954, 706); // Next
+  await expect(page).toHaveURL(/#demo\/lesson\/20$/);
+  expect((await state()).title).toBe("Blend a sunset");
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(async () => (await state()).source).toBe(saved.source);
+  expect((await state()).completed[18]).toBe(true);
+  await click(page, 1112, 85); // All shaders
+  await expect.poll(async () => (await state()).gallery).toBe(true);
+  await click(page, 982, 512); // Paint clouds
+  await expect(page).toHaveURL(/#demo\/lesson\/24$/);
+  expect((await state()).elements).toHaveLength(2);
+});
+
+test("phone shader tutorial keeps Run visible with reduced motion", async ({page}) => {
+  await page.setViewportSize({width:360,height:720});
+  await open(page, "/#demo/tutorial/shaders");
+  await send(page, {op:"settings", reduced_motion:true});
+  await click(page, 103, 259);
+  await expect.poll(async () => (await practice(page, "read")).solved).toBe(false);
+  await click(page, 58, 615); // Insert edit
+  await click(page, 68, 695); // Run shader
+  await expect.poll(async () => (await practice(page, "read")).solved).toBe(true);
+  expect((await practice(page, "read")).animation.playing).toBe(false);
+  await click(page, 285, 28);
+  await expect(page).toHaveURL(/#demo\/lesson\/20$/);
+});
+
 test("shader tutorial runs the editable source on a shape drawn from scratch", async ({page}) => {
   await open(page, "/#demo/tutorial/shaders");
   await expect(page).toHaveURL(/#demo\/lesson\/19$/);

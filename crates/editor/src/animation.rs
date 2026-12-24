@@ -9,7 +9,7 @@ mod script;
 mod shader;
 pub use fill::{FillCache, check_fill};
 pub use script::{compile, named, parse, remap, resolve, rewrite_refs};
-pub use shader::{Shader, ShaderCache};
+pub use shader::{Shader, ShaderCache, ShaderSkill};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

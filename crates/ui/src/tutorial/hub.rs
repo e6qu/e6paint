@@ -53,7 +53,7 @@ impl TutorialCategory {
             Self::Shaders => (
                 Icon::Code,
                 Color32::from_rgb(169, 53, 105),
-                "Paint a shape with a formula you can run.",
+                "Six lessons in color, light, masks and motion.",
             ),
         }
     }
