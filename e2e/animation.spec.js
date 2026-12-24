@@ -27,9 +27,13 @@ const seek = (page, time_ms) => toolbar(page, { Animation: { time_ms, playing: f
 
 async function click(page, x, y) {
   await page.mouse.move(x, y, { steps: 4 });
+  // The app drains commands at the start of its UI pass. A browser animation
+  // frame alone doesn't guarantee egui has registered newly visible buttons.
+  await read(page);
   await waitForFrame(page);
   // A slow software-rendered frame can outlast egui's click threshold.
   await page.mouse.click(x, y, { delay: 50 });
+  await read(page);
   await waitForFrame(page);
 }
 
@@ -325,6 +329,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
     stroke: { color: 0xff29384c, width: 4 }, pattern: "Dashed",
   });
   await send(page, { op: "select", ids: [a, b] });
+  await expect.poll(async () => (await read(page)).selection).toEqual([a, b]);
   await click(page, 451, 91); // Combine
   await click(page, 605, 135); // Exclude (XOR)
   await expect.poll(async () => (await read(page)).elements.some(e => e.appearance?.compound))
