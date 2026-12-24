@@ -28,10 +28,20 @@ const seek = (page, time_ms) => toolbar(page, { Animation: { time_ms, playing: f
 async function click(page, x, y) {
   await page.mouse.move(x, y, { steps: 4 });
   await waitForFrame(page);
-  await page.mouse.down();
+  // A slow software-rendered frame can outlast egui's click threshold.
+  await page.mouse.click(x, y, { delay: 50 });
   await waitForFrame(page);
-  await page.mouse.up();
-  await waitForFrame(page);
+}
+
+async function pixel(page, x, y) {
+  const sample = await page.screenshot();
+  return page.evaluate(async ({ base64, x, y }) => {
+    const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+    ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
+    bitmap.close();
+    return [...ctx.getImageData(0, 0, 1, 1).data];
+  }, { base64: sample.toString("base64"), x, y });
 }
 
 test("edit the sun on the stage, then save an expression without expanding it", async ({ page }) => {
@@ -357,19 +367,9 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect((await read(page)).presentation.animation.time_ms).toBe(0);
   await seek(page, 1000);
   await waitForFrame(page);
-  const pixel = async (x, y) => {
-    const sample = await page.screenshot();
-    return page.evaluate(async ({ base64, x, y }) => {
-      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
-      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
-      ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
-      bitmap.close();
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    }, { base64: sample.toString("base64"), x, y });
-  };
   const slideColor = async () => {
     const { screen } = await send(page, { op: "hit_test", at: { x: 220, y: 200 } });
-    return pixel(Math.round(screen.x), Math.round(screen.y));
+    return pixel(page, Math.round(screen.x), Math.round(screen.y));
   };
   const red = [255, 0, 0, 255];
   const blue = [0, 0, 255, 255];
@@ -379,7 +379,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
     await page.keyboard.press(modKey + "+a");
     await waitForFrame(page);
     await page.keyboard.type(savedVariation);
-    await expect.poll(() => pixel(900, 300)).toEqual(blue);
+    await expect.poll(() => pixel(page, 900, 300)).toEqual(blue);
   };
   await expect.poll(slideColor).toEqual(red);
   await click(page, 60, 35); // Fill shaders
@@ -416,7 +416,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect(presentation.animation).toMatchObject({ duration_ms: 5000, time_ms: 4000 });
   expect(presentation.rotation).toBeCloseTo(20);
   await click(page, 60, 35); // The tint reads blue from the slide shader at the paused playhead.
-  await expect.poll(() => pixel(900, 300)).toEqual([0, 255, 0, 255]);
+  await expect.poll(() => pixel(page, 900, 300)).toEqual([0, 255, 0, 255]);
 
   await toolbar(page, "ExitPresentation");
   await send(page, { op: "set_script", id: slide, source: "" });
@@ -837,7 +837,9 @@ test("shader tutorial gallery lets a beginner preview, edit and resume a lesson"
   await expect.poll(async () => (await state()).gallery).toBe(true);
   expect((await state()).lessons.map(l => l.lesson)).toEqual([19, 20, 21, 22, 23, 24]);
   await click(page, 330, 300); // Animate a color
-  await expect.poll(async () => (await state()).solved).toBe(false);
+  await expect.poll(state).toMatchObject({ gallery: false, solved: false });
+  // Wait for the workshop's dark practice frame to replace the gallery.
+  await expect.poll(() => pixel(page, 40, 220)).toEqual([37, 38, 83, 255]);
   const start = await state();
   expect(start.steps).toHaveLength(3);
   expect(start.animation.playing).toBe(false);
