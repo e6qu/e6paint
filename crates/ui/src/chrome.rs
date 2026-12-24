@@ -273,18 +273,38 @@ pub(super) fn merge_button(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudComma
         });
         return;
     }
+    let key = button.id.with("layered");
+    let mut layered = !button.clicked() && ui.data(|data| data.get_temp::<bool>(key) == Some(true));
     egui::Popup::menu(&button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(surface(ui.ctx(), 6))
         .show(|ui| {
             ui.horizontal(|ui| {
                 for (operation, title) in e6_scene::appearance::BooleanOp::ALL {
                     if glyph(ui, Icon::Boolean(operation), title, false, 40.).clicked() {
-                        *cmd = HudCommand::CombineShapes(operation);
+                        *cmd = if layered {
+                            HudCommand::CombineShapes(operation)
+                        } else {
+                            HudCommand::MergeShapes(operation)
+                        };
                         ui.close();
                     }
                 }
+                ui.separator();
+                if glyph(
+                    ui,
+                    Icon::Layers,
+                    "Keep editable layers and operand shaders",
+                    layered,
+                    40.,
+                )
+                .clicked()
+                {
+                    layered = !layered;
+                }
             });
         });
+    ui.data_mut(|data| data.insert_temp(key, layered));
 }
 
 fn item(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> bool {
@@ -2646,7 +2666,7 @@ fn freehand(ui: &mut Ui, pen: &mut PenSettings, view: &BoardView<'_>, cmd: &mut 
                 pen_colors(ui, pen);
                 pen_width(ui, pen);
             }
-            if let Some(c) = crate::diagram::custom_color(ui, pen.color, true) {
+            if let Some(c) = crate::diagram::custom_color(ui, pen.color) {
                 pen.color = c;
             }
             if ui

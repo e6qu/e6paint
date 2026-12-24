@@ -20,6 +20,7 @@ pub enum Icon {
     Rotate(bool),
     Flip(bool),
     Combine,
+    Split,
     Boolean(e6_scene::appearance::BooleanOp),
     Grid,
     Alignment(e6_editor::align::AlignMode),
@@ -162,6 +163,14 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
             }
             for y in [2., 8., 14., 20.] {
                 p.line_segment([at(12., y), at(12., y + 2.)], stroke);
+            }
+        }
+        Icon::Split => {
+            rect(1., 9., 8., 12.);
+            rect(15., 9., 8., 12.);
+            for (x, d) in [(2., 1.), (22., -1.)] {
+                p.line_segment([pt(x, 5.), pt(x + 7. * d, 5.)], stroke);
+                p.line_segment([pt(x, 5.), pt(x + 3. * d, 2.)], stroke);
             }
         }
         Icon::Combine => {

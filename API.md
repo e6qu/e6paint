@@ -292,7 +292,9 @@ Set a pivot with `{"op":"toolbar","command":{"Pivot":{"x":0,"y":0}}}`.
 Coordinates are local fractions of the unrotated width and height from the
 top left. Use `{"Pivot":null}` to reset. Multi-selection toolbar commands
 include `{"Grid":{"rows":2,"columns":3,"gap":24}}`, `{"FillColor":4294967295}`
-and `{"LineColor":4278190080}`. Colors use unsigned ARGB.
+and `{"LineColor":4278190080}`. Colors use unsigned ARGB. Use
+`{"FillAlpha":128}` or `{"LineAlpha":0}` to adjust just the alpha byte
+(0 transparent, 255 opaque) and retain each selected object's RGB values.
 
 Clicking the shared selection border switches to rotation mode. While active,
 `read.selection_pivot` is a world point and `read.selection_angle` is the
@@ -305,16 +307,26 @@ MCP or macro recorder.
 ```json
 {"op":"toolbar","command":"FlipHorizontal"}
 {"op":"toolbar","command":"FlipVertical"}
-{"op":"toolbar","command":{"CombineShapes":"union"}}
+{"op":"toolbar","command":{"MergeShapes":"union"}}
+{"op":"toolbar","command":"SplitShapes"}
 ```
 
-Merge operates in layer order. Operations are `union`, `intersect`, `exclude`
-and `subtract` (bottom minus the union of the rest). Select 2–16 separate
-visible, unlocked shapes in one frame, up to 9 for subtraction. Existing
-compound depth counts toward four levels. Frames, groups, links and action
-dependencies must be resolved first. Sampled operands store bounded
-row-major `stamp` runs of exclusive end index and unsigned RGBA. See the
-[merge guide](UX.md#combine-shapes-and-paint-the-result) for editing limits.
+`MergeShapes` produces one path in layer order. Operations are `union`,
+`intersect`, `exclude` and `subtract` (bottom minus all cutters). Select
+at least two visible, unlocked, ungrouped objects in one frame. Resolve
+links and action dependencies first. The backmost shape supplies the paint.
+An empty result or oversized appearance fails before any replacements.
+
+`appearance.contours` contains connected components. Each component starts
+with its outer ring, followed by any holes. Each ring contains implicitly
+closed `{x,y}` points in normalized local coordinates. `SplitShapes` requires
+one disconnected shape. It selects the new pieces and keeps the label on
+the first one. Undo and redo restore the local selection with the edit.
+
+For editable operand paint use `{"CombineShapes":"union"}`. This layered
+mode accepts 2–16 objects, up to 9 for subtraction, and four levels of nesting.
+Sampled operands store bounded row-major `stamp` runs of exclusive end index
+and unsigned RGBA. See the [merge guide](UX.md#combine-shapes-and-paint-the-result).
 
 ## Projects and scheduling
 
@@ -366,13 +378,17 @@ connections for automatic graph layout.
 const macro = action => send({op:"macro", action})
 await macro({kind:"start"})
 await send({op:"create_animation",name:"Orbit"})
-const {source} = await macro({kind:"stop"})
+const {source, scene} = await macro({kind:"stop"})
 const edited = source.replace("Orbit","Orbit copy")
 await macro({kind:"check",source:edited})
 await macro({kind:"run",source:edited})
 ```
 
-`read` returns the current recording state, step count and code. Use one JSON
+`stop` returns the recorded code and a `scene` frame ID. Stopping frames
+visible, unlocked edits outside existing frames, or reuses a frame created
+or edited during recording. A recording without visible edits can have a
+null scene. The automatic frame is separate from the replay commands.
+`read` returns the recording state, scene ID, step count and code. Use one JSON
 command per line. Blank lines and lines beginning with `#` are ignored.
 The recorder captures board commands including pointer gestures in world
 coordinates. A creation line can carry `bind:[1,2]` to map the first two

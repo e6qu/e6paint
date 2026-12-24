@@ -96,7 +96,10 @@ Use `board_project`, `board_get_project`, `board_export_bpmn` and
 `board_delete_project` for [agile boards and diagrams](API.md#projects-and-scheduling).
 `board_critical_path` analyzes task dependencies without drawing.
 `board_macro` records, checks or runs [editable commands](API.md#macros).
-The CLI uses the same names without the `board_` prefix.
+Stopping a recording returns the scene frame ID alongside the editable code.
+Use `board_toolbar` after `board_select` for `{"command":{"MergeShapes":"union"}}`,
+`{"command":"SplitShapes"}`, `{"command":{"FillAlpha":128}}` or
+`{"command":{"LineAlpha":255}}`. The CLI uses the same names without the `board_` prefix.
 
 Start with `board_work_area` to list presentations, animation owners and
 individual shaders, including gradients. Use `board_create_presentation`,

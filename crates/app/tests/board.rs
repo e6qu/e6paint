@@ -2229,6 +2229,7 @@ fn macro_replays_edited_draw_move_and_animation_commands_with_fresh_ids() -> Tes
         json!({"op":"set_script","id":frame,"source":format!("frame {frame}\nobject {shape}\nat 0 1 0 0 0\nat 1200 1 0 0.1 0")}),
     )?;
     let result = run(&mut api, json!({"op":"macro","action":{"kind":"stop"}}))?;
+    assert_eq!(result["scene"], frame);
     assert_eq!(result["steps"], 6);
     let source = result["source"]
         .as_str()
@@ -2681,6 +2682,184 @@ fn merge_accepts_every_library_sticker_and_its_legacy_text_equivalent() -> TestR
                 "Missing {stamp} ink"
             );
         }
+        run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"MergeShapes":"union"}}),
+        )?;
+        let shapes = snapshot(&mut api)?.elements();
+        assert_eq!(shapes.len(), 1);
+        assert!(!shapes[0].contours().is_empty());
+        assert_eq!(shapes[0].text, stamp);
     }
+    Ok(())
+}
+
+#[test]
+fn merge_keeps_holes_and_splits_only_disconnected_regions() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let outer = make(&mut api, "Rect", 100)?;
+    let inner=run(&mut api,json!({"op":"create","kind":"Rect","bounds":{"min":{"x":120,"y":70},"max":{"x":180,"y":120}}}))?["id"].clone();
+    let toolbar = |command: Value| json!({"op":"toolbar","command":command});
+    let select = |ids: Value| json!({"op":"select","ids":ids});
+    let read = json!({"op":"read"});
+    run(&mut api, select(json!([outer, inner])))?;
+    let ring = run(&mut api, toolbar(json!({"MergeShapes":"subtract"})))?["selection"][0].clone();
+    assert!(run(&mut api, toolbar(json!("SplitShapes"))).is_err());
+    let island = make(&mut api, "Rect", 400)?;
+    run(&mut api, select(json!([ring, island])))?;
+    let merged = run(&mut api, toolbar(json!({"MergeShapes":"union"})))?["selection"][0].clone();
+    let doc = snapshot(&mut api)?;
+    let items = doc.elements();
+    assert_eq!(items.len(), 1);
+    let shape = &items[0];
+    assert_eq!(shape.contours().len(), 2);
+    assert_eq!(shape.contours().iter().map(Vec::len).sum::<usize>(), 3);
+    for (x, inside) in [
+        (110, true),
+        (150, false),
+        (210, true),
+        (300, false),
+        (450, true),
+    ] {
+        let hit = run(&mut api, json!({"op":"hit_test","at":{"x":x,"y":95}}))?;
+        assert_eq!(hit["id"] == merged, inside, "x={x}");
+    }
+    let exported = run(&mut api, json!({"op":"export","format":"svg"}))?;
+    let svg = exported["svg"].as_str().ok_or("Missing SVG")?;
+    assert_eq!(svg.matches("fill-rule=\"evenodd\"").count(), 1);
+    assert_eq!(svg.matches(" Z ").count(), 3);
+    run(&mut api, toolbar(json!("Undo")))?;
+    assert_eq!(
+        run(&mut api, read.clone())?["selection"],
+        json!([ring, island])
+    );
+    run(&mut api, toolbar(json!("Redo")))?;
+    assert_eq!(run(&mut api, read.clone())?["selection"], json!([merged]));
+    run(&mut api, toolbar(json!("FlipHorizontal")))?;
+    run(&mut api, toolbar(json!({"Rotate":0.45})))?;
+    let before = snapshot(&mut api)?.elements();
+    let pieces = run(&mut api, toolbar(json!("SplitShapes")))?["selection"].clone();
+    assert_eq!(pieces.as_array().ok_or("No pieces")?.len(), 2);
+    let after = snapshot(&mut api)?.elements();
+    assert!(after.iter().all(|e| e.contours().len() == 1));
+    for x in (100..550).step_by(7) {
+        for y in (-60..240).step_by(9) {
+            let p = Point::new(x as f32 + 0.3, y as f32 + 0.2);
+            assert_eq!(
+                before[0].contains_shape_at(p),
+                after.iter().any(|e| e.contains_shape_at(p)),
+                "{p:?}"
+            );
+        }
+    }
+    run(&mut api, toolbar(json!("Undo")))?;
+    assert_eq!(run(&mut api, read.clone())?["selection"], json!([merged]));
+    run(&mut api, toolbar(json!("Redo")))?;
+    assert_eq!(run(&mut api, read)?["selection"], pieces);
+    Ok(())
+}
+
+#[test]
+fn repeated_merges_erase_seams_and_select_as_one_group_member() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let mut shape = make(&mut api, "Rect", 10)?;
+    for x in (110..=810).step_by(100) {
+        let id = make(&mut api, "Rect", x)?;
+        run(&mut api, json!({"op":"select","ids":[shape,id]}))?;
+        shape = run(
+            &mut api,
+            json!({"op":"toolbar","command":{"MergeShapes":"union"}}),
+        )?["selection"][0]
+            .clone();
+    }
+    let items = snapshot(&mut api)?.elements();
+    assert_eq!(items[0].contours()[0][0].len(), 4);
+    let other = make(&mut api, "Sticky", 1050)?;
+    run(&mut api, json!({"op":"select","ids":[shape,other]}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Group"}))?;
+    run(&mut api, json!({"op":"select","ids":[shape]}))?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["selection"],
+        json!([shape, other])
+    );
+    run(&mut api, json!({"op":"toolbar","command":"Delete"}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["selection"],
+        json!([shape, other])
+    );
+    Ok(())
+}
+
+#[test]
+fn changing_alpha_keeps_each_selected_shapes_rgb() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 10)?;
+    let b = make(&mut api, "Ellipse", 200)?;
+    for (id, c) in [(&a, 0xff123456u32), (&b, 0xffabcdefu32)] {
+        run(
+            &mut api,
+            json!({"op":"style","id":id,"fill":c,"stroke":{"color":c,"width":3}}),
+        )?;
+    }
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    for command in [
+        json!({"FillAlpha":0}),
+        json!({"LineAlpha":37}),
+        json!({"FillAlpha":128}),
+    ] {
+        run(&mut api, json!({"op":"toolbar","command":command}))?;
+    }
+    let items = snapshot(&mut api)?.elements();
+    assert_eq!(
+        (items[0].color, items[0].stroke_color),
+        (0x80123456, 0x25123456)
+    );
+    assert_eq!(
+        (items[1].color, items[1].stroke_color),
+        (0x80abcdef, 0x25abcdef)
+    );
+    Ok(())
+}
+
+#[test]
+fn stopping_a_recording_frames_only_the_recorded_work() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    make(&mut api, "Rect", 150)?;
+    run(&mut api, json!({"op":"macro","action":{"kind":"start"}}))?;
+    let a = make(&mut api, "Rect", 100)?;
+    let b = make(&mut api, "Sticky", 280)?;
+    let result = run(&mut api, json!({"op":"macro","action":{"kind":"stop"}}))?;
+    let frame: ElementId = serde_json::from_value(result["scene"].clone())?;
+    let doc = snapshot(&mut api)?;
+    assert_eq!(doc.frames().len(), 1);
+    assert_eq!(json!(doc.frame_members(frame)), json!([a, b]));
+    assert_eq!(
+        run(&mut api, json!({"op":"macro","action":{"kind":"read"}}))?["scene"],
+        result["scene"]
+    );
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert!(snapshot(&mut api)?.frames().is_empty());
+    Ok(())
+}
+
+#[test]
+fn empty_intersection_leaves_the_board_and_selection_intact() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 40)?;
+    let b = make(&mut api, "Rect", 400)?;
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    let before = run(&mut api, json!({"op":"read"}))?;
+    assert!(
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"MergeShapes":"intersect"}})
+        )
+        .is_err()
+    );
+    let after = run(&mut api, json!({"op":"read"}))?;
+    assert_eq!(after["selection"], before["selection"]);
+    assert_eq!(after["elements"], before["elements"]);
     Ok(())
 }

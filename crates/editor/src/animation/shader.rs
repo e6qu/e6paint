@@ -455,11 +455,7 @@ impl ShaderCache {
             width: ((size.width * k).round() as usize).clamp(1, 384),
             height: ((size.height * k).round() as usize).clamp(1, 384),
             size,
-            clip: e
-                .appearance
-                .as_ref()
-                .filter(|a| a.compound.is_some())
-                .cloned(),
+            clip: e.appearance.as_ref().filter(|a| a.has_geometry()).cloned(),
             form,
             color: e.color,
         };

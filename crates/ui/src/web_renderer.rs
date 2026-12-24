@@ -144,6 +144,18 @@ impl WebRenderer {
                     }
                     painter.rect_filled(rect, radius, fill);
                 }
+                ElementKind::Rect if !e.contours().is_empty() => {
+                    if e.color >> 24 != 0 {
+                        painter.add(crate::gallery::contour_mesh(e, project, fill));
+                    }
+                    if e.stroke_width > 0. {
+                        for ring in e.contours().iter().flatten() {
+                            let points =
+                                ring.iter().map(|p| project(e.contour_point(*p))).collect();
+                            line(painter, points, stroke, e.diagram.pattern, true);
+                        }
+                    }
+                }
                 _ => {
                     let polygon = e.diagram.form.polygon(b);
                     let outline = || polygon.iter().copied().map(project).collect::<Vec<_>>();

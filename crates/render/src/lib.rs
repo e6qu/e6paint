@@ -1,4 +1,5 @@
 //! Shared scene geometry, Vello display lists, standalone SVG and rasterized PNG.
+//! Merged paths share an even-odd fill rule across Vello and SVG.
 //! Sticky folds, shadows and paper texture share deterministic geometry across backends.
 //!
 //! The shell owns GPU resources and the interactive label overlay. SVG carries
@@ -311,6 +312,21 @@ pub fn build_display_list_themed(
                 scene.fill(Fill::NonZero, transform, &brush, None, &card);
             }
             ElementKind::Text => {}
+            ElementKind::Rect if !element.contours().is_empty() => {
+                let mut path = BezPath::new();
+                for ring in element.contours().iter().flatten() {
+                    for (i, p) in ring.iter().enumerate() {
+                        let q = screen_pos(camera, element.contour_point(*p));
+                        if i == 0 {
+                            path.move_to(q)
+                        } else {
+                            path.line_to(q)
+                        }
+                    }
+                    path.close_path();
+                }
+                paint_outline_or_fill(scene, camera, element, &brush, &path, transform);
+            }
             ElementKind::Rect | ElementKind::Ellipse | ElementKind::Frame => {
                 let polygon = element
                     .diagram
@@ -437,20 +453,25 @@ fn paint_outline_or_fill(
     shape: &impl Shape,
     transform: Affine,
 ) {
+    let rule = if element.contours().is_empty() {
+        Fill::NonZero
+    } else {
+        Fill::EvenOdd
+    };
     if element.color >> 24 != 0 {
         if let Some(ramp) = lighting::ramp(element) {
             let bounds = screen_rect(camera, element.bounds);
             let shader = Affine::translate((bounds.x0, bounds.y0))
                 * Affine::scale_non_uniform(bounds.width(), bounds.height());
             scene.fill(
-                Fill::NonZero,
+                rule,
                 transform,
                 &lighting::gradient(&ramp),
                 Some(shader),
                 shape,
             );
         } else {
-            scene.fill(Fill::NonZero, transform, brush, None, shape);
+            scene.fill(rule, transform, brush, None, shape);
         }
         let segments = hatch::segments(element);
         if !segments.is_empty() {
@@ -969,6 +990,17 @@ fn svg_document(
             ));
         }
         match element.kind {
+            ElementKind::Rect if !element.contours().is_empty() => {
+                let mut path = String::new();
+                for ring in element.contours().iter().flatten() {
+                    let points = ring.iter().map(|p|element.contour_point(*p)).collect::<Vec<_>>();
+                    if let Some(d) = svg_polyline_path(&points) {
+                        path.push_str(&d);
+                        path.push_str(" Z ");
+                    }
+                }
+                out.push_str(&format!(r#"<path fill-rule="evenodd" d="{path}" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_width}"{dash}/>"#));
+            }
             ElementKind::Rect if element.diagram.form!=Form::Rectangle => {
                 if let Some(path)=svg_polyline_path(&element.diagram.form.polygon(element.bounds)){
                     out.push_str(&format!(r#"<path d="{path} Z" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_width}"{dash}/>"#));

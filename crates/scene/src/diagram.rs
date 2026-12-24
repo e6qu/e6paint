@@ -463,7 +463,7 @@ impl Element {
     }
 
     pub fn attachment_port(&self, side: Side) -> Option<Point> {
-        if let Some(appearance) = self.appearance.as_deref().filter(|a| a.compound.is_some()) {
+        if let Some(appearance) = self.appearance.as_deref().filter(|a| a.has_geometry()) {
             let size = self.bounds.size();
             let p = appearance
                 .coverage(self.diagram.form, size)
@@ -489,7 +489,7 @@ impl Element {
         }
         self.appearance
             .as_deref()
-            .filter(|a| a.compound.is_some())
+            .filter(|a| a.has_geometry())
             .is_none_or(|a| {
                 a.coverage(self.diagram.form, self.bounds.size())
                     .contains(crate::appearance::unit_point(self.bounds, point))

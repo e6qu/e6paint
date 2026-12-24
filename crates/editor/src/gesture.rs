@@ -498,8 +498,15 @@ fn click_target<'a>(
                 return true;
             }
             let reach = slop + e.stroke_width * 0.5;
-            if edge > reach || e.is_compound() {
+            if edge > reach {
                 return false;
+            }
+            if e.is_compound() {
+                return e.contours().iter().flatten().any(|ring| {
+                    ring.iter().zip(ring.iter().cycle().skip(1)).any(|(a, b)| {
+                        segment_distance(p, e.contour_point(*a), e.contour_point(*b)) <= reach
+                    })
+                });
             }
             let points = e.diagram.form.polygon(b);
             points

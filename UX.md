@@ -121,8 +121,9 @@ project** removes the generated objects together. Undo restores them.
 ### Record a macro
 
 Choose **Macros** beside **+ Create & browse**, or open **+ Create** on a
-phone. Choose **Record**, draw a rectangle and move it. **Stop** opens the
-editable command list. Change a coordinate or add a line like
+phone. Choose **Record**, draw a rectangle and move it. **Stop** frames
+the recorded work as a scene and opens the editable command list. Recording
+inside a scene reuses that frame. Unchanged objects stay in place. Change a coordinate or add a line like
 `{"op":"move","dx":60,"dy":0}`. **Check code** rehearses on a copy.
 **Run macro** applies the commands to the current board. Undo follows the
 recorded steps. Use **Save locally** to keep a named copy on this device.
@@ -149,6 +150,11 @@ show mixed colors. New stickers and sticky notes have folded paper, a
 shadow, and a separate **Text color** control for the symbol or label.
 Choose **Automatic** to restore contrast.
 
+Use the opacity slider for a percentage or edit **α** for an exact value
+from 0 (transparent) to 255 (opaque). With mixed colors, moving the opacity
+slider preserves the different colors. Fill, line, text, gradient stops
+and shader layers have separate controls.
+
 Click the border of an ungrouped shape to select it. Click the border again
 at your own pace to switch from square resize handles to round rotation
 handles. Drag the crosshair to move the pivot. Drag the dial or a round
@@ -174,14 +180,22 @@ Show hidden items, unlock locked items and remove links, actions or counters fir
 
 Choose **Union** to join, **Intersect** to keep the shared area, **Subtract**
 to cut every upper object from the back one, or **Exclude (XOR)** to keep
-areas covered an odd number of times. Merge up to 16 simple objects, or
-subtract up to eight cutters. Nested shapes share the four-level limit.
-Use Undo once to restore all originals.
+areas covered an odd number of times. The result uses the back object's
+paint. Overlapping edges disappear inside a union. Click any disconnected
+part to select the entire shape, then move, rotate, group or merge it again.
 
-Vector shapes retain editable paint. Their labels become one label.
-Stickers, notes, text, paths and images contribute sampled artwork, including
-their visible ink. They lose independent text editing and can look pixelated
-when enlarged. Keep a copy to preserve full resolution.
+To separate disconnected regions, select the shape and click **Split
+disconnected pieces** (two boxes with outward arrows) in its toolbar. Holes
+stay with their surrounding regions. The pieces start selected together,
+with one copy of the label. Undo restores the original shape and selection.
+Undoing Merge restores the selected inputs.
+
+For independent shader stacks, toggle **Keep editable layers and operand
+shaders** before choosing the operation. This mode combines up to 16 simple
+objects or subtracts up to eight cutters. Nested shapes share a four-level
+limit. Stickers, text, paths and images in layered mode use sampled artwork
+that can look pixelated when enlarged. Splitting a layered result flattens
+its paint. Keep a copy to preserve independent layers.
 
 Select a shape and open **Fill shaders…** from
 **Arrange**. In a compound, choose an operand to edit its geometry, fill

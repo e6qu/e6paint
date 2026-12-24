@@ -1483,8 +1483,8 @@ impl BoardApi {
                     editor.line_tab();
                 }
             }
-            HudCommand::CombineShapes(operation) => {
-                if let Err(message) = self.combine_shapes(operation) {
+            HudCommand::CombineShapes(_) | HudCommand::MergeShapes(_) | HudCommand::SplitShapes => {
+                if let Err(message) = self.combine_shapes(command) {
                     self.fail(message);
                 }
             }
@@ -1719,8 +1719,11 @@ impl BoardApi {
                     }
                 }
             }
-            HudCommand::FillColor(color) | HudCommand::LineColor(color) => {
-                let line = matches!(command, HudCommand::LineColor(_));
+            HudCommand::FillColor(_)
+            | HudCommand::LineColor(_)
+            | HudCommand::FillAlpha(_)
+            | HudCommand::LineAlpha(_) => {
+                let line = matches!(command, HudCommand::LineColor(_) | HudCommand::LineAlpha(_));
                 let targets = self.doc.with_elements(|es| {
                     es.iter()
                         .filter(|e| {
@@ -1731,13 +1734,26 @@ impl BoardApi {
                                     e6_ui::accepts_fill(e.kind)
                                 }
                         })
-                        .map(|e| (e.id, e.stroke_width))
+                        .map(|e| {
+                            (
+                                e.id,
+                                e.stroke_width,
+                                if line { e.stroke_color } else { e.color },
+                            )
+                        })
                         .collect::<Vec<_>>()
                 });
                 if targets.is_empty() {
                     return self.fail("No selected object supports this color");
                 }
-                for (id, width) in targets {
+                for (id, width, original) in targets {
+                    let color = match command {
+                        HudCommand::FillColor(c) | HudCommand::LineColor(c) => c,
+                        HudCommand::FillAlpha(a) | HudCommand::LineAlpha(a) => {
+                            original & 0x00ffffff | u32::from(a) << 24
+                        }
+                        _ => return self.fail("Invalid color command"),
+                    };
                     let result = if line {
                         let width = if width > 0. {
                             width
@@ -1807,6 +1823,10 @@ impl BoardApi {
                 self.begin_path(start);
             }
             HudCommand::Undo | HudCommand::Redo => {
+                let restore = match self.doc.history_selection(command == HudCommand::Redo) {
+                    Ok(ids) => ids,
+                    Err(error) => return self.fail(error.to_string()),
+                };
                 let (name, result) = if command == HudCommand::Undo {
                     ("undo", self.doc.undo())
                 } else {
@@ -1817,8 +1837,10 @@ impl BoardApi {
                     Ok(false) => {}
                     Ok(true) => {
                         self.gesture.end_rotation();
-                        // Undo can remove an insertion or restore a hidden layer.
-                        // Keep the toolbar attached only to surviving visible members.
+                        if let Some(ids) = restore {
+                            self.selection.set(ids);
+                        }
+                        // A collaborator may since have deleted or hidden members.
                         let ids = self.doc.with_elements(|es| {
                             es.iter()
                                 .filter(|e| !e.hidden && self.selection.contains(e.id))
@@ -3436,6 +3458,13 @@ impl BoardApi {
         Ok(())
     }
 
+    fn select_groups(&mut self, ids: Vec<ElementId>) {
+        let members = self
+            .doc
+            .with_elements(|es| e6_editor::group_selection(es, &ids));
+        self.selection.set(members);
+    }
+
     fn selection_bounds(&self) -> Option<Aabb> {
         self.doc.with_elements(|es| {
             es.iter()
@@ -4219,8 +4248,18 @@ impl BoardApi {
                     Err(err) => self.fail(format!("placement failed: {err}")),
                 }
             }
-            e6_editor::gesture::Command::Select(ids) => self.selection.set(ids),
-            e6_editor::gesture::Command::ToggleSelect(id) => self.selection.toggle(id),
+            e6_editor::gesture::Command::Select(ids) => self.select_groups(ids),
+            e6_editor::gesture::Command::ToggleSelect(id) => {
+                let members = self
+                    .doc
+                    .with_elements(|es| e6_editor::group_selection(es, &[id]));
+                let removing = self.selection.contains(id);
+                for member in members {
+                    if self.selection.contains(member) == removing {
+                        self.selection.toggle(member);
+                    }
+                }
+            }
             e6_editor::gesture::Command::ClearSelection => self.selection.clear(),
             e6_editor::gesture::Command::SelectInserted => {
                 if let Some(id) = self.last_inserted {
@@ -4721,11 +4760,19 @@ impl BoardApi {
                 gesture::topmost_at_zoom(elements, world, self.camera.zoom / self.pixels_per_point)
                 && !self.selection.contains(element.id)
             {
-                painter.add(viewport.outline(
-                    &self.camera,
-                    element,
-                    egui::Stroke::new(1.0, accent.gamma_multiply(0.65)),
-                ));
+                let stroke = egui::Stroke::new(1.0, accent.gamma_multiply(0.65));
+                if element.group.is_some()
+                    && let Some(bounds) = e6_editor::group_bounds(elements, element)
+                {
+                    painter.rect_stroke(
+                        egui::Rect::from_two_pos(project(bounds.min), project(bounds.max)),
+                        0.,
+                        stroke,
+                        egui::StrokeKind::Middle,
+                    );
+                } else {
+                    painter.add(viewport.outline(&self.camera, element, stroke));
+                }
             }
         }
 
@@ -4812,12 +4859,32 @@ impl BoardApi {
                     .map_or_else(|| e.rotation_center(), |m| m.pivot),
             )
         });
-        let grouped = frame.is_some_and(|f| f.multiple)
-            && selected.clone().next().is_some_and(|first| {
-                first.group.is_some() && selected.clone().all(|e| e.group == first.group)
-            });
+        let grouped = selected.clone().next().is_some_and(|e| {
+            e.group.is_some() && selected.clone().all(|other| other.group == e.group)
+        });
+        if !grouped || frame.is_none() {
+            let mut groups = std::collections::BTreeMap::new();
+            for member in selected.clone() {
+                if let Some(group) = member.group.as_deref()
+                    && let Some(bounds) = Aabb::from_points(&member.rotated_corners())
+                {
+                    groups
+                        .entry(group)
+                        .and_modify(|b: &mut Aabb| *b = b.union(bounds))
+                        .or_insert(bounds);
+                }
+            }
+            for bounds in groups.into_values() {
+                painter.rect_stroke(
+                    egui::Rect::from_two_pos(project(bounds.min), project(bounds.max)),
+                    0.,
+                    selection_stroke,
+                    egui::StrokeKind::Middle,
+                );
+            }
+        }
         for element in selected {
-            if !grouped && !element.is_line() {
+            if element.group.is_none() && !element.is_line() {
                 painter.add(viewport.outline(&self.camera, element, selection_stroke));
             }
             if self.selection.len() == 1

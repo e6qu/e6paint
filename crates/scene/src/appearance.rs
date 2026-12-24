@@ -81,6 +81,10 @@ pub struct Appearance {
     pub layers: Vec<ShaderLayer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub line_layers: Vec<ShaderLayer>,
+    /// Each connected component has one outer ring followed by its holes.
+    /// Vertices are normalized in the element's unrotated bounds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub contours: Vec<Vec<Vec<Point>>>,
     pub compound: Option<Box<Compound>>,
 }
 
@@ -245,7 +249,7 @@ impl Transform {
         }
     }
 
-    fn parent(self, p: Point) -> Point {
+    pub fn parent(self, p: Point) -> Point {
         Point::new(
             self.origin.x + p.x * self.x_axis.x + p.y * self.y_axis.x,
             self.origin.y + p.x * self.x_axis.y + p.y * self.y_axis.y,
@@ -384,10 +388,24 @@ impl Element {
             .is_some_and(|fill| !fill.is_empty())
     }
 
+    pub fn contours(&self) -> &[Vec<Vec<Point>>] {
+        self.appearance
+            .as_deref()
+            .map_or(&[], |a| a.contours.as_slice())
+    }
+
+    pub fn contour_point(&self, p: Point) -> Point {
+        let b = self.bounds;
+        Point::new(
+            b.min.x + p.x * b.size().width,
+            b.min.y + p.y * b.size().height,
+        )
+    }
+
     pub fn is_compound(&self) -> bool {
         self.appearance
             .as_deref()
-            .is_some_and(|appearance| appearance.compound.is_some())
+            .is_some_and(|appearance| appearance.has_geometry())
     }
 
     pub fn contains_shape_at(&self, world: Point) -> bool {
@@ -412,8 +430,12 @@ impl Element {
 }
 
 impl Appearance {
+    pub fn has_geometry(&self) -> bool {
+        self.compound.is_some() || !self.contours.is_empty()
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.compound.is_none() && self.layers.is_empty() && self.line_layers.is_empty()
+        !self.has_geometry() && self.layers.is_empty() && self.line_layers.is_empty()
     }
 
     /// Grow the sampling domain when edited operands extend past its edges.
@@ -542,6 +564,20 @@ impl Appearance {
     }
 
     fn check_tree(&self, depth: u8, passes: &mut usize) -> Result<(), String> {
+        if !self.contours.is_empty()
+            && (self.compound.is_some()
+                || self.contours.iter().any(|part| {
+                    part.is_empty()
+                        || part.iter().any(|ring| {
+                            ring.len() < 3
+                                || ring.iter().any(|p| {
+                                    !(0.0..=1.0).contains(&p.x) || !(0.0..=1.0).contains(&p.y)
+                                })
+                        })
+                }))
+        {
+            return Err("Use closed contours with at least three vertices in unit bounds and no operand tree".into());
+        }
         *passes += self.layers.len() + self.line_layers.len();
         if depth > 4 || self.layers.len() > 8 || self.line_layers.len() > 8 || *passes > 16 {
             return Err("Use up to four levels of composition, eight shaders per stack and sixteen per shape".into());
@@ -566,7 +602,7 @@ impl Appearance {
                 operand.transform.validate()?;
                 if let Some(stamp) = &operand.stamp {
                     stamp.check()?;
-                    if operand.appearance.compound.is_some() {
+                    if operand.appearance.has_geometry() {
                         return Err("A sampled operand cannot also be a compound".into());
                     }
                 }
@@ -587,6 +623,9 @@ impl Appearance {
     }
 
     fn coverage_in(&self, form: Form, basis: Basis) -> Coverage {
+        if !self.contours.is_empty() {
+            return Coverage::Contours(self.contours.clone());
+        }
         if let Some(compound) = &self.compound {
             let children = compound.operands.each_ref().map(|operand| {
                 (
@@ -628,6 +667,7 @@ pub enum Coverage {
     Stamp(Stamp),
     Ellipse,
     Polygon(Vec<Point>),
+    Contours(Vec<Vec<Vec<Point>>>),
     Boolean(BooleanOp, Box<[(Transform, Coverage); 2]>),
 }
 
@@ -637,6 +677,26 @@ impl Coverage {
             return false;
         }
         match self {
+            Self::Contours(parts) => {
+                let mut inside = false;
+                for ring in parts.iter().flatten() {
+                    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                        let cross = (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x);
+                        if cross.abs() <= f32::EPSILON * ((b.x - a.x).abs() + (b.y - a.y).abs())
+                            && p.x >= a.x.min(b.x)
+                            && p.x <= a.x.max(b.x)
+                            && p.y >= a.y.min(b.y)
+                            && p.y <= a.y.max(b.y)
+                        {
+                            return true;
+                        }
+                        if (a.y > p.y) != (b.y > p.y) && (cross < 0.) == (b.y > a.y) {
+                            inside = !inside;
+                        }
+                    }
+                }
+                inside
+            }
             Self::Stamp(s) => s.pixel(p)[3] != 0,
             Self::Ellipse => (2. * p.x - 1.).powi(2) + (2. * p.y - 1.).powi(2) <= 1.,
             Self::Polygon(points) => points
@@ -689,7 +749,7 @@ impl Coverage {
             bounds.size().is_positive().then_some(bounds)
         };
         match self {
-            Self::Ellipse | Self::Stamp(_) => Some(unit_bounds()),
+            Self::Contours(_) | Self::Ellipse | Self::Stamp(_) => Some(unit_bounds()),
             Self::Polygon(points) => Aabb::from_points(points),
             Self::Boolean(op, operands) => {
                 if matches!(op, BooleanOp::Subtract | BooleanOp::Exclude)
@@ -743,6 +803,11 @@ impl Coverage {
             }
         };
         match self {
+            Self::Contours(parts) => {
+                for ring in parts.iter().flatten() {
+                    Self::Polygon(ring.clone()).add_crossings(start, end, cuts);
+                }
+            }
             Self::Stamp(stamp) => {
                 for (n, from, d) in [(stamp.width, start.x, dx), (stamp.height, start.y, dy)] {
                     if d != 0. {

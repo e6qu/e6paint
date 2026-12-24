@@ -1,4 +1,5 @@
 //! e6paint application shell: eframe + egui + Vello composition.
+//! The board controller applies merge, split and recording scene edits across all clients.
 //!
 //! This shell crate owns every impure boundary: GPU, window, DOM, and storage. Core logic
 //! stays in the core crates.

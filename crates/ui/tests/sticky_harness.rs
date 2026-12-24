@@ -87,7 +87,7 @@ fn separate_paper_and_shape_show_both_merge_entries_and_a_shared_color_menu()
         h.run();
         assert_eq!(
             h.state().command,
-            HudCommand::CombineShapes(e6_scene::appearance::BooleanOp::Union)
+            HudCommand::MergeShapes(e6_scene::appearance::BooleanOp::Union)
         );
     }
     for (name, cmd) in [

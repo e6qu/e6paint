@@ -1,4 +1,5 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! The selection toolbar exposes path splitting and independent color and alpha controls.
 //! The Work area creates managed boards and diagrams. Macros expose editable commands.
 //!
 //! Canvas text is drawn above the native Vello or web mesh scene in egui points. The overlay and canvas
@@ -237,6 +238,8 @@ pub enum HudCommand {
     EditFill(ElementId),
     EditLinePaint(ElementId),
     CombineShapes(e6_scene::appearance::BooleanOp),
+    MergeShapes(e6_scene::appearance::BooleanOp),
+    SplitShapes,
     AddStickyCounter(ElementId),
     Tool(Tool),
     Panel(PanelAction),
@@ -266,6 +269,8 @@ pub enum HudCommand {
     OrderFrame(ElementId, i32),
     Outline(PenSettings),
     FillColor(u32),
+    FillAlpha(u8),
+    LineAlpha(u8),
     LineColor(u32),
     Zoom(f32),
     ActualSize,
