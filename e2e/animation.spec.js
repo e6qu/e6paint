@@ -352,17 +352,42 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect((await read(page)).presentation.animation.time_ms).toBe(0);
   await seek(page, 1000);
   await waitForFrame(page);
-  const surface = () => page.screenshot({ clip: { x: 300, y: 280, width: 60, height: 60 } });
-  const first = await surface();
+  const pixel = async (x, y) => {
+    const sample = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+    return page.evaluate(async base64 => {
+      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
+      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    }, sample.toString("base64"));
+  };
+  const slideColor = async () => {
+    const { screen } = await send(page, { op: "hit_test", at: { x: 220, y: 200 } });
+    return pixel(Math.round(screen.x), Math.round(screen.y));
+  };
+  const red = [255, 0, 0, 255];
+  const blue = [0, 0, 255, 255];
+  const savedVariation = "return vec4(0.0, 0.0, 1.0, input.a);";
+  const editSource = async () => {
+    await click(page, 330, 612);
+    await page.keyboard.press(modKey + "+a");
+    await waitForFrame(page);
+    await page.keyboard.type(savedVariation);
+    await expect.poll(() => pixel(900, 300)).toEqual(blue);
+  };
+  await expect.poll(slideColor).toEqual(red);
   await click(page, 60, 35); // Fill shaders
   await click(page, 330, 612);
   await page.keyboard.press(modKey + "+a");
   await page.keyboard.press(modKey + "+c");
   await expect.poll(() => page.evaluate(() => window.copiedSource)).toBe(source);
-  await page.keyboard.type("return vec4(0.0, 0.0, 1.0, input.a);");
+  await editSource();
   await click(page, 298, 755); // Run code
+  await expect.poll(async () =>
+    (await send(page, { op: "get_appearance", id })).rehearsal?.layers[0].source
+  ).toBe(savedVariation);
   await click(page, 1075, 85); // Done
-  await expect.poll(async () => (await surface()).equals(first)).toBe(false);
+  await expect.poll(slideColor).toEqual(blue);
   expect(await appearance()).toEqual(saved);
   await toolbar(page, "ExitPresentation");
   await toolbar(page, "Undo");
@@ -371,7 +396,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect(await appearance()).toEqual(saved);
   await toolbar(page, "Present");
   await seek(page, 1000);
-  await expect.poll(async () => (await surface()).equals(first)).toBe(true);
+  await expect.poll(slideColor).toEqual(red);
 
   await toolbar(page, "ExitPresentation");
   const script = [
@@ -385,15 +410,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect(presentation.animation).toMatchObject({ duration_ms: 5000, time_ms: 4000 });
   expect(presentation.rotation).toBeCloseTo(20);
   await click(page, 60, 35); // The tint reads blue from the slide shader at the paused playhead.
-  await expect.poll(async () => {
-    const sample = await page.screenshot({ clip: { x: 900, y: 300, width: 1, height: 1 } });
-    return page.evaluate(async base64 => {
-      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
-      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
-      ctx.drawImage(bitmap, 0, 0);
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    }, sample.toString("base64"));
-  }).toEqual([0, 255, 0, 255]);
+  await expect.poll(() => pixel(900, 300)).toEqual([0, 255, 0, 255]);
 
   await toolbar(page, "ExitPresentation");
   await send(page, { op: "set_script", id: slide, source: "" });
@@ -409,10 +426,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect((await read(page)).presentation.shear).toBeCloseTo(0.1);
 
   await click(page, 60, 35); // Fill shaders
-  await click(page, 330, 612);
-  await page.keyboard.press(modKey + "+a");
-  const savedVariation = "return vec4(0.0, 0.0, 1.0, input.a);";
-  await page.keyboard.type(savedVariation);
+  await editSource();
   await click(page, 403, 755); // Edit saved fill
   await expect.poll(async () => (await read(page)).presentation.index).toBeNull();
   await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
