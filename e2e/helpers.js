@@ -51,4 +51,15 @@ function waitForFrame(page) {
   );
 }
 
-module.exports = { waitPainted, waitBoardReady, collector, waitForFrame, modKey };
+async function pixel(page, x, y) {
+  const sample = await page.screenshot();
+  return page.evaluate(async ({ base64, x, y }) => {
+    const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+    ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
+    bitmap.close();
+    return [...ctx.getImageData(0, 0, 1, 1).data];
+  }, { base64: sample.toString("base64"), x, y });
+}
+
+module.exports = { pixel, waitPainted, waitBoardReady, collector, waitForFrame, modKey };

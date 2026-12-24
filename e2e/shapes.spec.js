@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { collector, waitPainted, waitForFrame } = require("./helpers");
+const { collector, waitPainted, waitForFrame, pixel } = require("./helpers");
 
 test.use({
   viewport: { width: 1360, height: 840 },
@@ -253,20 +253,23 @@ test("two separate border clicks, draggable pivot and a third click to resize", 
 });
 
 test("record a drawing with the macro buttons and replay it", async ({ page }) => {
-  await page.mouse.click(133, 805);
-  await page.waitForTimeout(300);
-  await waitForFrame(page);
-  await page.mouse.click(351, 222);
+  // The dialog recenters after measuring the editor. Wait for the accent
+  // inside the left padding of each button before sending its only click.
+  const clickAction = async (y) => {
+    await expect.poll(() => pixel(page, 320, y)).toEqual([83, 70, 215, 255]);
+    await page.mouse.click(320, y, { delay: 50 });
+  };
+  await page.mouse.click(133, 805, { delay: 50 });
+  await clickAction(222); // Record
   const recording = () => send(page, { op: "macro", action: { kind: "read" } });
   await expect.poll(async () => (await recording()).recording).toBe(true);
   await page.keyboard.press("s");
   await quickDrag(page, 400, 300, 600, 400);
-  await page.mouse.click(133, 805);
-  await page.waitForTimeout(300);
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  await page.mouse.click(133, 805, { delay: 50 });
   await expect.poll(async () => (await recording()).recording).toBe(false);
   expect((await recording()).source).toContain('"bind"');
-  await waitForFrame(page);
-  await page.mouse.click(355, 681);
+  await clickAction(681); // Run macro
   await expect.poll(async () => (await read(page)).elements.length).toBe(2);
 });
 
