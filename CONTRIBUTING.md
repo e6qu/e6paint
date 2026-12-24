@@ -129,6 +129,12 @@ Use the first two commands for focused feedback. `make check` runs
 `make fmt-check`, `make lint` and `make test` for the workspace. It checks
 formatting, denies Clippy warnings on native targets and runs Rust tests.
 
+Pull requests and pushes to `main` use standard Ubuntu runners. Deployment
+checks build and run the packaged desktop, server, CLI and MCP tools on both
+AMD64 and ARM64. The server image jobs wait for both Linux packages to pass.
+Tagged releases and release recovery also require the same package checks
+on macOS and Windows for both architectures.
+
 ### Formal verification for recovery and data integrity
 
 **Lean** proves properties of pure recovery and synchronization policies.
