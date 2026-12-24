@@ -3,16 +3,19 @@
 use crate::lcg::Lcg;
 use e6_scene::{Element, Point};
 
-pub fn paint(e: &Element, detailed: bool, mut fill: impl FnMut(&[Point], u32)) {
+/// The paper edge excludes the translucent shadow and crease decoration.
+pub fn outline(e: &Element) -> [Point; 5] {
+    let mut rng = paper_rng(e);
+    paper_geometry(e, &mut || rng.next_unit() as f32).0
+}
+
+fn paper_rng(e: &Element) -> Lcg {
+    Lcg::from_seed(e.id.raw().wrapping_mul(0x9e37_79b9_7f4a_7c15))
+}
+
+fn paper_geometry(e: &Element, sample: &mut impl FnMut() -> f32) -> ([Point; 5], f32) {
     let b = e.bounds;
-    let size = b.size();
-    let side = size.width.min(size.height);
-    if side <= 0. || e.color >> 24 == 0 {
-        return;
-    }
-    let mut rng = Lcg::from_seed(e.id.raw().wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    let mut sample = || rng.next_unit() as f32;
-    let ink = |color: u32| ((color >> 24) * (e.color >> 24) / 255) << 24 | (color & 0xffffff);
+    let side = b.size().width.min(b.size().height);
     let fold = (0.105 + 0.052 * sample()) * side;
     let (left, top, right, bottom) = (b.min.x, b.min.y, b.max.x, b.max.y);
     let jitter = side * 0.012;
@@ -25,6 +28,22 @@ pub fn paint(e: &Element, detailed: bool, mut fill: impl FnMut(&[Point], u32)) {
         Point::new(right - sample() * jitter, bottom - sample() * jitter),
         Point::new(left + sample() * jitter, bottom - sample() * jitter),
     ];
+    (paper, fold)
+}
+
+pub fn paint(e: &Element, detailed: bool, mut fill: impl FnMut(&[Point], u32)) {
+    let b = e.bounds;
+    let size = b.size();
+    let side = size.width.min(size.height);
+    if side <= 0. || e.color >> 24 == 0 {
+        return;
+    }
+    let mut rng = paper_rng(e);
+    let mut sample = || rng.next_unit() as f32;
+    let ink = |color: u32| ((color >> 24) * (e.color >> 24) / 255) << 24 | (color & 0xffffff);
+    let (paper, fold) = paper_geometry(e, &mut sample);
+    let [_, start, end, _, _] = paper;
+    let (left, top, right) = (b.min.x, b.min.y, b.max.x);
     for (dx, dy, shade) in [
         (0.007, 0.032, 0x0b16162e),
         (0.004, 0.019, 0x1016162e),
@@ -46,7 +65,7 @@ pub fn paint(e: &Element, detailed: bool, mut fill: impl FnMut(&[Point], u32)) {
             ink(0x18ffffff),
         );
         fill(
-            &[f, d, Point::new(d.x, bottom - side * 0.015)],
+            &[f, d, Point::new(d.x, b.max.y - side * 0.015)],
             ink(0x0e372511),
         );
         // Two facets meet along each crease, one catching light, one in shade.

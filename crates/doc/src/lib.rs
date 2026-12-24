@@ -1,4 +1,5 @@
 //! The board document: a Loro-backed CRDT scene store.
+//! Local history entries retain the selection separately from synchronized shape geometry.
 //! Project frames persist source and initial coordinates. Card counts derive from live geometry.
 //!
 //! Container mapping:
@@ -522,7 +523,7 @@ fn element_encoding(spec: &ElementSpec) -> Result<(f32, EncodedAppearance), DocE
     let rotation = Element::normalize_rotation(spec.rotation);
     let appearance = spec.appearance.as_deref();
     check_geometry(spec.bounds, rotation, appearance.is_some())?;
-    let compound = appearance.is_some_and(|fill| fill.compound.is_some());
+    let compound = appearance.is_some_and(|fill| fill.has_geometry());
     let encoded = if compound {
         Some((
             COMPOUND_STATE,
@@ -606,6 +607,11 @@ pub struct ElementSpec {
 }
 
 impl ElementSpec {
+    /// Preflight every replacement before a multi-shape edit writes to the log.
+    pub fn check_encoding(&self) -> Result<(), DocError> {
+        element_encoding(self).map(|_| ())
+    }
+
     /// A filled element without payload.
     pub fn simple(kind: ElementKind, bounds: Aabb, color: u32) -> Self {
         Self {
@@ -1533,9 +1539,7 @@ impl BoardDoc {
         check_shape_kind(element.kind)?;
         check_geometry(bounds, element.rotation, true)?;
         if has_compound_state(&map, element)
-            || appearance
-                .as_ref()
-                .is_some_and(|fill| fill.compound.is_some())
+            || appearance.as_ref().is_some_and(|fill| fill.has_geometry())
         {
             let encoded = encode_compound_state(
                 element.kind,
@@ -1971,6 +1975,52 @@ impl BoardDoc {
             })
             .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
         Ok(())
+    }
+
+    /// Store the pre-edit selection in Loro's local history. Unlike a second
+    /// stack, this follows dropped, rebased and trimmed history entries.
+    pub fn remember_selection(&self, ids: impl Iterator<Item = ElementId>) -> Result<(), DocError> {
+        if self.has_pending_local_edits() {
+            return Ok(());
+        }
+        let mut undo = self
+            .undo
+            .lock()
+            .map_err(|_| DocError::Corrupt("undo mutex poisoned".into()))?;
+        let ids = ids
+            .map(|id| LoroValue::I64(id.raw() as i64))
+            .collect::<Vec<_>>();
+        let value = LoroValue::List(ids.into());
+        undo.set_on_push(Some(Box::new(move |_, _, _| {
+            let mut meta = loro::UndoItemMeta::new();
+            meta.set_value(value.clone());
+            meta
+        })));
+        Ok(())
+    }
+
+    pub fn history_selection(&self, redo: bool) -> Result<Option<Vec<ElementId>>, DocError> {
+        let undo = self
+            .undo
+            .lock()
+            .map_err(|_| DocError::Corrupt("undo mutex poisoned".into()))?;
+        let meta = if redo {
+            undo.top_redo_value()
+        } else {
+            undo.top_undo_value()
+        };
+        match meta {
+            None | Some(LoroValue::Null) => Ok(None),
+            Some(LoroValue::List(values)) => values
+                .iter()
+                .map(|v| match v {
+                    LoroValue::I64(n) => Ok(ElementId::from_raw(*n as u64)),
+                    _ => Err(DocError::Corrupt("Invalid selection ID in history".into())),
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(Some),
+            _ => Err(DocError::Corrupt("Invalid selection in history".into())),
+        }
     }
 
     /// Undo the last committed gesture. Returns whether anything was undone.

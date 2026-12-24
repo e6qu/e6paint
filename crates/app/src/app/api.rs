@@ -674,6 +674,14 @@ impl BoardApi {
             .ok_or_else(|| "This shape has no geometry for the connection".into())
     }
     fn dispatch(&mut self, command: BoardCommand) -> Result<Value, String> {
+        if !matches!(
+            command,
+            BoardCommand::Read {} | BoardCommand::HitTest { .. }
+        ) {
+            self.doc
+                .remember_selection(self.selection.iter())
+                .map_err(error)?;
+        }
         self.record_dispatch(command)
     }
 
@@ -1127,6 +1135,10 @@ impl BoardApi {
                         | H::FlipVertical
                         | H::Outline(_)
                         | H::FillColor(_)
+                        | H::FillAlpha(_)
+                        | H::LineAlpha(_)
+                        | H::MergeShapes(_)
+                        | H::SplitShapes
                         | H::LineColor(_)
                         | H::Diagram(_)
                         | H::Align(_)
@@ -1356,7 +1368,7 @@ impl BoardApi {
                     }
                 }
                 self.apply_tool(Tool::Select);
-                self.selection.set(ids);
+                self.select_groups(ids);
             }
             Grow { anchor } => self.grow(anchor)?,
             Reconnect {

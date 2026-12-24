@@ -196,10 +196,35 @@ fn style_popup(button: &Response) -> egui::Popup<'_> {
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
 }
 
-pub(super) fn custom_color(ui: &mut Ui, color: u32, opacity: bool) -> Option<u32> {
+fn alpha_control(ui: &mut Ui, a: u8) -> Option<u8> {
+    let mut percent = f32::from(a) * 100. / 255.;
+    let mut byte = a;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().slider_width = 82.;
+        let slider = ui
+            .add(
+                egui::Slider::new(&mut percent, 0.0..=100.)
+                    .integer()
+                    .suffix("%"),
+            )
+            .on_hover_text("Opacity · 0% transparent to 100% opaque");
+        let exact = ui
+            .add(egui::DragValue::new(&mut byte).range(0..=255).prefix("α "))
+            .on_hover_text("Alpha channel · 0 to 255");
+        if exact.changed() {
+            Some(byte)
+        } else if slider.changed() {
+            Some((percent * 255. / 100.).round() as u8)
+        } else {
+            None
+        }
+    })
+    .inner
+}
+
+pub(super) fn custom_color(ui: &mut Ui, color: u32) -> Option<u32> {
     let [a, r, g, b] = color.to_be_bytes();
     let mut rgb = [r, g, b];
-    let mut alpha = f32::from(a) * 100. / 255.;
     let changed = ui
         .horizontal(|ui| {
             let picked = ui
@@ -210,32 +235,9 @@ pub(super) fn custom_color(ui: &mut Ui, color: u32, opacity: bool) -> Option<u32
             picked
         })
         .inner;
-    let adjusted = opacity
-        && ui
-            .add(
-                egui::Slider::new(&mut alpha, 1.0..=100.)
-                    .integer()
-                    .suffix("%")
-                    .text("Opacity"),
-            )
-            .changed();
-    if changed || adjusted {
-        let [r, g, b] = rgb;
-        Some(u32::from_be_bytes([
-            if adjusted {
-                (alpha * 2.55).round() as u8
-            } else if a == 0 {
-                255
-            } else {
-                a
-            },
-            r,
-            g,
-            b,
-        ]))
-    } else {
-        None
-    }
+    let alpha = alpha_control(ui, a);
+    let [r, g, b] = rgb;
+    (changed || alpha.is_some()).then(|| u32::from_be_bytes([alpha.unwrap_or(a), r, g, b]))
 }
 
 fn emphasis(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
@@ -304,7 +306,7 @@ fn text_colors(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
     if let Some(color) = swatches(ui, "Text", e.label_ink(), &PEN_COLORS) {
         *cmd = HudCommand::Format(TextChange::Color(Some(color)));
     }
-    if let Some(c) = custom_color(ui, e.label_ink(), false) {
+    if let Some(c) = custom_color(ui, e.label_ink()) {
         *cmd = HudCommand::Format(TextChange::Color(Some(c)));
     }
     ui.horizontal(|ui| {
@@ -885,6 +887,19 @@ fn color_button(ui: &mut Ui, label: &str, color: u32, line: bool) -> Response {
 }
 
 fn paint_chip(p: &egui::Painter, edge: Color32, r: Rect, color: u32, line: bool) {
+    if !line && (1..255).contains(&(color >> 24)) {
+        let start = r.center() - vec2(6., 6.);
+        for i in 0..4 {
+            for j in 0..4 {
+                let gray = if (i + j) % 2 == 0 { 215 } else { 145 };
+                p.rect_filled(
+                    Rect::from_min_size(start + vec2(i as f32, j as f32) * 3., Vec2::splat(3.)),
+                    0.,
+                    Color32::from_gray(gray),
+                );
+            }
+        }
+    }
     p.circle_stroke(r.center(), 10., Stroke::new(1., edge));
     if color >> 24 == 0 {
         p.line_segment(
@@ -917,6 +932,10 @@ fn colors(ui: &mut Ui, current: u32, line: bool, clear: bool) -> Option<u32> {
                 line,
                 clear,
             )
+            .map(|edit| match edit {
+                PaintEdit::Color(c) => c,
+                PaintEdit::Alpha(a) => current & 0x00ffffff | u32::from(a) << 24,
+            })
         })
         .and_then(|r| r.inner)
 }
@@ -960,7 +979,12 @@ impl PaintSample {
     }
 }
 
-fn color_palette(ui: &mut Ui, current: PaintSample, line: bool, clear: bool) -> Option<u32> {
+enum PaintEdit {
+    Color(u32),
+    Alpha(u8),
+}
+
+fn color_palette(ui: &mut Ui, current: PaintSample, line: bool, clear: bool) -> Option<PaintEdit> {
     let mut picked = None;
     for (name, palette) in [("Sticky", &STICKY_COLORS), ("Ink", &PEN_COLORS)] {
         if let Some(c) = swatches(
@@ -983,18 +1007,30 @@ fn color_palette(ui: &mut Ui, current: PaintSample, line: bool, clear: bool) -> 
         if clear && color_button(ui, "No fill", 0, false).clicked() {
             picked = Some(0);
         }
-        let [a, r, g, b] = current.first.to_be_bytes();
-        let mut rgba = [r, g, b, if a == 0 { 255 } else { a }];
+        let [_, r, g, b] = current.first.to_be_bytes();
+        let mut rgb = [r, g, b];
         if ui
-            .color_edit_button_srgba_unmultiplied(&mut rgba)
-            .on_hover_text("Custom color and opacity")
+            .color_edit_button_srgb(&mut rgb)
+            .on_hover_text("Custom color")
             .changed()
         {
-            let [r, g, b, a] = rgba;
-            picked = Some(u32::from_be_bytes([a, r, g, b]));
+            let [r, g, b] = rgb;
+            picked = Some(u32::from_be_bytes([255, r, g, b]));
         }
     });
-    picked
+    let a = (current.first >> 24) as u8;
+    if let Some(alpha) = alpha_control(ui, a) {
+        return Some(PaintEdit::Alpha(alpha));
+    }
+    picked.map(|c| {
+        if c == 0 {
+            PaintEdit::Alpha(0)
+        } else if a == 0 || current.other.is_some() {
+            PaintEdit::Color(c)
+        } else {
+            PaintEdit::Color(c & 0x00ffffff | u32::from(a) << 24)
+        }
+    })
 }
 
 fn selection_palette(
@@ -1069,10 +1105,11 @@ fn selection_palette(
                 .push_id(outline, |ui| color_palette(ui, sample, outline, !outline))
                 .inner
         {
-            *cmd = if outline {
-                HudCommand::LineColor(color)
-            } else {
-                HudCommand::FillColor(color)
+            *cmd = match (outline, color) {
+                (true, PaintEdit::Color(c)) => HudCommand::LineColor(c),
+                (false, PaintEdit::Color(c)) => HudCommand::FillColor(c),
+                (true, PaintEdit::Alpha(a)) => HudCommand::LineAlpha(a),
+                (false, PaintEdit::Alpha(a)) => HudCommand::FillAlpha(a),
             };
         }
     });
@@ -1137,6 +1174,15 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
     let mut diagram = e.diagram;
     let before = diagram;
     let shape = matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse);
+    if (e.contours().len() > 1
+        || e.appearance
+            .as_deref()
+            .is_some_and(|a| a.compound.is_some()))
+        && e.group.is_none()
+        && glyph(ui, Icon::Split, "Split disconnected pieces", false, 32.).clicked()
+    {
+        *cmd = HudCommand::SplitShapes;
+    }
     if shape && !e.is_compound() {
         let b = tile(ui, "Change shape", false, 32.);
         symbol(
@@ -1192,7 +1238,7 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
             ui.strong("Line style");
             let original = pen;
             crate::pen_settings(ui, &mut pen);
-            if let Some(c) = custom_color(ui, pen.color, true) {
+            if let Some(c) = custom_color(ui, pen.color) {
                 pen.color = c;
             }
             ui.add(

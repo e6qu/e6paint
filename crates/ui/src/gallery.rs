@@ -8,6 +8,53 @@ use e6_editor::catalog::{Preset, Scheme};
 use e6_scene::{Aabb, Point, geom::rotate_about};
 use egui::{Align2, Color32, Context, FontId, Rect, Sense, Stroke, Ui, vec2};
 
+/// Cut at every vertex so edges cannot change order within a band.
+/// Paired crossings fill concave paths and leave interior rings clear.
+pub(crate) fn contour_mesh(
+    e: &Element,
+    project: impl Fn(Point) -> egui::Pos2,
+    fill: Color32,
+) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    for part in e.contours() {
+        let mut ys = part.iter().flatten().map(|p| p.y).collect::<Vec<_>>();
+        ys.sort_unstable_by(f32::total_cmp);
+        ys.dedup();
+        let edges = part
+            .iter()
+            .flat_map(|r| r.iter().zip(r.iter().cycle().skip(1)))
+            .filter(|(a, b)| a.y != b.y)
+            .collect::<Vec<_>>();
+        let mut spans = Vec::new();
+        for band in ys.windows(2) {
+            let (top, bottom) = (band[0], band[1]);
+            spans.clear();
+            for &(a, b) in &edges {
+                if a.y.min(b.y) > top || a.y.max(b.y) < bottom {
+                    continue;
+                }
+                let x = |y| a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y));
+                spans.push([x(top), x(bottom)]);
+            }
+            spans.sort_unstable_by(|a, b| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
+            for pair in spans.as_chunks::<2>().0 {
+                let base = mesh.vertices.len() as u32;
+                for (x, y) in [
+                    (pair[0][0], top),
+                    (pair[1][0], top),
+                    (pair[1][1], bottom),
+                    (pair[0][1], bottom),
+                ] {
+                    mesh.colored_vertex(project(e.contour_point(Point::new(x, y))), fill);
+                }
+                mesh.add_triangle(base, base + 1, base + 2);
+                mesh.add_triangle(base, base + 2, base + 3);
+            }
+        }
+    }
+    mesh
+}
+
 struct Cover {
     layout: e6_editor::catalog::Layout,
     pages: Vec<(Aabb, Option<e6_editor::animation::Timeline>)>,
@@ -434,6 +481,19 @@ pub(super) fn preview_element(
                 ));
             },
         );
+    } else if !e.contours().is_empty() {
+        if e.color >> 24 != 0 {
+            painter.add(contour_mesh(e, project, rgb(e.color)));
+        }
+        if e.stroke_width > 0. {
+            for ring in e.contours().iter().flatten() {
+                let points = ring.iter().map(|p| project(e.contour_point(*p))).collect();
+                painter.add(egui::Shape::closed_line(
+                    points,
+                    Stroke::new(0.65, rgb(e.stroke_color)),
+                ));
+            }
+        }
     } else if e.kind != ElementKind::Text
         && (e.color >> 24 > 0 || e.stroke_width > 0. && e.stroke_color >> 24 > 0)
     {

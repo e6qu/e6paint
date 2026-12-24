@@ -269,8 +269,10 @@ test("record a drawing with the macro buttons and replay it", async ({ page }) =
   await page.mouse.click(133, 805, { delay: 50 });
   await expect.poll(async () => (await recording()).recording).toBe(false);
   expect((await recording()).source).toContain('"bind"');
+  const { scene } = await recording();
+  expect((await read(page)).elements.find(e => e.id === scene)?.kind).toBe("Frame");
   await clickAction(681); // Run macro
-  await expect.poll(async () => (await read(page)).elements.length).toBe(2);
+  await expect.poll(async () => (await read(page)).elements.filter(e => e.kind !== "Frame").length).toBe(2);
 });
 
 test("standalone Merge joins three selected shapes including a paper sticker", async ({ page }) => {
@@ -294,8 +296,36 @@ test("standalone Merge joins three selected shapes including a paper sticker", a
   await page.mouse.click(83, 758, { delay: 50 }); // Union
   await expect.poll(async () => (await read(page)).elements.length).toBe(1);
   const merged = (await read(page)).elements[0];
-  expect(merged.appearance.compound.operation).toBe("union");
-  expect(merged.appearance.compound.operands[1].appearance.compound.operands[1].stamp.runs.length).toBeGreaterThan(1);
+  expect(merged.appearance.compound).toBeNull();
+  expect(merged.appearance.contours).toHaveLength(1);
+  expect(merged.appearance.contours[0][0].length).toBeGreaterThan(8);
+  expect(merged.text).toBe("★");
   await send(page, { op: "toolbar", command: "Undo" });
   expect((await read(page)).elements.map(e => e.id)).toEqual(ids);
+  expect((await read(page)).selection).toEqual(ids);
+});
+
+test("Split disconnected pieces keeps the merged object selected on undo", async ({ page }) => {
+  const ids = [];
+  for (const [kind, x, text] of [["Rect", 330, ""], ["Ellipse", 625, ""], ["Sticky", 920, "★"]]) {
+    const { id } = await send(page, {
+      op: "create", kind, text, fill: 0xff85c9f6,
+      bounds: { min: { x, y: 260 }, max: { x: x + 235, y: 495 } },
+    });
+    ids.push(id);
+  }
+  await send(page, { op: "select", ids });
+  await send(page, { op: "toolbar", command: { MergeShapes: "union" } });
+  const merged = (await read(page)).elements[0];
+  expect(merged.appearance.contours).toHaveLength(3);
+  await page.mouse.click(540, 620);
+  await page.mouse.click(1050, 360);
+  await expect.poll(async () => (await read(page)).selection).toEqual([merged.id]);
+  await waitForFrame(page);
+  await page.mouse.click(368, 91, { delay: 50 }); // Split disconnected pieces
+  await expect.poll(async () => (await read(page)).selection.length).toBe(3);
+  const parts = (await read(page)).elements;
+  expect(parts.every(e => e.appearance.contours.length === 1)).toBe(true);
+  await send(page, { op: "toolbar", command: "Undo" });
+  expect((await read(page)).selection).toEqual([merged.id]);
 });

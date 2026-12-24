@@ -163,7 +163,7 @@ impl FillCache {
                 style: element.diagram.fill_style,
                 outline: Outline {
                     color: element.stroke_color,
-                    width: if appearance.compound.is_some() || appearance.samples_line(ms) {
+                    width: if appearance.has_geometry() || appearance.samples_line(ms) {
                         element.stroke_width
                     } else {
                         0.
@@ -289,10 +289,11 @@ impl FillCache {
         let mut output = None;
         let mut errors = Vec::new();
         for (index, element) in elements.iter().enumerate() {
-            let wants_fill = element
-                .appearance
-                .as_deref()
-                .is_some_and(|appearance| appearance.needs_sampling(ms));
+            let wants_fill = element.appearance.as_deref().is_some_and(|appearance| {
+                appearance.needs_sampling(ms)
+                    || (!appearance.contours.is_empty()
+                        && element.diagram.fill_style != FillStyle::Solid)
+            });
             let wants_outline = element.is_sampled_shape()
                 && element.stroke_width > 0.
                 && element.stroke_color >> 24 > 0;
@@ -314,6 +315,8 @@ impl FillCache {
                         );
                         fill.image = Some(image);
                         fill.rotation = element.rotation;
+                        fill.diagram.flip_x = element.diagram.flip_x;
+                        fill.diagram.flip_y = element.diagram.flip_y;
                         output.push(fill);
                     }
                     Ok(None) => {
@@ -795,6 +798,7 @@ mod tests {
         );
         tint.start_ms = 1013;
         result.appearance = Some(Arc::new(Appearance {
+            contours: vec![],
             line_layers: vec![],
             compound: Some(Box::new(Compound {
                 operation: BooleanOp::Subtract,

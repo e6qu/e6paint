@@ -1,6 +1,62 @@
 //! The board owns editable paint; the player owns temporary rehearsals.
 use super::*;
-use e6_scene::appearance::{Appearance, BooleanOp, Compound, Operand};
+use e6_editor::contours;
+use e6_scene::appearance::{Appearance, BooleanOp, Compound, Coverage, Operand};
+
+fn coverage(e: &Element) -> Result<Coverage, String> {
+    if Appearance::accepts(e) {
+        let plain = Appearance::default();
+        return Ok(e
+            .appearance
+            .as_deref()
+            .unwrap_or(&plain)
+            .coverage(e.diagram.form, e.bounds.size()));
+    }
+    let normalized = |points: &[Point]| {
+        Coverage::Polygon(
+            points
+                .iter()
+                .map(|p| e6_scene::appearance::unit_point(e.bounds, *p))
+                .collect(),
+        )
+    };
+    match e.kind {
+        ElementKind::Sticky => return Ok(normalized(&e6_render::sticky::outline(e))),
+        ElementKind::Sector => return Ok(normalized(&e.points)),
+        ElementKind::Comment => return Ok(normalized(&e.diagram.form.polygon(e.bounds))),
+        _ => {}
+    }
+    Ok(Coverage::Stamp(e6_render::sample_operand(e, 128)?))
+}
+
+fn flat_shape(base: &Element, bounds: Aabb, parts: contours::Components) -> ElementSpec {
+    let mut spec = ElementSpec::simple(ElementKind::Rect, bounds, base.color);
+    let mut paint = base.appearance.as_deref().cloned().unwrap_or_default();
+    // Older layered merges use transparent paint on intermediate nodes.
+    let mut child = paint.compound.take();
+    while let Some(tree) = child {
+        if spec.color != 0 {
+            break;
+        }
+        let [first, _] = tree.operands;
+        spec.color = first.color;
+        child = first.appearance.compound;
+    }
+    if base.is_line() || base.kind == ElementKind::Stroke {
+        spec.color = base.stroke_color;
+    } else {
+        spec.stroke_color = base.stroke_color;
+        spec.stroke_width = base.stroke_width;
+    }
+    spec.diagram.fill_style = base.diagram.fill_style;
+    spec.diagram.pattern = base.diagram.pattern;
+    spec.diagram.typography = base.diagram.typography;
+    spec.diagram.label_color = base.diagram.label_color;
+    spec.font_size = base.font_size;
+    paint.contours = parts;
+    spec.appearance = Some(std::sync::Arc::new(paint));
+    spec
+}
 
 /// Keep operand nesting logarithmic and preserve paint order. Subtraction
 /// applies the union of every cutter to the bottom shape in one pass.
@@ -107,7 +163,13 @@ impl BoardApi {
         Ok(())
     }
 
-    pub(super) fn combine_shapes(&mut self, operation: BooleanOp) -> Result<(), String> {
+    pub(super) fn combine_shapes(&mut self, command: HudCommand) -> Result<(), String> {
+        let (operation, layered, split) = match command {
+            HudCommand::MergeShapes(op) => (op, false, false),
+            HudCommand::CombineShapes(op) => (op, true, false),
+            HudCommand::SplitShapes => (BooleanOp::Union, false, true),
+            _ => return Err("Invalid shape operation".into()),
+        };
         if self.present.is_some() {
             return Err("Combine shapes on the board".into());
         }
@@ -117,15 +179,19 @@ impl BoardApi {
             .filter(|e| self.selection.contains(e.id))
             .cloned()
             .collect::<Vec<_>>();
-        if shapes.len() < 2 || shapes.len() != self.selection.len() {
+        if split && (shapes.len() != 1 || self.selection.len() != 1) {
+            return Err("Select one disconnected shape to split".into());
+        }
+        if (!split && shapes.len() < 2) || shapes.len() != self.selection.len() {
             return Err("Select two or more separate shapes or stickers to merge".into());
         }
-        if shapes.len()
-            > if operation == BooleanOp::Subtract {
-                9
-            } else {
-                16
-            }
+        if layered
+            && shapes.len()
+                > if operation == BooleanOp::Subtract {
+                    9
+                } else {
+                    16
+                }
         {
             return Err("Merge up to 16 shapes or subtract up to eight cutters at once".into());
         }
@@ -195,9 +261,6 @@ impl BoardApi {
                 );
             }
         }
-        let samples = selected.iter().filter(|e| !Appearance::accepts(e)).count();
-        let (bounds, appearance) = merge_tree(&selected, operation, 3400 / samples.max(1))?;
-        e6_editor::animation::check_fill(&appearance)?;
         let parent = a
             .frame
             .as_deref()
@@ -215,25 +278,90 @@ impl BoardApi {
         {
             return Err("Missing parent frame for the compound shape".into());
         }
-        let mut spec = ElementSpec::simple(ElementKind::Rect, bounds, 0);
-        spec.appearance = Some(std::sync::Arc::new(appearance));
-        spec.text = selected
+        let mut specs = if layered {
+            let samples = selected.iter().filter(|e| !Appearance::accepts(e)).count();
+            let (bounds, appearance) = merge_tree(&selected, operation, 3400 / samples.max(1))?;
+            let mut spec = ElementSpec::simple(ElementKind::Rect, bounds, 0);
+            spec.appearance = Some(std::sync::Arc::new(appearance));
+            vec![spec]
+        } else if split {
+            if !a.is_compound() {
+                return Err("Select a shape with disconnected pieces".into());
+            }
+            let mut local = (*a).clone();
+            local.rotation = 0.;
+            local.diagram.flip_x = false;
+            local.diagram.flip_y = false;
+            let (bounds, parts) = contours::merge([(&local, coverage(a)?)], operation)?;
+            if parts.len() < 2 {
+                return Err("This shape has only one connected piece".into());
+            }
+            local.bounds = bounds;
+            let mut specs = Vec::new();
+            for mut part in parts {
+                for point in part.iter_mut().flatten() {
+                    *point = local.contour_point(*point);
+                }
+                let (region, component) = contours::fit(vec![part])?;
+                let center = e6_scene::geom::rotate_about(
+                    a.reflect_local(region.center()),
+                    a.bounds.center(),
+                    a.rotation,
+                );
+                let mut spec = flat_shape(a, region, component);
+                spec.bounds = Aabb::from_min_size(
+                    Point::new(
+                        center.x - region.size().width * 0.5,
+                        center.y - region.size().height * 0.5,
+                    ),
+                    region.size(),
+                );
+                spec.diagram = a.diagram;
+                spec.diagram.pivot = None;
+                spec.rotation = a.rotation;
+                specs.push(spec);
+            }
+            specs
+        } else {
+            let items = shapes
+                .iter()
+                .map(|e| coverage(e).map(|c| (e, c)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let (bounds, parts) = contours::merge(items, operation)?;
+            vec![flat_shape(a, bounds, parts)]
+        };
+        specs.first_mut().ok_or("Missing shape")?.text = selected
             .iter()
-            .filter(|e| Appearance::accepts(e) && !e.text.is_empty())
+            .filter(|e| {
+                (Appearance::accepts(e)
+                    || (!layered && matches!(e.kind, ElementKind::Sticky | ElementKind::Comment)))
+                    && !e.text.is_empty()
+            })
             .map(|e| e.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        let id = self.doc.insert_element(&spec).map_err(api::error)?;
-        if let Some(frame) = parent {
-            self.doc.attach_copy(id, frame).map_err(api::error)?;
+        for spec in &specs {
+            api::check_bounds(spec.bounds)?;
+            if let Some(appearance) = spec.appearance.as_deref() {
+                e6_editor::animation::check_fill(appearance)?;
+            }
+            spec.check_encoding().map_err(api::error)?;
         }
-        self.doc.move_to_layer(id, b.id).map_err(api::error)?;
+        let mut ids = Vec::new();
+        for spec in specs {
+            let id = self.doc.insert_element(&spec).map_err(api::error)?;
+            if let Some(frame) = parent {
+                self.doc.attach_copy(id, frame).map_err(api::error)?;
+            }
+            self.doc.move_to_layer(id, b.id).map_err(api::error)?;
+            ids.push(id);
+        }
         for shape in selected {
             self.doc.remove_element(shape.id).map_err(api::error)?;
         }
         self.doc.commit();
         self.dirty = true;
-        self.selection.set([id]);
+        self.selection.set(ids);
         Ok(())
     }
 

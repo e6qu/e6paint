@@ -199,7 +199,7 @@ impl FillEditor {
             .as_ref()
             .map_or(self.line_width, |o| o.outline.width);
         if let Some(operand) = operand {
-            operand.controls(ui, appearance.compound.is_none());
+            operand.controls(ui, !appearance.has_geometry());
         }
         if let Some(compound) = &mut appearance.compound {
             ui.horizontal_wrapped(|ui| {
@@ -379,7 +379,7 @@ impl FillEditor {
             for (label, color) in [("From", &mut ramp.from), ("To", &mut ramp.to)] {
                 ui.push_id(label, |ui| {
                     ui.strong(label);
-                    if let Some(c) = super::diagram::custom_color(ui, *color, true) {
+                    if let Some(c) = super::diagram::custom_color(ui, *color) {
                         *color = c;
                     }
                 });

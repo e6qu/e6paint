@@ -320,6 +320,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   await send(page, { op: "select", ids: [a, b] });
   await expect.poll(async () => (await read(page)).selection).toEqual([a, b]);
   await click(page, 451, 91); // Combine
+  await click(page, 662, 135); // Keep editable layers
   await click(page, 605, 135); // Exclude (XOR)
   await expect.poll(async () => (await read(page)).elements.some(e => e.appearance?.compound))
     .toBe(true);

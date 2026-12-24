@@ -25,6 +25,8 @@ pub(super) struct Recorder {
     source: String,
     steps: usize,
     seen: BTreeSet<ElementId>,
+    changed: BTreeSet<ElementId>,
+    scene: Option<ElementId>,
 }
 
 fn permitted(command: &BoardCommand) -> bool {
@@ -106,6 +108,10 @@ fn permitted(command: &BoardCommand) -> bool {
                 | H::Diagram(_)
                 | H::Outline(_)
                 | H::FillColor(_)
+                | H::FillAlpha(_)
+                | H::LineAlpha(_)
+                | H::MergeShapes(_)
+                | H::SplitShapes
                 | H::LineColor(_)
                 | H::OrderFrame(..)
                 | H::UseTemplate { .. }
@@ -148,7 +154,7 @@ impl Recorder {
         {
             let created = board.with_elements(|es| {
                 es.iter()
-                    .filter(|e| self.seen.insert(e.id))
+                    .filter(|e| self.changed.contains(&e.id) && self.seen.insert(e.id))
                     .map(|e| e.id)
                     .collect::<Vec<_>>()
             });
@@ -197,10 +203,33 @@ impl BoardApi {
             }
             _ => {}
         }
+        // Observe just this local edit. A remote update between commands must
+        // never cause an unrelated shape to become a member of this scene.
+        let before = permitted(&recorded).then(|| self.doc.elements());
         self.recorder.nested = true;
         let result = self.apply_board_command(command);
         self.recorder.nested = false;
-        if result.is_ok() && self.command_error.is_none() && permitted(&recorded) {
+        if result.is_ok()
+            && self.command_error.is_none()
+            && let Some(before) = before
+        {
+            self.doc.with_elements(|items| {
+                let mut by_id = None;
+                for (i, e) in items.iter().enumerate() {
+                    if before.get(i) == Some(e) {
+                        continue;
+                    }
+                    let lookup = by_id.get_or_insert_with(|| {
+                        before
+                            .iter()
+                            .map(|old| (old.id, old))
+                            .collect::<BTreeMap<_, _>>()
+                    });
+                    if lookup.get(&e.id).copied() != Some(e) {
+                        self.recorder.changed.insert(e.id);
+                    }
+                }
+            });
             if let Err(message) = self.recorder.push(recorded, &self.doc) {
                 self.recorder.active = false;
                 self.chrome.macros.recording = false;
@@ -210,6 +239,58 @@ impl BoardApi {
             self.chrome.macros.steps = self.recorder.steps;
         }
         result
+    }
+
+    fn recording_scene(
+        &mut self,
+        changed: &BTreeSet<ElementId>,
+    ) -> Result<Option<ElementId>, String> {
+        if self.recorder.steps == 0 {
+            return Ok(None);
+        }
+        let elements = self.doc.elements();
+        let changes = elements
+            .iter()
+            .filter(|e| !e.hidden && changed.contains(&e.id))
+            .collect::<Vec<_>>();
+        if let Some(frame) = changes.iter().find(|e| e.kind == ElementKind::Frame) {
+            return Ok(Some(frame.id));
+        }
+        let loose = changes
+            .iter()
+            .filter(|e| e.kind != ElementKind::Frame && !e.locked && e.frame.is_none())
+            .collect::<Vec<_>>();
+        if loose.is_empty() {
+            return Ok(elements
+                .iter()
+                .find(|f| {
+                    f.kind == ElementKind::Frame
+                        && changes.iter().any(|e| {
+                            e.id == f.id
+                                || e.frame.as_deref() == Some(&format!("el_{}", f.id.raw()))
+                        })
+                })
+                .map(|e| e.id));
+        }
+        let corners = loose
+            .iter()
+            .flat_map(|e| e.rotated_corners())
+            .collect::<Vec<_>>();
+        let mut bounds = Aabb::from_points(&corners).ok_or("Missing recording bounds")?;
+        bounds.min = Point::new(bounds.min.x - 32., bounds.min.y - 48.);
+        bounds.max = Point::new(bounds.max.x + 32., bounds.max.y + 32.);
+        api::check_bounds(bounds)?;
+        let name = format!("Recording {}", self.doc.frames().len() + 1);
+        let spec = ElementSpec::simple(ElementKind::Frame, bounds, 0).with_text(name, 20.);
+        // Normal frame insertion adopts every object inside, including unrelated artwork.
+        let frame = self.doc.insert_element(&spec).map_err(api::error)?;
+        for e in loose {
+            self.doc.attach_copy(e.id, frame).map_err(api::error)?;
+        }
+        self.doc.send_to_back(frame).map_err(api::error)?;
+        self.doc.commit();
+        self.dirty = true;
+        Ok(Some(frame))
     }
 
     pub(super) fn process_macro(&mut self, action: Action) -> Result<Value, String> {
@@ -225,6 +306,7 @@ impl BoardApi {
                 self.recorder = Recorder {
                     active: true,
                     seen: ids(&self.doc),
+
                     ..Default::default()
                 };
                 if self.gesture.tool != Tool::Select {
@@ -245,6 +327,8 @@ impl BoardApi {
                 self.recorder.active = false;
                 self.chrome.macros.recording = false;
                 self.chrome.macros.source.clone_from(&self.recorder.source);
+                let changed = std::mem::take(&mut self.recorder.changed);
+                self.recorder.scene = self.recording_scene(&changed)?;
             }
             Action::Read => {}
             Action::Check { source } | Action::Run { source } => {
@@ -280,7 +364,7 @@ impl BoardApi {
             }
         }
         Ok(
-            json!({"recording":self.recorder.active,"steps":self.recorder.steps,"source":self.recorder.source}),
+            json!({"recording":self.recorder.active,"scene":self.recorder.scene,"steps":self.recorder.steps,"source":self.recorder.source}),
         )
     }
 }
@@ -488,7 +572,11 @@ impl BoardApi {
                             }
                             Ui::Stop => {
                                 editor.open = true;
-                                editor.feedback = Some(Ok(format!("Recorded {steps} steps")));
+                                editor.feedback = Some(Ok(if result["scene"].is_null() {
+                                    format!("Recorded {steps} steps · no visible edits")
+                                } else {
+                                    format!("Recorded {steps} steps · scene {}", result["scene"])
+                                }));
                             }
                             Ui::Check => {
                                 editor.feedback =

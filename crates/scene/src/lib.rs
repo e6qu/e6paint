@@ -1,4 +1,5 @@
 //! Scene model: elements, geometry, camera, spatial index.
+//! A path stores one normalized exterior and any interior rings per connected component.
 //! Project records track generated geometry and task timings. Shape pivots use local fractions.
 //!
 //! Pure core: no IO, no logging, no threads, no `panic!`. Errors are `Option`/`Result`

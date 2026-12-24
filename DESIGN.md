@@ -338,8 +338,22 @@ recursive paint paths from the current board. The inspector and command API
 use the same analysis. Starters create normal frames, tracks and shapes.
 No separate inventory is persisted.
 
+Merge applies polygon clipping in world coordinates. It writes one normalized
+path with a list of connected components, each an exterior ring and its holes.
+The editor flattens ellipses into 128 segments and traces alpha runs for raster
+art and strokes. Sticky paper uses the same five vertices as its renderer.
+Native and SVG paths use even-odd fill. Web previews pair edge crossings
+between successive vertex heights. Split refits each component around its
+transformed center, keeping the local orientation, paint and frame membership.
+The path uses the same atomic pose and appearance register as layered shapes.
+
+Selection metadata lives on the local Loro undo and redo entries. A group
+selects and outlines its visible members as one unit. Macro recording tracks
+changes during successful local commands and frames loose artwork on stop.
+Frame creation leaves unrelated objects inside its bounds unparented.
+
 Editable Boolean geometry and saved fill and outline shader stacks live in an optional
-shape appearance record. A binary tree stores each operand's affine transform,
+shape appearance record. In layered mode a binary tree stores each operand's affine transform,
 form and paint in its parent's coordinates. Union, intersection, subtraction
 and symmetric difference share a geometry predicate for picking and sampling.
 Multi-selection builds balanced subtrees in layer order, except that

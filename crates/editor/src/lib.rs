@@ -1,4 +1,5 @@
 //! Tools, selection, and the pointer-gesture reducer.
+//! The contours module clips shapes and fits connected components in local coordinates.
 //! Grouped members share one layout cell. Border clicks toggle the movable pivot controls.
 //!
 //! [`gesture`] is the pure interaction state machine: pointer events in,
@@ -12,6 +13,7 @@ pub mod align;
 pub mod animation;
 pub mod catalog;
 pub mod connection;
+pub mod contours;
 pub mod decks;
 pub mod gesture;
 pub mod resize;
@@ -42,6 +44,36 @@ pub enum Tool {
     Sticky,
     Image,
     Frame,
+}
+
+/// A selection hit on any visible group member includes its siblings.
+pub fn group_selection(elements: &[e6_scene::Element], ids: &[ElementId]) -> Vec<ElementId> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let ids = ids.iter().copied().collect::<BTreeSet<_>>();
+    let groups = elements
+        .iter()
+        .filter(|e| ids.contains(&e.id))
+        .filter_map(|e| e.group.as_deref())
+        .collect::<BTreeSet<_>>();
+    elements
+        .iter()
+        .filter(|e| {
+            !e.hidden
+                && (ids.contains(&e.id) || e.group.as_deref().is_some_and(|g| groups.contains(g)))
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+pub fn group_bounds(elements: &[e6_scene::Element], member: &e6_scene::Element) -> Option<Aabb> {
+    let group = member.group.as_deref()?;
+    elements
+        .iter()
+        .filter(|e| !e.hidden && e.group.as_deref() == Some(group))
+        .filter_map(|e| Aabb::from_points(&e.rotated_corners()))
+        .reduce(Aabb::union)
 }
 
 /// The current selection: a set of element ids with stable ordering.

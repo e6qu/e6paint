@@ -12,6 +12,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+i_overlay.workspace = true
 serde.workspace = true
 e6-scene.workspace = true
 
