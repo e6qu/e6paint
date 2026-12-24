@@ -4,8 +4,13 @@ const { collector, waitPainted, waitForFrame, modKey } = require("./helpers");
 test.use({
   viewport: { width: 1360, height: 840 },
   launchOptions: {
-    headless: false,
-    args: ["--force-device-scale-factor=1"],
+    headless: process.env.E6PAINT_RELEASE_E2E === "1",
+    args: [
+      "--force-device-scale-factor=1",
+      ...(process.env.E6PAINT_RELEASE_E2E === "1"
+        ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+        : []),
+    ],
   },
 });
 
@@ -353,13 +358,14 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   await seek(page, 1000);
   await waitForFrame(page);
   const pixel = async (x, y) => {
-    const sample = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
-    return page.evaluate(async base64 => {
+    const sample = await page.screenshot();
+    return page.evaluate(async ({ base64, x, y }) => {
       const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
       const ctx = new OffscreenCanvas(1, 1).getContext("2d");
-      ctx.drawImage(bitmap, 0, 0);
+      ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
+      bitmap.close();
       return [...ctx.getImageData(0, 0, 1, 1).data];
-    }, sample.toString("base64"));
+    }, { base64: sample.toString("base64"), x, y });
   };
   const slideColor = async () => {
     const { screen } = await send(page, { op: "hit_test", at: { x: 220, y: 200 } });

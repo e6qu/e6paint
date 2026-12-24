@@ -175,7 +175,13 @@ fn schedule(tasks: &[Task], gantt: bool) -> Result<Drawing, String> {
         family: if gantt { "Gantt" } else { "DAG" }.into(),
         ..Default::default()
     };
-    let scale = 860. / times.duration.max(1.) as f32;
+    let span = |value: f64| {
+        if times.duration == 0. {
+            0.
+        } else {
+            (value / times.duration * 860.) as f32
+        }
+    };
     let critical: BTreeSet<_> = times.critical_edges.iter().collect();
     for (i, t) in tasks.iter().enumerate() {
         let timing = &times.tasks[&t.id];
@@ -191,12 +197,7 @@ fn schedule(tasks: &[Task], gantt: bool) -> Result<Drawing, String> {
             l.bounds = rect(0., y, 204., 52.);
             l.color = 0xfff0f3ff;
             d.nodes.push(l);
-            n.bounds = rect(
-                228. + timing.early as f32 * scale,
-                y,
-                (t.duration as f32 * scale).max(8.),
-                52.,
-            );
+            n.bounds = rect(228. + span(timing.early), y, span(t.duration).max(8.), 52.);
             n.label = if n.bounds.size().width >= 54. {
                 format!("{}", t.duration)
             } else {
@@ -220,7 +221,8 @@ fn schedule(tasks: &[Task], gantt: bool) -> Result<Drawing, String> {
         }
     }
     if gantt {
-        for i in 0..=5 {
+        let last = if times.duration == 0. { 0 } else { 5 };
+        for i in 0..=last {
             let mut tick = node(
                 &format!("tick:{i}"),
                 &format!("{:.2}", times.duration * f64::from(i) / 5.),
@@ -341,4 +343,34 @@ pub use bpmn::export as bpmn_xml;
 pub fn with_layout(source: &str, body: &str) -> Result<String, wasm_bindgen::JsValue> {
     let parts = serde_json::from_str(body).map_err(|e| e.to_string())?;
     bpmn_xml(source, &parts).map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fractional_gantt_bar_ends_at_last_tick() -> Result<(), String> {
+        let mut task = Task {
+            id: "a".into(),
+            label: "Review".into(),
+            start: 0.25,
+            duration: 0.25,
+            after: vec![],
+        };
+        let d = schedule(std::slice::from_ref(&task), true)?;
+        let bounds = |id: &str| d.nodes.iter().find(|n| n.id == id).map(|n| n.bounds);
+        let bar = bounds("a").ok_or("Missing bar")?;
+        let end = bounds("tick:5").ok_or("Missing final tick")?;
+        assert_eq!(bar.max.x, end.center().x);
+        assert_eq!(bar.size().width, 430.);
+        task.duration = 0.;
+        task.start = 0.;
+        let d = schedule(&[task], true)?;
+        assert_eq!(
+            d.nodes.iter().filter(|n| n.id.starts_with("tick:")).count(),
+            1
+        );
+        Ok(())
+    }
 }

@@ -479,7 +479,7 @@ fn plan(ui: &mut Ui, tasks: &mut Vec<Task>) {
                     for (id, name) in &names {
                         if id != &t.id {
                             let mut checked = t.after.contains(id);
-                            if ui.checkbox(&mut checked, name).changed() {
+                            if ui.checkbox(&mut checked, format!("{id}  {name}")).changed() {
                                 if checked {
                                     t.after.push(id.clone());
                                 } else {
@@ -504,13 +504,15 @@ fn plan(ui: &mut Ui, tasks: &mut Vec<Task>) {
     }
     reorder(tasks, edit);
     match critical_path(tasks) {
-        Ok(times) => timings(ui, &times),
+        Ok(times) => timings(ui, &times, tasks),
         Err(e) => {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
     }
 }
-fn timings(ui: &mut Ui, times: &Schedule) {
+fn timings(ui: &mut Ui, times: &Schedule, tasks: &[Task]) {
+    let labels: std::collections::BTreeMap<_, _> =
+        tasks.iter().map(|task| (&task.id, &task.label)).collect();
     ui.separator();
     ui.strong(format!("Project duration   {:.2}", times.duration));
     let mut list = times.tasks.iter().collect::<Vec<_>>();
@@ -519,6 +521,9 @@ fn timings(ui: &mut Ui, times: &Schedule) {
         ui.horizontal_wrapped(|ui| {
             if t.critical {
                 ui.colored_label(Color32::from_rgb(229, 105, 66), "●");
+            }
+            if let Some(label) = labels.get(id) {
+                ui.strong(label.as_str());
             }
             ui.label(format!(
                 "{id}    {:.2} → {:.2}    slack {:.2}",
@@ -635,7 +640,7 @@ impl Editor {
                         });
                     }
                     ui.weak("Saved timings · Update to recalculate");
-                    timings(ui, times);
+                    timings(ui, times, &[]);
                 }
             }
             Source::Bpmn { source } => {

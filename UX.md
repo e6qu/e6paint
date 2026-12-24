@@ -112,9 +112,10 @@ project** removes the generated objects together. Undo restores them.
   The editor projects process elements onto board shapes. It does not execute
   processes or reproduce every BPMN marker or lane convention.
 - **+ Gantt** and **+ DAG** have a common task editor. Enter durations and
-  earliest starts in the same units. Choose each task's dependencies. A duration
-  of zero represents a milestone. The timing list shows how much each task
-  can slip without delaying completion. All zero-slack tasks and their tight
+  earliest starts in the same units. Fractional durations work too. A duration
+  of zero represents a milestone. Choose dependencies by task name and ID.
+  The timing list shows how much each task can slip without delaying
+  completion. All zero-slack tasks and their tight
   dependencies are coral. Remove dependency cycles before generating.
 
 ### Record a macro

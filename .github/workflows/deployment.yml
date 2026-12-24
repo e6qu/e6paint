@@ -381,6 +381,7 @@ jobs:
           fi
           if ! timeout --kill-after=5s 3m env E6PAINT_RELEASE_E2E=1 \
             xvfb-run -a npx playwright test e2e/animation.spec.js e2e/shapes.spec.js e2e/scenes.spec.js \
+              --trace retain-on-failure \
               --grep 'tutorial|two separate border|record a drawing|managed agile|Mermaid edge|combine shapes on a blank'; then
             browser_result=1
           fi
@@ -388,6 +389,12 @@ jobs:
             cat target/web.log target/relay.log
             exit "$browser_result"
           fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: editor-browser-traces
+          path: test-results/**/trace.zip
+          retention-days: 3
 
   images:
     needs: [version, templates, web-release, relay-release]
