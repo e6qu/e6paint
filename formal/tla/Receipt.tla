@@ -1,11 +1,11 @@
 ---- MODULE Receipt ----
 EXTENDS RustReceipt
 
-States == {"Idle", "First", "Following", "Replay", "Already"}
+States == {"Idle", "First", "Following", "Replay", "Retry", "Already"}
 Events == {"Old", "One", "Two", "Later"}
-PendingId == [Idle |-> "None", First |-> "One", Following |-> "Two", Replay |-> "Two", Already |-> "Two"]
-Previous == [Idle |-> "Zero", First |-> "Zero", Following |-> "First", Replay |-> "Zero", Already |-> "First"]
-Sent == [Idle |-> "Zero", First |-> "First", Following |-> "Second", Replay |-> "First", Already |-> "First"]
+PendingId == [Idle |-> "None", First |-> "One", Following |-> "Two", Replay |-> "Two", Retry |-> "Two", Already |-> "Two"]
+Previous == [Idle |-> "Zero", First |-> "Zero", Following |-> "First", Replay |-> "Zero", Retry |-> "Zero", Already |-> "First"]
+Sent == [Idle |-> "Zero", First |-> "First", Following |-> "Second", Replay |-> "First", Retry |-> "Second", Already |-> "First"]
 
 VARIABLES state, edge
 vars == <<state, edge>>

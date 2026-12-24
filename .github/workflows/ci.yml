@@ -49,7 +49,7 @@ jobs:
           target: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Clippy for the wasm target (wasm-only cfg code is invisible to host clippy)
-        run: cargo clippy -p e6-app --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy -p e6-app -p e6-diagrams --target wasm32-unknown-unknown -- -D warnings
       - name: Install trunk and the wasm-bindgen CLI (the raster worker)
         run: |
           cargo install --locked trunk

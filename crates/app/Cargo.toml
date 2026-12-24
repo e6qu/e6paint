@@ -48,6 +48,7 @@ vello.workspace = true
 log.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+e6-diagrams.workspace = true
 e6-release-info = { workspace = true, features = ["update"] }
 oauth2.workspace = true
 reqwest.workspace = true

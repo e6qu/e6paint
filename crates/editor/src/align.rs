@@ -4,6 +4,115 @@
 //! apply (the document's `translate` moves point payloads together with bounds).
 
 use e6_scene::{Aabb, ElementId, Point};
+
+/// Selections store member IDs. A group occupies one layout cell and each
+/// member receives the same translation, even when its own axes are rotated.
+#[derive(Debug)]
+pub struct Item {
+    pub bounds: Aabb,
+    pub members: Vec<ElementId>,
+}
+
+pub fn align_items(items: &[Item], mode: AlignMode) -> Vec<(ElementId, Point)> {
+    let bounds = items
+        .iter()
+        .map(|item| (item, item.bounds))
+        .collect::<Vec<_>>();
+    compute_deltas(&bounds, mode)
+        .into_iter()
+        .flat_map(|(item, delta)| item.members.iter().map(move |&id| (id, delta)))
+        .collect()
+}
+
+pub fn items<'a>(selected: impl Iterator<Item = &'a e6_scene::Element>) -> Vec<Item> {
+    let mut groups = std::collections::BTreeMap::new();
+    let mut items: Vec<Item> = Vec::new();
+    for e in selected {
+        let corners = e.rotated_corners();
+        let bounds = corners.iter().fold(
+            Aabb {
+                min: corners[0],
+                max: corners[0],
+            },
+            |b, p| b.union(Aabb { min: *p, max: *p }),
+        );
+        if let Some(tag) = &e.group {
+            let slot = *groups.entry(tag).or_insert(items.len());
+            if let Some(item) = items.get_mut(slot) {
+                item.bounds = item.bounds.union(bounds);
+                item.members.push(e.id);
+                continue;
+            }
+        }
+        items.push(Item {
+            bounds,
+            members: vec![e.id],
+        });
+    }
+    items
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grid {
+    pub rows: usize,
+    pub columns: usize,
+    pub gap: u32,
+}
+
+impl Grid {
+    /// Fill left to right, reserving at least one object for each remaining row.
+    pub fn row_lengths(self, count: usize) -> impl Iterator<Item = usize> {
+        let mut left = count;
+        (0..self.rows).map(move |row| {
+            let n = self.columns.min(left.saturating_sub(self.rows - row - 1));
+            left -= n;
+            n
+        })
+    }
+
+    pub fn deltas(self, items: &[Item]) -> Result<Vec<(ElementId, Point)>, &'static str> {
+        let count = items.len();
+        if count < 2 {
+            return Err("Select at least two separate objects or groups");
+        }
+        if !(1..=count).contains(&self.columns)
+            || !(1..=count).contains(&self.rows)
+            || self.rows < count.div_ceil(self.columns)
+        {
+            return Err("Choose enough rows and columns for the selection");
+        }
+        let bounds = items
+            .iter()
+            .map(|item| item.bounds)
+            .reduce(Aabb::union)
+            .ok_or("Empty grid")?;
+        let (width, height) = items.iter().fold((0_f32, 0_f32), |(w, h), item| {
+            let size = item.bounds.size();
+            (w.max(size.width), h.max(size.height))
+        });
+        let mut sorted: Vec<_> = items.iter().collect();
+        sorted.sort_by(|a, b| a.bounds.center().y.total_cmp(&b.bounds.center().y));
+        let mut rest = sorted.as_mut_slice();
+        let mut deltas = Vec::new();
+        let gap = self.gap as f32;
+        for (row, len) in self.row_lengths(count).enumerate() {
+            let (line, tail) = rest.split_at_mut(len);
+            rest = tail;
+            line.sort_by(|a, b| a.bounds.center().x.total_cmp(&b.bounds.center().x));
+            for (col, item) in line.iter().enumerate() {
+                let c = item.bounds.center();
+                let delta = Point::new(
+                    bounds.min.x + width * 0.5 + col as f32 * (width + gap) - c.x,
+                    bounds.min.y + height * 0.5 + row as f32 * (height + gap) - c.y,
+                );
+                deltas.extend(item.members.iter().map(|&id| (id, delta)));
+            }
+        }
+        Ok(deltas)
+    }
+}
+
 /// How to arrange the selection inside its union bounds.
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +141,7 @@ pub fn min_selection(mode: AlignMode) -> usize {
 /// centers evenly between the outermost centers along the axis (outermost stay put).
 /// Fewer items than [`min_selection`] yields no deltas; overlapping positions may
 /// yield zero deltas, which is a valid outcome, not an error.
-pub fn compute_deltas(items: &[(ElementId, Aabb)], mode: AlignMode) -> Vec<(ElementId, Point)> {
+pub fn compute_deltas<T: Copy>(items: &[(T, Aabb)], mode: AlignMode) -> Vec<(T, Point)> {
     if items.len() < min_selection(mode) {
         return Vec::new();
     }
@@ -63,22 +172,15 @@ pub fn compute_deltas(items: &[(ElementId, Aabb)], mode: AlignMode) -> Vec<(Elem
     }
 }
 
-fn shift_each(
-    items: &[(ElementId, Aabb)],
-    delta: impl Fn(&Aabb) -> Point,
-) -> Vec<(ElementId, Point)> {
+fn shift_each<T: Copy>(items: &[(T, Aabb)], delta: impl Fn(&Aabb) -> Point) -> Vec<(T, Point)> {
     items
         .iter()
         .map(|(id, bounds)| (*id, delta(bounds)))
         .collect()
 }
 
-fn distribute(
-    items: &[(ElementId, Aabb)],
-    union: Aabb,
-    horizontal: bool,
-) -> Vec<(ElementId, Point)> {
-    let mut sorted: Vec<(ElementId, Aabb)> = items.to_vec();
+fn distribute<T: Copy>(items: &[(T, Aabb)], union: Aabb, horizontal: bool) -> Vec<(T, Point)> {
+    let mut sorted: Vec<(T, Aabb)> = items.to_vec();
     sorted.sort_by(|a, b| center(a.1, horizontal).total_cmp(&center(b.1, horizontal)));
     let count = sorted.len();
     let (lo, hi) = if horizontal {
@@ -152,7 +254,7 @@ mod tests {
     fn too_few_items_yield_no_deltas() {
         let two = &items()[..2];
         assert!(compute_deltas(two, AlignMode::DistributeH).is_empty());
-        assert!(compute_deltas(&[], AlignMode::Left).is_empty());
+        assert!(compute_deltas::<ElementId>(&[], AlignMode::Left).is_empty());
     }
 
     #[test]

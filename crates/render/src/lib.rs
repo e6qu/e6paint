@@ -1,4 +1,5 @@
 //! Shared scene geometry, Vello display lists, standalone SVG and rasterized PNG.
+//! Sticky folds, shadows and paper texture share deterministic geometry across backends.
 //!
 //! The shell owns GPU resources and the interactive label overlay. SVG carries
 //! text and uploaded images so the export worker needs no access to the board.
@@ -11,6 +12,9 @@ pub mod hatch;
 pub mod label;
 pub mod lcg;
 pub mod lighting;
+mod operand;
+pub mod sticky;
+pub use operand::sample_operand;
 
 use vello::Scene;
 use vello::kurbo::{
@@ -276,13 +280,22 @@ pub fn build_display_list_themed(
                 scene.fill(Fill::NonZero, transform, &brush, None, &path);
             }
             ElementKind::Image => draw_image(scene, camera, element, transform),
-            ElementKind::Sticky | ElementKind::Comment => {
+            ElementKind::Sticky => {
+                let size = element.bounds.size();
+                sticky::paint(
+                    element,
+                    size.width.min(size.height) * camera.zoom >= 72.,
+                    |points, color| {
+                        let path = closed_path(
+                            points.iter().map(|&p| camera.world_to_screen(p)).collect(),
+                        );
+                        scene.fill(Fill::NonZero, transform, &brush_for(color), None, &path);
+                    },
+                );
+            }
+            ElementKind::Comment => {
                 let rect = screen_rect(camera, element.bounds);
-                let radius = if element.kind == ElementKind::Comment {
-                    10.0
-                } else {
-                    2.0
-                };
+                let radius = 10.;
                 for (offset, opacity) in [(3.0, 12), (1.0, 16)] {
                     let shadow =
                         RoundedRect::from_rect(rect + vello::kurbo::Vec2::new(0.0, offset), radius);
@@ -570,18 +583,23 @@ fn screen_pos(camera: &Camera, world: Point) -> KurboPoint {
     KurboPoint::new(f64::from(screen.x), f64::from(screen.y))
 }
 
-/// Transform for one element: rotation about its screen-space bounds center.
-/// Identity for unrotated elements.
+/// Reflect local artwork before rotating it. Text stays readable.
 fn element_transform(camera: &Camera, element: &Element) -> Affine {
-    if element.rotation == 0.0 {
+    if element.rotation == 0. && !element.diagram.flip_x && !element.diagram.flip_y {
         return Affine::IDENTITY;
     }
-    let center = element.bounds.center();
-    let center_screen = camera.world_to_screen(center);
-    Affine::rotate_about(
-        f64::from(element.rotation),
-        KurboPoint::new(f64::from(center_screen.x), f64::from(center_screen.y)),
-    )
+    let c = camera.world_to_screen(element.bounds.center());
+    let center = KurboPoint::new(f64::from(c.x), f64::from(c.y));
+    let rotate = Affine::rotate_about(f64::from(element.rotation), center);
+    if !element.diagram.flip_x && !element.diagram.flip_y {
+        return rotate;
+    }
+    let sx = if element.diagram.flip_x { -1. } else { 1. };
+    let sy = if element.diagram.flip_y { -1. } else { 1. };
+    rotate
+        * Affine::translate(center.to_vec2())
+        * Affine::scale_non_uniform(sx, sy)
+        * Affine::translate(-center.to_vec2())
 }
 
 /// World-space AABB of the rotated bounds (for culling and hover).
@@ -940,6 +958,16 @@ fn svg_document(
                 c.y
             ));
         }
+        let reflected = element.diagram.flip_x || element.diagram.flip_y;
+        if reflected {
+            let c = element.bounds.center();
+            let sx = if element.diagram.flip_x { -1 } else { 1 };
+            let sy = if element.diagram.flip_y { -1 } else { 1 };
+            out.push_str(&format!(
+                r#"<g transform="translate({} {}) scale({sx} {sy}) translate({} {})">"#,
+                c.x, c.y, -c.x, -c.y
+            ));
+        }
         match element.kind {
             ElementKind::Rect if element.diagram.form!=Form::Rectangle => {
                 if let Some(path)=svg_polyline_path(&element.diagram.form.polygon(element.bounds)){
@@ -965,7 +993,12 @@ fn svg_document(
                     fill, stroke, stroke_width
                 ));
             }
-            ElementKind::Sticky | ElementKind::Comment => out.push_str(&format!(
+            ElementKind::Sticky => sticky::paint(element,true,|points,color| {
+                if let Some(path)=svg_polyline_path(points) {
+                    out.push_str(&format!(r#"<path d="{path} Z" fill="{}"/>"#,svg_color(color)));
+                }
+            }),
+            ElementKind::Comment => out.push_str(&format!(
                 "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"2\" fill=\"{}\"/>\n",
                 f64::from(element.bounds.min.x),
                 f64::from(element.bounds.min.y),
@@ -1038,6 +1071,9 @@ fn svg_document(
             out.push_str(&format!(
                 r#"<path d="{path}" fill="none" stroke="{color}" stroke-width="{width}"/>"#
             ));
+        }
+        if reflected {
+            out.push_str("</g>");
         }
         for line in svg_text_lines(element)? {
             out.push_str(&line);

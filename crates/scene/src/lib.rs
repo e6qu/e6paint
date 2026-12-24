@@ -1,4 +1,5 @@
 //! Scene model: elements, geometry, camera, spatial index.
+//! Project records track generated geometry and task timings. Shape pivots use local fractions.
 //!
 //! Pure core: no IO, no logging, no threads, no `panic!`. Errors are `Option`/`Result`
 //! values returned to the caller.
@@ -15,6 +16,7 @@ pub mod element;
 pub mod geom;
 pub mod index;
 pub mod paint;
+pub mod project;
 
 pub use camera::{Camera, MAX_ZOOM, MIN_ZOOM};
 pub use demo::{demo_board, torture_board, welcome_board};

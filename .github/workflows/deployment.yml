@@ -97,21 +97,9 @@ jobs:
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             platform: linux-arm64
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            platform: macos-amd64
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            platform: macos-arm64
-          - runner: windows-2025
-            target: x86_64-pc-windows-msvc
-            platform: windows-amd64
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            platform: windows-arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    env:
+    env: &native-env
       CARGO_BUILD_JOBS: "2"
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_PLATFORM: ${{ matrix.platform }}
@@ -119,7 +107,7 @@ jobs:
       E6PAINT_WEB_DIST: ${{ github.workspace }}/release-web
       E6PAINT_RELEASE_TAG: ${{ needs.version.outputs.release-tag }}
       E6PAINT_RELEASE_REVISION: ${{ needs.version.outputs.revision }}
-    steps:
+    steps: &native-steps
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.revision }}
@@ -193,6 +181,30 @@ jobs:
           path: release-assets/
           compression-level: 0
           if-no-files-found: error
+
+  macos-windows-release:
+    needs: [version, web-release]
+    if: needs.version.outputs.release-tag != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-amd64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            platform: windows-amd64
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform: windows-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env: *native-env
+    steps: *native-steps
 
   templates:
     needs: version
@@ -338,7 +350,7 @@ jobs:
       - run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Exercise browser export, projection and tutorials from the release build
+      - name: Exercise exports, projection, tutorials and editing from the release build
         run: |
           chmod +x target/release/e6-relay
           python3 -m http.server 4173 --bind 127.0.0.1 --directory crates/app/dist > target/web.log 2>&1 &
@@ -368,13 +380,21 @@ jobs:
             browser_result=1
           fi
           if ! timeout --kill-after=5s 3m env E6PAINT_RELEASE_E2E=1 \
-            xvfb-run -a npx playwright test e2e/animation.spec.js --grep tutorial; then
+            xvfb-run -a npx playwright test e2e/animation.spec.js e2e/shapes.spec.js e2e/scenes.spec.js \
+              --trace retain-on-failure \
+              --grep 'tutorial|two separate border|record a drawing|managed agile|Mermaid edge|combine shapes on a blank'; then
             browser_result=1
           fi
           if [ "$browser_result" -ne 0 ]; then
             cat target/web.log target/relay.log
             exit "$browser_result"
           fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: editor-browser-traces
+          path: test-results/**/trace.zip
+          retention-days: 3
 
   images:
     needs: [version, templates, web-release, relay-release]
@@ -434,14 +454,13 @@ jobs:
           if-no-files-found: error
 
   server-images:
-    needs: [version, web-release]
+    needs: [version, native-release]
     strategy:
       fail-fast: false
       matrix: *release-platforms
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
-      actions: read
       contents: read
       packages: write
     env:
@@ -454,25 +473,6 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.revision }}
           persist-credentials: false
-      - name: Wait for the verified Linux release archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          deadline=$((SECONDS + 2100))
-          while ((SECONDS < deadline)); do
-            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-              --jq ".jobs[]|select(.name|endswith(\", linux-$RELEASE_ARCH)\"))|.conclusion // \"pending\"")
-            case "$result" in
-              success) exit 0 ;;
-              failure|cancelled|timed_out|skipped)
-                echo "::error::The native Linux $RELEASE_ARCH package did not pass"
-                exit 1
-                ;;
-            esac
-            sleep 15
-          done
-          echo "::error::Timed out waiting for the native Linux $RELEASE_ARCH package"
-          exit 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: native-release-linux-${{ matrix.arch }}
@@ -568,7 +568,7 @@ jobs:
           bash deploy/images/publish-index.sh "$IMAGE_TAG" server-digests/server-digests server
 
   github-release:
-    needs: [version, native-release, publish, publish-server, web-export-browser]
+    needs: [version, native-release, macos-windows-release, publish, publish-server, web-export-browser]
     if: needs.version.outputs.release-tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -299,6 +299,52 @@ fn alignment(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
     }
 }
 
+fn text_colors(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
+    ui.strong("Text color");
+    if let Some(color) = swatches(ui, "Text", e.label_ink(), &PEN_COLORS) {
+        *cmd = HudCommand::Format(TextChange::Color(Some(color)));
+    }
+    if let Some(c) = custom_color(ui, e.label_ink(), false) {
+        *cmd = HudCommand::Format(TextChange::Color(Some(c)));
+    }
+    ui.horizontal(|ui| {
+        if color_button(ui, "White", u32::MAX, false).clicked() {
+            *cmd = HudCommand::Format(TextChange::Color(Some(0xFFFF_FFFF)));
+        }
+        if glyph(
+            ui,
+            Icon::Undo,
+            "Automatic",
+            e.diagram.label_color.is_none(),
+            32.,
+        )
+        .clicked()
+        {
+            *cmd = HudCommand::Format(TextChange::Color(None));
+        }
+    });
+}
+
+fn text_ink(ui: &mut Ui, e: &Element, cmd: &mut HudCommand) {
+    let (hit, r) = paint_button(ui, "Text color");
+    ui.painter().text(
+        r.center() - vec2(0., 2.),
+        egui::Align2::CENTER_CENTER,
+        "A",
+        egui::FontId::proportional(17.),
+        ui.visuals().text_color(),
+    );
+    let line = r.center() + vec2(0., 9.);
+    ui.painter().line_segment(
+        [line - vec2(9., 0.), line + vec2(9., 0.)],
+        Stroke::new(3., rgb(e.label_ink())),
+    );
+    style_popup(&hit).show(|ui| {
+        ui.set_width(244.);
+        text_colors(ui, e, cmd);
+    });
+}
+
 pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
     use e6_scene::Family;
     let t = e.diagram.typography;
@@ -417,24 +463,7 @@ pub fn typography(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool)
             ui.horizontal(|ui| alignment(ui, e, cmd));
         }
         ui.separator();
-        ui.strong("Text color");
-        if let Some(color) = swatches(ui, "Text", e.label_ink(), &PEN_COLORS) {
-            *cmd = HudCommand::Format(TextChange::Color(Some(color)));
-        }
-        if let Some(c) = custom_color(ui, e.label_ink(), false) {
-            *cmd = HudCommand::Format(TextChange::Color(Some(c)));
-        }
-        ui.horizontal(|ui| {
-            if ui.button("White").clicked() {
-                *cmd = HudCommand::Format(TextChange::Color(Some(0xFFFF_FFFF)));
-            }
-            if ui
-                .selectable_label(e.diagram.label_color.is_none(), "Automatic")
-                .clicked()
-            {
-                *cmd = HudCommand::Format(TextChange::Color(None));
-            }
-        });
+        text_colors(ui, e, cmd);
     });
     if !compact {
         step(ui, cmd, 2.);
@@ -834,23 +863,13 @@ pub(super) fn ribbon(
 }
 
 fn paint_button(ui: &mut Ui, label: &str) -> (Response, Rect) {
-    let wide = ui.ctx().content_rect().width() >= 1080.;
-    let (r, hit) = ui.allocate_exact_size(vec2(if wide { 94. } else { 32. }, 32.), Sense::click());
+    let (r, hit) = ui.allocate_exact_size(vec2(32., 32.), Sense::click());
     hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let visuals = ui.style().interact(&hit);
     ui.painter().rect_filled(r, 6., visuals.weak_bg_fill);
     if hit.has_focus() {
         ui.painter()
             .rect_stroke(r, 6., visuals.fg_stroke, egui::StrokeKind::Inside);
-    }
-    if wide {
-        ui.painter().text(
-            r.left_center() + vec2(31., 0.),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(12.),
-            visuals.text_color(),
-        );
     }
     (
         hit.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -861,8 +880,11 @@ fn paint_button(ui: &mut Ui, label: &str) -> (Response, Rect) {
 
 fn color_button(ui: &mut Ui, label: &str, color: u32, line: bool) -> Response {
     let (b, r) = paint_button(ui, label);
-    let p = ui.painter();
-    let edge = ui.visuals().weak_text_color();
+    paint_chip(ui.painter(), ui.visuals().weak_text_color(), r, color, line);
+    b
+}
+
+fn paint_chip(p: &egui::Painter, edge: Color32, r: Rect, color: u32, line: bool) {
     p.circle_stroke(r.center(), 10., Stroke::new(1., edge));
     if color >> 24 == 0 {
         p.line_segment(
@@ -878,32 +900,183 @@ fn color_button(ui: &mut Ui, label: &str, color: u32, line: bool) -> Response {
     } else {
         p.circle_filled(r.center(), 9., rgb(color));
     }
-    b
 }
 
 fn colors(ui: &mut Ui, current: u32, line: bool, clear: bool) -> Option<u32> {
     let label = if line { "Line color" } else { "Fill color" };
     let b = color_button(ui, label, current, line);
-    let mut picked = None;
-    style_popup(&b).show(|ui| {
-        ui.set_width(230.);
-        ui.strong(label);
-        for (name, palette) in [("Sticky", &STICKY_COLORS), ("Ink", &PEN_COLORS)] {
-            if let Some(c) = swatches(ui, name, current, palette) {
-                picked = Some(c);
+    style_popup(&b)
+        .show(|ui| {
+            ui.set_width(190.);
+            color_palette(
+                ui,
+                PaintSample {
+                    first: current,
+                    other: None,
+                },
+                line,
+                clear,
+            )
+        })
+        .and_then(|r| r.inner)
+}
+
+#[derive(Clone, Copy)]
+struct PaintSample {
+    first: u32,
+    other: Option<u32>,
+}
+
+impl PaintSample {
+    fn from_selection(mut colors: impl Iterator<Item = u32>) -> Option<Self> {
+        let first = colors.next()?;
+        Some(Self {
+            first,
+            other: colors.find(|c| *c != first),
+        })
+    }
+
+    fn draw(self, ui: &Ui, r: Rect, line: bool) {
+        if let Some(other) = self.other {
+            let (left, right) = r.split_left_right_at_fraction(0.5);
+            for (color, half) in [(self.first, left), (other, right)] {
+                paint_chip(
+                    &ui.painter().with_clip_rect(half),
+                    ui.visuals().weak_text_color(),
+                    r,
+                    color,
+                    line,
+                );
             }
+        } else {
+            paint_chip(
+                ui.painter(),
+                ui.visuals().weak_text_color(),
+                r,
+                self.first,
+                line,
+            );
         }
-        if let Some(c) = custom_color(ui, current, true) {
+    }
+}
+
+fn color_palette(ui: &mut Ui, current: PaintSample, line: bool, clear: bool) -> Option<u32> {
+    let mut picked = None;
+    for (name, palette) in [("Sticky", &STICKY_COLORS), ("Ink", &PEN_COLORS)] {
+        if let Some(c) = swatches(
+            ui,
+            name,
+            if current.other.is_some() {
+                0
+            } else {
+                current.first
+            },
+            palette,
+        ) {
             picked = Some(c);
         }
-        if ui.button("White").clicked() {
+    }
+    ui.horizontal(|ui| {
+        if color_button(ui, "White", u32::MAX, line).clicked() {
             picked = Some(u32::MAX);
         }
-        if clear && ui.button("No fill").clicked() {
+        if clear && color_button(ui, "No fill", 0, false).clicked() {
             picked = Some(0);
+        }
+        let [a, r, g, b] = current.first.to_be_bytes();
+        let mut rgba = [r, g, b, if a == 0 { 255 } else { a }];
+        if ui
+            .color_edit_button_srgba_unmultiplied(&mut rgba)
+            .on_hover_text("Custom color and opacity")
+            .changed()
+        {
+            let [r, g, b, a] = rgba;
+            picked = Some(u32::from_be_bytes([a, r, g, b]));
         }
     });
     picked
+}
+
+fn selection_palette(
+    ui: &mut Ui,
+    fill: Option<PaintSample>,
+    line: Option<PaintSample>,
+    cmd: &mut HudCommand,
+) {
+    let both = fill.is_some() && line.is_some();
+    let width = if both {
+        64. + ui.spacing().item_spacing.x
+    } else {
+        32.
+    };
+    let (r, hit) = ui.allocate_exact_size(vec2(width, 32.), Sense::click());
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Color"));
+    let visuals = ui.style().interact(&hit);
+    ui.painter().rect_filled(r, 7., visuals.weak_bg_fill);
+    if hit.has_focus() {
+        ui.painter()
+            .rect_stroke(r, 7., visuals.fg_stroke, egui::StrokeKind::Inside);
+    }
+    for (sample, outline, x) in [(fill, false, r.left() + 16.), (line, true, r.right() - 16.)] {
+        if let Some(sample) = sample {
+            sample.draw(
+                ui,
+                Rect::from_center_size(pos2(x, r.center().y), Vec2::splat(21.)),
+                outline,
+            );
+        }
+    }
+    let hit = hit
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Color");
+    let key = hit.id.with("outline");
+    let mut outline = line.is_some()
+        && (fill.is_none()
+            || if hit.clicked() {
+                hit.interact_pointer_pos()
+                    .is_some_and(|p| p.x > r.center().x)
+            } else {
+                ui.data(|data| data.get_temp::<bool>(key) == Some(true))
+            });
+    style_popup(&hit).show(|ui| {
+        ui.set_width(190.);
+        ui.horizontal(|ui| {
+            for (sample, is_line, name) in [(fill, false, "Fill color"), (line, true, "Line color")]
+            {
+                if let Some(sample) = sample {
+                    let b = tile(ui, name, outline == is_line, 36.);
+                    sample.draw(
+                        ui,
+                        Rect::from_center_size(b.rect.center(), Vec2::splat(21.)),
+                        is_line,
+                    );
+                    if b.clicked() {
+                        outline = is_line;
+                    }
+                    if outline == is_line {
+                        ui.painter().hline(
+                            b.rect.x_range(),
+                            b.rect.bottom(),
+                            Stroke::new(2., super::chrome::ACCENT),
+                        );
+                    }
+                }
+            }
+        });
+        ui.separator();
+        if let Some(sample) = if outline { line } else { fill }
+            && let Some(color) = ui
+                .push_id(outline, |ui| color_palette(ui, sample, outline, !outline))
+                .inner
+        {
+            *cmd = if outline {
+                HudCommand::LineColor(color)
+            } else {
+                HudCommand::FillColor(color)
+            };
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(key, outline));
 }
 
 fn fill_style(
@@ -986,6 +1159,9 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
         )
     {
         fill_button(ui, e, cmd);
+        if e.kind == ElementKind::Sticky {
+            text_ink(ui, e, cmd);
+        }
     }
     if shape {
         fill_style(ui, &mut diagram.fill_style, Some(e.id), cmd);
@@ -1111,6 +1287,33 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
     }
     if diagram != before {
         *cmd = HudCommand::Diagram(diagram);
+    }
+}
+
+pub fn selection_colors<'a>(
+    ui: &mut Ui,
+    selected: impl Iterator<Item = &'a Element> + Clone,
+    cmd: &mut HudCommand,
+) {
+    let fill = PaintSample::from_selection(
+        selected
+            .clone()
+            .filter(|e| crate::accepts_fill(e.kind))
+            .map(|e| e.color),
+    );
+    let line = PaintSample::from_selection(
+        selected
+            .clone()
+            .filter(|e| crate::accepts_outline(e.kind))
+            .map(|e| e.stroke_color),
+    );
+    if fill.is_some() || line.is_some() {
+        selection_palette(ui, fill, line, cmd);
+    }
+    if selected.clone().all(|e| e.can_label())
+        && let Some(note) = selected.clone().find(|e| e.kind == ElementKind::Sticky)
+    {
+        text_ink(ui, note, cmd);
     }
 }
 

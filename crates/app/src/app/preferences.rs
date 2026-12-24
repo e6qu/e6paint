@@ -27,7 +27,7 @@ pub(super) fn validate(d: DrawingDefaults) -> Result<(), String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn local() -> Result<web_sys::Storage, String> {
+pub(super) fn local() -> Result<web_sys::Storage, String> {
     web_sys::window()
         .ok_or("Missing browser window")?
         .local_storage()
@@ -157,6 +157,8 @@ impl BoardApi {
                     | H::Format(_)
                     | H::Panel(e6_ui::PanelAction::SetColor(_))
                     | H::Outline(_)
+                    | H::FillColor(_)
+                    | H::LineColor(_)
                     | H::Diagram(_)
             )
         {
@@ -181,6 +183,14 @@ impl BoardApi {
             _ => self.doc.with_elements(|es| {
                 for e in es.iter().filter(|e| self.selection.contains(e.id)) {
                     match command {
+                        H::LineColor(color) if e6_ui::accepts_outline(e.kind) => {
+                            let mut pen = d.pen;
+                            pen.color = color;
+                            remember_stroke(&mut d, e.kind, pen);
+                        }
+                        H::FillColor(color) if e6_ui::accepts_fill(e.kind) => {
+                            remember_fill(&mut d, e.kind, color)
+                        }
                         H::Panel(e6_ui::PanelAction::SetColor(color)) => {
                             remember_fill(&mut d, e.kind, color)
                         }

@@ -202,16 +202,16 @@ test("create from the work area and reopen saved work on a phone", async ({page}
   await open(page);
   const area = () => send(page, { op: "work_area" });
   await send(page, {op:"panel", tab:null});
-  await click(page, 80, 805);
+  await click(page, 35, 805);
   await expect.poll(async () => (await read(page)).panel).toBe("WorkArea");
   await click(page, 1060, 128);
   await expect.poll(async () => (await area()).presentations.length).toBe(1);
-  await click(page, 80, 805);
+  await click(page, 35, 805);
   await click(page, 1160, 128);
   await expect.poll(async () => (await read(page)).authoring.animation_editor?.id).toBe((await area()).animations[0].id);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read(page)).authoring.animation_editor).toBeNull();
-  await click(page, 80, 805);
+  await click(page, 35, 805);
   await click(page, 1240, 128);
   await expect.poll(async () => (await area()).shaders.length).toBe(1);
   const id = (await area()).shaders[0].id;
@@ -222,7 +222,42 @@ test("create from the work area and reopen saved work on a phone", async ({page}
   await waitForFrame(page);
   await click(page, 48, 705);
   await expect.poll(async () => (await read(page)).panel).toBe("WorkArea");
-  await click(page, 298, 243);
-  await click(page, 307, 318);
+  await click(page, 298, 363);
+  await click(page, 307, 480);
   await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
+});
+
+test("create a managed agile board from the work area and reopen its settings", async ({page}) => {
+  await open(page);
+  await send(page, { op: "panel", tab: null });
+  await click(page, 35, 805);
+  await click(page, 1070, 170);
+  await click(page, 330, 630);
+  const projects = async () => (await send(page, { op: "work_area" })).projects;
+  await expect.poll(async () => (await projects()).length).toBe(1);
+  const [{id}] = await projects();
+  const project = () => send(page, { op: "get_project", id });
+  expect((await project()).spec.content.board.cards.length).toBe(3);
+  await click(page, 940, 91);
+  await click(page, 315, 333);
+  await click(page, 330, 670);
+  await expect.poll(async () => (await project()).spec.content.board.cards.length).toBe(4);
+});
+
+test("drag a Mermaid edge and keep the bend through regeneration", async ({page}) => {
+  await open(page);
+  const spec = {name:"Demo", content:{kind:"mermaid",source:"flowchart LR\n A[Request] --> B{Ready?}\n B -->|Yes| C[Ship]"}};
+  const {id,current,original} = await send(page,{op:"project",spec});
+  const edge = Object.keys(current).find(k=>current[k].geometry.points.length);
+  await waitForFrame(page);
+  await page.mouse.move(476, 407);
+  await page.mouse.down();
+  await page.mouse.move(476, 530, {steps: 10});
+  await page.mouse.up();
+  const project = () => send(page,{op:"get_project",id});
+  await expect.poll(async () => (await project()).current[edge].bend?.y).toBeGreaterThan(50);
+  const edited = await project();
+  expect(edited.original).toEqual(original);
+  const after = await send(page,{op:"project",id,spec});
+  expect(after.current[edge].bend).toEqual(edited.current[edge].bend);
 });

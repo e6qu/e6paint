@@ -60,7 +60,7 @@ test("ribbon and rail drags place one object, including a fast drop", async ({ p
   expect((await read(page)).elements).toMatchObject([{ kind: "Rect", bounds: { min: { x: 240, y: 225 } } }]);
   await page.mouse.click(37, 350);
   await expect.poll(async () => (await read(page)).tool).toBe("Rect");
-  await quickDrag(page, 308, 91, 660, 390);
+  await quickDrag(page, 432, 91, 660, 390);
   const result = await read(page);
   expect(result.elements).toHaveLength(2);
   expect(result.elements[1]).toMatchObject({ diagram: { form: "Diamond" }, bounds: { min: { x: 660, y: 390 } } });
@@ -97,9 +97,9 @@ test("restore the outline when saved styles would make a shape invisible", async
   await expect.poll(async () => (await read(page)).tool).toBe("Rect");
   await page.mouse.click(310, 320);
   expect((await read(page)).elements).toHaveLength(0);
-  await page.mouse.click(1040, 92);
+  await page.mouse.click(961, 92);
   await waitForFrame(page);
-  await page.mouse.click(1070, 165);
+  await page.mouse.click(1000, 180);
   await expect.poll(async () => (await read(page)).settings.defaults.borderless).toBe(false);
   await quickDrag(page, 250, 180, 520, 430);
   const state = await read(page);
@@ -125,9 +125,9 @@ test("move, resize and connect in quick succession without picking another tool"
 test("exit repeat mode, size a blank note and edit on double-click", async ({ page }) => {
   await page.keyboard.press("s");
   await waitForFrame(page);
-  await page.mouse.move(1120, 90);
+  await page.mouse.move(996, 90);
   await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(1120, 90);
+  await page.mouse.click(996, 90);
   await expect.poll(async () => (await read(page)).settings.repeat).toBe(true);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read(page)).settings.repeat).toBe(false);
@@ -229,4 +229,70 @@ test("click a selected shape to rotate, then switch back to resize", async ({ pa
     const { min, max } = (await read(page)).elements[0].bounds;
     return max.x - min.x;
   }).toBeCloseTo(260);
+});
+
+test("two separate border clicks, draggable pivot and a third click to resize", async ({ page }) => {
+  const { id } = await send(page, { op: "create", kind: "Rect", fill: 0xff2255aa,
+    bounds: { min: { x: 400, y: 300 }, max: { x: 600, y: 400 } } });
+  await send(page, { op: "select", ids: [] });
+  await waitForFrame(page);
+  await page.mouse.click(602, 350);
+  await expect.poll(async () => (await read(page)).selection).toEqual([id]);
+  await page.waitForTimeout(700);
+  await page.mouse.click(602, 350);
+  await expect.poll(async () => (await read(page)).rotation_owner).toBe(id);
+  await quickDrag(page, 500, 350, 400, 300);
+  const shape = async () => (await read(page)).elements[0];
+  await expect.poll(async () => (await shape()).diagram.pivot).toEqual({ x: 0, y: 0 });
+  await quickDrag(page, 600, 300, 400, 500);
+  await expect.poll(async () => (await shape()).rotation).toBeCloseTo(Math.PI / 2);
+  expect((await shape()).bounds.min.x).toBeCloseTo(250);
+  expect((await shape()).bounds.min.y).toBeCloseTo(350);
+  await page.mouse.click(300, 400);
+  await expect.poll(async () => (await read(page)).rotation_owner).toBeNull();
+});
+
+test("record a drawing with the macro buttons and replay it", async ({ page }) => {
+  await page.mouse.click(133, 805);
+  await page.waitForTimeout(300);
+  await waitForFrame(page);
+  await page.mouse.click(351, 222);
+  const recording = () => send(page, { op: "macro", action: { kind: "read" } });
+  await expect.poll(async () => (await recording()).recording).toBe(true);
+  await page.keyboard.press("s");
+  await quickDrag(page, 400, 300, 600, 400);
+  await page.mouse.click(133, 805);
+  await page.waitForTimeout(300);
+  await expect.poll(async () => (await recording()).recording).toBe(false);
+  expect((await recording()).source).toContain('"bind"');
+  await waitForFrame(page);
+  await page.mouse.click(355, 681);
+  await expect.poll(async () => (await read(page)).elements.length).toBe(2);
+});
+
+test("standalone Merge joins three selected shapes including a paper sticker", async ({ page }) => {
+  const ids = [];
+  for (const [kind, x, fill, text] of [
+    ["Rect", 330, 0xff85c9f6, ""],
+    ["Ellipse", 525, 0xff36ae92, ""],
+    ["Sticky", 720, 0xffffee88, "★"],
+  ]) {
+    const { id } = await send(page, {
+      op: "create", kind, fill, text,
+      bounds: { min: { x, y: 260 }, max: { x: x + 235, y: 495 } },
+    });
+    ids.push(id);
+  }
+  await send(page, { op: "select", ids });
+  await expect.poll(async () => (await read(page)).selection).toEqual(ids);
+  await waitForFrame(page);
+  await page.mouse.click(75, 805, { delay: 50 }); // Merge beside Work area
+  await waitForFrame(page);
+  await page.mouse.click(83, 758, { delay: 50 }); // Union
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  const merged = (await read(page)).elements[0];
+  expect(merged.appearance.compound.operation).toBe("union");
+  expect(merged.appearance.compound.operands[1].appearance.compound.operands[1].stamp.runs.length).toBeGreaterThan(1);
+  await send(page, { op: "toolbar", command: "Undo" });
+  expect((await read(page)).elements.map(e => e.id)).toEqual(ids);
 });

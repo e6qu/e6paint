@@ -13,6 +13,16 @@ pub enum Icon {
     Share,
     Project,
     Repeat,
+    Work,
+    Agent,
+    Macro(bool),
+    Pivot,
+    Rotate(bool),
+    Flip(bool),
+    Combine,
+    Boolean(e6_scene::appearance::BooleanOp),
+    Grid,
+    Alignment(e6_editor::align::AlignMode),
     Group,
     Ungroup,
     Align,
@@ -89,6 +99,125 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Work => {
+            rect(2., 2., 8., 8.);
+            rect(14., 2., 8., 8.);
+            rect(2., 14., 8., 8.);
+            path(&[(14., 18.), (22., 18.)]);
+            path(&[(18., 14.), (18., 22.)]);
+        }
+        Icon::Agent => {
+            path(&[
+                (10., 4.),
+                (13., 11.),
+                (20., 14.),
+                (13., 17.),
+                (10., 24.),
+                (7., 17.),
+                (0., 14.),
+                (7., 11.),
+                (10., 4.),
+            ]);
+            path(&[(19., 1.), (19., 9.)]);
+            path(&[(15., 5.), (23., 5.)]);
+        }
+        Icon::Macro(recording) => {
+            path(&[(6., 3.), (2., 3.), (2., 21.), (6., 21.)]);
+            path(&[(18., 3.), (22., 3.), (22., 21.), (18., 21.)]);
+            if recording {
+                p.rect_filled(Rect::from_min_max(pt(7., 7.), pt(17., 17.)), 2., color);
+            } else {
+                p.circle_filled(pt(12., 12.), 5. * s, Color32::from_rgb(227, 67, 87));
+            }
+        }
+        Icon::Pivot => {
+            circle(12., 12., 7.);
+            path(&[(12., 1.), (12., 23.)]);
+            path(&[(1., 12.), (23., 12.)]);
+        }
+        Icon::Rotate(right) => {
+            let x = |x| if right { x } else { 24. - x };
+            path(&[(x(21.), 4.), (x(21.), 10.), (x(15.), 10.)]);
+            path(&[
+                (x(21.), 10.),
+                (x(18.), 5.),
+                (x(12.), 3.),
+                (x(6.), 5.),
+                (x(3.), 11.),
+                (x(5.), 18.),
+                (x(11.), 21.),
+                (x(17.), 20.),
+                (x(20.), 16.),
+            ]);
+        }
+        Icon::Flip(vertical) => {
+            let at = |x, y| if vertical { pt(y, x) } else { pt(x, y) };
+            for x in [2., 22.] {
+                let edge = if x < 12. { 9. } else { 15. };
+                p.add(Shape::convex_polygon(
+                    vec![at(x, 19.), at(edge, 5.), at(edge, 19.)],
+                    if x < 12. { color } else { Color32::TRANSPARENT },
+                    stroke,
+                ));
+            }
+            for y in [2., 8., 14., 20.] {
+                p.line_segment([at(12., y), at(12., y + 2.)], stroke);
+            }
+        }
+        Icon::Combine => {
+            rect(2., 2., 13., 13.);
+            p.circle_filled(pt(15., 15.), 7. * s, color);
+        }
+        Icon::Boolean(op) => {
+            use e6_scene::appearance::BooleanOp::*;
+            let shade = |x, y, w, h| {
+                p.rect_filled(Rect::from_min_max(pt(x, y), pt(x + w, y + h)), 0., color);
+            };
+            if matches!(op, Union | Exclude | Subtract) {
+                shade(2., 2., 13., 7.);
+                shade(2., 9., 7., 6.);
+            }
+            if matches!(op, Union | Exclude) {
+                shade(15., 9., 7., 13.);
+                shade(9., 15., 6., 7.);
+            }
+            if matches!(op, Union | Intersect) {
+                shade(9., 9., 6., 6.);
+            }
+            rect(2., 2., 13., 13.);
+            rect(9., 9., 13., 13.);
+        }
+        Icon::Grid => {
+            for x in [2., 13.] {
+                for y in [2., 13.] {
+                    rect(x, y, 9., 9.);
+                }
+            }
+        }
+        Icon::Alignment(mode) => {
+            use e6_editor::align::AlignMode::*;
+            let vertical = matches!(mode, Top | CenterV | Bottom | DistributeV);
+            let xy = |x, y| if vertical { pt(y, x) } else { pt(x, y) };
+            let bar = |x, y, w, h| {
+                p.rect_filled(Rect::from_two_pos(xy(x, y), xy(x + w, y + h)), 1., color);
+            };
+            if matches!(mode, DistributeH | DistributeV) {
+                for x in [2., 10., 18.] {
+                    bar(x, 5., 4., 14.);
+                }
+            } else {
+                let t = match mode {
+                    Left | Top => 0.,
+                    Right | Bottom => 1.,
+                    _ => 0.5,
+                };
+                let x = 2. + 20. * t;
+                p.line_segment([xy(x, 2.), xy(x, 22.)], stroke);
+                for (y, width) in [(5., 16.), (14., 10.)] {
+                    bar(x - width * t, y, width, 5.);
+                }
+            }
+        }
         Icon::Triangle => path(&[(12., 3.), (22., 20.), (2., 20.), (12., 3.)]),
         Icon::Tutorial => {
             path(&[(1., 9.), (12., 4.), (23., 9.), (12., 14.), (1., 9.)]);

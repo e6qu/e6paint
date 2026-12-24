@@ -67,6 +67,8 @@ pub struct GestureState {
     pub drag: Option<Drag>,
     pub resize: Option<ResizeGesture>,
     pub rotate: Option<ElementId>,
+    pub multi_rotation: Option<SelectionRotation>,
+    pub pivot_drag: Option<(ElementId, Point)>,
     pub marquee: Option<Marquee>,
     pub draft: Option<Draft>,
     /// Raw press for placement, or the last unsnapped sample for a selection drag.
@@ -75,6 +77,33 @@ pub struct GestureState {
     pub guides_x: Vec<f32>,
     /// World y positions of the active horizontal alignment guides.
     pub guides_y: Vec<f32>,
+}
+
+/// A temporary shared pivot belongs to exactly one set of members. Saved
+/// per-shape pivots stay in their own local coordinate systems.
+#[derive(Clone, Debug)]
+pub struct SelectionRotation {
+    pub members: Selection,
+    pub pivot: Point,
+    pub angle: f32,
+}
+
+impl GestureState {
+    pub fn rotation_owner(&self, selection: &Selection) -> Option<ElementId> {
+        self.rotate.filter(|id| {
+            selection.contains(*id)
+                && match &self.multi_rotation {
+                    Some(m) => m.members.iter().eq(selection.iter()),
+                    None => selection.len() == 1,
+                }
+        })
+    }
+
+    pub fn end_rotation(&mut self) {
+        self.rotate = None;
+        self.multi_rotation = None;
+        self.pivot_drag = None;
+    }
 }
 
 /// An element move in progress.
@@ -135,6 +164,13 @@ pub enum Draft {
 /// A pure mutation the shell applies to the document or selection.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    SetPivot {
+        id: ElementId,
+        pivot: Point,
+    },
+    RotateSelection {
+        delta: f32,
+    },
     SetRotation {
         id: ElementId,
         angle: f32,
@@ -209,11 +245,8 @@ pub fn step(
     if matches!(state.draft, Some(Draft::Connector { .. })) {
         return crate::connection::step(state, elements, view, event);
     }
-    if state
-        .rotate
-        .is_some_and(|id| selection.len() != 1 || !selection.contains(id))
-    {
-        state.rotate = None;
+    if state.rotation_owner(selection).is_none() {
+        state.end_rotation();
     }
     if state.tool == Tool::Select
         && state.rotate.is_none()
@@ -240,15 +273,25 @@ pub fn step(
 pub fn cancel(state: &mut GestureState) -> Vec<Command> {
     state.press = None;
     state.rotate = None;
+    state.multi_rotation = None;
     state.guides_x.clear();
     state.guides_y.clear();
-    if state.drag.take().is_some() || state.resize.take().is_some() {
+    if state.pivot_drag.take().is_some() {
+        vec![Command::Commit]
+    } else if state.drag.take().is_some() || state.resize.take().is_some() {
         vec![Command::ReattachSelectionToFrames, Command::Commit]
     } else if state.draft.take().is_some() || state.marquee.take().is_some() {
         Vec::new()
     } else {
         vec![Command::ClearSelection]
     }
+}
+
+fn segment_distance(p: Point, a: Point, b: Point) -> f32 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).max(f32::EPSILON))
+        .clamp(0., 1.);
+    (p.x - a.x - dx * t).hypot(p.y - a.y - dy * t)
 }
 
 /// A line can have zero height or width. Its bounding box alone is neither a
@@ -282,14 +325,9 @@ pub fn topmost_at_zoom(elements: &[Element], world: Point, zoom: f32) -> Option<
                         return true;
                     }
                 }
-                e.path().windows(2).any(|segment| {
-                    let (a, b) = (segment[0], segment[1]);
-                    let (dx, dy) = (b.x - a.x, b.y - a.y);
-                    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy)
-                        / (dx * dx + dy * dy).max(f32::EPSILON))
-                    .clamp(0.0, 1.0);
-                    (p.x - a.x - dx * t).hypot(p.y - a.y - dy * t) <= tolerance
-                })
+                e.path()
+                    .windows(2)
+                    .any(|s| segment_distance(p, s[0], s[1]) <= tolerance)
             }
             ElementKind::Rect if e.diagram.form != e6_scene::Form::Rectangle => {
                 let polygon = e.diagram.form.polygon(e.bounds);
@@ -420,11 +458,56 @@ fn snapped_delta(
 }
 
 fn toggle_rotation(state: &mut GestureState, e: &Element) {
+    state.multi_rotation = None;
     state.rotate = (state.rotate != Some(e.id)).then_some(e.id);
 }
 
 fn rotatable(e: &Element) -> bool {
-    matches!(e.kind, ElementKind::Rect | ElementKind::Ellipse) && e.group.is_none()
+    matches!(
+        e.kind,
+        ElementKind::Rect | ElementKind::Ellipse | ElementKind::Sticky | ElementKind::Image
+    ) && e.group.is_none()
+}
+
+/// A painted edge straddles the geometry. Only clicks get this extra reach,
+/// so erasing, dragging and connector attachment keep their exact targets.
+fn click_target<'a>(
+    elements: &'a [Element],
+    selection: &Selection,
+    at: Point,
+    zoom: f32,
+) -> Option<&'a Element> {
+    let hit = topmost_at_zoom(elements, at, zoom);
+    if hit.is_some_and(|e| e.kind != ElementKind::Frame) {
+        return hit;
+    }
+    let slop = CLICK_SLOP_PX / zoom.max(0.01);
+    elements
+        .iter()
+        .rev()
+        .find(|e| {
+            if e.locked || !e.visible_on_canvas() || (!rotatable(e) && e.group.is_none()) {
+                return false;
+            }
+            let p = e.to_local(at);
+            let b = e.bounds;
+            let distance = (p.x - b.center().x).abs() - b.size().width * 0.5;
+            let vertical = (p.y - b.center().y).abs() - b.size().height * 0.5;
+            let edge = distance.max(vertical);
+            if selection.len() == 1 && selection.contains(e.id) && edge.abs() <= slop {
+                return true;
+            }
+            let reach = slop + e.stroke_width * 0.5;
+            if edge > reach || e.is_compound() {
+                return false;
+            }
+            let points = e.diagram.form.polygon(b);
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .any(|(a, b)| segment_distance(p, *a, *b) <= reach)
+        })
+        .or(hit)
 }
 
 fn angle(center: Point, at: Point) -> f32 {
@@ -438,27 +521,112 @@ fn select_step(
     view: View,
     event: PointerEvent,
 ) -> Vec<Command> {
-    let mut commands = Vec::new();
-    match event {
-        PointerEvent::DoubleClick { at } => match topmost_at_zoom(elements, at, view.zoom) {
-            Some(element) if rotatable(element) && !view.shift => {
-                toggle_rotation(state, element);
-                commands.push(Command::Select(vec![element.id]));
-            }
-            Some(element) if element.can_label() => {
-                commands.push(Command::Select(vec![element.id]));
-                commands.push(Command::BeginEditing(element.id));
-            }
-            None => {
-                state.tool = Tool::Sticky;
-                return place_step(state, elements, view, event);
-            }
-            Some(element) => {
-                if !selection.contains(element.id) {
-                    commands.push(Command::Select(vec![element.id]));
+    if let Some((id, offset)) = state.pivot_drag {
+        if let PointerEvent::Move { at } | PointerEvent::Release { at } = event {
+            let mut edits = Vec::new();
+            if let Some(m) = &mut state.multi_rotation {
+                m.pivot = Point::new(at.x - offset.x, at.y - offset.y);
+            } else if state.rotate == Some(id)
+                && let Some(e) = elements
+                    .iter()
+                    .find(|e| e.id == id && !e.locked && !e.hidden && rotatable(e))
+            {
+                let p = e.to_local(Point::new(at.x - offset.x, at.y - offset.y));
+                let size = e.bounds.size();
+                if size.is_positive() {
+                    edits.push(Command::SetPivot {
+                        id,
+                        pivot: Point::new(
+                            (p.x - e.bounds.min.x) / size.width,
+                            (p.y - e.bounds.min.y) / size.height,
+                        ),
+                    });
                 }
             }
-        },
+            if matches!(event, PointerEvent::Release { .. }) {
+                state.pivot_drag = None;
+                edits.push(Command::Commit);
+            }
+            return edits;
+        }
+        state.pivot_drag = None;
+    }
+    if let PointerEvent::Press { at } = event
+        && let Some(id) = state.rotate
+        && let Some(p) = state.multi_rotation.as_ref().map(|m| m.pivot).or_else(|| {
+            elements
+                .iter()
+                .find(|e| e.id == id && !e.locked && !e.hidden && rotatable(e))
+                .map(Element::rotation_center)
+        })
+    {
+        let offset = Point::new(at.x - p.x, at.y - p.y);
+        if offset.x.hypot(offset.y) * view.zoom <= 9. {
+            state.pivot_drag = Some((id, offset));
+            return Vec::new();
+        }
+    }
+    if let PointerEvent::DoubleClick { at } | PointerEvent::Release { at } = event
+        && !view.shift
+        && selection.len() > 1
+        && state.press.is_none()
+        && state.drag.is_none()
+        && state.resize.is_none()
+        && state.marquee.is_none()
+    {
+        let members = elements.iter().filter(|e| selection.contains(e.id));
+        if members.clone().all(|e| !e.locked && !e.hidden)
+            && let Some(frame) = resize::ResizeFrame::from_members(members)
+            && (frame
+                .handle_at(at, CLICK_SLOP_PX / view.zoom.max(0.01))
+                .is_some()
+                || click_target(elements, selection, at, view.zoom)
+                    .is_some_and(|e| selection.contains(e.id)))
+        {
+            if state.multi_rotation.is_some() {
+                state.end_rotation();
+            } else {
+                state.rotate = selection.iter().next();
+                state.multi_rotation = Some(SelectionRotation {
+                    members: selection.clone(),
+                    pivot: frame.bounds.center(),
+                    angle: 0.,
+                });
+            }
+            return Vec::new();
+        }
+    }
+    let mut commands = Vec::new();
+    match event {
+        PointerEvent::DoubleClick { at } => {
+            match click_target(elements, selection, at, view.zoom) {
+                Some(element) if view.shift => {
+                    state.end_rotation();
+                    commands.push(Command::ToggleSelect(element.id));
+                }
+                Some(element) if element.group.is_some() => {
+                    state.end_rotation();
+                    commands.push(Command::Select(group_members(elements, element.id)));
+                }
+                Some(element) if rotatable(element) && element.kind != ElementKind::Sticky => {
+                    toggle_rotation(state, element);
+                    commands.push(Command::Select(vec![element.id]));
+                }
+                Some(element) if element.can_label() => {
+                    commands.push(Command::Select(vec![element.id]));
+                    commands.push(Command::BeginEditing(element.id));
+                }
+                None => {
+                    state.tool = Tool::Sticky;
+                    return place_step(state, elements, view, event);
+                }
+                Some(element) => {
+                    if !selection.contains(element.id) {
+                        commands.push(Command::Select(vec![element.id]));
+                    }
+                }
+            }
+        }
         PointerEvent::Press { at } => {
             commands.extend(select_press(state, elements, selection, view, at));
             state.press = Some(at);
@@ -469,10 +637,10 @@ fn select_step(
             }
             if let Some(resize) = state.resize.as_ref() {
                 if let Some(start) = resize.start_angle {
-                    let center = resize.original.center();
+                    let center = resize.anchor;
                     if at != center
                         && let Some((id, _)) = resize.members.first()
-                        && selection.len() == 1
+                        && state.rotation_owner(selection).is_some()
                         && selection.contains(*id)
                         && elements
                             .iter()
@@ -483,10 +651,16 @@ fn select_step(
                             let step = 15_f32.to_radians();
                             rotation = (rotation / step).round() * step;
                         }
-                        commands.push(Command::SetRotation {
-                            id: *id,
-                            angle: rotation,
-                        });
+                        if let Some(m) = &state.multi_rotation {
+                            commands.push(Command::RotateSelection {
+                                delta: rotation - m.angle,
+                            });
+                        } else {
+                            commands.push(Command::SetRotation {
+                                id: *id,
+                                angle: rotation,
+                            });
+                        }
                     }
                     return commands;
                 }
@@ -595,7 +769,7 @@ fn select_step(
             // A stationary click arrives as a bare release (egui reports
             // clicked, never drag_started): select what is under the pointer.
             if state.drag.is_none() && state.resize.is_none() && state.marquee.is_none() {
-                match topmost_at_zoom(elements, at, view.zoom) {
+                match click_target(elements, selection, at, view.zoom) {
                     Some(e)
                         if !view.shift
                             && rotatable(e)
@@ -605,7 +779,7 @@ fn select_step(
                         toggle_rotation(state, e)
                     }
                     Some(element) => {
-                        state.rotate = None;
+                        state.end_rotation();
                         if view.shift {
                             commands.push(Command::ToggleSelect(element.id));
                         } else {
@@ -613,7 +787,7 @@ fn select_step(
                         }
                     }
                     None => {
-                        state.rotate = None;
+                        state.end_rotation();
                         commands.push(Command::ClearSelection);
                     }
                 }
@@ -659,13 +833,23 @@ fn select_press(
         && let Some(handle) = frame.handle_at(at, GRAB_PX / view.zoom)
     {
         let handle_point = frame.to_world(resize::handle_point(handle, frame.bounds));
+        let pivot = state.multi_rotation.as_ref().map(|m| m.pivot).or_else(|| {
+            state
+                .rotate
+                .and_then(|id| members.clone().find(|e| e.id == id))
+                .map(Element::rotation_center)
+        });
         state.resize = Some(ResizeGesture {
             handle,
-            start_angle: state.rotate.map(|_| angle(frame.bounds.center(), at)),
+            start_angle: pivot.map(|p| angle(p, at)),
             original: frame.bounds,
             uniform: frame.uniform,
-            rotation: frame.rotation,
-            anchor: frame.to_world(resize::anchor_point(handle, frame.bounds)),
+            rotation: state
+                .multi_rotation
+                .as_ref()
+                .map_or(frame.rotation, |m| m.angle),
+            anchor: pivot
+                .unwrap_or_else(|| frame.to_world(resize::anchor_point(handle, frame.bounds))),
             grab_offset: Point::new(at.x - handle_point.x, at.y - handle_point.y),
             members: members.map(|e| (e.id, ResizeOrigin::from(e))).collect(),
         });

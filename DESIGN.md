@@ -76,6 +76,7 @@ A private MCP process owns its board. [Board hosts and connection modes](API.md#
 | [collab](crates/collab/src/lib.rs) | Core | Presence, throttling, room links and transport interface |
 | [ui](crates/ui/src/lib.rs) | Shell | egui controls, panels, overlays and dialogs |
 | [app](crates/app/src) | Shell | Board API, web and native hosts, presentation, persistence, CLI and MCP |
+| [diagrams](crates/diagrams) | Shell | Source diagram parsing and projection into scene records, loaded on demand on the web |
 | [render-worker](crates/render-worker) | Shell | WebAssembly worker for browser PNG export |
 | [relay](crates/relay/src/lib.rs) | Shell | Room access, WebSocket messages, durable update journal and checkpoints |
 | [server](crates/server/src/main.rs) | Shell | Embedded website, authenticated automation, SQLite automation snapshots and relay wiring |
@@ -341,7 +342,14 @@ Editable Boolean geometry and saved fill and outline shader stacks live in an op
 shape appearance record. A binary tree stores each operand's affine transform,
 form and paint in its parent's coordinates. Union, intersection, subtraction
 and symmetric difference share a geometry predicate for picking and sampling.
-Each operand retains its fill style and outline on surviving regions. The
+Multi-selection builds balanced subtrees in layer order, except that
+subtraction uses the bottom shape and a union of cutters. Non-analytic
+operands use a bounded run-length sample of local RGBA paint. Picking,
+connection ports and shader sampling read the same alpha mask. Shapes
+reflect in local coordinates before rotation. Shared gestures transform
+each center or absolute path about a single world pivot, preflight the
+batch and resolve links once. Individual pivots remain local.
+Each vector operand retains its fill style and outline on surviving regions. The
 compound may apply another stack to the combined paint and place its outline
 along the resulting boundary. Moving an operand past the sampling domain
 rebases the tree into expanded bounds while preserving its world placement.
@@ -439,7 +447,12 @@ live editor controls. The workshops embed runnable examples, syntax and suggeste
 [TUTORIAL.md](TUTORIAL.md). A separate local controller owns an initially empty
 document, camera, playhead and per-lesson drafts. The editor identifies
 the elements needed for each lesson, remaps both examples and edits to
-learner artwork and checks motion, events and language constructs. The host
+learner artwork and checks motion, events and language constructs.
+Shader lessons pair each expression with a numbered explanation. The gallery
+samples the suggested edits through the timeline renderer. Goal checks follow
+dependencies from compiled expressions to the returned color channels.
+The pixel inspector reads the same sampled texture before camera projection.
+The host
 only offers to load a starting example into an empty draft. The host uses
 the same document operations, compiler, validation, playback and renderer
 as a presentation. Only an explicit Keep command copies a checked scene
@@ -483,6 +496,21 @@ errors. Mermaid and DOT importers translate supported constructs into mol.
 Expansion uses layout output to create board elements and records their
 provenance for reapplication. [Animation scripts](ANIMATION.md) use a separate
 compiler and operate on existing objects.
+
+Managed projects use a frame with a single `project` register for the source,
+generated coordinates and schedule. Ordinary child elements carry frame-scoped
+`part:` provenance. Regeneration matches those keys and reapplies manual offsets
+relative to the old layout. Moving a bound connector sets its midpoint offset.
+Agile counts and membership derive from live card geometry. A separate
+WebAssembly module loads the diagram engine on demand. Native and browser
+clients consume the same drawing records. The engine uses Oxmaid for Mermaid
+parsing and chart rendering and roxmltree for BPMN XML. The process projection
+is a visual editor with partial BPMN notation coverage.
+
+The shell records a subset of typed board operations as editable JSON Lines.
+Replay resolves newly allocated IDs in creation order, checks commands on a
+private snapshot and applies them through the board API. Local macro libraries
+are device preferences. Recording state stays outside the replicated document.
 
 ## 8. Rendering backends
 

@@ -3,6 +3,12 @@
 [All tutorials](https://e6qu.github.io/e6paint/#demo/tutorial) · [First animation lesson](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Shader workshop](https://e6qu.github.io/e6paint/#demo/lesson/19) · [Animation reference](ANIMATION.md#reference)
 
 Choose **Tutorial**, then **Animations** or **Shaders**.
+For shaders, choose a picture to run a lesson on a practice rectangle, or
+choose **Draw my own**. Read the three steps beside the preview. Type the
+suggested change or choose **Insert edit**, then **Run shader** to check it.
+Choose **All shaders** to return to the six examples.
+
+For animations, follow the steps below.
 Start with a blank practice canvas. Build a scene,
 run an example and change one instruction at a time. Use the lesson menu to
 return to a draft or skip ahead. Sharing a lesson link shares its number only.
@@ -51,6 +57,9 @@ and paths. The lesson checks the result of your script.
 | Generating motion | [Reuse a number](https://e6qu.github.io/e6paint/#demo/lesson/12) |
 | Camera effects and linked scenes | [Skew the view](https://e6qu.github.io/e6paint/#demo/lesson/15) |
 | Canvas editing | [Change a key by dragging](https://e6qu.github.io/e6paint/#demo/lesson/18) |
+| Shader color | [Animate a color](https://e6qu.github.io/e6paint/#demo/lesson/19) · [Blend a sunset](https://e6qu.github.io/e6paint/#demo/lesson/20) |
+| Light and opacity | [Light a lantern](https://e6qu.github.io/e6paint/#demo/lesson/21) · [Cut a window](https://e6qu.github.io/e6paint/#demo/lesson/22) |
+| Patterns | [Move a wave](https://e6qu.github.io/e6paint/#demo/lesson/23) · [Paint clouds](https://e6qu.github.io/e6paint/#demo/lesson/24) |
 
 Press **Ctrl/Cmd + Enter** to run a draft. Outside the editor, Space pauses
 or resumes playback and the arrow keys change lessons. Drag the time slider
@@ -506,11 +515,142 @@ position id=@circle1 ms=1500 x=0.125 y=-0.2
 
 ## Shader workshop
 
-### Paint with a fragment shader
+### Animate a color
 
-A shader computes a color for every point inside your shape. Build a frame and an unlabelled rectangle or ellipse. Then use the shape’s reference to paint it during playback.
+A shader is a tiny program that picks a color for each pixel inside a shape. Start with a rectangle and change its blue channel over four seconds.
+
+**Steps**
+
+1. `vec3` returns red, green and blue in that order. Each goes from 0 to 1.
+2. `uv.x` rises from left to right. It controls red here. Green follows uv.y from bottom to top.
+3. `progress` runs from 0 to 1 over the shader interval. Use it for blue to change the whole image over time.
 
 **Syntax** `shader id=@shape start=0 end=4000` / `return vec3(red, green, blue);` / `end`
+
+```text
+frame id=@frame1
+loop mode=repeat
+shader id=@circle1 start=0 end=4000
+float blue = 0.3;
+return vec3(uv.x, uv.y, blue);
+end
+```
+
+**Your turn** Replace the fixed blue value with progress. Run the shader and drag the time slider.
+
+**Replace line 4**
+
+```text
+float blue = progress;
+```
+
+**Watch** Scrub from 0 to 3 seconds. The bottom left changes from black to blue. The red and green gradients stay in place.
+
+### Blend a sunset
+
+Turn a left-to-right blend into a sky with a warm horizon and a violet top.
+
+**Steps**
+
+1. `float t` names a number. The same number can steer several color channels.
+2. `mix(a, b, t)` gives a at 0, b at 1 and an equal blend at 0.5.
+3. `uv.y` is 0 at the bottom and 1 at the top. Use it instead of uv.x to rotate the blend.
+
+**Syntax** `mix(start, finish, amount)`
+
+```text
+frame id=@frame1
+shader id=@circle1 start=0 end=4000
+float t = uv.x;
+float red = mix(1.0, 0.24, t);
+float blue = mix(0.12, 0.9, t);
+return vec3(red, 0.25, blue);
+end
+```
+
+**Your turn** Blend vertically with uv.y. Look for an orange lower edge.
+
+**Replace line 3**
+
+```text
+float t = uv.y;
+```
+
+**Watch** The top and bottom now differ in color. Try 1.0 - uv.y to put the warm color at the top.
+
+### Light a lantern
+
+Turn a bright stripe into a soft pool of light by measuring distance from the center.
+
+**Steps**
+
+1. `p.x` is zero on the center line. abs removes the sign so the left and right sides match.
+2. `length(p.x, p.y)` measures distance in both directions. The center is zero and circles stay round on a wide shape.
+3. `smoothstep` softens the transition between two distances. Subtract it from 1 to make the center bright.
+
+**Syntax** `length(x, y)` / `smoothstep(inner, outer, distance)`
+
+```text
+frame id=@frame1
+shader id=@circle1 start=0 end=4000
+float d = abs(p.x);
+float glow = 1.0 - smoothstep(0.1, 0.95, d);
+return vec3(0.1 + 0.9 * glow, 0.8 * glow, 0.24);
+end
+```
+
+**Your turn** Use length with both coordinates to make the light round.
+
+**Replace line 3**
+
+```text
+float d = length(p.x, p.y);
+```
+
+**Watch** The bright stripe becomes a disk. Lower 0.95 to shrink its halo or increase 0.1 to widen the bright core.
+
+### Cut a window
+
+Let the background show through the center of a shape. Its outline stays in place.
+
+**Steps**
+
+1. `vec4` adds a fourth value called alpha. Zero is transparent and one is opaque.
+2. `d` measures distance from the center. Use it to decide which pixels to hide.
+3. `smoothstep(0.42, 0.48, d)` returns 0 inside the hole and 1 outside it. The small gap softens the rim.
+
+**Syntax** `return vec4(red, green, blue, alpha);`
+
+```text
+frame id=@frame1
+shader id=@circle1 start=0 end=4000
+float d = length(p.x, p.y);
+float alpha = 1.0;
+return vec4(0.12, 0.86, 0.74, alpha);
+end
+```
+
+**Your turn** Make alpha depend on distance. Cut out the middle with a soft edge.
+
+**Replace line 4**
+
+```text
+float alpha = smoothstep(0.42, 0.48, d);
+```
+
+**Watch** The frame shows through the center. Change the second number to 0.9 to see a softer edge.
+
+### Move a wave
+
+Slide a repeating pattern across the surface while its shape stays still.
+
+**Steps**
+
+1. `sin` repeats between -1 and 1. Multiplying p.x by 12 repeats the wave across the shape.
+2. `0.5 + 0.5 * sin` brings that range into 0 to 1. Red rises as blue falls.
+3. `2.0 * pi` is one full cycle. Subtract a fraction of that cycle using progress to move the bands to the right.
+
+**Syntax** `sin(position - 2.0 * pi * progress)`
 
 ```text
 frame id=@frame1
@@ -521,7 +661,7 @@ return vec3(wave, uv.y, 1.0 - wave);
 end
 ```
 
-**Your turn** Make the bands move by subtracting a phase that depends on progress. Then try doubling the number of bands or changing the green channel.
+**Your turn** Move the bands by subtracting a phase that depends on progress inside sin.
 
 **Replace line 4**
 
@@ -529,4 +669,37 @@ end
 float wave = 0.5 + 0.5 * sin(12.0 * p.x - 2.0 * pi * progress);
 ```
 
-**Watch** Scrub the same moment before and after the edit. The preview runs your current draft, and the surface keeps its shape. Use Keep on board to save the scene. For permanent and composable fills, select a board shape and open Arrange → Fill shaders.
+**Watch** Follow one red stripe for a second. Change the minus to a plus to reverse its direction. Double 12 to fit twice as many bands.
+
+### Paint clouds
+
+Give a smooth blue sky the uneven edges and fine detail of clouds.
+
+**Steps**
+
+1. `noise(x, y)` samples a field of numbers. Nearby pixels have similar values.
+2. `fbm(x, y)` combines several scales of noise. Large patches gain smaller details.
+3. `smoothstep` turns the field into cloud cover. The mix calls use it to blend blue sky with white.
+
+**Syntax** `fbm(x, y)` / `noise(x, y)`
+
+```text
+frame id=@frame1
+shader id=@circle1 start=0 end=4000
+float mist = uv.y;
+float cloud = smoothstep(0.35, 0.72, mist);
+float red = mix(0.08, 1.0, cloud);
+float green = mix(0.38, 1.0, cloud);
+return vec3(red, green, 0.98);
+end
+```
+
+**Your turn** Sample noise or fbm with both coordinates to break up the straight horizon.
+
+**Replace line 3**
+
+```text
+float mist = fbm(3.0 * p.x, 3.0 * p.y);
+```
+
+**Watch** Change both 3s to 6 for smaller clouds. Choose Keep on board to copy your scene, or open Fill style on a board shape to build a stack of shaders.

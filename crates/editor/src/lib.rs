@@ -1,10 +1,12 @@
 //! Tools, selection, and the pointer-gesture reducer.
+//! Grouped members share one layout cell. Border clicks toggle the movable pivot controls.
 //!
 //! [`gesture`] is the pure interaction state machine: pointer events in,
 //! board commands out. The shell adapts egui input to events and applies the
 //! commands to the document.
 //! Selected shapes switch between scaling and rotation on a stationary click.
 //! The animation sampler evaluates gradient and custom shaders on fills and lines.
+//! [Tutorials](tutorial) use the same timeline and shader programs for previews and goal checks.
 
 pub mod align;
 pub mod animation;

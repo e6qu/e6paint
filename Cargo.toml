@@ -13,6 +13,7 @@ members = [
     "crates/relay",
     "crates/release-info",
     "crates/render-worker",
+    "crates/diagrams",
     "crates/server",
 ]
 
@@ -30,6 +31,9 @@ criterion = "0.8"
 # Internal crates, DAG order (DESIGN §4): scene <- {doc, dsl, layout, render, editor, collab} <- {ui} <- app
 e6-scene = { path = "crates/scene" }
 e6-doc = { path = "crates/doc" }
+e6-diagrams = { path = "crates/diagrams" }
+oxmaid = { version = "=0.7.0", default-features = false }
+roxmltree = "=0.21.1"
 e6-dsl = { path = "crates/dsl" }
 e6-layout = { path = "crates/layout" }
 e6-render = { path = "crates/render" }
@@ -86,6 +90,7 @@ zip = { version = "=9.9.0", default-features = false }
 base64 = "0.22.1"
 epaint_default_fonts = "=0.38.0"
 ttf-parser = "=0.25.1"
+ab_glyph_rasterizer = "=0.1.10"
 unicode-segmentation = "=1.13.3"
 
 log = "0.4"
@@ -134,13 +139,13 @@ todo = "deny"
 
 # Keep the release web client within the Pages transfer budget.
 [profile.release.package.e6-app]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.e6-ui]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.e6-editor]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.egui]
 opt-level = "z"
@@ -164,4 +169,16 @@ opt-level = "z"
 opt-level = "z"
 
 [profile.release.package.loro-internal]
-opt-level = "s"
+opt-level = "z"
+
+[profile.release.package.e6-scene]
+opt-level = "z"
+
+[profile.release.package.e6-dsl]
+opt-level = "z"
+
+[profile.release.package.e6-doc]
+opt-level = "z"
+
+[profile.release.package.oxmaid]
+opt-level = "z"

@@ -165,11 +165,8 @@ pub(super) fn glyph(ui: &mut Ui, icon: Icon, label: &str, active: bool, side: f3
     glyph_with_sense(ui, icon, label, active, side, Sense::click())
 }
 
-fn trash_button(ui: &mut Ui, side: f32, labelled: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(if labelled { 72. } else { side }, side),
-        Sense::click(),
-    );
+fn trash_button(ui: &mut Ui, side: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, "Trash · Clear local data…")
     });
@@ -197,15 +194,6 @@ fn trash_button(ui: &mut Ui, side: f32, labelled: bool) -> Response {
         Icon::Trash,
         ink,
     );
-    if labelled {
-        painter.text(
-            rect.left_center() + vec2(side - 2., 0.),
-            Align2::LEFT_CENTER,
-            "Trash",
-            egui::FontId::proportional(13.),
-            ink,
-        );
-    }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Trash · Clear local data…")
@@ -253,6 +241,50 @@ fn glyph_with_sense(
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label)
+}
+
+pub(super) fn merge_button(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
+    let selected = view
+        .elements
+        .iter()
+        .filter(|e| view.selection.contains(e.id));
+    let reason = if view.selection.len() < 2 {
+        Some("Select two or more shapes or stickers")
+    } else if selected.clone().any(|e| e.group.is_some()) {
+        Some("Ungroup first to merge separate shapes")
+    } else if selected.clone().any(|e| e.locked || e.hidden) {
+        Some("Unlock and show all selected shapes")
+    } else if selected.clone().any(|e| e.kind == ElementKind::Frame) {
+        Some("Select shapes inside the frame")
+    } else {
+        None
+    };
+    let button = glyph(
+        ui,
+        Icon::Combine,
+        "Merge / Combine shapes",
+        reason.is_none(),
+        34.,
+    );
+    if let Some(reason) = reason {
+        let button = button.on_hover_text(reason);
+        egui::Popup::menu(&button).show(|ui| {
+            ui.label(reason);
+        });
+        return;
+    }
+    egui::Popup::menu(&button)
+        .frame(surface(ui.ctx(), 6))
+        .show(|ui| {
+            ui.horizontal(|ui| {
+                for (operation, title) in e6_scene::appearance::BooleanOp::ALL {
+                    if glyph(ui, Icon::Boolean(operation), title, false, 40.).clicked() {
+                        *cmd = HudCommand::CombineShapes(operation);
+                        ui.close();
+                    }
+                }
+            });
+        });
 }
 
 fn item(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> bool {
@@ -370,6 +402,8 @@ pub struct Controls {
 
 #[derive(Default)]
 pub struct Chrome {
+    pub macros: crate::macros::Editor,
+    pub project: Option<crate::projects::Editor>,
     pub projecting: bool,
     pub system_reduced_motion: bool,
     help_seen: bool,
@@ -392,6 +426,7 @@ pub struct Chrome {
     pub code: CodePanelState,
     renaming: bool,
     confirm_reset: Option<HudCommand>,
+    grid: Option<crate::grid::Editor>,
     pub search: String,
     pub focus_search: bool,
     pub template_search: String,
@@ -430,7 +465,7 @@ pub struct BoardView<'a> {
     pub elements: &'a [Element],
     pub selection: &'a e6_editor::Selection,
     pub selection_rect: Option<Rect>,
-    pub rotation_owner: Option<ElementId>,
+    pub rotation_angle: Option<f32>,
     pub people: &'a [PersonView],
     pub local_name: &'a str,
     pub role: &'a str,
@@ -482,9 +517,12 @@ impl Chrome {
     }
 
     pub fn keyboard_busy(&self) -> bool {
-        self.renaming
+        self.macros.open
+            || self.project.is_some()
+            || self.renaming
             || (self.panel == Some(DrawerTab::Presentations) && self.navigator.rename.is_some())
             || self.confirm_reset.is_some()
+            || self.grid.is_some()
             || self.people_open
             || self.panel == Some(DrawerTab::Library)
             || self.button_editor.is_some()
@@ -803,7 +841,7 @@ impl Chrome {
                         self.toggle(DrawerTab::Scenes);
                     }
                     if !view.in_room && !view.temporary_demo && !view.read_only {
-                        let trash = trash_button(ui, side, size.x >= 1120.);
+                        let trash = trash_button(ui, side);
                         self.tour_mark(view, TourTarget::Trash, trash.rect);
                         if trash.clicked() {
                             self.confirm_reset = Some(HudCommand::ClearLocal);
@@ -967,7 +1005,13 @@ impl Chrome {
                 },
             );
         }
-        self.work_button(ctx, view);
+        self.work_button(ctx, view, &mut cmd);
+        self.macros.show(ctx, view.read_only);
+        if view.read_only {
+            self.project = None;
+        } else if let Some(editor) = &mut self.project {
+            editor.show(ctx);
+        }
         let navigation_width = self.navigation(ctx, view, &mut cmd);
         if !view.read_only {
             self.rail(ctx, view, &mut cmd, navigation_width);
@@ -1039,6 +1083,11 @@ impl Chrome {
                 vec2(if compact_previews { 0. } else { 40. }, 12.),
                 |ui| self.showcase(ui, compact_previews),
             );
+        }
+        if let Some(editor) = &mut self.grid
+            && editor.show(ctx, view, &mut cmd)
+        {
+            self.grid = None;
         }
         self.button_dialog(ctx, view, &mut cmd);
         self.draw_people(ctx, view, &mut cmd);
@@ -1935,33 +1984,46 @@ impl Chrome {
             .elements
             .iter()
             .filter(|e| view.selection.contains(e.id));
-        if let Some(e) = selected
-            .clone()
-            .next()
-            .filter(|e| view.rotation_owner == Some(e.id) && view.selection.len() == 1 && !e.locked)
+        if let Some(rotation) = view.rotation_angle
+            && !view.available.any_selected_locked
         {
             bar(ctx, "rotation", Align2::CENTER_TOP, vec2(0., 68.), |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(format!("Rotate  {:.1}°", e.rotation.to_degrees()));
-                    for (label, delta) in [
-                        ("−15°", -15_f32.to_radians()),
-                        ("+15°", 15_f32.to_radians()),
-                        ("Reset", -e.rotation),
+                    angle_dial(ui, rotation, cmd);
+                    let mut degrees = rotation.to_degrees();
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut degrees)
+                                .speed(0.1)
+                                .max_decimals(2)
+                                .suffix("°"),
+                        )
+                        .on_hover_text("Drag to adjust the angle or click to enter degrees")
+                        .changed()
+                    {
+                        *cmd = HudCommand::Rotate(degrees.to_radians() - rotation);
+                    }
+                    for (icon, label, delta) in [
+                        (Icon::Rotate(false), "Rotate −15°", -15_f32.to_radians()),
+                        (Icon::Rotate(true), "Rotate +15°", 15_f32.to_radians()),
+                        (Icon::Undo, "Reset angle", -rotation),
                     ] {
-                        if ui
-                            .add(egui::Button::new(label).min_size(vec2(40., 32.)))
-                            .clicked()
-                        {
+                        if glyph(ui, icon, label, false, 32.).clicked() {
                             *cmd = HudCommand::Rotate(delta);
                         }
                     }
-                    if !compact {
-                        ui.weak("Drag a handle · Shift snaps · Click shape to resize");
+                    if glyph(ui, Icon::Pivot, "Reset rotation center", false, 32.).clicked() {
+                        *cmd = HudCommand::Pivot(None);
                     }
                 });
             });
             return;
         }
+        let multiple = view.selection.len() >= 2;
+        let grouped = multiple
+            && selected.clone().next().is_some_and(|first| {
+                first.group.is_some() && selected.clone().all(|e| e.group == first.group)
+            });
         let motion = selected.clone().next().filter(|e| {
             !e.locked
                 && view.selection.len() == 1
@@ -1990,7 +2052,7 @@ impl Chrome {
             vec2(
                 if direct {
                     17.5
-                } else if size.x < 540. {
+                } else if size.x < 540. && !multiple {
                     30.
                 } else {
                     0.
@@ -2006,23 +2068,8 @@ impl Chrome {
                         if view.selection.len() == 1 {
                             crate::diagram::toolbar(ui, first, cmd, compact);
                         } else {
-                            if !compact {
-                                ui.add_space(6.);
-                                ui.strong(format!("{} selected", view.selection.len()));
-                                ui.separator();
-                            }
-                            if selected.clone().all(|e| {
-                                matches!(
-                                    e.kind,
-                                    ElementKind::Rect
-                                        | ElementKind::Ellipse
-                                        | ElementKind::Sticky
-                                        | ElementKind::Frame
-                                        | ElementKind::Comment
-                                )
-                            }) {
-                                crate::diagram::fill_button(ui, first, cmd);
-                            }
+                            crate::diagram::selection_colors(ui, selected.clone(), cmd);
+                            merge_button(ui, view, cmd);
                             if selected.clone().all(|e| e.can_label()) {
                                 let sample = selected
                                     .clone()
@@ -2032,8 +2079,6 @@ impl Chrome {
                             }
                             if view.available.can_group {
                                 ui.separator();
-                                let grouped = first.group.is_some()
-                                    && selected.clone().all(|e| e.group == first.group);
                                 let (icon, label) = if grouped {
                                     (Icon::Ungroup, "Ungroup")
                                 } else {
@@ -2046,7 +2091,7 @@ impl Chrome {
                                         HudCommand::Group
                                     };
                                 }
-                                if size.x >= 480. {
+                                if !grouped && size.x >= 480. {
                                     let align =
                                         glyph(ui, Icon::Align, "Align and distribute", false, 32.);
                                     egui::Popup::menu(&align).show(|ui| align_menu(ui, view, cmd));
@@ -2061,14 +2106,14 @@ impl Chrome {
                     {
                         *cmd = HudCommand::Duplicate;
                     }
+                    if let Some(frame) = selected.clone().find(|e| e.project.is_some())
+                        && !frame.locked
+                        && glyph(ui, Icon::Code, "Edit project", true, 32.).clicked()
+                    {
+                        self.work_action = Some(crate::WorkAction::EditProject(frame.id));
+                    }
                     if let Some((slide, label)) = code_slide
-                        && ui
-                            .add(
-                                egui::Button::new(egui::RichText::new(label).strong())
-                                    .min_size(vec2(76., 32.)),
-                            )
-                            .on_hover_text("Open the slide’s code and preview")
-                            .clicked()
+                        && glyph(ui, Icon::Code, label, true, 32.).clicked()
                     {
                         self.edit_motion(slide, view);
                     }
@@ -2086,112 +2131,124 @@ impl Chrome {
                     {
                         self.edit_motion(e, view);
                     }
-                    let more = glyph(ui, Icon::Options, "Arrange", false, 32.)
-                        .on_hover_text("Arrange and more actions");
+                    let more = glyph(ui, Icon::Options, "Arrange", false, 32.);
                     egui::Popup::menu(&more)
                         .frame(surface(ui.ctx(), 8))
                         .show(|ui| {
-                            if compact
-                                && !view.available.any_selected_locked
-                                && ui.button("Duplicate").clicked()
-                            {
-                                *cmd = HudCommand::Duplicate;
-                            }
-                            if view.selection.len() == 2
-                                && selected.clone().all(|e| {
-                                    !e.locked && e6_scene::appearance::Appearance::accepts(e)
-                                })
-                            {
-                                ui.menu_button("Combine shapes", |ui| {
-                                    for (operation, title) in e6_scene::appearance::BooleanOp::ALL {
-                                        if ui.button(title).clicked() {
-                                            *cmd = HudCommand::CombineShapes(operation);
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            }
-                            if view.selection.len() == 1
-                                && let Some(shape) = selected.clone().next().filter(|e| {
-                                    !e.locked && e6_scene::appearance::Appearance::accepts(e)
-                                })
-                                && ui.button("Fill shaders…").clicked()
-                            {
-                                *cmd = HudCommand::EditFill(shape.id);
-                                ui.close();
-                            }
-                            if !view.available.any_selected_locked
-                                && selected
-                                    .clone()
-                                    .all(|e| e.kind == ElementKind::Frame && !e.story_frame())
-                            {
-                                if selected.clone().any(|e| e.diagram.presentation.is_some()) {
-                                    if ui.button("Release from presentation").clicked() {
-                                        *cmd = HudCommand::ReleasePresentation;
-                                    }
-                                } else if ui.button("Create presentation").clicked() {
-                                    *cmd = HudCommand::CreatePresentation;
-                                }
-                            }
-                            if let Some(e) = motion {
-                                if let Some(frame) = slide
-                                    && e6_editor::animation::Shader::accepts(e)
-                                    && ui.button("Add shader to slide…").clicked()
+                            ui.set_width(158.);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::splat(2.);
+                                if compact
+                                    && !view.available.any_selected_locked
+                                    && glyph(ui, Icon::Duplicate, "Duplicate", false, 38.).clicked()
                                 {
-                                    self.edit_motion(frame, view);
-                                    if let Some((_, moves)) = &self.button_editor {
-                                        let mut studio = super::timeline::Studio::new(
-                                            moves,
-                                            &frame.script,
-                                            true,
-                                        );
-                                        studio.target_shader(e.id);
-                                        self.studio = Some(studio);
-                                    }
+                                    *cmd = HudCommand::Duplicate;
+                                }
+                                if multiple
+                                    && !grouped
+                                    && !view.available.any_selected_locked
+                                    && glyph(ui, Icon::Grid, "Grid…", false, 38.).clicked()
+                                {
+                                    self.grid = Some(crate::grid::Editor::new(view));
                                     ui.close();
                                 }
-                                let slide = e.kind == ElementKind::Frame;
-                                if ui
-                                    .button(if slide {
-                                        "Slide motion…"
-                                    } else {
-                                        "Presentation button…"
+                                if view.selection.len() == 1
+                                    && let Some(shape) = selected.clone().next().filter(|e| {
+                                        !e.locked && e6_scene::appearance::Appearance::accepts(e)
                                     })
-                                    .clicked()
+                                    && glyph(ui, Icon::Code, "Fill shaders…", false, 38.).clicked()
                                 {
-                                    self.edit_motion(e, view);
+                                    *cmd = HudCommand::EditFill(shape.id);
                                     ui.close();
                                 }
-                                if !slide
-                                    && (!e.button.is_empty() || !e.script.is_empty())
-                                    && ui.button("Test button").clicked()
+                                if !view.available.any_selected_locked
+                                    && selected
+                                        .clone()
+                                        .all(|e| e.kind == ElementKind::Frame && !e.story_frame())
                                 {
-                                    *cmd = HudCommand::PlayButton(e.id);
-                                    ui.close();
-                                }
-                            }
-                            if let Some(lane) = selected.clone().next().filter(|e| {
-                                view.selection.len() == 1
-                                    && e.kind == ElementKind::Rect
-                                    && !e.locked
-                            }) && ui.button("Add sticky counter").clicked()
-                            {
-                                *cmd = HudCommand::AddStickyCounter(lane.id);
-                                ui.close();
-                            }
-                            arrange(ui, view, cmd);
-                            if !view.available.any_selected_locked {
-                                ui.separator();
-                                if ui
-                                    .button(
-                                        egui::RichText::new("Delete")
-                                            .color(Color32::from_rgb(180, 36, 64)),
+                                    if selected.clone().any(|e| e.diagram.presentation.is_some()) {
+                                        if glyph(
+                                            ui,
+                                            Icon::Ungroup,
+                                            "Release from presentation",
+                                            false,
+                                            38.,
+                                        )
+                                        .clicked()
+                                        {
+                                            *cmd = HudCommand::ReleasePresentation;
+                                        }
+                                    } else if glyph(
+                                        ui,
+                                        Icon::Deck,
+                                        "Create presentation",
+                                        false,
+                                        38.,
                                     )
                                     .clicked()
-                                {
-                                    *cmd = HudCommand::Delete;
+                                    {
+                                        *cmd = HudCommand::CreatePresentation;
+                                    }
                                 }
-                            }
+                                if let Some(e) = motion {
+                                    if let Some(frame) = slide
+                                        && e6_editor::animation::Shader::accepts(e)
+                                        && glyph(ui, Icon::Plus, "Add shader to slide…", false, 38.)
+                                            .clicked()
+                                    {
+                                        self.edit_motion(frame, view);
+                                        if let Some((_, moves)) = &self.button_editor {
+                                            let mut studio = super::timeline::Studio::new(
+                                                moves,
+                                                &frame.script,
+                                                true,
+                                            );
+                                            studio.target_shader(e.id);
+                                            self.studio = Some(studio);
+                                        }
+                                        ui.close();
+                                    }
+                                    let slide = e.kind == ElementKind::Frame;
+                                    if glyph(
+                                        ui,
+                                        Icon::Motion,
+                                        if slide {
+                                            "Slide motion…"
+                                        } else {
+                                            "Presentation button…"
+                                        },
+                                        false,
+                                        38.,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.edit_motion(e, view);
+                                        ui.close();
+                                    }
+                                    if !slide
+                                        && (!e.button.is_empty() || !e.script.is_empty())
+                                        && glyph(ui, Icon::Play, "Test button", false, 38.)
+                                            .clicked()
+                                    {
+                                        *cmd = HudCommand::PlayButton(e.id);
+                                        ui.close();
+                                    }
+                                }
+                                if let Some(lane) = selected.clone().next().filter(|e| {
+                                    view.selection.len() == 1
+                                        && e.kind == ElementKind::Rect
+                                        && !e.locked
+                                }) && glyph(ui, Icon::Sticker, "Add sticky counter", false, 38.)
+                                    .clicked()
+                                {
+                                    *cmd = HudCommand::AddStickyCounter(lane.id);
+                                    ui.close();
+                                }
+                                arrange(ui, view, cmd, grouped);
+                                if *cmd != HudCommand::None {
+                                    ui.close();
+                                }
+                            });
                         });
                 });
             },
@@ -2309,64 +2366,149 @@ fn help_shortcuts(ui: &mut Ui, view: &BoardView<'_>) {
     ui.small(format_status(view.hud));
 }
 
-fn align_menu(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
-    use e6_editor::align::AlignMode::*;
-    for (name, mode, n) in [
-        ("Left", Left, 2),
-        ("Center", CenterH, 2),
-        ("Right", Right, 2),
-        ("Top", Top, 2),
-        ("Middle", CenterV, 2),
-        ("Bottom", Bottom, 2),
-        ("Distribute horizontally", DistributeH, 3),
-        ("Distribute vertically", DistributeV, 3),
-    ] {
-        if ui
-            .add_enabled(view.hud.selected_elements >= n, egui::Button::new(name))
-            .clicked()
-        {
-            *cmd = HudCommand::Align(mode);
-        }
+pub fn draw_pivot(p: &egui::Painter, center: egui::Pos2, radius: f32) {
+    let gold = Color32::from_rgb(255, 176, 49);
+    p.circle(center, radius, INK, Stroke::new(1.5, Color32::WHITE));
+    for v in [Vec2::X, Vec2::Y] {
+        let ray = v * (radius + 2.);
+        p.line_segment([center - ray, center + ray], Stroke::new(1.5, gold));
     }
+    p.circle_filled(center, 2.7, gold);
 }
 
-fn arrange(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
-    let a = view.available;
-    ui.set_min_width(188.);
-    if ui
-        .button(if a.any_selected_locked {
-            "Unlock"
-        } else {
-            "Lock"
-        })
-        .clicked()
+fn angle_dial(ui: &mut Ui, current: f32, cmd: &mut HudCommand) {
+    let (r, hit) = ui.allocate_exact_size(Vec2::splat(56.), Sense::click_and_drag());
+    let c = r.center();
+    let mut angle = current;
+    if (hit.dragged() || hit.clicked() || hit.drag_stopped())
+        && let Some(at) = hit.interact_pointer_pos()
+    {
+        let v = at - c;
+        if v.length() > 3. {
+            angle = v.angle();
+            if ui.input(|i| i.modifiers.shift) {
+                let step = 15_f32.to_radians();
+                angle = (angle / step).round() * step;
+            }
+            *cmd = HudCommand::Rotate(angle - current);
+        }
+    }
+    let p = ui.painter();
+    p.circle_filled(c, 27., INK);
+    for i in 0..24 {
+        let u = Vec2::angled(i as f32 * 15_f32.to_radians());
+        let major = i % 6 == 0;
+        p.line_segment(
+            [c + u * if major { 17. } else { 21. }, c + u * 24.],
+            Stroke::new(
+                if major { 2. } else { 1. },
+                if major {
+                    Color32::WHITE
+                } else {
+                    Color32::from_gray(170)
+                },
+            ),
+        );
+    }
+    let tip = c + Vec2::angled(angle) * 19.;
+    let gold = Color32::from_rgb(255, 176, 49);
+    p.line_segment([c, tip], Stroke::new(3., gold));
+    p.circle_filled(tip, 3.5, gold);
+    p.circle(c, 4., INK, Stroke::new(2., Color32::WHITE));
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Rotation dial"));
+    hit.on_hover_cursor(egui::CursorIcon::Grab)
+        .on_hover_text("Drag to rotate · Shift snaps to 15° · Click the shape to resize");
+}
+
+fn align_menu(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
+    use e6_editor::align::AlignMode::*;
+    let count = e6_editor::align::items(
+        view.elements
+            .iter()
+            .filter(|e| view.selection.contains(e.id)),
+    )
+    .len();
+    ui.set_width(158.);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(2.);
+        for (name, mode) in [
+            ("Left", Left),
+            ("Center", CenterH),
+            ("Right", Right),
+            ("Distribute horizontally", DistributeH),
+            ("Top", Top),
+            ("Middle", CenterV),
+            ("Bottom", Bottom),
+            ("Distribute vertically", DistributeV),
+        ] {
+            ui.add_enabled_ui(count >= e6_editor::align::min_selection(mode), |ui| {
+                if glyph(ui, Icon::Alignment(mode), name, false, 38.).clicked() {
+                    *cmd = HudCommand::Align(mode);
+                    ui.close();
+                }
+            });
+        }
+    });
+}
+
+fn arrange(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand, grouped: bool) {
+    let locked = view.available.any_selected_locked;
+    if glyph(
+        ui,
+        Icon::Lock(!locked),
+        if locked { "Unlock" } else { "Lock" },
+        false,
+        38.,
+    )
+    .clicked()
     {
         *cmd = HudCommand::ToggleLock;
     }
-    if a.any_selected_locked {
+    if locked {
         return;
     }
-    if a.can_group {
-        if ui.button("Group").clicked() {
+    if view.available.can_group && !grouped {
+        if glyph(ui, Icon::Group, "Group", false, 38.).clicked() {
             *cmd = HudCommand::Group;
         }
-        ui.menu_button("Align and distribute", |ui| align_menu(ui, view, cmd));
+        let align = glyph(ui, Icon::Align, "Align and distribute", false, 38.);
+        egui::Popup::menu(&align).show(|ui| align_menu(ui, view, cmd));
     }
-    for (name, c) in [
-        ("Ungroup", HudCommand::Ungroup),
+    if view
+        .elements
+        .iter()
+        .any(|e| view.selection.contains(e.id) && e.group.is_some())
+        && glyph(ui, Icon::Ungroup, "Ungroup", false, 38.).clicked()
+    {
+        *cmd = HudCommand::Ungroup;
+    }
+    for (icon, name, action) in [
         (
+            Icon::Rotate(true),
             "Rotate clockwise",
             HudCommand::Rotate(std::f32::consts::FRAC_PI_2),
         ),
         (
+            Icon::Rotate(false),
             "Rotate counterclockwise",
             HudCommand::Rotate(-std::f32::consts::FRAC_PI_2),
         ),
-        ("Bring to front", HudCommand::BringToFront),
-        ("Send to back", HudCommand::SendToBack),
+        (
+            Icon::Flip(false),
+            "Flip horizontally",
+            HudCommand::FlipHorizontal,
+        ),
+        (
+            Icon::Flip(true),
+            "Flip vertically",
+            HudCommand::FlipVertical,
+        ),
+        (Icon::Up, "Bring to front", HudCommand::BringToFront),
+        (Icon::Down, "Send to back", HudCommand::SendToBack),
+        (Icon::Trash, "Delete", HudCommand::Delete),
     ] {
-        if ui.button(name).clicked() {
-            *cmd = c;
+        if glyph(ui, icon, name, false, 38.).clicked() {
+            *cmd = action;
         }
     }
 }

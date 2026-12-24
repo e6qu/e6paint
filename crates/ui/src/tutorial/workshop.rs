@@ -234,13 +234,27 @@ impl LessonView<'_> {
         } else if let Some(frame) = frame {
             if step.is_none() {
                 ui.label("Each shape has its own @name. Two circles get @circle1 and @circle2. Click a name to change it.");
-                if primary(ui, "Write a script").clicked() {
+                if self.category == TutorialCategory::Shaders {
+                    if primary(ui, "Open shader").clicked() {
+                        *action = Some(StartShader {
+                            lesson: self.current + 1,
+                        });
+                    }
+                } else if primary(ui, "Write a script").clicked() {
                     *action = Some(Write);
                 }
             } else if step == Some(Step::Label) {
                 ui.label("Select T below the frame, type your words here and tap inside the frame to place them.");
             } else {
                 ui.label(RichText::new("Pick a tool below the frame and a color here. Drag inside the frame to draw, or tap once to place a shape.").size(15.));
+                if step == Some(Step::Surface) {
+                    ui.label("Use a wide rectangle to see the full pattern, or draw an ellipse to clip it.");
+                    if primary(ui, "Use a rectangle").clicked() {
+                        *action = Some(StartShader {
+                            lesson: self.current + 1,
+                        });
+                    }
+                }
                 if step == Some(Step::Shape) {
                     ui.label("Leave room above it. You’ll make it move up.");
                 }

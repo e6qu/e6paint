@@ -4,8 +4,13 @@ const { collector, waitPainted, waitForFrame, modKey } = require("./helpers");
 test.use({
   viewport: { width: 1360, height: 840 },
   launchOptions: {
-    headless: false,
-    args: ["--force-device-scale-factor=1"],
+    headless: process.env.E6PAINT_RELEASE_E2E === "1",
+    args: [
+      "--force-device-scale-factor=1",
+      ...(process.env.E6PAINT_RELEASE_E2E === "1"
+        ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+        : []),
+    ],
   },
 });
 
@@ -22,11 +27,25 @@ const seek = (page, time_ms) => toolbar(page, { Animation: { time_ms, playing: f
 
 async function click(page, x, y) {
   await page.mouse.move(x, y, { steps: 4 });
+  // The app drains commands at the start of its UI pass. A browser animation
+  // frame alone doesn't guarantee egui has registered newly visible buttons.
+  await read(page);
   await waitForFrame(page);
-  await page.mouse.down();
+  // A slow software-rendered frame can outlast egui's click threshold.
+  await page.mouse.click(x, y, { delay: 50 });
+  await read(page);
   await waitForFrame(page);
-  await page.mouse.up();
-  await waitForFrame(page);
+}
+
+async function pixel(page, x, y) {
+  const sample = await page.screenshot();
+  return page.evaluate(async ({ base64, x, y }) => {
+    const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+    ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
+    bitmap.close();
+    return [...ctx.getImageData(0, 0, 1, 1).data];
+  }, { base64: sample.toString("base64"), x, y });
 }
 
 test("edit the sun on the stage, then save an expression without expanding it", async ({ page }) => {
@@ -36,7 +55,7 @@ test("edit the sun on the stage, then save an expression without expanding it", 
   const source = async () => (await read(page)).elements.find(e => e.id === frames[0]).script;
   const original = await source();
   await waitForFrame(page);
-  await click(page, 1050, 92);
+  await click(page, 957, 92);
   await waitForFrame(page);
   await click(page, 958, 590); // Sun at 3.8 s
   await click(page, 539, 314);
@@ -45,7 +64,7 @@ test("edit the sun on the stage, then save an expression without expanding it", 
   const moved = await source();
   const track = moved.split("object ")[1];
   expect(Math.abs(Number(track.match(/at 3800 1 0 (\S+)/)[1]))).toBeGreaterThan(0.1);
-  await click(page, 1050, 92);
+  await click(page, 957, 92);
   await waitForFrame(page);
   await click(page, 402, 175); // Code
   await click(page, 319, 350);
@@ -79,7 +98,7 @@ test("scrub a shader draft, edit its formula and play it on the slide", async ({
   const source = async () => (await send(page, { op: "get_script", id })).script;
   const original = await source();
   await waitForFrame(page);
-  await click(page, 1050, 92); // Edit shader opens Code directly
+  await click(page, 957, 92); // Edit shader opens Code directly
   const surface = () => page.screenshot({ clip: { x: 1020, y: 270, width: 100, height: 110 } });
   const first = await surface();
   await click(page, 986, 245);
@@ -191,7 +210,7 @@ test("save a demo opened from the board after an OPFS write failure", async ({ p
   await open(page);
   await send(page, { op: "settings", reduced_motion: true });
   const { frames: [id] } = await send(page, { op: "insert_template", template: "ShaderLab" });
-  await click(page, 1050, 92); // Edit shader directly from the board
+  await click(page, 957, 92); // Edit shader directly from the board
   await expect.poll(async () => (await read(page)).authoring.animation_editor?.id).toBe(id);
   await expect(page).toHaveURL(/[?&]draft=/);
   await expect.poll(async () => (await read(page)).authoring.copy_save_error)
@@ -310,11 +329,9 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
     stroke: { color: 0xff29384c, width: 4 }, pattern: "Dashed",
   });
   await send(page, { op: "select", ids: [a, b] });
-  await click(page, 1016, 91); // Arrange
-  await page.mouse.move(1071, 132, { steps: 5 }); // Combine shapes
-  await page.waitForTimeout(400); // egui opens the nested menu after a hover delay.
-  await page.mouse.move(1254, 132, { steps: 5 });
-  await click(page, 1254, 240); // Exclude (XOR)
+  await expect.poll(async () => (await read(page)).selection).toEqual([a, b]);
+  await click(page, 451, 91); // Combine
+  await click(page, 605, 135); // Exclude (XOR)
   await expect.poll(async () => (await read(page)).elements.some(e => e.appearance?.compound))
     .toBe(true);
   const { selection: [id] } = await read(page);
@@ -355,17 +372,33 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect((await read(page)).presentation.animation.time_ms).toBe(0);
   await seek(page, 1000);
   await waitForFrame(page);
-  const surface = () => page.screenshot({ clip: { x: 300, y: 280, width: 60, height: 60 } });
-  const first = await surface();
+  const slideColor = async () => {
+    const { screen } = await send(page, { op: "hit_test", at: { x: 220, y: 200 } });
+    return pixel(page, Math.round(screen.x), Math.round(screen.y));
+  };
+  const red = [255, 0, 0, 255];
+  const blue = [0, 0, 255, 255];
+  const savedVariation = "return vec4(0.0, 0.0, 1.0, input.a);";
+  const editSource = async () => {
+    await click(page, 330, 612);
+    await page.keyboard.press(modKey + "+a");
+    await waitForFrame(page);
+    await page.keyboard.type(savedVariation);
+    await expect.poll(() => pixel(page, 900, 300)).toEqual(blue);
+  };
+  await expect.poll(slideColor).toEqual(red);
   await click(page, 60, 35); // Fill shaders
   await click(page, 330, 612);
   await page.keyboard.press(modKey + "+a");
   await page.keyboard.press(modKey + "+c");
   await expect.poll(() => page.evaluate(() => window.copiedSource)).toBe(source);
-  await page.keyboard.type("return vec4(0.0, 0.0, 1.0, input.a);");
+  await editSource();
   await click(page, 298, 755); // Run code
+  await expect.poll(async () =>
+    (await send(page, { op: "get_appearance", id })).rehearsal?.layers[0].source
+  ).toBe(savedVariation);
   await click(page, 1075, 85); // Done
-  await expect.poll(async () => (await surface()).equals(first)).toBe(false);
+  await expect.poll(slideColor).toEqual(blue);
   expect(await appearance()).toEqual(saved);
   await toolbar(page, "ExitPresentation");
   await toolbar(page, "Undo");
@@ -374,7 +407,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect(await appearance()).toEqual(saved);
   await toolbar(page, "Present");
   await seek(page, 1000);
-  await expect.poll(async () => (await surface()).equals(first)).toBe(true);
+  await expect.poll(slideColor).toEqual(red);
 
   await toolbar(page, "ExitPresentation");
   const script = [
@@ -388,15 +421,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect(presentation.animation).toMatchObject({ duration_ms: 5000, time_ms: 4000 });
   expect(presentation.rotation).toBeCloseTo(20);
   await click(page, 60, 35); // The tint reads blue from the slide shader at the paused playhead.
-  await expect.poll(async () => {
-    const sample = await page.screenshot({ clip: { x: 900, y: 300, width: 1, height: 1 } });
-    return page.evaluate(async base64 => {
-      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
-      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
-      ctx.drawImage(bitmap, 0, 0);
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    }, sample.toString("base64"));
-  }).toEqual([0, 255, 0, 255]);
+  await expect.poll(() => pixel(page, 900, 300)).toEqual([0, 255, 0, 255]);
 
   await toolbar(page, "ExitPresentation");
   await send(page, { op: "set_script", id: slide, source: "" });
@@ -412,10 +437,7 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
   expect((await read(page)).presentation.shear).toBeCloseTo(0.1);
 
   await click(page, 60, 35); // Fill shaders
-  await click(page, 330, 612);
-  await page.keyboard.press(modKey + "+a");
-  const savedVariation = "return vec4(0.0, 0.0, 1.0, input.a);";
-  await page.keyboard.type(savedVariation);
+  await editSource();
   await click(page, 403, 755); // Edit saved fill
   await expect.poll(async () => (await read(page)).presentation.index).toBeNull();
   await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
@@ -756,7 +778,7 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   await page.keyboard.press("Escape");
   await waitForFrame(page);
   const board = await read(page);
-  await click(page, 438, 36); // Tutorial in the board toolbar
+  await click(page, 410, 36); // Tutorial in the board toolbar
   await expect(page).toHaveURL(/#demo\/tutorial$/);
   await practice(page, "category", {category: "animations"});
   await expect(page).toHaveURL(/#demo\/lesson\/1$/);
@@ -814,6 +836,52 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   expect((await read(page)).view).toEqual(board.view);
 });
 
+test("shader tutorial gallery lets a beginner preview, edit and resume a lesson", async ({page}) => {
+  await open(page, "/#demo/tutorial/shaders");
+  const state = () => practice(page, "read");
+  await expect.poll(async () => (await state()).gallery).toBe(true);
+  expect((await state()).lessons.map(l => l.lesson)).toEqual([19, 20, 21, 22, 23, 24]);
+  await click(page, 330, 300); // Animate a color
+  await expect.poll(state).toMatchObject({ gallery: false, solved: false });
+  // Wait for the workshop's dark practice frame to replace the gallery.
+  await expect.poll(() => pixel(page, 40, 220)).toEqual([37, 38, 83, 255]);
+  const start = await state();
+  expect(start.steps).toHaveLength(3);
+  expect(start.animation.playing).toBe(false);
+  expect(start.source).toBe(start.example);
+  await click(page, 930, 421); // Insert edit
+  await expect.poll(async () => (await state()).source).toContain(start.edit);
+  expect((await state()).solved).toBeNull();
+  await click(page, 941, 602); // Run shader
+  await expect.poll(async () => (await state()).solved).toBe(true);
+  const saved = await state();
+  await click(page, 954, 706); // Next
+  await expect(page).toHaveURL(/#demo\/lesson\/20$/);
+  expect((await state()).title).toBe("Blend a sunset");
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(async () => (await state()).source).toBe(saved.source);
+  expect((await state()).completed[18]).toBe(true);
+  await click(page, 1112, 85); // All shaders
+  await expect.poll(async () => (await state()).gallery).toBe(true);
+  await click(page, 982, 512); // Paint clouds
+  await expect(page).toHaveURL(/#demo\/lesson\/24$/);
+  expect((await state()).elements).toHaveLength(2);
+});
+
+test("phone shader tutorial keeps Run visible with reduced motion", async ({page}) => {
+  await page.setViewportSize({width:360,height:720});
+  await open(page, "/#demo/tutorial/shaders");
+  await send(page, {op:"settings", reduced_motion:true});
+  await click(page, 103, 259);
+  await expect.poll(async () => (await practice(page, "read")).solved).toBe(false);
+  await click(page, 58, 615); // Insert edit
+  await click(page, 68, 695); // Run shader
+  await expect.poll(async () => (await practice(page, "read")).solved).toBe(true);
+  expect((await practice(page, "read")).animation.playing).toBe(false);
+  await click(page, 285, 28);
+  await expect(page).toHaveURL(/#demo\/lesson\/20$/);
+});
+
 test("shader tutorial runs the editable source on a shape drawn from scratch", async ({page}) => {
   await open(page, "/#demo/tutorial/shaders");
   await expect(page).toHaveURL(/#demo\/lesson\/19$/);
@@ -841,7 +909,8 @@ test("tutorial previews the example and checks the learner's own edit", async ({
   await open(page, "/#demo/lesson/1");
   await practice(page, "frame", {fill: 0xff252653});
   await practice(page, "draw", {shape: "ellipse", fill: 0xffffbd44, x: 360, y: 180, width: 190, height: 190});
-  await waitForFrame(page);
+  // The new reference button appears in the same frame as the orange circle.
+  await expect.poll(() => pixel(page, 410, 410)).toEqual([255, 189, 68, 255]);
   await click(page, 1013, 397);
   await click(page, 1020, 452);
   await page.keyboard.press(modKey + "+a");
@@ -942,8 +1011,8 @@ test("convert a gradient from Fill style and save its editable shader", async ({
   const { id } = await send(page, { op: "create_shader", name: "Horizon", gradient });
   const layer = async () => (await send(page, { op: "work_area" })).shaders[0];
   await expect.poll(layer).toMatchObject({ id, gradient });
-  await click(page, 408, 90); // Fill style
-  await click(page, 435, 270); // Gradients & shaders
+  await click(page, 438, 90); // Fill style
+  await click(page, 508, 270); // Gradients & shaders
   await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
   await click(page, 330, 656); // Convert to shader
   await click(page, 290, 658); // Save fill

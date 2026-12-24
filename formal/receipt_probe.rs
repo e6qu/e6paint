@@ -4,7 +4,7 @@ mod commits;
 use commits::Commits;
 
 fn main() -> Result<(), &'static str> {
-    for state in ["Idle", "First", "Following", "Replay", "Already"] {
+    for state in ["Idle", "First", "Following", "Replay", "Retry", "Already"] {
         for (event, id) in [("Old", 0), ("One", 1), ("Two", 2), ("Later", 3)] {
             let mut commits = Commits::default();
             if state != "Idle" {
@@ -13,11 +13,15 @@ fn main() -> Result<(), &'static str> {
             if matches!(state, "Following" | "Already") {
                 assert_eq!(commits.confirm(1), Some("first"));
             }
-            if state == "Replay" {
+            if matches!(state, "Replay" | "Retry") {
                 commits.disconnect();
             }
-            if matches!(state, "Following" | "Replay" | "Already") {
-                let revision = if state == "Following" { 2 } else { 1 };
+            if matches!(state, "Following" | "Replay" | "Retry" | "Already") {
+                let revision = if matches!(state, "Following" | "Retry") {
+                    2
+                } else {
+                    1
+                };
                 assert_eq!(commits.start(revision, "second")?, 2);
             }
             let prior = commits.awaiting().copied();

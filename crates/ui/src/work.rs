@@ -8,6 +8,8 @@ use e6_editor::scenes::{Entry, Inventory, ShaderEntry, ShaderKind, work_area};
 use egui::{Align2, Context, vec2};
 
 pub enum WorkAction {
+    Project(crate::projects::Kind),
+    EditProject(ElementId),
     Presentation,
     Animation,
     Shader(Option<ElementId>),
@@ -173,7 +175,12 @@ impl<'a> Item<'a> {
 }
 
 impl Chrome {
-    pub(super) fn work_button(&mut self, ctx: &Context, view: &BoardView<'_>) {
+    pub(super) fn work_button(
+        &mut self,
+        ctx: &Context,
+        view: &BoardView<'_>,
+        cmd: &mut HudCommand,
+    ) {
         let size = ctx.content_rect().size();
         if compact_landscape(size) {
             return;
@@ -184,27 +191,30 @@ impl Chrome {
             Align2::LEFT_BOTTOM,
             vec2(12., -12.),
             |ui| {
-                let label = if view.read_only {
-                    "Work area"
-                } else if size.x < 540. {
-                    "+ Create"
-                } else {
-                    "+ Create & browse"
-                };
-                if ui
-                    .add(
-                        egui::Button::selectable(
-                            self.panel == Some(DrawerTab::WorkArea),
-                            egui::RichText::new(label).strong(),
-                        )
-                        .wrap_mode(egui::TextWrapMode::Extend)
-                        .min_size(vec2(68., 34.)),
+                ui.horizontal(|ui| {
+                    let label = if view.read_only {
+                        "Work area"
+                    } else if size.x < 540. {
+                        "+ Create"
+                    } else {
+                        "+ Create & browse"
+                    };
+                    if glyph(
+                        ui,
+                        Icon::Work,
+                        label,
+                        self.panel == Some(DrawerTab::WorkArea),
+                        36.,
                     )
-                    .on_hover_text("Work area · Presentations, animations and shaders")
+                    .on_hover_text("Presentations, animations, shaders, boards and diagrams")
                     .clicked()
-                {
-                    self.toggle(DrawerTab::WorkArea);
-                }
+                    {
+                        self.toggle(DrawerTab::WorkArea);
+                    }
+                    if !view.read_only {
+                        super::chrome::merge_button(ui, view, cmd);
+                    }
+                });
             },
         );
     }
@@ -220,8 +230,14 @@ impl Chrome {
             return;
         }
         let (page, shaders) = work_area(view.elements);
-        let counts = [self.decks.len(), page.triggers, shaders.len()];
-        let labels = ["Presentations", "Animations", "Shaders"];
+        let projects = view.elements.iter().filter(|e| e.project.is_some());
+        let counts = [
+            self.decks.len(),
+            page.triggers,
+            shaders.len(),
+            projects.clone().count(),
+        ];
+        let labels = ["Presentations", "Animations", "Shaders", "Projects"];
         let mut next = None;
         let mut action = None;
         let minimap = self.minimap;
@@ -274,6 +290,31 @@ impl Chrome {
                                     "Paint a new rectangle",
                                     WorkAction::Shader(None),
                                 ),
+                                (
+                                    "+ Agile board",
+                                    "Manage columns, cards and types",
+                                    WorkAction::Project(crate::projects::Kind::Agile),
+                                ),
+                                (
+                                    "+ Mermaid",
+                                    "Generate a diagram from source",
+                                    WorkAction::Project(crate::projects::Kind::Mermaid),
+                                ),
+                                (
+                                    "+ BPMN",
+                                    "Edit process XML",
+                                    WorkAction::Project(crate::projects::Kind::Bpmn),
+                                ),
+                                (
+                                    "+ Gantt",
+                                    "Plan tasks and inspect the critical path",
+                                    WorkAction::Project(crate::projects::Kind::Gantt),
+                                ),
+                                (
+                                    "+ DAG",
+                                    "Build a dependency graph",
+                                    WorkAction::Project(crate::projects::Kind::Dag),
+                                ),
                             ] {
                                 if ui
                                     .add(
@@ -291,6 +332,10 @@ impl Chrome {
                                 }
                             }
                         });
+                        if size.x < 600. && ui.button("Macros…").clicked() {
+                            self.macros.action = Some(crate::macros::Action::Open);
+                            next = Some(None);
+                        }
                         if view.selection.len() == 1
                             && let Some(shape) = view.elements.iter().find(|e| {
                                 view.selection.contains(e.id)
@@ -333,7 +378,7 @@ impl Chrome {
                     });
                     let query = browser.query.trim().to_lowercase();
                     let mut found = false;
-                    for i in 0..3 {
+                    for i in 0..counts.len() {
                         if browser.category.is_some_and(|cat| cat != i) {
                             continue;
                         }
@@ -345,6 +390,7 @@ impl Chrome {
                                     "No decks yet.",
                                     "No slide or button actions yet.",
                                     "No shape or timeline shaders yet.",
+                                    "No agile boards or diagrams yet.",
                                 ][i],
                             );
                         }
@@ -397,7 +443,24 @@ impl Chrome {
                                 .filter(|e| e.triggered())
                                 .map(|e| Item::animation(e, &page))
                                 .for_each(row),
-                            _ => shaders.iter().map(Item::shader).for_each(row),
+                            2 => shaders.iter().map(Item::shader).for_each(row),
+                            _ => projects
+                                .clone()
+                                .filter_map(|e| {
+                                    e.project.as_ref().map(|p| Item {
+                                        id: e.id,
+                                        name: &e.text,
+                                        hidden: e.hidden,
+                                        detail: format!(
+                                            "{} · {} parts",
+                                            p.family,
+                                            p.original.len()
+                                        ),
+                                        edit: (!e.locked).then_some(WorkAction::EditProject(e.id)),
+                                        play: None,
+                                    })
+                                })
+                                .for_each(row),
                         }
                     }
                     if !found && !query.is_empty() {

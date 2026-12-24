@@ -11,12 +11,14 @@ use e6_editor::{
 };
 use e6_scene::{Element, ElementId, ElementKind};
 mod hub;
+mod shaders;
 pub(super) mod tour;
 mod workshop;
 use egui::{
     Align, Align2, Color32, FontId, Key, Layout, Rect, RichText, Stroke, Ui, UiBuilder, vec2,
 };
 pub use hub::{TutorialCategory, tutorial_hub};
+pub use shaders::shader_inspector;
 pub use workshop::{Drawing, Workshop, name};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -33,6 +35,10 @@ pub enum LessonAction {
     Tour,
     /// Lesson numbers start at one.
     Select {
+        lesson: usize,
+    },
+    /// Open a shader lesson using the practice artwork, creating a rectangle if needed.
+    StartShader {
         lesson: usize,
     },
     Run {
@@ -97,7 +103,7 @@ pub(super) fn launch(ui: &mut Ui, cmd: &mut HudCommand) {
 
 pub(super) fn button(ui: &mut Ui) -> bool {
     let ink = Color32::from_rgb(25, 45, 50);
-    let (rect, response) = ui.allocate_exact_size(vec2(92., 32.), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(34., 32.), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Tutorial"));
     let fill = if response.hovered() || response.has_focus() {
         Color32::from_rgb(166, 248, 219)
@@ -120,16 +126,9 @@ pub(super) fn button(ui: &mut Ui) -> bool {
         Icon::Tutorial,
         ink,
     );
-    painter.text(
-        rect.left_center() + vec2(34., 0.),
-        Align2::LEFT_CENTER,
-        "Tutorial",
-        FontId::proportional(14.),
-        ink,
-    );
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Open tutorials and the board tour")
+        .on_hover_text("Tutorial · Open lessons and the board tour")
         .clicked()
 }
 
@@ -147,6 +146,7 @@ pub struct LessonView<'a> {
     pub elements: &'a [Element],
     pub tools: &'a mut Workshop,
     pub building: bool,
+    pub gallery: bool,
     pub index: usize,
     pub ms: u32,
     pub playing: bool,
@@ -222,7 +222,13 @@ impl LessonView<'_> {
                 } else {
                     format!(
                         "{:02} / {}   {}",
-                        number, count, self.lessons[self.current].section
+                        number,
+                        count,
+                        if self.category == TutorialCategory::Shaders {
+                            self.lessons[self.current].title
+                        } else {
+                            self.lessons[self.current].section
+                        }
                     )
                 })
                 .height((bounds.height() - 90.).clamp(140., 660.))
@@ -239,7 +245,7 @@ impl LessonView<'_> {
                         let mark = if self.completed[n] {
                             "✓".to_owned()
                         } else {
-                            format!("{:02}", n + 1)
+                            format!("{:02}", n + 1 - self.range.start)
                         };
                         if ui
                             .selectable_label(n == self.current, format!("{mark}   {}", item.title))
@@ -284,6 +290,16 @@ impl LessonView<'_> {
         });
         let mut panel = bounds;
         panel.min.y = header.bottom();
+        if let Some(Select { lesson }) = action
+            && self.category == TutorialCategory::Shaders
+            && (self.gallery || !self.building)
+        {
+            action = Some(StartShader { lesson });
+        }
+        if self.gallery {
+            let edit = self.shader_gallery(ui, panel, tint);
+            return (Rect::NOTHING, action.or(edit));
+        }
         let mut stage = panel;
         if narrow && !landscape {
             let mut height = (bounds.width() * 0.5625 + 54.).min(panel.height() * 0.47);
@@ -308,7 +324,10 @@ impl LessonView<'_> {
         let caption_only = narrow && !self.building && self.clip.is_none() && self.index == 0;
         area.max.y -= if caption_only { 0. } else { 54. };
         let tracks = self.clip.map_or(0, |c| c.tracks.len().min(3));
-        let lanes = tracks > 0 && !narrow && area.height() > 360.;
+        let lanes = self.category != TutorialCategory::Shaders
+            && tracks > 0
+            && !narrow
+            && area.height() > 360.;
         if lanes {
             area.max.y -= tracks as f32 * 36. + 16.;
         }
@@ -501,9 +520,23 @@ impl LessonView<'_> {
                         action = Some(Replay);
                     }
                 } else {
-                    ui.weak("Your scene  ·  Run your script to preview motion.");
+                    ui.weak(if self.category == TutorialCategory::Shaders {
+                        "Run the shader to preview your colors."
+                    } else {
+                        "Your scene  ·  Run your script to preview motion."
+                    });
                 }
             });
+        }
+        if narrow && self.category == TutorialCategory::Shaders {
+            // Keep the action that checks the edit reachable below a scrolling phone lesson.
+            let mut bottom = panel;
+            bottom.min.y = panel.max.y - 48.;
+            panel.max.y = bottom.min.y;
+            let controls = &mut region(ui, "shader actions", bottom.shrink2(vec2(12., 5.)));
+            if let Some(command) = self.shader_actions(controls, run) {
+                action = Some(command);
+            }
         }
         let body = &mut region(
             ui,
@@ -535,6 +568,9 @@ impl LessonView<'_> {
         } else {
             ACCENT
         };
+        if self.category == TutorialCategory::Shaders {
+            return self.shader_exercise(ui, editor_id, run, tint, narrow);
+        }
         let mut action = None;
         use LessonAction::*;
         let lesson = &self.lessons[self.current];

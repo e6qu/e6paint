@@ -1991,7 +1991,7 @@ fn work_area_tracks_creation_edits_and_undo() -> TestResult<()> {
     let list = json!({"op":"work_area"});
     assert_eq!(
         run(&mut api, list.clone())?,
-        json!({"presentations":[],"animations":[],"shaders":[]})
+        json!({"presentations":[],"animations":[],"shaders":[],"projects":[]})
     );
     run(&mut api, json!({"op":"create_presentation","name":"Talk"}))?;
     let clip = run(&mut api, json!({"op":"create_animation","name":"Bounce"}))?;
@@ -2117,5 +2117,570 @@ fn work_area_addresses_shaders_inside_combined_shapes() -> TestResult<()> {
     let saved = run(&mut api, list)?;
     assert_eq!(saved["shaders"][0]["gradient"], ramp);
     assert!(saved["shaders"][1]["gradient"].is_null());
+    Ok(())
+}
+
+#[test]
+fn guided_shaders_reuse_the_practice_scene_and_keep_separate_drafts() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let before = run(&mut api, json!({"op":"read"}))?;
+    let mut action = |a: Value| run(&mut api, json!({"op":"tutorial","action":a}));
+    let home = action(json!({"kind":"category","category":"shaders"}))?;
+    assert_eq!(home["gallery"], true);
+    assert_eq!(home["elements"], json!([]));
+    let list = home["lessons"].as_array().ok_or("Missing shader list")?;
+    assert_eq!(list.len(), 6);
+    assert!(action(json!({"kind":"start_shader","lesson":1})).is_err());
+    let mut first = String::new();
+    for (i, item) in list.iter().enumerate() {
+        let n = i + 19;
+        assert_eq!(item["lesson"], n);
+        let lesson = action(json!({"kind":"start_shader","lesson":n}))?;
+        assert_eq!(lesson["category"], "shaders");
+        assert_eq!(lesson["gallery"], false);
+        assert_eq!(
+            lesson["elements"].as_array().ok_or("Missing scene")?.len(),
+            2
+        );
+        assert_eq!(lesson["steps"].as_array().ok_or("Missing guide")?.len(), 3);
+        assert_eq!(lesson["source"], lesson["example"]);
+        assert_eq!(lesson["solved"], false);
+        let mut lines = lesson["source"]
+            .as_str()
+            .ok_or("Missing starter")?
+            .lines()
+            .collect::<Vec<_>>();
+        let row = lesson["replace"][0].as_u64().ok_or("Missing edit range")? as usize;
+        lines[row] = lesson["edit"].as_str().ok_or("Missing edit")?;
+        let source = lines.join("\n");
+        let done = action(json!({"kind":"run","source":source}))?;
+        assert_eq!(done["solved"], true);
+        assert_eq!(done["completed"][n - 1], true);
+        assert_eq!(done["animation"]["playing"], false);
+        assert_eq!(
+            action(json!({"kind":"seek","time_ms":1000}))?["animation"]["time_ms"],
+            1000
+        );
+        if i == 0 {
+            first = source;
+        }
+    }
+    let resumed = action(json!({"kind":"start_shader","lesson":19}))?;
+    assert_eq!(resumed["source"], first);
+    assert_eq!(resumed["solved"], true);
+    action(json!({"kind":"close"}))?;
+    assert_eq!(run(&mut api, json!({"op":"read"}))?, before);
+    Ok(())
+}
+
+#[test]
+fn grid_preserves_groups_and_undo_restores_the_original_selection_geometry() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 30)?;
+    let b = make(&mut api, "Ellipse", 200)?;
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Group"}))?;
+    assert!(
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"CombineShapes":"union"}})
+        )
+        .is_err()
+    );
+    let c = make(&mut api, "Rect", 650)?;
+    let d = make(&mut api, "Ellipse", 800)?;
+    run(&mut api, json!({"op":"select","ids":[a,b,c,d]}))?;
+    let read = json!({"op":"read"});
+    let before = run(&mut api, read.clone())?["elements"].clone();
+    let grid = |rows, columns| json!({"op":"toolbar","command":{"Grid":{"rows":rows,"columns":columns,"gap":20}}});
+    for invalid in [grid(1, 2), grid(0, 3), grid(2, 0)] {
+        assert!(run(&mut api, invalid).is_err());
+    }
+    assert_eq!(before, run(&mut api, read.clone())?["elements"]);
+    run(&mut api, grid(2, 2))?;
+    let after = run(&mut api, read.clone())?;
+    let x = |i: usize| after["elements"][i]["bounds"]["min"]["x"].clone();
+    assert_eq!(x(0), 30.);
+    assert_eq!(x(1), 200.);
+    assert_eq!(x(2), 445.);
+    assert_eq!(x(3), 115.);
+    assert_eq!(after["elements"][3]["bounds"]["min"]["y"], 160.);
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(before, run(&mut api, read)?["elements"]);
+    Ok(())
+}
+
+#[test]
+fn macro_replays_edited_draw_move_and_animation_commands_with_fresh_ids() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"macro","action":{"kind":"start"}}))?;
+    let frame=run(&mut api,json!({"op":"create","kind":"Frame","bounds":{"min":{"x":0,"y":0},"max":{"x":800,"y":500}}}))?["id"].clone();
+    run(&mut api, json!({"op":"toolbar","command":{"Tool":"Rect"}}))?;
+    let selected = run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":100,"y":100}}},{"Release":{"at":{"x":200,"y":200}}}]}),
+    )?;
+    let shape = &selected["selection"][0];
+    run(&mut api, json!({"op":"move","dx":15,"dy":5}))?;
+    run(&mut api, json!({"op":"label","id":shape,"text":"First"}))?;
+    run(
+        &mut api,
+        json!({"op":"set_script","id":frame,"source":format!("frame {frame}\nobject {shape}\nat 0 1 0 0 0\nat 1200 1 0 0.1 0")}),
+    )?;
+    let result = run(&mut api, json!({"op":"macro","action":{"kind":"stop"}}))?;
+    assert_eq!(result["steps"], 6);
+    let source = result["source"]
+        .as_str()
+        .ok_or("Missing macro")?
+        .replace("First", "Second")
+        .replace("1200", "1500");
+    let play = |kind: &str| json!({"op":"macro","action":{"kind":kind,"source":source}});
+    run(&mut api, play("check"))?;
+    let read = json!({"op":"read"});
+    assert_eq!(
+        run(&mut api, read.clone())?["elements"]
+            .as_array()
+            .ok_or("Missing board")?
+            .len(),
+        2
+    );
+    run(&mut api, play("run"))?;
+    let state = run(&mut api, read)?;
+    let items = state["elements"].as_array().ok_or("Missing board")?;
+    assert_eq!(items.len(), 4);
+    let second = items
+        .iter()
+        .find(|e| e["text"] == "Second")
+        .ok_or("Missing copy")?;
+    assert_eq!(second["bounds"]["min"]["x"], 115.);
+    assert_ne!(&second["id"], shape);
+    let replayed = items
+        .iter()
+        .find(|e| e["kind"] == "Frame" && e["id"] != frame)
+        .ok_or("Missing second frame")?;
+    let code = replayed["script"].as_str().ok_or("Missing script")?;
+    assert!(code.contains(&format!("object {}", second["id"])));
+    assert!(code.contains("1500"));
+    Ok(())
+}
+
+#[test]
+fn invalid_macros_reject_the_entire_edit_before_replay() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    make(&mut api, "Rect", 10)?;
+    let read = json!({"op":"read"});
+    let before = run(&mut api, read.clone())?["elements"].clone();
+    for bad in [
+        r#"{"op":"reset_local","confirm":true}"#,
+        r#"{"op":"macro","action":{"kind":"start"}}"#,
+        r#"{"op":"select","ids":[990]}"#,
+        "{",
+    ] {
+        let source = format!("# Sample\n{{\"op\":\"move\",\"dx\":50,\"dy\":10}}\n{bad}");
+        let result = run(
+            &mut api,
+            json!({"op":"macro","action":{"kind":"run","source":source}}),
+        );
+        assert!(result.is_err_and(|e| e.to_string().contains("Line 3")));
+        assert_eq!(before, run(&mut api, read.clone())?["elements"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn diagram_presets_generate_editable_projects() -> TestResult<()> {
+    use e6_ui::projects::{EXAMPLES, Editor, Kind};
+    for (name, src) in EXAMPLES {
+        let mut api = BoardApi::empty();
+        let reply = run(
+            &mut api,
+            json!({"op":"project","spec":{"name":name,"content":{"kind":"mermaid","source":src}}}),
+        )
+        .map_err(|e| format!("{name}: {e}"))?;
+        assert!(
+            reply["original"].as_object().is_some_and(|o| !o.is_empty()),
+            "{name}"
+        );
+        let bytes = snapshot(&mut api)?;
+        assert_eq!(
+            bytes.frames()[0]
+                .project
+                .as_ref()
+                .ok_or("Missing source")?
+                .spec
+                .name,
+            *name
+        );
+    }
+    for kind in [Kind::Bpmn, Kind::Agile, Kind::Gantt, Kind::Dag] {
+        let mut api = BoardApi::empty();
+        let reply = run(
+            &mut api,
+            json!({"op":"project","spec":Editor::new(kind).spec}),
+        )?;
+        let id = &reply["id"];
+        assert_eq!(
+            run(&mut api, json!({"op":"work_area"}))?["projects"][0]["id"],
+            *id
+        );
+        assert!(reply["current"].as_object().is_some_and(|o| o.len() > 3));
+        if matches!(kind, Kind::Gantt | Kind::Dag) {
+            assert_eq!(reply["schedule"]["duration"], 8.);
+            assert_eq!(reply["schedule"]["tasks"]["Docs"]["slack"], 3.);
+        }
+        run(&mut api, json!({"op":"delete_project","id":id}))?;
+        assert_eq!(run(&mut api, json!({"op":"read"}))?["elements"], json!([]));
+        run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+        assert_eq!(run(&mut api, json!({"op":"get_project","id":id}))?, reply);
+    }
+    Ok(())
+}
+
+#[test]
+fn manual_offsets_and_bends_survive_mermaid_update() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let mut spec = json!({"name":"Graph","content":{"kind":"mermaid","source":"flowchart LR\n A[Plan] --> B[Ship]"}});
+    let r = run(&mut api, json!({"op":"project","spec":spec}))?;
+    let id = &r["id"];
+    let edge = r["current"]
+        .as_object()
+        .ok_or("parts")?
+        .keys()
+        .find(|k| *k != "A" && *k != "B")
+        .ok_or("edge")?;
+    for key in ["A", edge] {
+        run(
+            &mut api,
+            json!({"op":"select","ids":[r["current"][key]["id"]]}),
+        )?;
+        run(&mut api, json!({"op":"move","dx":-15,"dy":40}))?;
+    }
+    let saved = run(&mut api, json!({"op":"get_project","id":id}))?;
+    assert_eq!(saved["original"], r["original"]);
+    assert_eq!(saved["current"][edge]["bend"], json!({"x":-15.0,"y":40.0}));
+    spec["content"]["source"] = json!("flowchart LR\n A[Plan] --> B[Release]\n B --> C");
+    let updated = run(&mut api, json!({"op":"project","id":id,"spec":spec}))?;
+    for key in ["A", edge] {
+        assert_eq!(updated["current"][key]["id"], r["current"][key]["id"]);
+    }
+    assert_eq!(
+        updated["current"][edge]["bend"],
+        saved["current"][edge]["bend"]
+    );
+    let y = |v: &Value| v["bounds"]["min"]["y"].as_f64().ok_or("y");
+    assert_eq!(
+        y(&updated["current"]["A"]["geometry"])? - y(&updated["original"]["A"])?,
+        40.
+    );
+    assert_eq!(updated["current"]["B"]["geometry"]["label"], "Release");
+    let reset = run(
+        &mut api,
+        json!({"op":"project","id":id,"spec":spec,"reset":true}),
+    )?;
+    assert_eq!(reset["current"]["A"]["geometry"], reset["original"]["A"]);
+    assert_eq!(reset["current"][edge]["bend"], Value::Null);
+    Ok(())
+}
+
+#[test]
+fn gantt_and_dag_critical_paths_include_tied_branches() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let r = run(
+        &mut api,
+        json!({"op":"critical_path","tasks":[
+            {"id":"end","after":["one","two"],"duration":0.0},
+            {"id":"one","duration":3.5},{"id":"two","duration":2,"start":1.5},
+            {"id":"short","duration":1}
+        ]}),
+    )?;
+    assert_eq!(r["duration"], 3.5);
+    assert_eq!(
+        r["critical_edges"]
+            .as_array()
+            .ok_or("critical edges")?
+            .len(),
+        2
+    );
+    assert_eq!(r["tasks"]["short"]["slack"], 2.5);
+    for tasks in [
+        json!([{"id":"a","after":["b"],"duration":1}]),
+        json!([{"id":"a","after":["a"],"duration":1}]),
+        json!([{"id":"a","duration":-1}]),
+    ] {
+        assert!(run(&mut api, json!({"op":"critical_path","tasks":tasks})).is_err());
+    }
+    let r = run(
+        &mut api,
+        json!({"op":"project","spec":{"name":"Gantt","content":{"kind":"mermaid","source":"gantt\n Design :a, 2026-01-03, 2d\n Test :b, after a, 3d\n Doc :c, after a, 1d"}}}),
+    )?;
+    assert_eq!(r["schedule"]["duration"], 5.);
+    assert_eq!(r["schedule"]["critical_edges"], json!([["a", "b"]]));
+    assert_eq!(r["schedule"]["tasks"]["c"]["slack"], 2.);
+    Ok(())
+}
+
+#[test]
+fn agile_drag_reassigns_cards_and_recomputes_limits() -> TestResult<()> {
+    use e6_ui::projects::{Editor, Kind};
+    let mut api = BoardApi::empty();
+    let mut spec = json!(Editor::new(Kind::Agile).spec);
+    spec["content"]["board"]["lanes"][1]["limit"] = json!(1);
+    let r = run(&mut api, json!({"op":"project","spec":spec}))?;
+    let id = &r["id"];
+    let card = &r["current"]["card:card0"]["id"];
+    run(&mut api, json!({"op":"select","ids":[card]}))?;
+    run(&mut api, json!({"op":"move","dx":274,"dy":140}))?;
+    let moved = run(&mut api, json!({"op":"get_project","id":id}))?;
+    assert_eq!(
+        moved["spec"]["content"]["board"]["cards"][0]["lane"],
+        "lane1"
+    );
+    assert_eq!(
+        moved["current"]["lane:lane1"]["geometry"]["label"],
+        "In progress    2/1"
+    );
+    assert_eq!(
+        moved["current"]["lane:lane1"]["geometry"]["color"],
+        0xffffb4a0u32
+    );
+    let mut spec = moved["spec"].clone();
+    spec["content"]["board"]["categories"][0]["name"] = json!("Feature");
+    let updated = run(&mut api, json!({"op":"project","id":id,"spec":spec}))?;
+    assert_eq!(updated["current"]["card:card0"]["id"], *card);
+    assert_eq!(
+        updated["current"]["card:card0"]["geometry"]["label"],
+        "Feature\nPlan the release"
+    );
+    assert_eq!(
+        updated["spec"]["content"]["board"]["cards"][0]["lane"],
+        "lane1"
+    );
+    run(&mut api, json!({"op":"toolbar","command":"Delete"}))?;
+    assert_eq!(run(&mut api, json!({"op":"read"}))?["elements"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn multi_color_edits_keep_widths_and_sticky_foregrounds() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 60)?;
+    let b = make(&mut api, "Ellipse", 260)?;
+    for (id, width) in [(&a, 2), (&b, 7)] {
+        run(
+            &mut api,
+            json!({"op":"style","id":id,"stroke":{"color":0xff101010u32,"width":width}}),
+        )?;
+    }
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    for command in [
+        json!({"FillColor":0xffaabbccu32}),
+        json!({"LineColor":0xff123456u32}),
+    ] {
+        run(&mut api, json!({"op":"toolbar","command":command}))?;
+    }
+    let es = snapshot(&mut api)?.elements();
+    for (e, width) in es.iter().zip([2., 7.]) {
+        assert_eq!(
+            (e.color, e.stroke_color, e.stroke_width),
+            (0xffaabbcc, 0xff123456, width)
+        );
+    }
+    let a = make(&mut api, "Sticky", 90)?;
+    let b = make(&mut api, "Sticky", 320)?;
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    for command in [
+        json!({"FillColor":0xff172332u32}),
+        json!({"Format":{"Color":0xffe6f4fcu32}}),
+    ] {
+        run(&mut api, json!({"op":"toolbar","command":command}))?;
+    }
+    let es = snapshot(&mut api)?.elements();
+    for e in &es[2..] {
+        assert_eq!(
+            (e.color, e.diagram.label_color),
+            (0xff172332, Some(0xffe6f4fc))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn bpmn_export_keeps_model_extensions_and_replaces_layout() -> TestResult<()> {
+    let source = r#"<b:definitions xmlns:b="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:x="urn:custom" targetNamespace="urn:example">
+<b:process id="p"><b:startEvent id="s"/><b:userTask id="review"><b:extensionElements><x:task name="custom"/></b:extensionElements></b:userTask>
+<b:sequenceFlow id="f" sourceRef="s" targetRef="review"/></b:process>
+</b:definitions>"#;
+    let mut api = BoardApi::empty();
+    let mut spec = json!({"name":"Approval","content":{"kind":"bpmn","source":source}});
+    let r = run(&mut api, json!({"op":"project","spec":spec}))?;
+    assert_eq!(r["original"].as_object().ok_or("missing parts")?.len(), 3);
+    let id = &r["id"];
+    run(
+        &mut api,
+        json!({"op":"select","ids":[r["current"]["review"]["id"]]}),
+    )?;
+    run(&mut api, json!({"op":"move","dx":20,"dy":40}))?;
+    let xml = run(&mut api, json!({"op":"export_bpmn","id":id}))?;
+    let src = xml["source"].as_str().ok_or("missing BPMN")?;
+    assert!(src.contains(r#"<x:task name="custom"/>"#));
+    assert!(src.contains("<di:waypoint "));
+    spec["content"]["source"] = json!(src);
+    let copy = run(&mut api, json!({"op":"project","spec":spec}))?;
+    let exported = run(&mut api, json!({"op":"export_bpmn","id":copy["id"]}))?;
+    assert_eq!(
+        exported["source"]
+            .as_str()
+            .ok_or("missing BPMN")?
+            .matches("<bpmndi:BPMNDiagram ")
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn mermaid_dag_uses_node_weights_and_rejects_cycles_before_mutation() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let mut spec = json!({"name":"Pipeline","content":{"kind":"mermaid","source":"flowchart LR\n A --> B --> D\n A --> C --> D","analyze":true,"durations":{"B":4.5}}});
+    let r = run(&mut api, json!({"op":"project","spec":spec}))?;
+    assert_eq!(r["schedule"]["duration"], 6.5);
+    assert_eq!(r["schedule"]["tasks"]["C"]["slack"], 3.5);
+    assert_eq!(r["schedule"]["tasks"]["B"]["critical"], true);
+    spec["content"]["source"] = json!("flowchart LR\n A --> B --> A");
+    assert!(run(&mut api, json!({"op":"project","id":r["id"],"spec":spec})).is_err());
+    assert_eq!(r, run(&mut api, json!({"op":"get_project","id":r["id"]}))?);
+    Ok(())
+}
+
+#[test]
+fn merge_many_shapes_and_stickers_preserves_coverage_order_and_undo() -> TestResult<()> {
+    for op in ["union", "subtract", "intersect", "exclude"] {
+        let mut api = BoardApi::empty();
+        let a = make(&mut api, "Rect", 100)?;
+        let b = make(&mut api, "Sticky", 150)?;
+        run(&mut api, json!({"op":"label","id":b,"text":"WIP"}))?;
+        let c = make(&mut api, "Ellipse", 190)?;
+        let d = make(&mut api, "Rect", 210)?;
+        let before = snapshot(&mut api)?.elements();
+        run(&mut api, json!({"op":"select","ids":[d,b,c,a]}))?;
+        let reply = run(
+            &mut api,
+            json!({"op":"toolbar","command":{"CombineShapes":op}}),
+        )?;
+        assert_eq!(
+            reply["selection"]
+                .as_array()
+                .ok_or("Selection missing")?
+                .len(),
+            1
+        );
+        let merged = snapshot(&mut api)?.elements();
+        assert_eq!(merged.len(), 1);
+        let shape = &merged[0];
+        let covers = |x| shape.contains_shape_at(e6_scene::Point::new(x, 95.));
+        assert_eq!(covers(120.), op != "intersect");
+        assert_eq!(covers(170.), op == "union");
+        assert_eq!(covers(200.), matches!(op, "union" | "exclude"));
+        assert_eq!(covers(220.), matches!(op, "union" | "intersect"));
+        assert_eq!(covers(345.), matches!(op, "union" | "exclude"));
+        run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+        assert_eq!(snapshot(&mut api)?.elements(), before);
+    }
+    Ok(())
+}
+
+#[test]
+fn selection_rotates_about_a_draggable_shared_pivot_and_flips_across_world_axes() -> TestResult<()>
+{
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 100)?;
+    let b = make(&mut api, "Ellipse", 300)?;
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    let read = json!({"op":"read"});
+    let click = json!({"op":"pointer","events":[{"Release":{"at":{"x":270,"y":50}}}]});
+    run(&mut api, click.clone())?;
+    assert_eq!(
+        run(&mut api, read.clone())?["selection_pivot"],
+        json!({"x":270.,"y":95.})
+    );
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":270,"y":95}}},{"Move":{"at":{"x":250,"y":95}}},{"Release":{"at":{"x":250,"y":95}}}]}),
+    )?;
+    assert_eq!(run(&mut api, read.clone())?["selection_pivot"]["x"], 250.);
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":440,"y":95}}},{"Move":{"at":{"x":360,"y":205}}},{"Release":{"at":{"x":250,"y":285}}}]}),
+    )?;
+    let elements = snapshot(&mut api)?.elements();
+    for (shape, y) in elements.iter().zip([15., 215.]) {
+        assert!((shape.bounds.center().x - 250.).abs() < 0.001);
+        assert!((shape.bounds.center().y - y).abs() < 0.001);
+        assert!((shape.rotation - std::f32::consts::FRAC_PI_2).abs() < 0.001);
+    }
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(snapshot(&mut api)?.elements()[0].bounds.min.x, 100.);
+    run(&mut api, json!({"op":"toolbar","command":"FlipHorizontal"}))?;
+    let first = snapshot(&mut api)?.elements()[0].clone();
+    assert_eq!(first.bounds.min.x, 300.);
+    assert!(first.diagram.flip_x);
+    run(&mut api, json!({"op":"toolbar","command":"FlipVertical"}))?;
+    let doc = snapshot(&mut api)?;
+    assert!(
+        doc.elements()
+            .iter()
+            .all(|e| e.diagram.flip_x && e.diagram.flip_y)
+    );
+    assert!(e6_render::export_svg(&doc.elements(), "")?.contains("scale(-1 -1)"));
+    run(&mut api, click.clone())?;
+    run(&mut api, click)?;
+    assert!(run(&mut api, read)?["rotation_owner"].is_null());
+    Ok(())
+}
+
+#[test]
+fn merge_accepts_every_library_sticker_and_its_legacy_text_equivalent() -> TestResult<()> {
+    for stamp in ["★", "♥", "✓", "!", "?"] {
+        let mut api = BoardApi::empty();
+        let ink = 0xff35a881_u32;
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"Panel":{"Insert":{"Stamp":[stamp,ink]}}}}),
+        )?;
+        let paper = snapshot(&mut api)?
+            .elements()
+            .into_iter()
+            .next()
+            .ok_or("Missing sticker")?;
+        assert_eq!(paper.kind, e6_scene::ElementKind::Sticky);
+        assert_eq!(paper.diagram.label_color, Some(ink));
+        let legacy = run(
+            &mut api,
+            json!({"op":"create","kind":"Text","text":stamp,"fill":ink,"font_size":64,
+            "bounds":{"min":{"x":200,"y":100},"max":{"x":280,"y":180}}}),
+        )?["id"]
+            .clone();
+        run(&mut api, json!({"op":"select","ids":[paper.id,legacy]}))?;
+        run(
+            &mut api,
+            json!({"op":"toolbar","command":{"CombineShapes":"union"}}),
+        )?;
+        let doc = snapshot(&mut api)?;
+        let shapes = doc.elements();
+        assert_eq!(shapes.len(), 1);
+        let merged = shapes[0]
+            .appearance
+            .as_ref()
+            .and_then(|a| a.compound.as_ref())
+            .ok_or("Missing merged sticker")?;
+        for operand in &merged.operands {
+            let paint = operand.stamp.as_ref().ok_or("Missing sticker pixels")?;
+            assert!(
+                paint.runs.iter().any(|r| r.1 == ink.rotate_left(8)),
+                "Missing {stamp} ink"
+            );
+        }
+    }
     Ok(())
 }

@@ -225,9 +225,9 @@ test("the browser API and canvas share diagram edits, navigation and playback", 
   await page.mouse.click(37, 350);
   await expect.poll(async () => (await read()).tool).toBe("Rect");
   expect((await read()).panel).toBeNull();
-  await page.mouse.move(308, 91);
+  await page.mouse.move(432, 91);
   await expect(page.locator("#e6paint_canvas")).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(308, 91);
+  await page.mouse.click(432, 91);
   await expect.poll(async () => (await read()).settings.form).toBe("Diamond");
   await page.mouse.move(400, 310);
   await page.mouse.down();
@@ -499,12 +499,12 @@ test("one-click tools place objects and a pinned arrow survives reload", async (
   await page.keyboard.press("Escape");
   await page.mouse.click(37, 350);
   await expect.poll(async () => (await read()).tool).toBe("Rect");
-  await page.mouse.move(615, 90);
+  await page.mouse.move(737, 90);
   await expect(canvas).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(615, 90);
+  await page.mouse.click(737, 90);
   await expect.poll(async () => (await read()).tool).toBe("Connector");
   const pins = async () => (await read()).settings.defaults.pins;
-  await page.mouse.click(1164, 90);
+  await page.mouse.click(1040, 90);
   await expect.poll(pins).toEqual(["Arrow"]);
   await page.reload();
   await ready();
@@ -514,9 +514,9 @@ test("one-click tools place objects and a pinned arrow survives reload", async (
   expect(arrow.diagram.tips).toEqual(["None", "Arrow"]);
   await page.mouse.click(37, 370);
   await expect.poll(async () => (await read()).tool).toBe("Connector");
-  await page.mouse.move(1164, 90);
+  await page.mouse.move(1040, 90);
   await expect(canvas).toHaveCSS("cursor", "pointer");
-  await page.mouse.click(1164, 90);
+  await page.mouse.click(1040, 90);
   await expect.poll(pins).toEqual([]);
 });
 

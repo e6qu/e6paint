@@ -9,7 +9,7 @@ mod script;
 mod shader;
 pub use fill::{FillCache, check_fill};
 pub use script::{compile, named, parse, remap, resolve, rewrite_refs};
-pub use shader::{Shader, ShaderCache};
+pub use shader::{Shader, ShaderCache, ShaderSkill};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -334,7 +334,7 @@ impl Timeline {
             let Some(&leader) = t.object.as_ref().and_then(|id| index.get(id)) else {
                 continue;
             };
-            let pivot = elements[leader].bounds.center();
+            let pivot = elements[leader].rotation_center();
             let k = t.sample(ms);
             let radians = k.turn.to_radians();
             for id in t.objects() {
