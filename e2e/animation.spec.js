@@ -904,7 +904,8 @@ test("tutorial previews the example and checks the learner's own edit", async ({
   await open(page, "/#demo/lesson/1");
   await practice(page, "frame", {fill: 0xff252653});
   await practice(page, "draw", {shape: "ellipse", fill: 0xffffbd44, x: 360, y: 180, width: 190, height: 190});
-  await waitForFrame(page);
+  // The new reference button appears in the same frame as the orange circle.
+  await expect.poll(() => pixel(page, 410, 410)).toEqual([255, 189, 68, 255]);
   await click(page, 1013, 397);
   await click(page, 1020, 452);
   await page.keyboard.press(modKey + "+a");
