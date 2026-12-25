@@ -492,6 +492,7 @@ movement advances 40 ms. Objects in one operation share a timestamp.
 A key's optional `height` suffix sets an independent vertical scale.
 `mirror`, `outline` and `texthex` are timed actions. The last preserves
 literal UTF-8 labels containing line breaks, repeated spaces or #.
+Use `cleartext ID MS` to remove a label. A `text` action requires words.
 The recording keeps at most 8,192 changes and samples up to 512 keys
 across 32 tracks. Existing timeline limits apply, including 512 events
 and 32 KiB of code. An animation export error leaves the macro available.

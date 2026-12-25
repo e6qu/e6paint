@@ -23,6 +23,7 @@ impl Timeline {
                 Action::Locator(on) => format!("locator {ms} {}\n", if *on { "on" } else { "off" }),
                 Action::Caption(label) => format!("caption {ms} {label}\n"),
                 Action::Cue(label) => format!("cue {ms} {label}\n"),
+                Action::Text(id,text) if text.is_empty() => format!("cleartext {} {ms}\n", id.raw()),
                 Action::Text(id,text) if text.contains('#') || text.split_whitespace().collect::<Vec<_>>().join(" ")!=*text =>
                     format!("texthex {} {ms} {}\n",id.raw(),hex::encode(text)),
                 Action::Text(id, text) => format!("text {} {ms} {text}\n", id.raw()),
@@ -125,6 +126,7 @@ pub fn rewrite_refs(source: &str, mut lookup: impl FnMut(&str, usize) -> Option<
                 | "color"
                 | "outline"
                 | "mirror"
+                | "cleartext"
                 | "texthex"
                 | "shader"
                 | "survey"
@@ -316,7 +318,10 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                     let color = u32::from_str_radix(hex, 16).map_err(|_| "Invalid line color")?;
                     events.push((time(ms)?, Action::Outline(id(target)?, color, width)));
                 }
-                ["text", target, ms, label @ ..] => {
+                ["cleartext", target, ms] => {
+                    events.push((time(ms)?, Action::Text(id(target)?, String::new())));
+                }
+                ["text", target, ms, label @ ..] if !label.is_empty() => {
                     events.push((time(ms)?, Action::Text(id(target)?, label.join(" "))));
                 }
                 [op @ ("show" | "hide"), target, ms] => {

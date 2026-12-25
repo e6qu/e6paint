@@ -774,6 +774,8 @@ test("animation tutorial starts blank, draws and moves a shape and checks a hand
   await page.keyboard.press("Escape");
   await waitForFrame(page);
   const board = await read(page);
+  // Escape can be queued while the gallery still covers the board toolbar.
+  await expect.poll(() => pixel(page, 28, 180)).toEqual([83, 70, 215, 255]);
   await click(page, 410, 36); // Tutorial in the board toolbar
   await expect(page).toHaveURL(/#demo\/tutorial$/);
   await practice(page, "category", {category: "animations"});

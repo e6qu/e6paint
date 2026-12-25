@@ -590,6 +590,17 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn explicit_label_clear_survives_export_and_rebinding() -> Test {
+        let clip = compile("frame 1\ntext 2 0 Hello\ncleartext id=2 ms=100")?;
+        assert_eq!(clip, compile(&clip.source())?);
+        let rebound = remap(&clip.source(), |id| {
+            Some(ElementId::from_raw(id.raw() + 10))
+        });
+        assert!(rebound.contains("cleartext 12 100\n"));
+        Ok(())
+    }
+
+    #[test]
     fn malformed_events_and_duplicate_members_are_rejected() -> Test {
         for action in [
             "group 2 2\nwait 1",
