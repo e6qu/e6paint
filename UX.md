@@ -177,6 +177,18 @@ wider or narrower than the pointer rectangle.
 Use **Arrange → Flip horizontally** or **Flip vertically** to mirror the
 selection across its center.
 
+Select two or more objects and open **Align and distribute** on the
+selection toolbar. The first row moves objects horizontally and the second
+moves them vertically. The first three icons in each row align the near
+edges, centers or far edges to the selection box.
+
+With three or more objects, the fourth icon spaces their centers evenly.
+The fifth leaves equal gaps between neighboring edges. Both keep the outer
+objects fixed when there is room. If the objects cannot fit without overlap,
+equal gaps keeps the first in place and packs the rest against it, extending
+right or down. Each group and each merged path counts once. Undo restores
+the layout and the selection together.
+
 Group a selection to give it one bounding box. For a table, select objects
 and choose **Arrange → Grid**. Set rows, columns and gap, then apply the
 preview. Each group uses one cell.

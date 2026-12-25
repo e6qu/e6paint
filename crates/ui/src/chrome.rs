@@ -2131,7 +2131,7 @@ impl Chrome {
                                         HudCommand::Group
                                     };
                                 }
-                                if !grouped && size.x >= 480. {
+                                if !grouped {
                                     let align =
                                         glyph(ui, Icon::Align, "Align and distribute", false, 32.);
                                     egui::Popup::menu(&align).show(|ui| align_menu(ui, view, cmd));
@@ -2468,27 +2468,37 @@ fn align_menu(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
             .filter(|e| view.selection.contains(e.id)),
     )
     .len();
-    ui.set_width(158.);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::splat(2.);
-        for (name, mode) in [
-            ("Left", Left),
-            ("Center", CenterH),
-            ("Right", Right),
-            ("Distribute horizontally", DistributeH),
-            ("Top", Top),
-            ("Middle", CenterV),
-            ("Bottom", Bottom),
-            ("Distribute vertically", DistributeV),
-        ] {
-            ui.add_enabled_ui(count >= e6_editor::align::min_selection(mode), |ui| {
-                if glyph(ui, Icon::Alignment(mode), name, false, 38.).clicked() {
-                    *cmd = HudCommand::Align(mode);
-                    ui.close();
+    egui::Grid::new("selection alignment")
+        .num_columns(5)
+        .spacing(Vec2::splat(2.))
+        .show(ui, |ui| {
+            for (name, mode) in [
+                ("Align left edges", Left),
+                ("Align horizontal centers", CenterH),
+                ("Align right edges", Right),
+                ("Distribute horizontal centers", DistributeH),
+                ("Equal horizontal gaps", EqualGapsH),
+                ("Align top edges", Top),
+                ("Align vertical centers", CenterV),
+                ("Align bottom edges", Bottom),
+                ("Distribute vertical centers", DistributeV),
+                ("Equal vertical gaps", EqualGapsV),
+            ] {
+                ui.add_enabled_ui(count >= e6_editor::align::min_selection(mode), |ui| {
+                    if glyph(ui, Icon::Alignment(mode), name, false, 38.).clicked() {
+                        *cmd = HudCommand::Align(mode);
+                        ui.close();
+                    }
+                })
+                .response
+                .on_disabled_hover_text(
+                    "Select at least three separate objects or groups to distribute",
+                );
+                if matches!(mode, EqualGapsH | EqualGapsV) {
+                    ui.end_row();
                 }
-            });
-        }
-    });
+            }
+        });
 }
 
 fn arrange(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand, grouped: bool) {

@@ -65,3 +65,21 @@ example : ∀ c p : Point,
 /-- info: 'Editor.full_turn' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms full_turn
+
+example : layout .start = [10,10,10,10] ∧ midpoints .middle = [400,400,400,400] ∧
+    endsAt .finish = [390,390,390,390] :=
+  alignment_bounds
+
+/-- info: 'Editor.alignment_bounds' does not depend on any axioms -/
+#guard_msgs in
+#print axioms alignment_bounds
+
+example : (midpoints .centers).head? = some 40 ∧ (midpoints .centers).getLast? = some 700 ∧
+    spacing (midpoints .centers) = [220,220,220] ∧
+    (layout .gaps).head? = some 10 ∧ (endsAt .gaps).getLast? = some 390 ∧
+    List.zipWith (· - ·) (layout .gaps).tail (endsAt .gaps) = [70,70,70] :=
+  distribution_anchors
+
+/-- info: 'Editor.distribution_anchors' does not depend on any axioms -/
+#guard_msgs in
+#print axioms distribution_anchors

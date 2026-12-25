@@ -10,7 +10,7 @@ import re
 # Require every statement even if a proof and its corresponding audit disappear
 # together. The types themselves live in the independent *Audit.lean files.
 THEOREMS = {
-    "Editor": "pivot_fixed rigid_turn full_turn turn_preserves_units group_preserves_members resize_by_modifier merge_cardinality split_requires_regions",
+    "Editor": "alignment_bounds distribution_anchors pivot_fixed rigid_turn full_turn turn_preserves_units group_preserves_members resize_by_modifier merge_cardinality split_requires_regions",
     "Recovery": "write_iff_ready_autosave seed_iff_missing_primary failed_restore_protects "
                 "explicit_reset_reopens protected_until_reset",
     "Handshake": "edits_require_write_access snapshot_precedes_access connect_drops_previous_access",
@@ -27,6 +27,7 @@ DECISIONS = {"Editor": 20, "Recovery": 18, "Handshake": 30, "Receipt": 24, "Outb
              "Delivery": 4, "RoomAccess": 20, "RoomSync": 16}
 
 INVARIANTS = {
+    "Layout": "AllLayouts Aligned CenterSpacing GapSpacing",
     "Editor": "AllJourneys RotationUnits FreeUnlessConstrained MergeKeepsOne SelectionLifecycle",
     "Recovery": "TypeOK EveryEventEnabled GateTracksReadHistory AutomaticWritesRespectRecovery "
                 "OnlyPrimaryAbsenceSeeds OnlyFirstSuccessfulReadInstalls FailuresAreVisible OnlyExplicitResetReopens",
@@ -44,11 +45,11 @@ INVARIANTS = {
 
 # Regression floors from complete, unfiltered TLC runs. Witnesses and
 # mutation checks still have to pass when unrelated states are added.
-MIN_STATES = {"Editor": 21, "Recovery": 19, "Handshake": 31, "Receipt": 30, "Outbox": 40,
+MIN_STATES = {"Layout": 11, "Editor": 21, "Recovery": 19, "Handshake": 31, "Receipt": 30, "Outbox": 40,
               "Delivery": 541, "RoomAccess": 20, "RoomJournal": 225,
               "RoomSync": 1096, "RelayStorage": 1106, "CheckpointPrefix": 1403}
 
-NEGATIVE_CASES = {"Editor": 6, "Recovery": 3, "Handshake": 2, "Receipt": 2, "Outbox": 3,
+NEGATIVE_CASES = {"Layout": 3, "Editor": 6, "Recovery": 3, "Handshake": 2, "Receipt": 2, "Outbox": 3,
                   "Delivery": 3, "RoomAccess": 4, "RoomJournal": 7,
                   "RoomSync": 6, "RelayStorage": 4, "CheckpointPrefix": 5}
 

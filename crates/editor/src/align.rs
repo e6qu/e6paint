@@ -13,15 +13,25 @@ pub struct Item {
     pub members: Vec<ElementId>,
 }
 
-pub fn align_items(items: &[Item], mode: AlignMode) -> Vec<(ElementId, Point)> {
+pub fn align_items(
+    items: &[Item],
+    mode: AlignMode,
+) -> Result<Vec<(ElementId, Point)>, &'static str> {
+    if items.len() < min_selection(mode) {
+        return Err(if min_selection(mode) == 3 {
+            "Select at least three separate objects or groups to distribute"
+        } else {
+            "Select at least two separate objects or groups to align"
+        });
+    }
     let bounds = items
         .iter()
         .map(|item| (item, item.bounds))
         .collect::<Vec<_>>();
-    compute_deltas(&bounds, mode)
+    Ok(compute_deltas(&bounds, mode)
         .into_iter()
         .flat_map(|(item, delta)| item.members.iter().map(move |&id| (id, delta)))
-        .collect()
+        .collect())
 }
 
 pub fn items<'a>(selected: impl Iterator<Item = &'a e6_scene::Element>) -> Vec<Item> {
@@ -125,22 +135,26 @@ pub enum AlignMode {
     Bottom,
     DistributeH,
     DistributeV,
+    EqualGapsH,
+    EqualGapsV,
 }
 
 /// Minimum selection size for a mode to be meaningful.
 pub fn min_selection(mode: AlignMode) -> usize {
     match mode {
-        AlignMode::DistributeH | AlignMode::DistributeV => 3,
+        AlignMode::DistributeH
+        | AlignMode::DistributeV
+        | AlignMode::EqualGapsH
+        | AlignMode::EqualGapsV => 3,
         _ => 2,
     }
 }
 
 /// Translation deltas realizing `mode` over `items`.
 ///
-/// Aligns reference the union bounds of the selection; distributes spread element
-/// centers evenly between the outermost centers along the axis (outermost stay put).
-/// Fewer items than [`min_selection`] yields no deltas; overlapping positions may
-/// yield zero deltas, which is a valid outcome, not an error.
+/// Align against the selection bounds. Distribute centers between the two
+/// outer centers, or leave equal clear gaps between adjacent edges. In gap
+/// mode overlapping items may require expanding the span from its start.
 pub fn compute_deltas<T: Copy>(items: &[(T, Aabb)], mode: AlignMode) -> Vec<(T, Point)> {
     if items.len() < min_selection(mode) {
         return Vec::new();
@@ -167,8 +181,10 @@ pub fn compute_deltas<T: Copy>(items: &[(T, Aabb)], mode: AlignMode) -> Vec<(T, 
                 (union.min.y + union.max.y) * 0.5 - (b.min.y + b.max.y) * 0.5,
             )
         }),
-        AlignMode::DistributeH => distribute(items, union, true),
-        AlignMode::DistributeV => distribute(items, union, false),
+        AlignMode::DistributeH => distribute(items, true, false),
+        AlignMode::DistributeV => distribute(items, false, false),
+        AlignMode::EqualGapsH => distribute(items, true, true),
+        AlignMode::EqualGapsV => distribute(items, false, true),
     }
 }
 
@@ -179,43 +195,49 @@ fn shift_each<T: Copy>(items: &[(T, Aabb)], delta: impl Fn(&Aabb) -> Point) -> V
         .collect()
 }
 
-fn distribute<T: Copy>(items: &[(T, Aabb)], union: Aabb, horizontal: bool) -> Vec<(T, Point)> {
-    let mut sorted: Vec<(T, Aabb)> = items.to_vec();
-    sorted.sort_by(|a, b| center(a.1, horizontal).total_cmp(&center(b.1, horizontal)));
-    let count = sorted.len();
-    let (lo, hi) = if horizontal {
-        (union.min.x, union.max.x)
+fn distribute<T: Copy>(items: &[(T, Aabb)], horizontal: bool, gaps: bool) -> Vec<(T, Point)> {
+    let axis = |p: Point| f64::from(if horizontal { p.x } else { p.y });
+    let midpoint = |b: Aabb| (axis(b.min) + axis(b.max)) * 0.5;
+    let length = |b: Aabb| axis(b.max) - axis(b.min);
+    let mut sorted = items.to_vec();
+    // Stable order breaks ties between coincident objects by layer order.
+    sorted.sort_by(|a, b| midpoint(a.1).total_cmp(&midpoint(b.1)));
+    let last = sorted.len() - 1;
+    let start = sorted[0].1;
+    let end = sorted[last].1;
+    let (mut cursor, step) = if gaps {
+        let occupied = sorted.iter().map(|(_, b)| length(*b)).sum::<f64>();
+        let free = axis(end.max) - axis(start.min) - occupied;
+        (axis(start.min), free.max(0.) / last as f64)
     } else {
-        (union.min.y, union.max.y)
+        (
+            midpoint(start),
+            (midpoint(end) - midpoint(start)) / last as f64,
+        )
     };
-    let mut deltas = Vec::with_capacity(count);
-    for (index, (id, bounds)) in sorted.iter().enumerate() {
-        if index == 0 || index + 1 == count {
-            deltas.push((*id, Point::ZERO));
-            continue;
-        }
-        let span = hi - lo;
-        let target_center = lo + span * (index as f32) / ((count - 1) as f32);
-        let current_center = center(*bounds, horizontal);
-        let delta = target_center - current_center;
-        deltas.push((
-            *id,
-            if horizontal {
-                Point::new(delta, 0.0)
+    sorted
+        .into_iter()
+        .enumerate()
+        .map(|(i, (id, b))| {
+            let delta = if gaps {
+                let d = cursor - axis(b.min);
+                cursor += length(b) + step;
+                d
+            } else if i == 0 || i == last {
+                0.
             } else {
-                Point::new(0.0, delta)
-            },
-        ));
-    }
-    deltas
-}
-
-fn center(bounds: Aabb, horizontal: bool) -> f32 {
-    if horizontal {
-        (bounds.min.x + bounds.max.x) * 0.5
-    } else {
-        (bounds.min.y + bounds.max.y) * 0.5
-    }
+                cursor + step * i as f64 - midpoint(b)
+            } as f32;
+            (
+                id,
+                if horizontal {
+                    Point::new(delta, 0.)
+                } else {
+                    Point::new(0., delta)
+                },
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -291,6 +313,23 @@ mod tests {
         let deltas = compute_deltas(&bunched, AlignMode::DistributeH);
         assert_eq!(delta_for(&deltas, 2)?, Point::new(30.0, 0.0));
         Ok(())
+    }
+
+    #[test]
+    fn equal_gaps_expand_an_overlapping_stack_in_stable_order() {
+        let stack = [
+            (id(2), box_at(5., 7.)),
+            (id(1), box_at(5., 7.)),
+            (id(3), box_at(5., 7.)),
+        ];
+        assert_eq!(
+            compute_deltas(&stack, AlignMode::EqualGapsV),
+            [
+                (id(2), Point::ZERO),
+                (id(1), Point::new(0., 10.)),
+                (id(3), Point::new(0., 20.))
+            ]
+        );
     }
 
     #[test]

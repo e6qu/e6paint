@@ -310,6 +310,17 @@ world bounds. Drag a specific crosshair to move only that pivot. Shape
 pivots persist. Group pivots last until rotation mode ends. Absolute paths
 use their geometric center.
 
+Send `{"op":"toolbar","command":{"Align":"Left"}}` with at least two
+independent objects selected. Horizontal modes are `Left`, `CenterH`, `Right`.
+Vertical modes are `Top`, `CenterV`, `Bottom`. The selection's world bounds
+include rotated corners. Groups and merged paths each count as one item.
+
+With three or more items use `DistributeH` or `DistributeV` for uniform
+center spacing, or `EqualGapsH` or `EqualGapsV` for clear space between
+edges. Items are ordered by center with layer order breaking ties. Equal
+gaps expand the span from the first item if it would otherwise be negative.
+An undersized selection returns an error.
+
 For pointer commands, Shift at the start of a marquee adds to the selection.
 A resize drag stretches freely unless `shift:true` constrains proportions.
 

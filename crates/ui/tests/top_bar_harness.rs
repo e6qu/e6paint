@@ -126,3 +126,35 @@ fn rotation_handles_are_discoverable_from_arrange() -> Result<(), Box<dyn std::e
     assert_eq!(h.state().command, HudCommand::RotationHandles);
     Ok(())
 }
+
+#[test]
+fn alignment_buttons_dispatch_on_desktop_and_phone() -> Result<(), Box<dyn std::error::Error>> {
+    use e6_editor::align::AlignMode::*;
+    for (width, label, mode) in [
+        (1280., "Align horizontal centers", CenterH),
+        (1280., "Distribute horizontal centers", DistributeH),
+        (1280., "Equal horizontal gaps", EqualGapsH),
+        (360., "Align bottom edges", Bottom),
+        (360., "Distribute vertical centers", DistributeV),
+        (360., "Equal vertical gaps", EqualGapsV),
+    ] {
+        let mut h = board(Board {
+            selected: true,
+            multiple: true,
+            third: true,
+            ..Default::default()
+        });
+        h.set_size(egui::vec2(width, 800.));
+        h.run();
+        for button in ["Align and distribute", label] {
+            h.get_by_label(button).click();
+            h.run();
+        }
+        assert_eq!(
+            h.state().command,
+            HudCommand::Align(mode),
+            "{width}: {label}"
+        );
+    }
+    Ok(())
+}

@@ -194,6 +194,14 @@ floating-point geometry, arbitrary histories, clipping or UI reachability.
 The [browser journeys](e2e/shapes.spec.js) exercise pointer input, selection
 history, handle transitions and painted pixels separately.
 
+[Layout examples](formal/layout.tsv) list the expected leading edges of
+four squares in spatial order, independent of layer order. The sides measure
+20, 40, 30 and 80. The outer centers are 20 and 350, so equal center spacing
+is 110. The available span is 380 and occupied width is 170, so three equal
+gaps measure 70 each. Lean computes the coordinates, the board probe checks
+both axes and Undo, and [TLC](formal/tla/Layout.tla) checks the anchors and
+adjacent distances independently. The overlap case lives in the editor tests.
+
 #### Local recovery
 
 The native and web GUI both call the same [Rust recovery

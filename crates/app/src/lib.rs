@@ -1,4 +1,5 @@
 //! e6paint application shell: eframe + egui + Vello composition.
+//! Layout translates each group's pivot with the group and commits one undo entry.
 //! Board reads expose one world pivot per independently rotating object or group.
 //! The board controller applies merge, split and recording scene edits across all clients.
 //!

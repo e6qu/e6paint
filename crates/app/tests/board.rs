@@ -3020,3 +3020,73 @@ fn layer_focus_and_alt_drag_treat_a_group_as_one_object() -> TestResult<()> {
     }
     Ok(())
 }
+
+#[test]
+fn alignment_moves_each_group_pivot_with_its_members_and_requires_distinct_items() -> TestResult<()>
+{
+    let mut api = BoardApi::empty();
+    let mut ids = Vec::new();
+    let toolbar = |command: Value| json!({"op":"toolbar","command":command});
+    let align = |mode: &str| toolbar(json!({"Align":mode}));
+    for x in [100, 700] {
+        let a = make(&mut api, "Rect", x)?;
+        let b = make(&mut api, "Ellipse", x + 200)?;
+        run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+        run(&mut api, toolbar(json!("Group")))?;
+        assert!(run(&mut api, align("Left")).is_err());
+        ids.extend([a, b]);
+    }
+    run(&mut api, json!({"op":"select","ids":ids}))?;
+    assert!(run(&mut api, align("DistributeH")).is_err());
+    let read = json!({"op":"read"});
+    let original = run(&mut api, read.clone())?;
+    run(&mut api, toolbar(json!("RotationHandles")))?;
+    run(&mut api, toolbar(json!({"Pivot":{"x":0.,"y":0.5}})))?;
+    run(&mut api, align("CenterH"))?;
+    let result = run(&mut api, read.clone())?;
+    for (i, x) in [400., 600., 400., 600.].iter().enumerate() {
+        assert_eq!(result["elements"][i]["bounds"]["min"]["x"], *x);
+    }
+    for i in [0, 1] {
+        assert_eq!(
+            result["selection_pivots"][i]["point"],
+            json!({"x":400.,"y":95.})
+        );
+    }
+    run(&mut api, toolbar(json!("Undo")))?;
+    assert_eq!(run(&mut api, read)?["elements"], original["elements"]);
+    Ok(())
+}
+
+#[test]
+fn equal_gaps_use_the_rotated_frame_and_keep_disjoint_paths_whole() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let first = make(&mut api, "Rect", 100)?;
+    run(&mut api, json!({"op":"select","ids":[first]}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Rotate":std::f32::consts::FRAC_PI_2}}),
+    )?;
+    let a = make(&mut api, "Rect", 270)?;
+    let b = make(&mut api, "Rect", 460)?;
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    let merged = run(
+        &mut api,
+        json!({"op":"toolbar","command":{"MergeShapes":"union"}}),
+    )?["selection"][0]
+        .clone();
+    let last = make(&mut api, "Rect", 1000)?;
+    run(&mut api, json!({"op":"select","ids":[first,merged,last]}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Align":"EqualGapsH"}}),
+    )?;
+    let shapes = snapshot(&mut api)?.elements();
+    assert_eq!(shapes.len(), 3);
+    assert_eq!(shapes[1].contours().len(), 2);
+    // The rotated first shape ends at 215 and the merged path spans 330.
+    assert!((shapes[1].bounds.min.x - 442.5).abs() < 0.001);
+    assert!((shapes[1].bounds.max.x - 772.5).abs() < 0.001);
+    assert_eq!(shapes[2].bounds.min.x, 1000.);
+    Ok(())
+}

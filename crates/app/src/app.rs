@@ -1887,7 +1887,7 @@ impl BoardApi {
             }
             HudCommand::ToggleGrid => self.show_grid = !self.show_grid,
             HudCommand::Align(mode) => {
-                self.apply_layout(|items| Ok(e6_editor::align::align_items(items, mode)))
+                self.apply_layout(|items| e6_editor::align::align_items(items, mode))
             }
             HudCommand::Grid(grid) => self.apply_layout(|items| grid.deltas(items)),
             HudCommand::Rotate(delta) => {
@@ -2919,11 +2919,9 @@ impl BoardApi {
             Ok(deltas) => deltas,
             Err(message) => return self.fail(message),
         };
-        if deltas.is_empty() {
-            return;
-        }
         let edits: Vec<_> = deltas
             .into_iter()
+            .filter(|(_, delta)| *delta != Point::ZERO)
             .map(|(id, delta)| {
                 (
                     id,
@@ -2934,8 +2932,10 @@ impl BoardApi {
                 )
             })
             .collect();
-        self.apply_geometry_edits(&edits);
-        self.doc.commit();
+        if !edits.is_empty() {
+            self.apply_geometry_edits(&edits);
+            self.doc.commit();
+        }
     }
 
     fn for_selected(&mut self, op: impl Fn(&BoardDoc, ElementId) -> Result<(), e6_doc::DocError>) {
@@ -4147,16 +4147,34 @@ impl BoardApi {
     }
 
     fn track_group_move(&mut self, edits: &[(ElementId, e6_doc::GeometryEdit)]) {
-        if let Some(m) = &mut self.gesture.multi_rotation
-            && let Some((_, e6_doc::GeometryEdit::Translate { dx, dy })) = edits.first()
-            && edits.len() == m.members.len()
-            && edits.iter().all(|(id, _)| m.members.contains(*id))
-        {
-            for p in m.groups.values_mut() {
-                p.x += dx;
-                p.y += dy;
-            }
+        let Some(m) = &mut self.gesture.multi_rotation else {
+            return;
+        };
+        if m.groups.is_empty() {
+            return;
         }
+        let translations = edits
+            .iter()
+            .filter_map(|(id, edit)| match edit {
+                e6_doc::GeometryEdit::Translate { dx, dy } => Some((*id, Point::new(*dx, *dy))),
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        // Layout gives every member of one group the same delta, but
+        // different groups can move by different amounts or stay fixed.
+        self.doc.with_elements(|elements| {
+            let mut moved = std::collections::BTreeSet::new();
+            for element in elements {
+                if let Some(delta) = translations.get(&element.id)
+                    && let Some(key) = element.group.as_deref()
+                    && let Some(p) = m.groups.get_mut(key)
+                    && moved.insert(key)
+                {
+                    p.x += delta.x;
+                    p.y += delta.y;
+                }
+            }
+        });
     }
 
     fn apply_geometry_edits(&mut self, edits: &[(ElementId, e6_doc::GeometryEdit)]) {

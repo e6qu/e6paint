@@ -172,6 +172,9 @@ fn observe(mode: &str, event: &str) -> Result<(), String> {
 }
 
 fn main() -> Result<(), String> {
+    if std::env::args().nth(1).as_deref() == Some("layout") {
+        return layout();
+    }
     for mode in ["Separate", "Grouped", "Joined", "Blank"] {
         for event in ["Turn", "Stretch", "Constrain"] {
             observe(mode, event)?;
@@ -185,4 +188,76 @@ fn main() -> Result<(), String> {
     }
     observe("Grouped", "Ungroup")?;
     observe("Joined", "Split")
+}
+
+fn layout() -> Result<(), String> {
+    for mode in [
+        "Left",
+        "CenterH",
+        "Right",
+        "DistributeH",
+        "EqualGapsH",
+        "Top",
+        "CenterV",
+        "Bottom",
+        "DistributeV",
+        "EqualGapsV",
+    ] {
+        let mut api = BoardApi::empty();
+        let mut ids = Vec::new();
+        // Keep layer order distinct from spatial order.
+        for (start, width) in [(100, 30), (10, 20), (310, 80), (70, 40)] {
+            let end = start + width;
+            let created = send(
+                &mut api,
+                json!({"op":"create","kind":"Rect",
+                "bounds":{"min":{"x":start,"y":start},"max":{"x":end,"y":end}}}),
+            )?;
+            ids.push(created["id"].clone());
+        }
+        send(&mut api, json!({"op":"select","ids":ids}))?;
+        let read = json!({"op":"read"});
+        let before = send(&mut api, read.clone())?;
+        let command = json!({"Align":mode});
+        toolbar(&mut api, command.clone())?;
+        let after = send(&mut api, read.clone())?;
+        let (axis, fixed) = if matches!(mode, "Left" | "Right") || mode.ends_with('H') {
+            ("x", "y")
+        } else {
+            ("y", "x")
+        };
+        let mut starts = Vec::new();
+        for i in [1, 3, 0, 2] {
+            let prev = &before["elements"][i];
+            let next = &after["elements"][i];
+            let b = &next["bounds"];
+            let old = &prev["bounds"];
+            let start = b["min"][axis].as_f64().ok_or("Missing coordinate")?;
+            let end = b["max"][axis].as_f64().ok_or("Missing extent")?;
+            let width = old["max"][axis].as_f64().ok_or("Missing extent")?
+                - old["min"][axis].as_f64().ok_or("Missing start")?;
+            if prev["id"] != next["id"]
+                || b["min"][fixed] != old["min"][fixed]
+                || b["max"][fixed] != old["max"][fixed]
+                || end - start != width
+            {
+                return Err(format!("{mode} changed size, order or the other axis"));
+            }
+            starts.push(start.to_string());
+        }
+        toolbar(&mut api, command)?;
+        let repeat = send(&mut api, read.clone())?;
+        if after["elements"] != repeat["elements"] || after["selection"] != before["selection"] {
+            return Err(format!(
+                "{mode} changed selection or repeated layout drifted"
+            ));
+        }
+        toolbar(&mut api, json!("Undo"))?;
+        let undone = send(&mut api, read)?;
+        if undone["elements"] != before["elements"] || undone["selection"] != before["selection"] {
+            return Err(format!("{mode} did not undo as one edit"));
+        }
+        println!("{mode}\t{}", starts.join("\t"));
+    }
+    Ok(())
 }

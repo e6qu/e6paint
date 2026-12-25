@@ -10,6 +10,7 @@ pub struct Board {
     pub read_only: bool,
     pub selected: bool,
     pub multiple: bool,
+    pub third: bool,
 }
 
 impl Default for Board {
@@ -22,6 +23,7 @@ impl Default for Board {
             read_only: false,
             selected: false,
             multiple: false,
+            third: false,
         }
     }
 }
@@ -64,6 +66,9 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                     selection.set([element.id]);
                     if state.multiple {
                         selection.toggle(ElementId::from_raw(2));
+                        if state.third {
+                            selection.toggle(ElementId::from_raw(3));
+                        }
                     }
                 }
                 let command = state.chrome.draw(
@@ -82,6 +87,12 @@ pub fn board(state: Board) -> Harness<'static, Board> {
                                     ElementKind::Frame
                                 },
                                 Aabb::from_min_size(Point::ZERO, Size::new(300., 200.)),
+                                0,
+                            ),
+                            Element::new(
+                                ElementId::from_raw(3),
+                                ElementKind::Rect,
+                                Aabb::from_min_size(Point::new(500., 100.), Size::new(60., 80.)),
                                 0,
                             ),
                         ],

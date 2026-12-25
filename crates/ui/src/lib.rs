@@ -1,4 +1,5 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! The alignment palette separates center spacing from equal edge gaps.
 //! Arrange opens rotation controls. Closing the dial preserves selection.
 //! The selection toolbar exposes path splitting and independent color and alpha controls.
 //! The Work area creates managed boards and diagrams. Macros expose editable commands.

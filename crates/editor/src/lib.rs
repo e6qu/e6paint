@@ -1,4 +1,5 @@
 //! Tools, selection, and the pointer-gesture reducer.
+//! Alignment uses the rotated extents of each independent item.
 //! Each group turns as one unit. Independent objects turn about their own pivots.
 //! The contours module clips shapes and fits connected components in local coordinates.
 //! Grouped members share one layout cell. Border clicks toggle the movable pivot controls.
