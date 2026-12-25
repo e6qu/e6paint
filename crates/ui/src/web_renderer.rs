@@ -152,7 +152,15 @@ impl WebRenderer {
                         for ring in e.contours().iter().flatten() {
                             let points =
                                 ring.iter().map(|p| project(e.contour_point(*p))).collect();
-                            line(painter, points, stroke, e.diagram.pattern, true);
+                            if e.diagram.pattern == Pattern::Solid {
+                                painter.add(crate::contour::stroke_mesh(
+                                    points,
+                                    stroke,
+                                    painter.pixels_per_point().recip(),
+                                ));
+                            } else {
+                                line(painter, points, stroke, e.diagram.pattern, true);
+                            }
                         }
                     }
                 }

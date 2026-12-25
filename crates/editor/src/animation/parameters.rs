@@ -38,6 +38,7 @@ pub(super) fn operands<'a>(words: &[&'a str]) -> Result<Vec<&'a str>, String> {
         "text" => &["id", "ms", "words"],
         "position" => &["id", "ms", "x", "y"],
         "color" => &["id", "ms", "hex"],
+        "grow" => &["id", "birth", "duration", "wind"],
         "shader" => &["id", "start", "end"],
         "survey" => &[
             "id", "world", "view", "start", "end", "from", "to", "payload", "dry", "power",

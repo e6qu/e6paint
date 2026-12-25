@@ -422,6 +422,10 @@ pub struct Controls {
 
 #[derive(Default)]
 pub struct Chrome {
+    pub(super) nature: Option<crate::nature::Studio>,
+    pub tabs: crate::Tabs,
+    pub(super) parked: std::collections::BTreeMap<u64, crate::MotionDraft>,
+    pub scene_window: crate::floating::Floating,
     pub macros: crate::macros::Editor,
     pub project: Option<crate::projects::Editor>,
     pub projecting: bool,
@@ -537,7 +541,8 @@ impl Chrome {
     }
 
     pub fn keyboard_busy(&self) -> bool {
-        self.macros.open
+        self.nature.is_some()
+            || self.macros.open
             || self.project.is_some()
             || self.renaming
             || (self.panel == Some(DrawerTab::Presentations) && self.navigator.rename.is_some())
@@ -1110,6 +1115,15 @@ impl Chrome {
             self.grid = None;
         }
         self.button_dialog(ctx, view, &mut cmd);
+        self.tab_bar(ctx, view);
+        if view.read_only
+            || self
+                .nature
+                .as_mut()
+                .is_some_and(|studio| studio.show(ctx, &mut self.work_action))
+        {
+            self.nature = None;
+        }
         self.draw_people(ctx, view, &mut cmd);
         if let Some(notice) = hud.notice.as_deref().or(view.room_save_status) {
             bar(ctx, "notice", Align2::CENTER_BOTTOM, vec2(0., -74.), |ui| {

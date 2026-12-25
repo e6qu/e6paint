@@ -398,12 +398,41 @@ Missing or repeated dependencies and cycles are errors. Drawing limits are
 smaller than analysis limits. Use up to 64 KiB of source, 500 nodes and 1,500
 connections for automatic graph layout.
 
+## Canvas views and procedural scenes
+
+`read.workspace` exposes the canvas and console tab lists, stable session IDs,
+active IDs, scene owners, pinned and draft flags, console visibility and window
+states. Window rectangles are the last painted edges in egui points, in
+left, top, right, bottom order. Tab identity is local to the current board session.
+`toolbar` with `{"Focus":42}` opens or revisits the tab for frame 42.
+
+```js
+const {recipes} = await send({op:"plant_presets"})
+const recipe = recipes.find(p => p.species === "Apple blossom")
+await send({op:"create_plant", recipe:{...recipe, wind:0.72, growth:false}})
+await send({op:"create_mandelbrot"})
+```
+
+Both creation operations return the frame `id` and the number of inserted
+`parts`. Recipes contain `species`, `rules`, `generations` (1–8), `angle`
+(1–115 degrees), `wind` (0–1) and `growth`. Set growth to false for a
+mature plant moving in a continuous breeze.
+
+The grammar has one `start=...` line and one production per uppercase
+symbol. All matches expand simultaneously per generation. Unexpanded
+nonterminals at the final depth draw nothing. F extends the stem. + and -
+turn right and left. Brackets push and restore the cursor, length, thickness
+and growth clock. ! tapers subsequent segments. L makes a leaf and N makes
+needles. The flower production `B=SPIO` combines sepals, petals, stamens
+and a center. Limits are 4 KiB of rules, 8,192 expanded symbols, 32 saved
+branch states and 450 parts. Invalid recipes fail before insertion.
+
 ## Scene language
 
 Use `macro` with `action.kind` set to `eval` for the same read, evaluate,
 print loop as the editor console. This small, JavaScript-like language
 executes only the supported board operations. Commands never evaluate
-host JavaScript. Bindings last for the current board session. Use
+host JavaScript. Bindings belong to the active console tab. Use
 `clear_console` to discard them. Results include `value`, printed `output`,
 the number of board operations in `steps`, `selection`, and `ran`.
 
@@ -433,6 +462,7 @@ if (box.width > 100) { box.resize(100, 80) }
 | --- | --- |
 | `rect(x,y,w,h,fill,label)`, `ellipse(x,y,w,h,fill,label)` | Create a shape. The last two arguments are optional. |
 | `text(x,y,w,h,label,fill)`, `sticky(...)`, `frame(...)` | Create text, paper or a scene. Label and fill are optional. |
+| `plant("Sunflower")`, `plant("English oak","wind")`, `mandelbrot()` | Insert a procedural scene and return its frame ID. |
 | `line(x1,y1,x2,y2,color,width)` | Draw a segment. |
 | `get(id)`, `selected()`, `select(a,b,c)` | Resolve a reference, get the first selected ID or replace the selection. `select()` clears it. |
 | `a.x`, `a.y`, `a.width`, `a.height`, `a.angle`, `a.id`, `a.text`, `a.fill` | Read live properties. Bounds use the unrotated rectangle. |
@@ -717,6 +747,18 @@ copy when used on a temporary browser demo. Keep that copy's URL to reopen it
 in the same browser.
 
 ## Animation programs
+
+`grow ID BIRTH DURATION WIND` animates a path or rectangle from the bottom
+of its local vertical axis, or an ellipse from its center. Times are in
+milliseconds. Use birth and duration zero for mature geometry. A common
+12-second wind field bends connected stems at shared points. Use a single
+growth instruction per part.
+
+`mandelbrot(p.x,p.y,progress)` returns a normalized escape value. Each call
+uses the full 16 field samples available to a fragment. The built-in 28-second
+loop computes at most 192 iterations per orbit with a zoom up to 2¹⁸.
+The final eight percent overlaps the next pass.
+
 
 To inspect an animated shader, send
 `{"op":"insert_template","template":"ShaderLab","present":true}`.

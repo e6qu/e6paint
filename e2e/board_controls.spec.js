@@ -5,7 +5,12 @@ test.use({
   viewport: { width: 1360, height: 840 },
   launchOptions: {
     headless: false,
-    args: ["--force-device-scale-factor=1"],
+    args: [
+      "--force-device-scale-factor=1",
+      ...(process.env.E6PAINT_RELEASE_E2E === "1"
+        ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+        : []),
+    ],
   },
 });
 
@@ -290,7 +295,10 @@ test("the opt-in bridge targets the active browser board", async ({ page }) => {
   await once(server, "close");
   const token = require("node:crypto").randomBytes(32).toString("hex");
   const env = { ...process.env, E6PAINT_PORT: String(port), E6PAINT_API_TOKEN: token };
-  const bin = "target/debug/e6paint-desktop";
+  const bin = process.env.E6PAINT_RELEASE_E2E === "1"
+    ? process.env.E6PAINT_DESKTOP_BIN
+    : "target/debug/e6paint-desktop";
+  if (!bin) throw new Error("Set E6PAINT_DESKTOP_BIN to the packaged desktop executable");
   const bridge = spawn(bin, ["bridge"], { env });
   const errors = [];
   bridge.stderr.on("data", (chunk) => errors.push(String(chunk)));
@@ -607,8 +615,12 @@ test("align text from the toolbar, preserve preferences and confirm a local rese
   for (const [x, align] of [[809, "Left"], [842, "Center"], [875, "Right"]]) {
     await click(x, 90);
     await expect.poll(alignment).toBe(align);
-    const ink = await firstInk();
-    expect(ink).toBeGreaterThan(last + 100);
+    // The rendered frame can lag the document after a toolbar command.
+    let ink;
+    await expect.poll(async () => {
+      ink = await firstInk();
+      return ink;
+    }).toBeGreaterThan(last + 100);
     last = ink;
   }
   expect((await call({ op: "export", format: "svg" })).svg).toContain('text-anchor="end"');

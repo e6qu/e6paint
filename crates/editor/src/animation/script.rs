@@ -28,6 +28,7 @@ impl Timeline {
                     format!("texthex {} {ms} {}\n",id.raw(),hex::encode(text)),
                 Action::Text(id, text) => format!("text {} {ms} {text}\n", id.raw()),
                 Action::Outline(id,c,width)=>format!("outline {} {ms} {c:08X} {width}\n",id.raw()),
+                Action::Grow(id,birth,duration,wind)=>format!("grow {} {birth} {duration} {wind}\n",id.raw()),
                 Action::Mirror(id,x,y)=>format!("mirror {} {ms} {} {}\n",id.raw(),u8::from(*x),u8::from(*y)),
                 Action::Visible(id, v) => {
                     format!("{} {} {ms}\n", if *v { "show" } else { "hide" }, id.raw())
@@ -125,6 +126,7 @@ pub fn rewrite_refs(source: &str, mut lookup: impl FnMut(&str, usize) -> Option<
                 | "show"
                 | "color"
                 | "outline"
+                | "grow"
                 | "mirror"
                 | "cleartext"
                 | "texthex"
@@ -303,6 +305,23 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                     let bytes = hex::decode(encoded).map_err(|_| "Invalid encoded label")?;
                     let label = String::from_utf8(bytes).map_err(|_| "Invalid UTF-8 label")?;
                     events.push((time(ms)?, Action::Text(id(target)?, label)));
+                }
+                ["grow", target, birth, duration, wind] => {
+                    let (id, birth, duration, wind) =
+                        (id(target)?, time(birth)?, time(duration)?, value(wind)?);
+                    if !(0.0..=1.).contains(&wind)
+                        || birth + duration > 600000
+                        || (duration == 0 && birth != 0)
+                    {
+                        return Err("Grow needs wind 0–1 and a valid time span. Use 0 0 for a mature plant.".into());
+                    }
+                    if events
+                        .iter()
+                        .any(|(_, a)| matches!(a, Action::Grow(other,..) if *other==id))
+                    {
+                        return Err("Use one growth event per part".into());
+                    }
+                    events.push((0, Action::Grow(id, birth, duration, wind)));
                 }
                 ["mirror", target, ms, x @ ("0" | "1"), y @ ("0" | "1")] => {
                     events.push((time(ms)?, Action::Mirror(id(target)?, *x == "1", *y == "1")));

@@ -399,6 +399,18 @@ impl Session<'_> {
             return Ok(self.returned.take().unwrap_or(Value::Null));
         }
         match (name, args) {
+            ("mandelbrot", []) => Ok(self.send(json!({"op":"create_mandelbrot"}))?["id"].clone()),
+            ("plant", [species, rest @ ..]) if rest.len() <= 1 => {
+                let mut recipe = e6_editor::botany::species(text(species)?)?.recipe();
+                if let Some(mode) = rest.first() {
+                    recipe.growth = match text(mode)? {
+                        "growth" => true,
+                        "wind" => false,
+                        _ => return Err("Use growth or wind".into()),
+                    };
+                }
+                Ok(self.send(json!({"op":"create_plant","recipe":recipe}))?["id"].clone())
+            }
             ("rect" | "ellipse" | "sticky" | "frame" | "text", [x, y, w, h, rest @ ..])
                 if rest.len() <= 2 =>
             {

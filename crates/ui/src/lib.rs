@@ -1,4 +1,6 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! Web and preview contours bevel acute joins after projection.
+//! Canvas tabs track scene identity across edits. Console tabs own separate transcripts.
 //! Console input, history and macro previews share one editor session.
 //! The alignment palette separates center spacing from equal edge gaps.
 //! Arrange opens rotation controls. Closing the dial preserves selection.
@@ -23,6 +25,7 @@ mod web_renderer;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub use web_renderer::{WebRenderer, WebStyle};
 mod chrome;
+mod contour;
 mod decks;
 mod diagram;
 mod gallery;
@@ -32,10 +35,14 @@ pub mod projects;
 pub use gallery::{inset_in, scene_inset};
 mod ai;
 mod fill;
+mod floating;
 mod icons;
 mod motion;
+mod nature;
 mod playback_code;
 mod scenes;
+mod tabs;
+pub use tabs::{MotionDraft, Tabs};
 mod work;
 pub use work::WorkAction;
 mod timeline;

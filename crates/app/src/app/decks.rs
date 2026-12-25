@@ -169,6 +169,8 @@ impl BoardApi {
                 self.doc.rename_deck(&key, &name).map_err(api::error)?;
                 self.doc.commit();
                 self.dirty = true;
+                self.chrome.open_scene(id);
+                self.sync_tabs();
                 self.apply_tool(Tool::Select);
                 self.selection.set([id]);
                 self.deck_fit(b);
@@ -329,6 +331,10 @@ impl BoardApi {
         self.doc.commit();
         self.dirty = true;
         self.apply_tool(Tool::Select);
+        if focus.is_some() {
+            self.chrome.open_scene(active);
+            self.sync_tabs();
+        }
         self.selection.set([active]);
         if let Some(b) = focus {
             self.deck_fit(b);

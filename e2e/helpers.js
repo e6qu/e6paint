@@ -52,14 +52,15 @@ function waitForFrame(page) {
 }
 
 async function pixel(page, x, y) {
-  const sample = await page.screenshot();
-  return page.evaluate(async ({ base64, x, y }) => {
+  // Keep compositor readback and the round trip through Playwright to one CSS pixel.
+  const sample = await page.screenshot({clip: {x, y, width: 1, height: 1}, scale: "css"});
+  return page.evaluate(async base64 => {
     const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
     const ctx = new OffscreenCanvas(1, 1).getContext("2d");
-    ctx.drawImage(bitmap, x, y, 1, 1, 0, 0, 1, 1);
+    ctx.drawImage(bitmap, 0, 0);
     bitmap.close();
     return [...ctx.getImageData(0, 0, 1, 1).data];
-  }, { base64: sample.toString("base64"), x, y });
+  }, sample.toString("base64"));
 }
 
 module.exports = { pixel, waitPainted, waitBoardReady, collector, waitForFrame, modKey };

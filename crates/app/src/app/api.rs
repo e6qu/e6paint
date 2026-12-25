@@ -149,6 +149,12 @@ pub enum BoardCommand {
     },
     /// Create a frame and an editable three-key animation. Returns its owner id for get_script.
     CreateAnimation { name: Option<String> },
+    /// List editable recipes for the plant studio.
+    PlantPresets {},
+    /// Expand a plant recipe into an animated frame and editable vector organs.
+    CreatePlant { recipe: e6_editor::botany::Recipe },
+    /// Create a repeating Mandelbrot zoom with editable shader source.
+    CreateMandelbrot {},
     /// Create a shader on a new shape or append to id. Set line for outline paint. Supply source or gradient with ARGB endpoints.
     CreateShader {
         id: Option<Target>,
@@ -450,6 +456,9 @@ impl BoardApi {
             "selection_angle":self.gesture.rotation_owner(&self.selection).and(self.gesture.multi_rotation.as_ref()).map(|m|m.angle),
             "selection": self.selection.iter().collect::<Vec<_>>(),
             "tool": self.gesture.tool, "editing": self.editing,
+            "workspace":{"canvas":&chrome.tabs,"console":&chrome.macros.console.tabs,
+                "console_open":chrome.macros.console.open, "console_window": &chrome.macros.console.window,
+                "scenes_window": &chrome.scene_window},
             "panel": chrome.panel, "search":chrome.search, "template_search":chrome.template_search, "sketch": self.doc.sketch(),
             "clipboard_count":self.clipboard.len(),
             "code_errors":chrome.code.errors,
@@ -514,6 +523,7 @@ impl BoardApi {
                     | Projection { .. }
                     | Scenes {}
                     | WorkArea {}
+                    | PlantPresets {}
                     | GetProject { .. }
                     | ExportBpmn { .. }
                     | CriticalPath { .. }
@@ -775,6 +785,20 @@ impl BoardApi {
                 return self.edit_deck(e6_editor::decks::Action::Create { name, origin });
             }
             CreateAnimation { name } => return self.create_animation(name),
+            PlantPresets {} => {
+                return Ok(
+                    json!({"recipes":e6_editor::botany::SPECIES.iter().map(|p|p.recipe()).collect::<Vec<_>>()}),
+                );
+            }
+            CreatePlant { recipe } => {
+                return self.nature_scene(recipe.build()?, e6_editor::botany::STAGE);
+            }
+            CreateMandelbrot {} => {
+                return self.nature_scene(
+                    e6_editor::animation::mandelbrot::scene(),
+                    e6_editor::animation::mandelbrot::SIZE,
+                );
+            }
             CreateShader {
                 id,
                 name,

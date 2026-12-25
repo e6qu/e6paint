@@ -64,6 +64,7 @@ enum Binary {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Ternary {
+    Mandelbrot,
     Mix,
     Clamp,
     Smooth,
@@ -236,6 +237,7 @@ impl<'a> Expr<'a, '_> {
                     [a, b, c] => Op::Ternary(
                         match name {
                             "clamp" => Ternary::Clamp,
+                            "mandelbrot" => Ternary::Mandelbrot,
                             "mix" => Ternary::Mix,
                             "smoothstep" => Ternary::Smooth,
                             _ => return Err(format!("Unknown three-argument function {name}")),
@@ -325,6 +327,7 @@ impl Shader {
             .code
             .iter()
             .map(|op| match op {
+                Op::Ternary(Ternary::Mandelbrot, ..) => 16,
                 Op::Binary(Binary::Fbm, ..) => 4,
                 Op::Binary(Binary::Noise, ..) | Op::Fluid(..) => 1,
                 _ => 0,
@@ -645,6 +648,7 @@ impl Sample {
                         Op::Ternary(op, a, b, c) => std::array::from_fn(|i| {
                             let (a, b, c) = (rows[a][i], rows[b][i], rows[c][i]);
                             match op {
+                                Ternary::Mandelbrot => super::mandelbrot::zoom(a, b, c),
                                 Ternary::Mix => a * (1. - c) + b * c,
                                 Ternary::Clamp => a.max(b).min(c),
                                 Ternary::Smooth => {

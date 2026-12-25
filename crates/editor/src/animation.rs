@@ -4,6 +4,7 @@ use crate::catalog::planets::Instrument;
 use e6_scene::{Aabb, Easing, Element, ElementId, ElementKind, Point};
 mod fill;
 pub mod gradient;
+pub mod mandelbrot;
 mod parameters;
 mod script;
 mod shader;
@@ -134,6 +135,7 @@ pub enum Action {
     Color(ElementId, u32),
     Outline(ElementId, u32, f32),
     Mirror(ElementId, bool, bool),
+    Grow(ElementId, u32, u32, f32),
     Shader {
         target: ElementId,
         end: u32,
@@ -174,6 +176,7 @@ impl Action {
             | Self::Visible(id, _)
             | Self::Color(id, _)
             | Self::Outline(id, ..)
+            | Self::Grow(id, ..)
             | Self::Mirror(id, ..) => Some(*id),
         }
     }
@@ -237,6 +240,7 @@ impl Timeline {
             .flat_map(|t| t.keys.last())
             .map(|k| k.ms)
             .chain(self.events.iter().map(|(ms, a)| match a {
+                Action::Grow(_, birth, duration, _) => (birth + duration).max(crate::botany::CYCLE),
                 Action::Timer { end, .. }
                 | Action::Shader { end, .. }
                 | Action::Instrument { end, .. } => *end,
@@ -297,6 +301,11 @@ impl Timeline {
                     }
                     _ => {}
                 }
+            }
+            if let Action::Grow(id, ..) = event
+                && !matches!(find(*id)?.kind, ElementKind::Rect | ElementKind::Ellipse)
+            {
+                return Err("Grow needs a rectangle, path or ellipse".into());
             }
             if let Action::Shader { target, .. } = event {
                 let surface = find(*target)?;
@@ -394,6 +403,9 @@ impl Timeline {
                 Action::Text(_, text) => e.text.clone_from(text),
                 Action::Visible(_, visible) => e.hidden = !*visible,
                 Action::Color(_, color) => e.color = *color,
+                Action::Grow(_, birth, duration, wind) => {
+                    crate::botany::pose(e, stage, ms, *birth, *duration, *wind)
+                }
                 Action::Mirror(_, x, y) => {
                     e.diagram.flip_x = *x;
                     e.diagram.flip_y = *y;

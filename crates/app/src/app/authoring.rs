@@ -114,6 +114,19 @@ impl BoardApi {
         self.keep_demo_copy()?;
         self.exit_present();
         self.end_editing();
+        if source.kind == ElementKind::Frame {
+            let previous = self.chrome.tabs.active();
+            self.chrome.open_scene(id);
+            self.sync_tabs();
+            if previous != self.chrome.tabs.active() && self.chrome.button_editor.is_some() {
+                if draft.is_some() {
+                    return Err(
+                        "Save or cancel the existing scene draft before loading new code".into(),
+                    );
+                }
+                return Ok(id);
+            }
+        }
         self.chrome.close_motion();
         self.chrome.panel = None;
         self.selection.set([id]);
