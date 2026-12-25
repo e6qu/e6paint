@@ -1,4 +1,5 @@
 //! Scene model: elements, geometry, camera, spatial index.
+//! An explicit empty path retains editing bounds and has no painted coverage.
 //! A path stores one normalized exterior and any interior rings per connected component.
 //! Project records track generated geometry and task timings. Shape pivots use local fractions.
 //!

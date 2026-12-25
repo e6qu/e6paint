@@ -18,8 +18,6 @@ pub struct ResizeFrame {
     pub bounds: Aabb,
     pub rotation: f32,
     pub multiple: bool,
-    /// Nonuniform scaling of tilted group members would require shear.
-    pub uniform: bool,
 }
 
 impl ResizeFrame {
@@ -28,13 +26,11 @@ impl ResizeFrame {
         let first = members.next()?;
         let mut bounds = first.bounds;
         let mut multiple = false;
-        let mut tilted = first.rotation != 0.;
         let mut has_unlocked = !first.locked;
         for element in members {
-            if !multiple && tilted {
+            if !multiple && first.rotation != 0. {
                 bounds = Aabb::from_points(&first.rotated_corners())?;
             }
-            tilted |= element.rotation != 0.;
             bounds = bounds.union(Aabb::from_points(&element.rotated_corners())?);
             multiple = true;
             has_unlocked |= !element.locked;
@@ -46,7 +42,6 @@ impl ResizeFrame {
         (has_unlocked && size.width > 0.0 && size.height > 0.0).then_some(Self {
             bounds,
             rotation: if multiple { 0. } else { first.rotation },
-            uniform: multiple && tilted,
             multiple,
         })
     }
@@ -166,21 +161,21 @@ pub fn resize_bounds(original: Aabb, handle: ResizeHandle, world: Point) -> Aabb
     Aabb::from_min_size(min, e6_scene::Size::new(max.x - min.x, max.y - min.y))
 }
 
-/// Map `orig` through the affine transform that takes the union bounds `from`
-/// to `to`: per-axis position and size scaling. Corner handles scale sizes
-/// and positions together (Miro behavior); MIN_SIZE is enforced on the union,
-/// so members may shrink below it — the union slop wins.
-pub fn scale_bounds_into(orig: Aabb, from: Aabb, to: Aabb) -> Aabb {
-    let sx = to.size().width / from.size().width.max(1e-6);
-    let sy = to.size().height / from.size().height.max(1e-6);
-    let min = Point::new(
-        to.min.x + (orig.min.x - from.min.x) * sx,
-        to.min.y + (orig.min.y - from.min.y) * sy,
+/// Scale centers in world axes and measure each transformed local axis.
+/// A shape stores rotation and two lengths, so keep its angle without shear.
+pub fn scale_bounds_into(orig: Aabb, from: Aabb, to: Aabb, rotation: f32) -> Aabb {
+    let sx = to.size().width / from.size().width;
+    let sy = to.size().height / from.size().height;
+    let (sin, cos) = rotation.sin_cos();
+    let size = e6_scene::Size::new(
+        orig.size().width * (sx * cos).hypot(sy * sin),
+        orig.size().height * (sx * sin).hypot(sy * cos),
     );
-    Aabb::from_min_size(
-        min,
-        e6_scene::Size::new(orig.size().width * sx, orig.size().height * sy),
-    )
+    let min = Point::new(
+        to.min.x + (orig.center().x - from.min.x) * sx - size.width * 0.5,
+        to.min.y + (orig.center().y - from.min.y) * sy - size.height * 0.5,
+    );
+    Aabb::from_min_size(min, size)
 }
 
 /// The local-frame point the `handle` sits on (bounds corners for corners,

@@ -4,9 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # AGENTS supply-chain rule: new versions need review; Dependabot proposes,
-    # humans merge.
+    cooldown:
+      default-days: 3
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3

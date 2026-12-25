@@ -2592,12 +2592,12 @@ fn merge_many_shapes_and_stickers_preserves_coverage_order_and_undo() -> TestRes
 }
 
 #[test]
-fn selection_rotates_about_a_draggable_shared_pivot_and_flips_across_world_axes() -> TestResult<()>
-{
+fn group_rotates_about_a_draggable_shared_pivot_and_flips_across_world_axes() -> TestResult<()> {
     let mut api = BoardApi::empty();
     let a = make(&mut api, "Rect", 100)?;
     let b = make(&mut api, "Ellipse", 300)?;
     run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Group"}))?;
     let read = json!({"op":"read"});
     let click = json!({"op":"pointer","events":[{"Release":{"at":{"x":270,"y":50}}}]});
     run(&mut api, click.clone())?;
@@ -2845,21 +2845,178 @@ fn stopping_a_recording_frames_only_the_recorded_work() -> TestResult<()> {
 }
 
 #[test]
-fn empty_intersection_leaves_the_board_and_selection_intact() -> TestResult<()> {
+fn empty_merges_keep_one_editable_path_and_restore_the_inputs_on_undo() -> TestResult<()> {
+    for (operation, x) in [("intersect", 400), ("subtract", 40), ("exclude", 40)] {
+        let mut api = BoardApi::empty();
+        let a = make(&mut api, "Rect", 40)?;
+        let b = make(&mut api, "Rect", x)?;
+        run(&mut api, json!({"op":"label","id":a,"text":"Original"}))?;
+        run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+        let toolbar = |command: Value| json!({"op":"toolbar","command":command});
+        let read = json!({"op":"read"});
+        let before = run(&mut api, read.clone())?;
+        let merged = run(&mut api, toolbar(json!({"MergeShapes":operation})))?["selection"].clone();
+        let state = run(&mut api, read.clone())?;
+        let empty = &state["elements"][0];
+        assert_eq!(
+            state["elements"].as_array().ok_or("Missing shapes")?.len(),
+            1
+        );
+        assert_eq!(merged, json!([empty["id"]]));
+        assert_eq!(empty["appearance"]["contours"], json!([]));
+        assert_eq!(empty["bounds"]["min"]["x"], 40.);
+        assert_eq!(empty["bounds"]["max"]["x"], (x + 140) as f64);
+        assert!(run(&mut api, toolbar(json!("SplitShapes"))).is_err());
+        run(&mut api, toolbar(json!("Undo")))?;
+        let restored = run(&mut api, read.clone())?;
+        assert_eq!(restored["elements"], before["elements"]);
+        assert_eq!(restored["selection"], before["selection"]);
+        run(&mut api, toolbar(json!("Redo")))?;
+        assert_eq!(run(&mut api, read.clone())?["selection"], merged);
+        run(&mut api, json!({"op":"move","dx":30,"dy":5}))?;
+        let shapes = snapshot(&mut api)?.elements();
+        let path = &shapes[0];
+        assert_eq!(path.bounds.min, Point::new(70., 55.));
+        assert!(path.is_compound() && path.contours().is_empty());
+        assert_eq!(path.text, "Original");
+        assert!(!path.paints_on_canvas());
+        assert!(!path.contains_shape_at(path.bounds.center()));
+        assert!(path.attachment_port(e6_scene::Side::North).is_none());
+        let hit = run(&mut api, json!({"op":"hit_test","at":path.bounds.center()}))?;
+        assert!(hit["id"].is_null());
+        let exported = run(&mut api, json!({"op":"export","format":"svg"}))?;
+        let svg = exported["svg"].as_str().ok_or("Missing SVG")?;
+        assert!(
+            !svg.contains("<rect") && !svg.contains("<path") && !svg.contains("<text"),
+            "{svg}"
+        );
+        let other = make(&mut api, "Rect", 700)?;
+        run(&mut api, json!({"op":"select","ids":[path.id,other]}))?;
+        run(&mut api, toolbar(json!({"MergeShapes":"union"})))?;
+        let visible = snapshot(&mut api)?.elements();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].contours().len(), 1);
+        assert_eq!(visible[0].bounds.min, Point::new(700., 50.));
+    }
+    Ok(())
+}
+
+#[test]
+fn separate_shapes_turn_in_place_and_dragging_one_pivot_only_changes_that_shape() -> TestResult<()>
+{
     let mut api = BoardApi::empty();
-    let a = make(&mut api, "Rect", 40)?;
-    let b = make(&mut api, "Rect", 400)?;
+    let a = make(&mut api, "Rect", 100)?;
+    let b = make(&mut api, "Ellipse", 300)?;
     run(&mut api, json!({"op":"select","ids":[a,b]}))?;
-    let before = run(&mut api, json!({"op":"read"}))?;
-    assert!(
-        run(
-            &mut api,
-            json!({"op":"toolbar","command":{"MergeShapes":"intersect"}})
-        )
-        .is_err()
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Release":{"at":{"x":270,"y":50}}}]}),
+    )?;
+    let read = json!({"op":"read"});
+    let state = run(&mut api, read.clone())?;
+    assert_eq!(state["selection_pivot"], Value::Null);
+    assert_eq!(
+        state["selection_pivots"],
+        json!([{"id":a,"point":{"x":170.,"y":95.}},{"id":b,"point":{"x":370.,"y":95.}}])
     );
-    let after = run(&mut api, json!({"op":"read"}))?;
-    assert_eq!(after["selection"], before["selection"]);
-    assert_eq!(after["elements"], before["elements"]);
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":370,"y":95}}},{"Release":{"at":{"x":300,"y":95}}}]}),
+    )?;
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[{"Press":{"at":{"x":440,"y":95}}},{"Move":{"at":{"x":380,"y":205}}},{"Release":{"at":{"x":270,"y":265}}}]}),
+    )?;
+    let shapes = snapshot(&mut api)?.elements();
+    for (e, (x, y)) in shapes.iter().zip([(170., 95.), (300., 165.)]) {
+        assert!(
+            (e.bounds.center().x - x).abs() < 0.001 && (e.bounds.center().y - y).abs() < 0.001,
+            "{:?}",
+            e.bounds
+        );
+        assert!((e.rotation - std::f32::consts::FRAC_PI_2).abs() < 0.001);
+    }
+    assert_eq!(shapes[0].diagram.pivot, None);
+    assert_eq!(shapes[1].diagram.pivot, Some(Point::new(0., 0.5)));
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert_eq!(run(&mut api, read)?["selection"], json!([a, b]));
+    let shapes = snapshot(&mut api)?.elements();
+    assert!(shapes.iter().all(|e| e.rotation == 0.));
+    assert_eq!(shapes[1].diagram.pivot, Some(Point::new(0., 0.5)));
+    Ok(())
+}
+
+#[test]
+fn rotating_a_group_alongside_a_merged_shape_uses_two_centers() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 100)?;
+    let b = make(&mut api, "Ellipse", 300)?;
+    let c = make(&mut api, "Rect", 600)?;
+    let d = make(&mut api, "Rect", 800)?;
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    run(&mut api, json!({"op":"toolbar","command":"Group"}))?;
+    run(&mut api, json!({"op":"select","ids":[c,d]}))?;
+    let merged = run(
+        &mut api,
+        json!({"op":"toolbar","command":{"MergeShapes":"union"}}),
+    )?["selection"][0]
+        .clone();
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Pivot":{"x":0.,"y":0.5}}}),
+    )?;
+    run(&mut api, json!({"op":"select","ids":[a,merged]}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Rotate":std::f32::consts::FRAC_PI_2}}),
+    )?;
+    let shapes = snapshot(&mut api)?.elements();
+    assert_eq!(shapes.len(), 3);
+    for (e, (x, y)) in shapes.iter().zip([(270., -5.), (270., 195.), (600., 265.)]) {
+        assert!(
+            (e.bounds.center().x - x).abs() < 0.001 && (e.bounds.center().y - y).abs() < 0.001,
+            "{:?}",
+            e.bounds
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn layer_focus_and_alt_drag_treat_a_group_as_one_object() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = make(&mut api, "Rect", 100)?;
+    let b = make(&mut api, "Rect", 300)?;
+    let toolbar = |command: Value| json!({"op":"toolbar","command":command});
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    run(&mut api, toolbar(json!("Group")))?;
+    run(&mut api, json!({"op":"select","ids":[]}))?;
+    run(&mut api, toolbar(json!({"Focus":b})))?;
+    let read = json!({"op":"read"});
+    assert_eq!(run(&mut api, read.clone())?["selection"], json!([a, b]));
+    run(&mut api, toolbar(json!("RotationHandles")))?;
+    assert_eq!(
+        run(&mut api, read.clone())?["selection_pivot"],
+        json!({"x":270.,"y":95.})
+    );
+    run(
+        &mut api,
+        json!({"op":"pointer","centered":true,"events":[
+        {"Press":{"at":{"x":170,"y":95}}},{"Release":{"at":{"x":170,"y":395}}}]}),
+    )?;
+    let state = run(&mut api, read)?;
+    let shapes = state["elements"].as_array().ok_or("Missing shapes")?;
+    assert_eq!(shapes.len(), 4);
+    assert_eq!(shapes[0]["group"], shapes[1]["group"]);
+    assert_ne!(shapes[0]["group"], shapes[2]["group"]);
+    assert!(shapes[2]["group"].is_string());
+    assert_eq!(shapes[2]["group"], shapes[3]["group"]);
+    assert_eq!(
+        state["selection"],
+        json!([shapes[2]["id"], shapes[3]["id"]])
+    );
+    for (e, y) in shapes.iter().zip([50., 50., 350., 350.]) {
+        assert_eq!(e["bounds"]["min"]["y"], y);
+    }
     Ok(())
 }

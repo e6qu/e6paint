@@ -160,9 +160,20 @@ at your own pace to switch from square resize handles to round rotation
 handles. Drag the crosshair to move the pivot. Drag the dial or a round
 handle for continuous rotation, hold Shift for 15° steps, or type an angle in
 degrees. **Reset rotation center** recenters the pivot. Click the shape
-again to return to resizing. With multiple shapes selected, click the outer
-border to rotate the selection around one draggable pivot. The dial starts
-at zero for that selection. The individual shapes retain their saved pivots.
+again, close the dial or press Escape to return to resizing with the same
+objects selected. You can also open **Arrange → Show rotation handles**.
+
+Select several shapes and click the outer border. Each shape turns about
+its own crosshair. Drag one to reposition just that center. The dial starts
+at zero and adds the same angle to each object. **Group** to turn objects
+together while keeping their identities, or **Merge** to make a single
+path. A group has one temporary pivot until you leave rotation mode.
+Ungrouping restores access to the individual saved pivots.
+
+Drag a square handle to stretch the selection. Hold Shift to keep its
+proportions. At an angle the editor keeps the shape's local axes square
+to one another, so a stretch across several tilted objects can end up
+wider or narrower than the pointer rectangle.
 Use **Arrange → Flip horizontally** or **Flip vertically** to mirror the
 selection across its center.
 
@@ -183,6 +194,11 @@ to cut every upper object from the back one, or **Exclude (XOR)** to keep
 areas covered an odd number of times. The result uses the back object's
 paint. Overlapping edges disappear inside a union. Click any disconnected
 part to select the entire shape, then move, rotate, group or merge it again.
+
+When an operation removes all visible area, the result stays selected as one
+empty shape. Its handles keep the combined bounds. You can move it, merge it
+again, or use Undo to restore the originals. After deselecting, use Layers or
+drag a selection box across its bounds to reselect it.
 
 To separate disconnected regions, select the shape and click **Split
 disconnected pieces** (two boxes with outward arrows) in its toolbar. Holes
@@ -498,8 +514,8 @@ location. In the browser, the export appears in your downloads.
 JSON preserves editable elements, embedded images, groups, scenes,
 presentations, and scripts. [Board JSON format](API.md#board-json)
 Select a shape, a group, or several objects and choose **Export → Selection**
-for SVG, PNG, or PDF. Clicking a grouped object selects its group. From a
-clear selection, Shift-click a group member to export it on its own.
+for SVG, PNG, or PDF. Clicking a grouped object selects its group. To export
+one member, ungroup first.
 
 Select a scene frame and choose **Export → Scene** for SVG, PNG, PDF, or
 embedded HTML. The export is cropped to the frame. Embedded HTML contains the
@@ -525,7 +541,7 @@ Use Ctrl on Windows and Linux or Cmd on macOS for the shortcuts below.
 | Draw | P Pen, E Eraser, S Shapes, O Ellipse, A Arrow, L Line |
 | Add content | N Sticky, T Text, F Frame, C Comment |
 | Switch by number | Keys 1–9 activate Select, Hand, Pen, Rectangle, Ellipse, Arrow, Text, Sticky and Frame in order |
-| Select several | Drag on blank space or Shift-click objects. Ctrl/Cmd + A selects all visible unlocked objects. |
+| Select several | Drag on blank space. Shift-drag adds to the selection. Shift-click toggles an object or group. Ctrl/Cmd + A selects all visible unlocked objects. |
 | Move | Arrow keys nudge. Hold Shift for ten-point steps. |
 | Copy, cut or paste | Ctrl/Cmd + C, X or V |
 | Duplicate | Alt/Option + drag or Ctrl/Cmd + D |

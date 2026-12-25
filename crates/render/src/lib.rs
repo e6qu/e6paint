@@ -246,8 +246,7 @@ pub fn build_display_list_themed(
         visible: 0,
     };
     for element in elements {
-        if !element.visible_on_canvas() || !rotated_region_aabb(element).intersects(visible_region)
-        {
+        if !element.paints_on_canvas() || !rotated_region_aabb(element).intersects(visible_region) {
             continue;
         }
         let lod = lod_for(camera, element.bounds);
@@ -926,7 +925,7 @@ fn svg_document(
     // images and gradients. Lines and labels can extend beyond their bounds.
     let skew_margin = shear.abs() * view.size().height * 0.5;
     for element in elements {
-        if !element.visible_on_canvas() {
+        if !element.paints_on_canvas() {
             continue;
         }
         if viewport.is_some()

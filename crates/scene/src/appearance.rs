@@ -83,8 +83,9 @@ pub struct Appearance {
     pub line_layers: Vec<ShaderLayer>,
     /// Each connected component has one outer ring followed by its holes.
     /// Vertices are normalized in the element's unrotated bounds.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub contours: Vec<Vec<Vec<Point>>>,
+    /// Omitted for primitives. An explicit empty list is a path with no ink.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contours: Option<Vec<Vec<Vec<Point>>>>,
     pub compound: Option<Box<Compound>>,
 }
 
@@ -391,7 +392,8 @@ impl Element {
     pub fn contours(&self) -> &[Vec<Vec<Point>>] {
         self.appearance
             .as_deref()
-            .map_or(&[], |a| a.contours.as_slice())
+            .and_then(|a| a.contours.as_deref())
+            .unwrap_or_default()
     }
 
     pub fn contour_point(&self, p: Point) -> Point {
@@ -431,7 +433,7 @@ impl Element {
 
 impl Appearance {
     pub fn has_geometry(&self) -> bool {
-        self.compound.is_some() || !self.contours.is_empty()
+        self.compound.is_some() || self.contours.is_some()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -564,9 +566,9 @@ impl Appearance {
     }
 
     fn check_tree(&self, depth: u8, passes: &mut usize) -> Result<(), String> {
-        if !self.contours.is_empty()
+        if let Some(parts) = &self.contours
             && (self.compound.is_some()
-                || self.contours.iter().any(|part| {
+                || parts.iter().any(|part| {
                     part.is_empty()
                         || part.iter().any(|ring| {
                             ring.len() < 3
@@ -623,8 +625,8 @@ impl Appearance {
     }
 
     fn coverage_in(&self, form: Form, basis: Basis) -> Coverage {
-        if !self.contours.is_empty() {
-            return Coverage::Contours(self.contours.clone());
+        if let Some(parts) = &self.contours {
+            return Coverage::Contours(parts.clone());
         }
         if let Some(compound) = &self.compound {
             let children = compound.operands.each_ref().map(|operand| {
@@ -749,6 +751,7 @@ impl Coverage {
             bounds.size().is_positive().then_some(bounds)
         };
         match self {
+            Self::Contours(parts) if parts.is_empty() => None,
             Self::Contours(_) | Self::Ellipse | Self::Stamp(_) => Some(unit_bounds()),
             Self::Polygon(points) => Aabb::from_points(points),
             Self::Boolean(op, operands) => {

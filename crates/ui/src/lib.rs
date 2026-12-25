@@ -1,4 +1,5 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! Arrange opens rotation controls. Closing the dial preserves selection.
 //! The selection toolbar exposes path splitting and independent color and alpha controls.
 //! The Work area creates managed boards and diagrams. Macros expose editable commands.
 //!
@@ -302,8 +303,9 @@ pub enum HudCommand {
     Undo,
     Redo,
     Reset,
-    /// Rotate the selection by the given delta (radians; negative = clockwise).
+    /// Rotate the selection by the given delta (radians, positive = clockwise).
     Rotate(f32),
+    RotationHandles,
     FlipHorizontal,
     FlipVertical,
     Pivot(Option<e6_scene::Point>),
@@ -519,7 +521,7 @@ pub fn draw_canvas_text(
 ) -> Result<(), String> {
     let skew = |p: egui::Pos2| egui::pos2(p.x + shear * (p.y - viewport.rect.center().y), p.y);
     for element in elements {
-        if element.hidden
+        if !element.paints_on_canvas()
             || element.story_frame()
             || element.text.is_empty()
             || editing == Some(element.id)

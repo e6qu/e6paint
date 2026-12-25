@@ -93,6 +93,7 @@ fn permitted(command: &BoardCommand) -> bool {
                 | H::Ungroup
                 | H::Align(_)
                 | H::Rotate(_)
+                | H::RotationHandles
                 | H::FlipHorizontal
                 | H::FlipVertical
                 | H::Pivot(_)

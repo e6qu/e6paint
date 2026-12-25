@@ -1681,7 +1681,7 @@ impl BoardApi {
                 if let Some(e) = self.doc.elements().iter().find(|e| e.id == id && !e.hidden) {
                     self.inspect_view();
                     self.apply_tool(Tool::Select);
-                    self.selection.set([id]);
+                    self.select_groups(vec![id]);
                     if self.chrome.panel == Some(DrawerTab::Presentations)
                         && e.kind == ElementKind::Frame
                     {
@@ -1710,7 +1710,12 @@ impl BoardApi {
                     } else {
                         viewport
                     };
-                    self.camera = Self::camera_fit(e.bounds, space);
+                    let bounds = self
+                        .doc
+                        .with_elements(|es| e6_editor::group_bounds(es, e))
+                        .or_else(|| Aabb::from_points(&e.rotated_corners()))
+                        .unwrap_or(e.bounds);
+                    self.camera = Self::camera_fit(bounds, space);
                     if e.kind != ElementKind::Frame && self.camera.zoom > 2. {
                         self.camera.zoom_at(
                             Point::new(space.width / 2., space.height / 2.),
@@ -1771,19 +1776,33 @@ impl BoardApi {
                 self.doc.commit();
                 self.dirty = true;
             }
+            HudCommand::RotationHandles => {
+                let elements = self.doc.elements();
+                if !gesture::can_show_rotation(&elements, &self.selection) {
+                    return self.fail("Select an unlocked shape or selection to rotate");
+                }
+                self.apply_tool(Tool::Select);
+                self.gesture.show_rotation(&elements, &self.selection);
+            }
             HudCommand::Pivot(pivot) => {
                 if self.selection.len() > 1
                     && self.gesture.rotation_owner(&self.selection).is_some()
                 {
-                    if let Some(bounds) = self.selection_bounds()
-                        && let Some(m) = &mut self.gesture.multi_rotation
-                    {
-                        let p = pivot.unwrap_or(Point::new(0.5, 0.5));
-                        m.pivot = Point::new(
-                            bounds.min.x + bounds.size().width * p.x,
-                            bounds.min.y + bounds.size().height * p.y,
-                        );
+                    let elements = self.doc.elements();
+                    let selection = self.selection.clone();
+                    let members = elements.iter().filter(|e| selection.contains(e.id));
+                    if members.clone().any(|e| e.hidden || e.locked) {
+                        return self.fail("Unlock and show all shapes before changing pivots");
                     }
+                    for e in members.filter(|e| e.group.is_none() && e.points.is_empty()) {
+                        if let Err(message) = self.set_pivot(e.id, pivot) {
+                            return self.fail(message);
+                        }
+                    }
+                    if let Some(m) = &mut self.gesture.multi_rotation {
+                        m.place_groups(&elements, pivot);
+                    }
+                    self.doc.commit();
                     return;
                 }
                 let selected = self.selection.iter().next();
@@ -1895,6 +1914,7 @@ impl BoardApi {
             HudCommand::Group => {
                 let ids: Vec<ElementId> = self.selection.iter().collect();
                 if ids.len() >= 2 {
+                    self.gesture.end_rotation();
                     if let Err(err) = self.doc.group(&ids) {
                         self.fail(format!("group failed: {err}"));
                     }
@@ -1907,6 +1927,7 @@ impl BoardApi {
                 if ids.is_empty() {
                     return;
                 }
+                self.gesture.end_rotation();
                 if let Err(err) = self.doc.ungroup(&ids) {
                     self.fail(format!("ungroup failed: {err}"));
                 }
@@ -3480,30 +3501,39 @@ impl BoardApi {
             return self.fail("Select shapes to transform");
         };
         let active = self.gesture.rotation_owner(&self.selection).is_some();
-        let mut center = bounds.center();
-        if let Rotate(_) = kind {
-            if self.selection.len() == 1 {
-                if let Some(e) = self.doc.with_elements(|es| {
-                    es.iter()
-                        .find(|e| self.selection.contains(e.id))
-                        .map(Element::rotation_center)
-                }) {
-                    center = e;
+        let center = bounds.center();
+        let edits = self.doc.with_elements(|es| {
+            let temporary;
+            let rotation = if matches!(kind, Rotate(_)) {
+                if let Some(m) = self.gesture.multi_rotation.as_ref().filter(|_| active) {
+                    Some(m)
+                } else {
+                    temporary = gesture::SelectionRotation::new(es, &self.selection);
+                    Some(&temporary)
                 }
-            } else if active && let Some(m) = &self.gesture.multi_rotation {
-                center = m.pivot;
-            }
+            } else {
+                None
+            };
+            es.iter()
+                .filter(|e| self.selection.contains(e.id))
+                .map(|e| {
+                    let center = rotation.map_or(center, |m| m.center(e));
+                    (e.id, e6_doc::GeometryEdit::Transform { center, kind })
+                })
+                .collect::<Vec<_>>()
+        });
+        if edits.len() != self.selection.len() {
+            return self.fail("Selection changed during transform");
         }
-        let edits = self
-            .selection
-            .iter()
-            .map(|id| (id, e6_doc::GeometryEdit::Transform { center, kind }))
-            .collect::<Vec<_>>();
         if let Err(err) = self.doc.edit_geometry(&edits) {
             return self.fail(format!("Transform failed: {err}"));
         }
         if active && let Some(m) = &mut self.gesture.multi_rotation {
-            m.pivot = kind.map(m.pivot, center);
+            if !matches!(kind, Rotate(_)) {
+                for pivot in m.groups.values_mut() {
+                    *pivot = kind.map(*pivot, center);
+                }
+            }
             m.angle = Element::normalize_rotation(match kind {
                 Rotate(delta) => m.angle + delta,
                 _ => -m.angle,
@@ -3791,8 +3821,14 @@ impl BoardApi {
         else {
             return false;
         };
-        if element.kind == ElementKind::Frame {
-            self.selection.set([element.id]);
+        if element.kind == ElementKind::Frame
+            || element.group.is_some()
+            || (self.selection.len() > 1 && self.selection.contains(element.id))
+        {
+            if !self.selection.contains(element.id) {
+                self.select_groups(vec![element.id]);
+            }
+            self.gesture.end_rotation();
             self.duplicate_elements(self.copy_set(), Point::ZERO);
             return true;
         }
@@ -4110,19 +4146,26 @@ impl BoardApi {
         self.apply_geometry_edits(&edits);
     }
 
+    fn track_group_move(&mut self, edits: &[(ElementId, e6_doc::GeometryEdit)]) {
+        if let Some(m) = &mut self.gesture.multi_rotation
+            && let Some((_, e6_doc::GeometryEdit::Translate { dx, dy })) = edits.first()
+            && edits.len() == m.members.len()
+            && edits.iter().all(|(id, _)| m.members.contains(*id))
+        {
+            for p in m.groups.values_mut() {
+                p.x += dx;
+                p.y += dy;
+            }
+        }
+    }
+
     fn apply_geometry_edits(&mut self, edits: &[(ElementId, e6_doc::GeometryEdit)]) {
         if edits.is_empty() {
             return;
         }
         match self.move_project_parts(edits) {
             Ok(()) => {
-                if let Some(m) = &mut self.gesture.multi_rotation
-                    && let Some((_, e6_doc::GeometryEdit::Translate { dx, dy })) = edits.first()
-                    && edits.iter().all(|(id, _)| m.members.contains(*id))
-                {
-                    m.pivot.x += dx;
-                    m.pivot.y += dy;
-                }
+                self.track_group_move(edits);
                 self.dirty = true
             }
             Err(error) => self.fail(error),
@@ -4851,29 +4894,11 @@ impl BoardApi {
             }
             e6_ui::size_badge(&painter, viewport.rect, handle, &dimensions);
         }
-        let pivot = selected.clone().next().filter(|_| rotating).map(|e| {
-            project(
-                self.gesture
-                    .multi_rotation
-                    .as_ref()
-                    .map_or_else(|| e.rotation_center(), |m| m.pivot),
-            )
-        });
         let grouped = selected.clone().next().is_some_and(|e| {
             e.group.is_some() && selected.clone().all(|other| other.group == e.group)
         });
         if !grouped || frame.is_none() {
-            let mut groups = std::collections::BTreeMap::new();
-            for member in selected.clone() {
-                if let Some(group) = member.group.as_deref()
-                    && let Some(bounds) = Aabb::from_points(&member.rotated_corners())
-                {
-                    groups
-                        .entry(group)
-                        .and_modify(|b: &mut Aabb| *b = b.union(bounds))
-                        .or_insert(bounds);
-                }
-            }
+            let groups = e6_editor::selected_group_bounds(elements, &self.selection);
             for bounds in groups.into_values() {
                 painter.rect_stroke(
                     egui::Rect::from_two_pos(project(bounds.min), project(bounds.max)),
@@ -4962,6 +4987,14 @@ impl BoardApi {
             for point in frame.handle_points() {
                 let pos = project(point);
                 let active = hover.is_some_and(|p| p.distance(pos) < gesture::GRAB_PX);
+                if active && self.gesture.resize.is_none() && self.gesture.pivot_drag.is_none() {
+                    let hint = if rotating {
+                        "Drag to rotate · Shift snaps to 15°"
+                    } else {
+                        "Drag to resize · Shift keeps proportions"
+                    };
+                    e6_ui::size_badge(&painter, viewport.rect, pos, hint);
+                }
                 if rotating {
                     painter.circle(
                         pos,
@@ -4983,11 +5016,25 @@ impl BoardApi {
                 painter.rect_stroke(handle, 2.0, selection_stroke, egui::StrokeKind::Middle);
             }
         }
-        if let Some(pos) = pivot {
+        for (id, point) in self.gesture.rotation_pivots(elements, &self.selection) {
+            let pos = project(point);
             let active = hover.is_some_and(|p| p.distance(pos) < 9.);
-            if active || self.gesture.pivot_drag.is_some() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
-                e6_ui::size_badge(&painter, viewport.rect, pos, "Drag rotation center");
+            if active
+                || self
+                    .gesture
+                    .pivot_drag
+                    .is_some_and(|(owner, _)| owner == id)
+            {
+                let hint = if elements
+                    .iter()
+                    .any(|e| e.id == id && e.group.is_none() && !e.points.is_empty())
+                {
+                    "Path center"
+                } else {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+                    "Drag rotation center"
+                };
+                e6_ui::size_badge(&painter, viewport.rect, pos, hint);
             }
             e6_ui::draw_pivot(&painter, pos, if active { 10. } else { 8. });
         }

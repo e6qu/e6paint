@@ -14,6 +14,13 @@ pub type Components = Vec<Vec<Vec<Point>>>;
 type Rings = Vec<Vec<[f64; 2]>>;
 
 fn overlay(a: Rings, b: Rings, op: BooleanOp) -> Rings {
+    if a.is_empty() || b.is_empty() {
+        return match op {
+            BooleanOp::Union | BooleanOp::Exclude if a.is_empty() => b,
+            BooleanOp::Intersect => Vec::new(),
+            _ => a,
+        };
+    }
     let rule = match op {
         BooleanOp::Union => OverlayRule::Union,
         BooleanOp::Subtract => OverlayRule::Difference,
@@ -103,20 +110,25 @@ pub fn merge<'a>(
     items: impl IntoIterator<Item = (&'a Element, Coverage)>,
     op: BooleanOp,
 ) -> Result<(Aabb, Components), String> {
-    let paths = items
-        .into_iter()
-        .map(|(e, c)| {
-            projected(rings(c), |p| {
-                rotate_about(
-                    e.reflect_local(e.contour_point(p)),
-                    e.bounds.center(),
-                    e.rotation,
-                )
-            })
-        })
-        .reduce(|a, b| overlay(a, b, op))
-        .ok_or("Select shapes to merge")?;
-    let parts = paths
+    // Clipping can erase every vertex. Preserve the selection footprint
+    // independently so an empty result still has a placement and handles.
+    let mut result: Option<(Aabb, Rings)> = None;
+    for (e, coverage) in items {
+        let bounds = Aabb::from_points(&e.rotated_corners()).ok_or("Missing operand bounds")?;
+        let path = projected(rings(coverage), |p| {
+            rotate_about(
+                e.reflect_local(e.contour_point(p)),
+                e.bounds.center(),
+                e.rotation,
+            )
+        });
+        result = Some(match result {
+            Some((area, paths)) => (area.union(bounds), overlay(paths, path, op)),
+            None => (bounds, path),
+        });
+    }
+    let (area, paths) = result.ok_or("Select shapes to merge")?;
+    let parts: Components = paths
         .simplify_shape(FillRule::EvenOdd)
         .into_iter()
         .map(|part| {
@@ -129,19 +141,23 @@ pub fn merge<'a>(
                 .collect()
         })
         .collect();
-    fit(parts)
+    fit_in(parts, Some(area))
 }
 
-pub fn fit(mut parts: Components) -> Result<(Aabb, Components), String> {
-    let points = parts
+pub fn fit(parts: Components) -> Result<(Aabb, Components), String> {
+    fit_in(parts, None)
+}
+
+fn fit_in(mut parts: Components, selection: Option<Aabb>) -> Result<(Aabb, Components), String> {
+    let ink = parts
         .iter()
         .flatten()
-        .flatten()
-        .copied()
-        .collect::<Vec<_>>();
-    let bounds = Aabb::from_points(&points)
-        .filter(|b| b.size().is_positive())
-        .ok_or("This operation would leave an empty shape")?;
+        .filter_map(|ring| Aabb::from_points(ring))
+        .reduce(Aabb::union);
+    let bounds = ink.or(selection).ok_or("Missing component vertices")?;
+    if !bounds.size().is_positive() {
+        return Err("Cannot fit a component without positive area".into());
+    }
     for p in parts.iter_mut().flatten().flatten() {
         *p = unit_point(bounds, *p);
     }

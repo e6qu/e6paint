@@ -112,3 +112,17 @@ fn edit_a_two_step_camera_button() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(steps[1].target.raw(), 2);
     Ok(())
 }
+
+#[test]
+fn rotation_handles_are_discoverable_from_arrange() -> Result<(), Box<dyn std::error::Error>> {
+    let mut h = board(Board {
+        selected: true,
+        ..Default::default()
+    });
+    for label in ["Arrange", "Show rotation handles"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    assert_eq!(h.state().command, HudCommand::RotationHandles);
+    Ok(())
+}

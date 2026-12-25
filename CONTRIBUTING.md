@@ -105,6 +105,11 @@ tokens out of logs, screenshots and commits.
   `[workspace.dependencies]` and commit `Cargo.lock`. For bundled assets,
   record the source URL, pinned commit and AGPL-compatible license. Vendor
   icon sets remain user-loaded.
+- Dependabot checks Cargo and GitHub Actions weekly. Both have a three-day
+  [cooldown](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown)
+  from release for version updates. Security updates are exempt. When
+  incorporating a version update manually, check the release timestamp,
+  since the PR creation date can be later.
 
 ### Editing the guides
 
@@ -159,9 +164,35 @@ on the first run, and downloads the official [TLC 1.7.4
 release](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) under
 `target/formal/`. It verifies the jar's pinned SHA-256 digest before running
 it. Set `TLA2TOOLS_JAR=/path/to/tla2tools.jar` to use an existing copy of that
-exact release. With both tools installed, the checks run offline. TLC uses
+exact release. After tool installation and `cargo fetch --locked`, the checks can run offline. TLC uses
 one worker and opens a local JVM monitoring socket. The GitHub Actions
 `formal` job runs the same command, alongside the Rust and browser builds.
+
+#### Vector editing
+
+Review the [canvas journeys](UX.md) and [expected outcomes](formal/editor.tsv)
+before editing the model. The table is hand-written. Never regenerate it from
+observed results. Each row specifies the starting selection, action, resulting
+selection type and observable effect. Update the example and its rationale
+together when a user-facing decision changes.
+
+The [probe](crates/app/examples/editor_probe.rs) creates two disjoint squares
+with centers (150, 150) and (350, 150) through the board API. A clockwise
+quarter turn with the second pivot at (300, 150) must leave centers at
+(150, 150) and (300, 200). Grouping instead yields (250, 50) and (250, 250).
+The resize experiment doubles width with one square already turned. Only
+Shift doubles height too. Intersection leaves one selected object with zero
+regions. Undo restores the original elements and selection.
+
+[Lean](formal/lean/Editor.lean) proves properties of integer quarter turns
+and the finite editing decisions. [TLC](formal/tla/Editor.tla) checks the
+Rust observations against independent transition rules, including six
+deliberately wrong decisions. The four modes abstract away coordinates and
+each probe starts with a fresh fixture. Undo in this model is the immediate
+inverse of the structural edit. These checks do not prove continuous
+floating-point geometry, arbitrary histories, clipping or UI reachability.
+The [browser journeys](e2e/shapes.spec.js) exercise pointer input, selection
+history, handle transitions and painted pixels separately.
 
 #### Local recovery
 

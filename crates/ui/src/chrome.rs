@@ -2032,8 +2032,28 @@ impl Chrome {
                             *cmd = HudCommand::Rotate(delta);
                         }
                     }
-                    if glyph(ui, Icon::Pivot, "Reset rotation center", false, 32.).clicked() {
+                    let reset = if view.selection.len() > 1
+                        && !selected.clone().next().is_some_and(|first| {
+                            first.group.is_some()
+                                && selected.clone().all(|e| e.group == first.group)
+                        }) {
+                        "Reset individual rotation centers"
+                    } else {
+                        "Reset rotation center"
+                    };
+                    if glyph(ui, Icon::Pivot, reset, false, 32.).clicked() {
                         *cmd = HudCommand::Pivot(None);
+                    }
+                    if glyph(
+                        ui,
+                        Icon::Close,
+                        "Return to resize handles (Esc)",
+                        false,
+                        32.,
+                    )
+                    .clicked()
+                    {
+                        *cmd = HudCommand::Tool(Tool::Select);
                     }
                 });
             });
@@ -2501,6 +2521,11 @@ fn arrange(ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand, grouped: boo
         && glyph(ui, Icon::Ungroup, "Ungroup", false, 38.).clicked()
     {
         *cmd = HudCommand::Ungroup;
+    }
+    if e6_editor::gesture::can_show_rotation(view.elements, view.selection)
+        && glyph(ui, Icon::Pivot, "Show rotation handles", false, 38.).clicked()
+    {
+        *cmd = HudCommand::RotationHandles;
     }
     for (icon, name, action) in [
         (

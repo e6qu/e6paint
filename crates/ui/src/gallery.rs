@@ -449,7 +449,7 @@ pub(super) fn preview_element(
     scale: f32,
     px: &dyn Fn(Point) -> egui::Pos2,
 ) {
-    if !e.visible_on_canvas() {
+    if !e.paints_on_canvas() {
         return;
     }
 

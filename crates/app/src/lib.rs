@@ -1,4 +1,5 @@
 //! e6paint application shell: eframe + egui + Vello composition.
+//! Board reads expose one world pivot per independently rotating object or group.
 //! The board controller applies merge, split and recording scene edits across all clients.
 //!
 //! This shell crate owns every impure boundary: GPU, window, DOM, and storage. Core logic

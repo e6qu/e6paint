@@ -630,7 +630,7 @@ mod tests {
             0,
         );
         let mut appearance = Appearance {
-            contours: vec![],
+            contours: None,
             line_layers: vec![],
             layers: vec![ShaderLayer {
                 name: "Needs blue".into(),

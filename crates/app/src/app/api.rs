@@ -435,10 +435,18 @@ impl BoardApi {
         #[cfg(not(target_arch = "wasm32"))]
         let room = Value::Null;
         let chrome = &self.chrome;
+        let pivots = self
+            .doc
+            .with_elements(|es| self.gesture.rotation_pivots(es, &self.selection));
+        let shared = match pivots.as_slice() {
+            [(_, p)] if self.selection.len() > 1 => Some(*p),
+            _ => None,
+        };
         json!({
             "room": room, "title": self.doc.title(), "elements": elements,
             "rotation_owner":self.gesture.rotation_owner(&self.selection),
-            "selection_pivot":self.gesture.rotation_owner(&self.selection).and(self.gesture.multi_rotation.as_ref()).map(|m|m.pivot),
+            "selection_pivot":shared,
+            "selection_pivots":pivots.iter().map(|(id,point)|json!({"id":id,"point":point})).collect::<Vec<_>>(),
             "selection_angle":self.gesture.rotation_owner(&self.selection).and(self.gesture.multi_rotation.as_ref()).map(|m|m.angle),
             "selection": self.selection.iter().collect::<Vec<_>>(),
             "tool": self.gesture.tool, "editing": self.editing,
@@ -706,6 +714,7 @@ impl BoardApi {
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 self.move_project_parts(&edits)?;
+                self.track_group_move(&edits);
                 self.commit_edit();
             }
             Read {} => return Ok(self.state()),
@@ -1131,6 +1140,7 @@ impl BoardApi {
                     command,
                     H::Delete
                         | H::Rotate(_)
+                        | H::RotationHandles
                         | H::FlipHorizontal
                         | H::FlipVertical
                         | H::Outline(_)

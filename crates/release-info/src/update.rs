@@ -200,6 +200,10 @@ fn find_asset<'a>(release: &'a Release, name: &str) -> Result<&'a Asset, String>
     Ok(asset)
 }
 
+fn archive_digest(digest: Sha256) -> String {
+    format!("sha256:{}", hex::encode(digest.finalize()))
+}
+
 fn download(client: &Client, tag: &str, asset: &Asset, path: &Path) -> Result<(), String> {
     let url = format!(
         "{}/releases/download/{tag}/{}",
@@ -226,7 +230,7 @@ fn download(client: &Client, tag: &str, asset: &Asset, path: &Path) -> Result<()
             digest.update(&bytes[..count]);
             size += count as u64;
         }
-        Ok((size, format!("sha256:{:x}", digest.finalize())))
+        Ok((size, archive_digest(digest)))
     })()
     .map_err(|error| format!("Could not download {}: {error}", asset.name))?;
     if result.0 != asset.size || asset.digest.as_deref() != Some(&result.1) {
@@ -311,6 +315,11 @@ mod tests {
 
     #[test]
     fn resolves_only_a_complete_stable_platform_archive() -> Result<(), String> {
+        let digest = archive_digest(Sha256::new_with_prefix(b"archive bytes"));
+        assert_eq!(
+            digest,
+            "sha256:cc9c340301ad4ba5e54aa24b442ff938d1ed84f7f32c4c5a73773c58af37bd1b"
+        );
         let release: Release = serde_json::from_value(serde_json::json!({
             "tag_name": "v1.10.0",
             "draft": false,
@@ -319,7 +328,7 @@ mod tests {
                 "name": "e6paint-mcp-v1.10.0-linux-arm64.tar.gz",
                 "state": "uploaded",
                 "size": 3072,
-                "digest": format!("sha256:{:x}", Sha256::digest(b"archive bytes"))
+                "digest": digest
             }]
         }))
         .map_err(|error| error.to_string())?;

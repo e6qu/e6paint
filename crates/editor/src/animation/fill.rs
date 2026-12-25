@@ -291,13 +291,13 @@ impl FillCache {
         for (index, element) in elements.iter().enumerate() {
             let wants_fill = element.appearance.as_deref().is_some_and(|appearance| {
                 appearance.needs_sampling(ms)
-                    || (!appearance.contours.is_empty()
+                    || (appearance.contours.is_some()
                         && element.diagram.fill_style != FillStyle::Solid)
             });
             let wants_outline = element.is_sampled_shape()
                 && element.stroke_width > 0.
                 && element.stroke_color >> 24 > 0;
-            if element.hidden || !(wants_fill || wants_outline) || !visible(element) {
+            if !element.paints_on_canvas() || !(wants_fill || wants_outline) || !visible(element) {
                 if let Some(output) = &mut output {
                     Vec::push(output, element.clone());
                 }
@@ -798,7 +798,7 @@ mod tests {
         );
         tint.start_ms = 1013;
         result.appearance = Some(Arc::new(Appearance {
-            contours: vec![],
+            contours: None,
             line_layers: vec![],
             compound: Some(Box::new(Compound {
                 operation: BooleanOp::Subtract,
