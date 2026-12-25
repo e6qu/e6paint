@@ -1,4 +1,5 @@
 //! Tools, selection, and the pointer-gesture reducer.
+//! Each group turns as one unit. Independent objects turn about their own pivots.
 //! The contours module clips shapes and fits connected components in local coordinates.
 //! Grouped members share one layout cell. Border clicks toggle the movable pivot controls.
 //!
@@ -65,6 +66,27 @@ pub fn group_selection(elements: &[e6_scene::Element], ids: &[ElementId]) -> Vec
         })
         .map(|e| e.id)
         .collect()
+}
+
+pub fn selected_group_bounds<'a>(
+    elements: &'a [e6_scene::Element],
+    selection: &Selection,
+) -> std::collections::BTreeMap<&'a str, Aabb> {
+    let mut groups = std::collections::BTreeMap::new();
+    for member in elements
+        .iter()
+        .filter(|e| !e.hidden && selection.contains(e.id))
+    {
+        if let Some(group) = member.group.as_deref()
+            && let Some(bounds) = Aabb::from_points(&member.rotated_corners())
+        {
+            groups
+                .entry(group)
+                .and_modify(|b: &mut Aabb| *b = b.union(bounds))
+                .or_insert(bounds);
+        }
+    }
+    groups
 }
 
 pub fn group_bounds(elements: &[e6_scene::Element], member: &e6_scene::Element) -> Option<Aabb> {

@@ -53,7 +53,7 @@ fn flat_shape(base: &Element, bounds: Aabb, parts: contours::Components) -> Elem
     spec.diagram.typography = base.diagram.typography;
     spec.diagram.label_color = base.diagram.label_color;
     spec.font_size = base.font_size;
-    paint.contours = parts;
+    paint.contours = Some(parts);
     spec.appearance = Some(std::sync::Arc::new(paint));
     spec
 }

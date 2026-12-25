@@ -331,3 +331,79 @@ test("Split disconnected pieces keeps the merged object selected on undo", async
   await send(page, { op: "toolbar", command: "Undo" });
   expect((await read(page)).selection).toEqual([merged.id]);
 });
+
+test("selection journey through individual rotation, free resize, undo and group rotation", async ({ page }) => {
+  const ids = [];
+  for (const x of [300, 500]) {
+    const { id } = await send(page, { op: "create", kind: "Rect", fill: 0xff2255aa,
+      bounds: { min: { x, y: 300 }, max: { x: x + 100, y: 400 } } });
+    ids.push(id);
+  }
+  await send(page, { op: "select", ids: [] });
+  await waitForFrame(page);
+  await page.mouse.click(350, 350);
+  await expect.poll(async () => (await read(page)).selection).toEqual([ids[0]]);
+  await quickDrag(page, 480, 260, 620, 420, { shiftKey: true });
+  await expect.poll(async () => (await read(page)).selection).toEqual(ids);
+  // Between the shapes and away from every handle.
+  await page.mouse.click(425, 300);
+  const centers = async () => (await read(page)).selection_pivots.map(p => p.point);
+  await expect.poll(centers).toEqual([{ x: 350, y: 350 }, { x: 550, y: 350 }]);
+  await quickDrag(page, 600, 350, 450, 500);
+  await expect.poll(async () => (await read(page)).selection_angle).toBeCloseTo(Math.PI / 2);
+  const turned = await read(page);
+  for (const [i, e] of turned.elements.entries()) {
+    expect(e.bounds.min.x).toBeCloseTo(300 + 200 * i);
+    expect(e.bounds.min.y).toBeCloseTo(300);
+    expect(e.rotation).toBeCloseTo(Math.PI / 2);
+  }
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).rotation_owner).toBeNull();
+  expect((await read(page)).selection).toEqual(ids);
+  await quickDrag(page, 600, 400, 900, 400);
+  const resized = await read(page);
+  for (const e of resized.elements) {
+    // At 90 degrees local Y is the horizontal axis on screen.
+    expect(e.bounds.max.y - e.bounds.min.y).toBeCloseTo(200);
+    expect(e.bounds.max.x - e.bounds.min.x).toBeCloseTo(100);
+  }
+  const toolbar = command => send(page, { op: "toolbar", command });
+  await toolbar("Undo");
+  expect((await read(page)).selection).toEqual(ids);
+  expect((await read(page)).elements).toEqual(turned.elements);
+  await toolbar("Group");
+  await toolbar("RotationHandles");
+  await expect.poll(centers).toEqual([{ x: 450, y: 350 }]);
+  await quickDrag(page, 600, 350, 450, 500);
+  for (const [i, e] of (await read(page)).elements.entries()) {
+    expect(e.bounds.min.x).toBeCloseTo(400);
+    expect(e.bounds.min.y).toBeCloseTo(200 + 200 * i);
+  }
+});
+
+test("empty intersection keeps an editable frame without painting a rectangle", async ({ page }) => {
+  const background = await pixel(page, 350, 350);
+  const ids = [];
+  for (const x of [300, 500]) {
+    const { id } = await send(page, { op: "create", kind: "Rect", fill: 0xffff0000,
+      bounds: { min: { x, y: 300 }, max: { x: x + 100, y: 400 } } });
+    ids.push(id);
+  }
+  await send(page, { op: "select", ids });
+  await expect.poll(() => pixel(page, 350, 350)).not.toEqual(background);
+  await send(page, { op: "toolbar", command: { MergeShapes: "intersect" } });
+  await expect.poll(() => pixel(page, 350, 350)).toEqual(background);
+  const empty = await read(page);
+  expect(empty.elements).toHaveLength(1);
+  expect(empty.elements[0].appearance.contours).toEqual([]);
+  expect(empty.selection).toEqual([empty.elements[0].id]);
+  await quickDrag(page, 350, 350, 350, 450);
+  expect((await read(page)).elements[0].bounds.min.y).toBeCloseTo(400);
+  await quickDrag(page, 600, 500, 700, 500);
+  expect((await read(page)).elements[0].bounds.max.x).toBeCloseTo(700);
+  await send(page, { op: "toolbar", command: "Undo" });
+  await send(page, { op: "toolbar", command: "Undo" });
+  await send(page, { op: "toolbar", command: "Undo" });
+  expect((await read(page)).selection).toEqual(ids);
+  await expect.poll(() => pixel(page, 350, 350)).not.toEqual(background);
+});

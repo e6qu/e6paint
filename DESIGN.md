@@ -161,8 +161,10 @@ device pixel ratio. The editor uses the resulting logical viewport to lay out
 controls and interpret pointer coordinates.
 
 Each resize captures the original bounds and type size per member. The document
-applies geometry and scaled text in one transaction. Uniform scaling preserves
-rotation for mixed-angle selections. Auto-fit labels are still measured in world
+applies geometry and scaled text in one transaction. Shift constrains proportions. Free scaling
+maps centers through the selection rectangle and scales each local dimension
+by the length of its transformed unit axis. This preserves orientation without
+shearing the rectangle. It is exact for axis-aligned and quarter-turned members. Auto-fit labels are still measured in world
 space by the renderer. Personal drawing defaults belong to the controller and
 are persisted by the host separately from snapshots and collaboration updates.
 
@@ -346,6 +348,9 @@ Native and SVG paths use even-odd fill. Web previews pair edge crossings
 between successive vertex heights. Split refits each component around its
 transformed center, keeping the local orientation, paint and frame membership.
 The path uses the same atomic pose and appearance register as layered shapes.
+An explicit empty contour list preserves the union of input bounds for editing
+while suppressing paint, hit coverage and connector ports. An absent contour
+field keeps the original primitive or layered geometry.
 
 Selection metadata lives on the local Loro undo and redo entries. A group
 selects and outlines its visible members as one unit. Macro recording tracks
@@ -360,9 +365,10 @@ Multi-selection builds balanced subtrees in layer order, except that
 subtraction uses the bottom shape and a union of cutters. Non-analytic
 operands use a bounded run-length sample of local RGBA paint. Picking,
 connection ports and shader sampling read the same alpha mask. Shapes
-reflect in local coordinates before rotation. Shared gestures transform
-each center or absolute path about a single world pivot, preflight the
-batch and resolve links once. Individual pivots remain local.
+reflect in local coordinates before rotation. One rotation delta applies independently to each
+object's saved local pivot or each group's world pivot. The gesture caches
+group pivots for the duration of rotation mode. Flips still use the selection
+frame. Both operations preflight one batch and resolve links once.
 Each vector operand retains its fill style and outline on surviving regions. The
 compound may apply another stack to the combined paint and place its outline
 along the resulting boundary. Moving an operand past the sampling domain

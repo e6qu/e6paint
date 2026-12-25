@@ -11,6 +11,7 @@
 
 use crate::{Selection, Tool, resize};
 use e6_scene::{Aabb, Anchor, Element, ElementId, ElementKind, Point, ResizeOrigin, Size};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Screen-pixel movement below which a press-release counts as a click.
 pub const CLICK_SLOP_PX: f32 = 4.0;
@@ -79,16 +80,78 @@ pub struct GestureState {
     pub guides_y: Vec<f32>,
 }
 
-/// A temporary shared pivot belongs to exactly one set of members. Saved
-/// per-shape pivots stay in their own local coordinate systems.
+/// The angle is a common delta. Only actual groups have a temporary
+/// center. Loose objects read their saved local pivot on every edit.
 #[derive(Clone, Debug)]
 pub struct SelectionRotation {
     pub members: Selection,
-    pub pivot: Point,
+    pub groups: BTreeMap<String, Point>,
     pub angle: f32,
 }
 
+impl SelectionRotation {
+    pub fn new(elements: &[Element], selection: &Selection) -> Self {
+        let mut state = Self {
+            members: selection.clone(),
+            groups: BTreeMap::new(),
+            angle: 0.,
+        };
+        state.place_groups(elements, None);
+        state
+    }
+
+    pub fn place_groups(&mut self, elements: &[Element], fraction: Option<Point>) {
+        let p = fraction.unwrap_or(Point::new(0.5, 0.5));
+        self.groups = crate::selected_group_bounds(elements, &self.members)
+            .into_iter()
+            .map(|(key, b)| {
+                (
+                    key.to_owned(),
+                    Point::new(
+                        b.min.x + b.size().width * p.x,
+                        b.min.y + b.size().height * p.y,
+                    ),
+                )
+            })
+            .collect();
+    }
+
+    pub fn center(&self, e: &Element) -> Point {
+        let group = e
+            .group
+            .as_ref()
+            .and_then(|key| self.groups.get(key))
+            .copied();
+        group.unwrap_or_else(|| e.rotation_center())
+    }
+}
+
 impl GestureState {
+    /// Use the same representative and location for painting, dragging and API reads.
+    pub fn rotation_pivots(
+        &self,
+        elements: &[Element],
+        selection: &Selection,
+    ) -> Vec<(ElementId, Point)> {
+        if self.rotation_owner(selection).is_none() {
+            return vec![];
+        }
+        let mut groups = BTreeSet::new();
+        elements
+            .iter()
+            .filter(|e| selection.contains(e.id) && !e.locked && !e.hidden)
+            .filter(|e| e.group.as_deref().is_none_or(|key| groups.insert(key)))
+            .map(|e| {
+                (
+                    e.id,
+                    self.multi_rotation
+                        .as_ref()
+                        .map_or_else(|| e.rotation_center(), |m| m.center(e)),
+                )
+            })
+            .collect()
+    }
+
     pub fn rotation_owner(&self, selection: &Selection) -> Option<ElementId> {
         self.rotate.filter(|id| {
             selection.contains(*id)
@@ -97,6 +160,12 @@ impl GestureState {
                     None => selection.len() == 1,
                 }
         })
+    }
+
+    pub fn show_rotation(&mut self, elements: &[Element], selection: &Selection) {
+        self.rotate = selection.iter().next();
+        self.multi_rotation =
+            (selection.len() > 1).then(|| SelectionRotation::new(elements, selection));
     }
 
     pub fn end_rotation(&mut self) {
@@ -118,7 +187,6 @@ pub struct Drag {
 pub struct ResizeGesture {
     pub handle: resize::ResizeHandle,
     pub start_angle: Option<f32>,
-    pub uniform: bool,
     pub original: Aabb,
     pub rotation: f32,
     pub anchor: Point,
@@ -131,6 +199,7 @@ pub struct ResizeGesture {
 /// A rubber-band selection in progress.
 #[derive(Debug, Clone, Copy)]
 pub struct Marquee {
+    additive: bool,
     pub start: Point,
     pub end: Point,
 }
@@ -268,11 +337,10 @@ pub fn step(
     }
 }
 
-/// Escape pressed: drop the in-flight draft or marquee; if neither is active,
-/// clear the selection.
+/// Escape exits the innermost interaction before clearing the selection.
 pub fn cancel(state: &mut GestureState) -> Vec<Command> {
     state.press = None;
-    state.rotate = None;
+    let rotating = state.rotate.take().is_some();
     state.multi_rotation = None;
     state.guides_x.clear();
     state.guides_y.clear();
@@ -280,7 +348,7 @@ pub fn cancel(state: &mut GestureState) -> Vec<Command> {
         vec![Command::Commit]
     } else if state.drag.take().is_some() || state.resize.take().is_some() {
         vec![Command::ReattachSelectionToFrames, Command::Commit]
-    } else if state.draft.take().is_some() || state.marquee.take().is_some() {
+    } else if state.draft.take().is_some() || state.marquee.take().is_some() || rotating {
         Vec::new()
     } else {
         vec![Command::ClearSelection]
@@ -423,9 +491,10 @@ fn selection_bounds(elements: &[Element], selection: &Selection) -> Option<Aabb>
     let mut bounds: Option<Aabb> = None;
     for element in elements {
         if selection.contains(element.id) && !element.hidden && !element.locked {
+            let painted = Aabb::from_points(&element.rotated_corners())?;
             bounds = Some(match bounds {
-                Some(b) => b.union(element.bounds),
-                None => element.bounds,
+                Some(b) => b.union(painted),
+                None => painted,
             });
         }
     }
@@ -444,8 +513,8 @@ fn snapped_delta(
 ) -> (f32, f32, Vec<f32>, Vec<f32>) {
     let candidates: Vec<Aabb> = elements
         .iter()
-        .filter(|e| !e.hidden && !selection.contains(e.id))
-        .map(|e| e.bounds)
+        .filter(|e| e.paints_on_canvas() && !selection.contains(e.id))
+        .filter_map(|e| Aabb::from_points(&e.rotated_corners()))
         .collect();
     let snap = crate::align::snap_delta(
         moving,
@@ -462,11 +531,25 @@ fn toggle_rotation(state: &mut GestureState, e: &Element) {
     state.rotate = (state.rotate != Some(e.id)).then_some(e.id);
 }
 
+pub fn can_show_rotation(elements: &[Element], selection: &Selection) -> bool {
+    let members = elements.iter().filter(|e| selection.contains(e.id));
+    members
+        .clone()
+        .all(|e| !e.locked && !e.hidden && (selection.len() > 1 || rotatable(e)))
+        && resize::ResizeFrame::from_members(members).is_some()
+}
+
 fn rotatable(e: &Element) -> bool {
     matches!(
         e.kind,
         ElementKind::Rect | ElementKind::Ellipse | ElementKind::Sticky | ElementKind::Image
     ) && e.group.is_none()
+}
+
+fn edge_distance(b: Aabb, p: Point) -> f32 {
+    let horizontal = (p.x - b.center().x).abs() - b.size().width * 0.5;
+    let vertical = (p.y - b.center().y).abs() - b.size().height * 0.5;
+    horizontal.max(vertical)
 }
 
 /// A painted edge straddles the geometry. Only clicks get this extra reach,
@@ -491,9 +574,7 @@ fn click_target<'a>(
             }
             let p = e.to_local(at);
             let b = e.bounds;
-            let distance = (p.x - b.center().x).abs() - b.size().width * 0.5;
-            let vertical = (p.y - b.center().y).abs() - b.size().height * 0.5;
-            let edge = distance.max(vertical);
+            let edge = edge_distance(b, p);
             if selection.len() == 1 && selection.contains(e.id) && edge.abs() <= slop {
                 return true;
             }
@@ -531,22 +612,21 @@ fn select_step(
     if let Some((id, offset)) = state.pivot_drag {
         if let PointerEvent::Move { at } | PointerEvent::Release { at } = event {
             let mut edits = Vec::new();
-            if let Some(m) = &mut state.multi_rotation {
-                m.pivot = Point::new(at.x - offset.x, at.y - offset.y);
-            } else if state.rotate == Some(id)
+            if state.rotation_owner(selection).is_some()
+                && selection.contains(id)
                 && let Some(e) = elements
                     .iter()
-                    .find(|e| e.id == id && !e.locked && !e.hidden && rotatable(e))
+                    .find(|e| e.id == id && !e.locked && !e.hidden)
             {
-                let p = e.to_local(Point::new(at.x - offset.x, at.y - offset.y));
-                let size = e.bounds.size();
-                if size.is_positive() {
+                let world = Point::new(at.x - offset.x, at.y - offset.y);
+                if let Some(group) = &e.group
+                    && let Some(m) = &mut state.multi_rotation
+                {
+                    m.groups.insert(group.clone(), world);
+                } else if e.points.is_empty() && e.bounds.size().is_positive() {
                     edits.push(Command::SetPivot {
                         id,
-                        pivot: Point::new(
-                            (p.x - e.bounds.min.x) / size.width,
-                            (p.y - e.bounds.min.y) / size.height,
-                        ),
+                        pivot: e6_scene::appearance::unit_point(e.bounds, e.to_local(world)),
                     });
                 }
             }
@@ -559,18 +639,19 @@ fn select_step(
         state.pivot_drag = None;
     }
     if let PointerEvent::Press { at } = event
-        && let Some(id) = state.rotate
-        && let Some(p) = state.multi_rotation.as_ref().map(|m| m.pivot).or_else(|| {
-            elements
-                .iter()
-                .find(|e| e.id == id && !e.locked && !e.hidden && rotatable(e))
-                .map(Element::rotation_center)
-        })
+        && !view.shift
+        && state.rotate.is_some()
     {
-        let offset = Point::new(at.x - p.x, at.y - p.y);
-        if offset.x.hypot(offset.y) * view.zoom <= 9. {
-            state.pivot_drag = Some((id, offset));
-            return Vec::new();
+        for (id, p) in state.rotation_pivots(elements, selection).into_iter().rev() {
+            let offset = Point::new(at.x - p.x, at.y - p.y);
+            if offset.x.hypot(offset.y) * view.zoom <= 9.
+                && elements
+                    .iter()
+                    .any(|e| e.id == id && (e.group.is_some() || e.points.is_empty()))
+            {
+                state.pivot_drag = Some((id, offset));
+                return Vec::new();
+            }
         }
     }
     if let PointerEvent::DoubleClick { at } | PointerEvent::Release { at } = event
@@ -584,21 +665,14 @@ fn select_step(
         let members = elements.iter().filter(|e| selection.contains(e.id));
         if members.clone().all(|e| !e.locked && !e.hidden)
             && let Some(frame) = resize::ResizeFrame::from_members(members)
-            && (frame
-                .handle_at(at, CLICK_SLOP_PX / view.zoom.max(0.01))
-                .is_some()
+            && (edge_distance(frame.bounds, at).abs() <= CLICK_SLOP_PX / view.zoom.max(0.01)
                 || click_target(elements, selection, at, view.zoom)
                     .is_some_and(|e| selection.contains(e.id)))
         {
             if state.multi_rotation.is_some() {
                 state.end_rotation();
             } else {
-                state.rotate = selection.iter().next();
-                state.multi_rotation = Some(SelectionRotation {
-                    members: selection.clone(),
-                    pivot: frame.bounds.center(),
-                    angle: 0.,
-                });
+                state.show_rotation(elements, selection);
             }
             return Vec::new();
         }
@@ -683,7 +757,7 @@ fn select_step(
                         resize.anchor,
                     )
                 };
-                if view.shift || resize.uniform {
+                if view.shift {
                     let s = resize.original.size();
                     let t = target.size();
                     let (x, y) = (t.width / s.width, t.height / s.height);
@@ -706,16 +780,21 @@ fn select_step(
                     );
                 }
                 for (id, origin) in &resize.members {
-                    if !elements
+                    let Some(member) = elements
                         .iter()
-                        .any(|e| e.id == *id && !e.locked && !e.hidden)
-                    {
+                        .find(|e| e.id == *id && !e.locked && !e.hidden)
+                    else {
                         continue;
-                    }
+                    };
                     let bounds = if resize.members.len() == 1 {
                         target
                     } else {
-                        resize::scale_bounds_into(origin.bounds, resize.original, target)
+                        resize::scale_bounds_into(
+                            origin.bounds,
+                            resize.original,
+                            target,
+                            member.rotation,
+                        )
                     };
                     commands.push(Command::SetGeometry {
                         id: *id,
@@ -808,7 +887,9 @@ fn select_step(
                     let hits: Vec<ElementId> = elements
                         .iter()
                         .filter(|e| {
-                            e.visible_on_canvas() && !e.locked && e.bounds.intersects(region)
+                            e.visible_on_canvas()
+                                && ((marquee.additive && selection.contains(e.id))
+                                    || (!e.locked && marquee_overlaps(e, region)))
                         })
                         .map(|e| e.id)
                         .collect();
@@ -821,6 +902,23 @@ fn select_step(
         }
     }
     commands
+}
+
+// Test both rectangles' axes. A world envelope alone would select the
+// empty corners beside a tilted shape.
+fn marquee_overlaps(e: &Element, region: Aabb) -> bool {
+    if e.rotation == 0. {
+        return e.bounds.intersects(region);
+    }
+    let corners = [
+        region.min,
+        Point::new(region.max.x, region.min.y),
+        region.max,
+        Point::new(region.min.x, region.max.y),
+    ];
+    Aabb::from_points(&e.rotated_corners()).is_some_and(|b| b.intersects(region))
+        && Aabb::from_points(&corners.map(|p| e.to_local(p)))
+            .is_some_and(|b| b.intersects(e.bounds))
 }
 
 /// The press half of the select tool: resize handles first, then element
@@ -840,17 +938,20 @@ fn select_press(
         && let Some(handle) = frame.handle_at(at, GRAB_PX / view.zoom)
     {
         let handle_point = frame.to_world(resize::handle_point(handle, frame.bounds));
-        let pivot = state.multi_rotation.as_ref().map(|m| m.pivot).or_else(|| {
-            state
-                .rotate
-                .and_then(|id| members.clone().find(|e| e.id == id))
-                .map(Element::rotation_center)
-        });
+        // A shared handle measures a delta about the selection frame.
+        // Each separate object applies that delta about its own center.
+        let pivot = if state.rotation_owner(selection).is_some() {
+            match state.rotation_pivots(elements, selection).as_slice() {
+                [(_, point)] => Some(*point),
+                _ => Some(frame.bounds.center()),
+            }
+        } else {
+            None
+        };
         state.resize = Some(ResizeGesture {
             handle,
             start_angle: pivot.map(|p| angle(p, at)),
             original: frame.bounds,
-            uniform: frame.uniform,
             rotation: state
                 .multi_rotation
                 .as_ref()
@@ -862,7 +963,22 @@ fn select_press(
         });
         return commands;
     }
-    match topmost_at_zoom(elements, at, view.zoom) {
+    let hit = topmost_at_zoom(elements, at, view.zoom);
+    // A selected empty path has only its editing frame. Allow dragging
+    // inside it without changing hit tests for unselected paths or artwork.
+    if !view.shift
+        && hit.is_none_or(|e| e.kind == ElementKind::Frame)
+        && members.clone().any(|e| {
+            !e.locked
+                && e.visible_on_canvas()
+                && !e.paints_on_canvas()
+                && e.bounds.contains(e.to_local(at))
+        })
+    {
+        state.drag = Some(Drag { last: at });
+        return commands;
+    }
+    match hit {
         Some(element) => {
             if view.shift {
                 commands.push(Command::ToggleSelect(element.id));
@@ -879,8 +995,14 @@ fn select_press(
             }
         }
         None => {
-            commands.push(Command::ClearSelection);
-            state.marquee = Some(Marquee { start: at, end: at });
+            if !view.shift {
+                commands.push(Command::ClearSelection);
+            }
+            state.marquee = Some(Marquee {
+                start: at,
+                end: at,
+                additive: view.shift,
+            });
         }
     }
     commands
@@ -1146,13 +1268,11 @@ mod tests {
         }
 
         fn feed(&mut self, event: PointerEvent) {
-            for command in step(
-                &mut self.state,
-                &self.elements,
-                &self.selection,
-                view(),
-                event,
-            ) {
+            self.feed_view(event, view());
+        }
+
+        fn feed_view(&mut self, event: PointerEvent, v: View) {
+            for command in step(&mut self.state, &self.elements, &self.selection, v, event) {
                 match command {
                     Command::Select(ids) => self.selection.set(ids),
                     Command::ToggleSelect(id) => self.selection.toggle(id),
@@ -1165,6 +1285,14 @@ mod tests {
                             );
                         }
                         self.commands.push(Command::Translate { id, dx, dy });
+                    }
+                    Command::SetGeometry { id, bounds, origin } => {
+                        if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
+                            e.bounds = bounds;
+                            e.font_size = origin.font_at(bounds, e.is_line());
+                        }
+                        self.commands
+                            .push(Command::SetGeometry { id, bounds, origin });
                     }
                     command => self.commands.push(command),
                 }
@@ -1226,6 +1354,27 @@ mod tests {
             .count();
         assert_eq!(moving, 4, "idle frames contribute nothing");
         assert_eq!(h.elements[0].bounds.min, Point::new(60.0, 50.0));
+    }
+
+    #[test]
+    fn shift_marquee_adds_rotated_extents_and_ignores_empty_corners() {
+        let mut tall = rect(2, 300., 200., 200., 30.);
+        tall.rotation = std::f32::consts::FRAC_PI_2;
+        let mut h = Harness::new(Tool::Select, vec![rect(1, 0., 0., 50., 50.), tall]);
+        h.feed(release(25., 25.));
+        h.feed_view(
+            press(370., 90.),
+            View {
+                shift: true,
+                ..view()
+            },
+        );
+        h.feed(release(410., 140.));
+        assert_eq!(h.selection.len(), 2);
+        h.elements[1].rotation = std::f32::consts::FRAC_PI_4;
+        h.feed(press(310., 260.));
+        h.feed(release(350., 290.));
+        assert_eq!(h.selection.len(), 0);
     }
 
     #[test]
@@ -1400,31 +1549,39 @@ mod tests {
     }
 
     #[test]
-    fn tilted_group_resizes_uniformly_around_its_painted_corner() -> Result<(), &'static str> {
-        let mut a = rect(1, 0., 0., 60., 40.).with_text("Title".into(), 18.);
+    fn tilted_selection_scales_each_axis_and_shift_locks_proportions() -> Result<(), &'static str> {
+        let mut a = rect(1, 0., 0., 60., 40.);
         a.rotation = std::f32::consts::FRAC_PI_2;
-        let b = rect(2, 100., 100., 50., 50.).with_text("Release".into(), 21.);
+        let b = rect(2, 100., 100., 50., 50.);
         let mut h = Harness::new(Tool::Select, vec![a, b]);
         h.selection
             .set([ElementId::from_raw(1), ElementId::from_raw(2)]);
         let frame = resize::ResizeFrame::from_members(&h.elements).ok_or("missing handles")?;
-        assert!(frame.uniform);
         h.feed(press(150., 150.));
-        h.feed(move_to(290., 200.));
-        let sizes: Vec<_> = h
-            .commands
+        h.feed(move_to(290., 150.));
+        assert_eq!(h.elements[0].bounds.size(), Size::new(60., 80.));
+        assert_eq!(h.elements[1].bounds.size(), Size::new(100., 50.));
+        let next = resize::ResizeFrame::from_members(&h.elements).ok_or("lost handles")?;
+        assert!((next.bounds.min.x - frame.bounds.min.x).abs() < 0.001);
+        assert_eq!(next.bounds.max, Point::new(290., 150.));
+        let edits = step(
+            &mut h.state,
+            &h.elements,
+            &h.selection,
+            View {
+                shift: true,
+                ..view()
+            },
+            move_to(290., 150.),
+        );
+        let sizes = edits
             .iter()
-            .filter_map(|command| match command {
-                Command::SetGeometry { bounds, origin, .. } => {
-                    Some((bounds.size(), origin.font_at(*bounds, false)))
-                }
+            .filter_map(|c| match c {
+                Command::SetGeometry { bounds, .. } => Some(bounds.size()),
                 _ => None,
             })
-            .collect();
-        assert_eq!(
-            sizes,
-            vec![(Size::new(120., 80.), 36.), (Size::new(100., 100.), 42.)]
-        );
+            .collect::<Vec<_>>();
+        assert_eq!(sizes, vec![Size::new(120., 80.), Size::new(100., 100.)]);
         Ok(())
     }
 

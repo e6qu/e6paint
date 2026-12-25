@@ -296,10 +296,22 @@ and `{"LineColor":4278190080}`. Colors use unsigned ARGB. Use
 `{"FillAlpha":128}` or `{"LineAlpha":0}` to adjust just the alpha byte
 (0 transparent, 255 opaque) and retain each selected object's RGB values.
 
-Clicking the shared selection border switches to rotation mode. While active,
-`read.selection_pivot` is a world point and `read.selection_angle` is the
-relative rotation in radians. `Pivot` uses fractions of the shared bounds.
-The shared pivot lasts for this selection. Individual pivots persist.
+Click the selection border or send `{"op":"toolbar","command":"RotationHandles"}`.
+In this mode `read.selection_pivots` lists a representative `id` and world
+`point` per object or group. A multi-selection has a relative
+`read.selection_angle` in radians. `read.selection_pivot` contains a world
+point only for a single group with multiple members. Escape or the toolbar
+command `{"Tool":"Select"}` returns to resize handles.
+
+`Rotate` always applies the same delta about each object's own center.
+Grouped members use their group's center. In multi-object rotation mode
+`Pivot` applies local fractions to each eligible shape and each group's
+world bounds. Drag a specific crosshair to move only that pivot. Shape
+pivots persist. Group pivots last until rotation mode ends. Absolute paths
+use their geometric center.
+
+For pointer commands, Shift at the start of a marquee adds to the selection.
+A resize drag stretches freely unless `shift:true` constrains proportions.
 
 After `select`, send these through the same toolbar command in the API, CLI,
 MCP or macro recorder.
@@ -315,7 +327,10 @@ MCP or macro recorder.
 `intersect`, `exclude` and `subtract` (bottom minus all cutters). Select
 at least two visible, unlocked, ungrouped objects in one frame. Resolve
 links and action dependencies first. The backmost shape supplies the paint.
-An empty result or oversized appearance fails before any replacements.
+An empty result replaces the inputs with one selected shape. It stores
+`"contours":[]` and keeps the combined bounds for editing. Omitting
+`contours` still uses the primitive form or layered geometry.
+Oversized appearances fail before any replacements.
 
 `appearance.contours` contains connected components. Each component starts
 with its outer ring, followed by any holes. Each ring contains implicitly

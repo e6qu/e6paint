@@ -159,7 +159,16 @@ def check_policy(work, jar, coverage, name, rust_probe, *mutations, composed=Non
     lean_probe = ("Probe" if name == "Recovery" else name + "Probe") + ".lean"
     expected = rows(subprocess.check_output(
         lean + ["--run", lean_probe], cwd=lean_dir, env=env, text=True))
-    if composed is None:
+    if name == "Editor":
+        # Neither the implementation nor the proof generates the reviewed examples.
+        contract = rows((FORMAL / "editor.tsv").read_text())
+        if expected != contract:
+            raise SystemExit("Editor: Lean changed the reviewed editing journeys")
+        actual = rows(subprocess.check_output([
+            "cargo", "run", "--locked", "--quiet", "-p", "e6-app",
+            "--features", "native-tools", "--example", "editor_probe",
+        ], cwd=FORMAL.parent, text=True))
+    elif composed is None:
         probe = work / f"{name}-probe"
         subprocess.run(["rustc", "--edition=2024", "-D", "warnings",
                         str(FORMAL / rust_probe), "-o", str(probe)], check=True)
@@ -249,6 +258,15 @@ def main():
         work = Path(temporary)
         check_proofs(work)
         coverage = {}
+        check_policy(
+            work, jar, coverage, "Editor", None,
+            (("Separate", "Turn"), ("Separate", "GroupCenter"), "RotationUnits"),
+            (("Grouped", "Turn"), ("Grouped", "OwnCenters"), "RotationUnits"),
+            (("Grouped", "Stretch"), ("Grouped", "Proportional"), "FreeUnlessConstrained"),
+            (("Separate", "Intersect"), ("Separate", "Rejected"), "MergeKeepsOne"),
+            (("Joined", "Split"), ("Joined", "OneGroup"), "SelectionLifecycle"),
+            (("Blank", "Undo"), ("Separate", "Deselected"), "SelectionLifecycle"),
+        )
         check_policy(
             work, jar, coverage, "Recovery", "rust_probe.rs",
             (("Protected", "Autosave"), ("Protected", "Write"), "AutomaticWritesRespectRecovery"),

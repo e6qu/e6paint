@@ -24,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -37,7 +38,7 @@ jobs:
           tar -xzf elan.tar.gz
           ./elan-init -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Check proofs, recovery model and Rust correspondence
+      - name: Check editor and recovery models, proofs and Rust correspondence
         run: make formal
 
   web:

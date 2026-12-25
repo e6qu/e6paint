@@ -421,6 +421,16 @@ impl Element {
         !self.hidden && !self.link_pending
     }
 
+    /// An empty path still has selectable bounds, but no paint or label.
+    pub fn paints_on_canvas(&self) -> bool {
+        self.visible_on_canvas()
+            && !self
+                .appearance
+                .as_deref()
+                .and_then(|a| a.contours.as_ref())
+                .is_some_and(Vec::is_empty)
+    }
+
     pub fn is_line(&self) -> bool {
         matches!(self.kind, ElementKind::Connector | ElementKind::Stroke) && self.points.len() == 2
     }
