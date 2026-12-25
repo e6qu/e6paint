@@ -880,6 +880,9 @@ impl Studio {
                         Action::Outline(id, c, w) => {
                             format!("{} · Outline {c:08X} · {w}", name(view, *id))
                         }
+                        Action::Grow(id, birth, _, _) => {
+                            format!("{} · Grow at {birth} ms", name(view, *id))
+                        }
                         Action::Mirror(id, _, _) => format!("{} · Mirror", name(view, *id)),
                         Action::Color(id, c) => format!("{} · {c:08X}", name(view, *id)),
                         Action::Shader { target, .. } => {

@@ -998,7 +998,7 @@ fn svg_document(
                         path.push_str(" Z ");
                     }
                 }
-                out.push_str(&format!(r#"<path fill-rule="evenodd" d="{path}" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_width}"{dash}/>"#));
+                out.push_str(&format!(r#"<path fill-rule="evenodd" d="{path}" fill="{fill}" stroke="{stroke}" stroke-linejoin="round" stroke-width="{stroke_width}"{dash}/>"#));
             }
             ElementKind::Rect if element.diagram.form!=Form::Rectangle => {
                 if let Some(path)=svg_polyline_path(&element.diagram.form.polygon(element.bounds)){

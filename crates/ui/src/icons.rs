@@ -45,6 +45,8 @@ pub enum Icon {
     Tutorial,
     Help,
     Fit,
+    Leaves,
+    Maximize,
     Plus,
     Minus,
     Menu,
@@ -101,6 +103,28 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         ));
     };
     match icon {
+        Icon::Leaves => {
+            path(&[(12., 22.), (12., 13.), (18., 7.)]);
+            path(&[
+                (12., 14.),
+                (12., 9.),
+                (15., 5.),
+                (22., 3.),
+                (21., 9.),
+                (18., 13.),
+                (12., 14.),
+            ]);
+            path(&[
+                (12., 18.),
+                (6., 17.),
+                (3., 14.),
+                (2., 9.),
+                (7., 10.),
+                (10., 12.),
+                (12., 18.),
+            ]);
+        }
+        Icon::Maximize => rect(3., 3., 18., 18.),
         Icon::Work => {
             rect(2., 2., 8., 8.);
             rect(14., 2., 8., 8.);

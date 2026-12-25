@@ -1,4 +1,5 @@
 //! Tools, selection, and the pointer-gesture reducer.
+//! Bracketed L-systems produce editable vector parts with seekable growth and wind.
 //! Animation keys can stretch height separately and replay timed outline and mirror events.
 //! Alignment uses the rotated extents of each independent item.
 //! Each group turns as one unit. Independent objects turn about their own pivots.
@@ -14,6 +15,7 @@
 
 pub mod align;
 pub mod animation;
+pub mod botany;
 pub mod catalog;
 pub mod connection;
 pub mod contours;

@@ -1,7 +1,7 @@
 //! Navigation is page-wide, even when individual presentations have separate paths.
 use super::{
     BoardView, Chrome, DrawerTab, HudCommand,
-    chrome::{glyph, minimap_height, surface},
+    chrome::{glyph, minimap_height},
     icons::Icon,
 };
 use e6_editor::scenes::{Entry, Inventory, inventory};
@@ -207,7 +207,8 @@ impl Chrome {
         };
         let height = (size.y - reserve - 295.).max(66.);
         let page = inventory(view.elements);
-        if self.button_editor.is_none()
+        if self.nature.is_none()
+            && self.button_editor.is_none()
             && !egui::Popup::is_any_open(ctx)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
@@ -228,190 +229,213 @@ impl Chrome {
         } else {
             None
         };
-        egui::Area::new(egui::Id::unique("scene inventory"))
-            .anchor(Align2::RIGHT_TOP, vec2(-12., 68.))
-            .default_size(vec2(width + 26., height + 160.))
+        let initial = egui::Rect::from_min_size(
+            egui::pos2((size.x - width - 38.).max(8.), 68.),
+            vec2(width + 26., (height + 160.).min(550.)),
+        );
+        self.scene_window.minimized = false;
+        let result = self
+            .scene_window
+            .window(ctx, "Scenes", initial)
             .show(ctx, |ui| {
-                surface(ctx, 12).show(ui, |ui| {
-                    ui.set_width(width);
-                    ui.set_max_height(height + 132.);
-                    ui.horizontal(|ui| {
-                        ui.strong(RichText::new("Scenes").size(17.));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if glyph(ui, Icon::Close, "Close scenes", false, 28.).clicked() {
-                                self.panel = None;
-                            }
-                            if !view.read_only
-                                && glyph(ui, Icon::Templates, "Browse scene templates", false, 28.)
-                                    .clicked()
-                            {
-                                self.category = "Scenes";
-                                self.template_search.clear();
-                                self.panel = Some(DrawerTab::Library);
-                            }
-                            if size.x < 460. {
-                                self.presentations(ui, 28.);
-                            }
-                            if let Some(source) = new_trigger
-                                && glyph(
-                                    ui,
-                                    Icon::Plus,
-                                    "Add trigger to selected object",
+                ui.set_min_size(ui.available_size());
+                let width = ui.available_width();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    ui.strong(RichText::new("Scenes").size(17.))
+                        .on_hover_text("Drag to move · Resize from any edge");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.scene_window.controls(ui, "scenes") || self.scene_window.minimized {
+                            self.panel = None;
+                        }
+                        if !view.read_only
+                            && glyph(ui, Icon::Templates, "Browse scene templates", false, 28.)
+                                .clicked()
+                        {
+                            self.category = "Scenes";
+                            self.template_search.clear();
+                            self.panel = Some(DrawerTab::Library);
+                        }
+                        if size.x < 460. {
+                            self.presentations(ui, 28.);
+                        }
+                        if let Some(source) = new_trigger
+                            && glyph(ui, Icon::Plus, "Add trigger to selected object", false, 28.)
+                                .clicked()
+                        {
+                            edit = Some(source.id);
+                        }
+                        if !view.read_only {
+                            for (icon, label, fractal) in [
+                                (
+                                    Icon::Leaves,
+                                    "Plant studio · Growth, flowers and wind",
                                     false,
-                                    28.,
+                                ),
+                                (Icon::Infinity, "Mandelbrot zoom", true),
+                            ] {
+                                if ui.available_width() >= 28.
+                                    && glyph(ui, icon, label, false, 26.).clicked()
+                                {
+                                    self.nature = Some(crate::nature::Studio::new(
+                                        fractal,
+                                        self.reduced_motion || self.system_reduced_motion,
+                                    ));
+                                }
+                            }
+                        }
+                        if page.issues > 0
+                            && ui.available_width() >= 54.
+                            && ui
+                                .selectable_label(
+                                    self.scenes.filter == Filter::Issues,
+                                    RichText::new(format!(
+                                        "{} issue{}",
+                                        page.issues,
+                                        if page.issues == 1 { "" } else { "s" }
+                                    ))
+                                    .color(ui.visuals().error_fg_color),
                                 )
                                 .clicked()
-                            {
-                                edit = Some(source.id);
-                            }
-                            if page.issues > 0
-                                && ui
-                                    .selectable_label(
-                                        self.scenes.filter == Filter::Issues,
-                                        RichText::new(format!(
-                                            "{} issue{}",
-                                            page.issues,
-                                            if page.issues == 1 { "" } else { "s" }
-                                        ))
-                                        .color(ui.visuals().error_fg_color),
-                                    )
-                                    .clicked()
-                            {
-                                self.scenes.filter = if self.scenes.filter == Filter::Issues {
-                                    Filter::All
-                                } else {
-                                    Filter::Issues
-                                };
-                            }
-                            if ui.available_width() >= 32. {
-                                super::tutorial::launch(ui, cmd);
-                            }
-                        });
-                    });
-                    if page.issues == 0 && self.scenes.filter == Filter::Issues {
-                        self.scenes.filter = Filter::All;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 3.;
-                        for (kind, count, label) in [
-                            (Filter::Frames, page.scenes, "Scenes"),
-                            (Filter::Triggers, page.triggers, "Triggers"),
-                            (Filter::Scripts, page.scripts, "Scripts"),
-                        ] {
-                            let on = self.scenes.filter == kind;
-                            let (r, response) = ui
-                                .allocate_exact_size(vec2((width - 6.) / 3., 46.), Sense::click());
-                            let p = ui.painter();
-                            p.rect_filled(
-                                r,
-                                6.,
-                                if on {
-                                    ui.visuals().selection.bg_fill
-                                } else {
-                                    ui.visuals().widgets.inactive.weak_bg_fill
-                                },
-                            );
-                            let ink = if on {
-                                ui.visuals().selection.stroke.color
-                            } else {
-                                ui.visuals().text_color()
-                            };
-                            p.text(
-                                r.center() - vec2(0., 8.),
-                                Align2::CENTER_CENTER,
-                                count,
-                                FontId::proportional(17.),
-                                ink,
-                            );
-                            p.text(
-                                r.center() + vec2(0., 10.),
-                                Align2::CENTER_CENTER,
-                                label,
-                                FontId::proportional(12.),
-                                ink,
-                            );
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, label)
-                            });
-                            if response
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .on_hover_text(if on { "Show all" } else { label })
-                                .clicked()
-                            {
-                                self.scenes.filter = if on { Filter::All } else { kind };
-                            }
-                        }
-                    });
-                    ui.add_space(3.);
-                    let mut submit = false;
-                    ui.horizontal(|ui| {
-                        let id = egui::Id::unique("scene search");
-                        submit = ui.memory(|m| m.has_focus(id))
-                            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
-                        let field = ui.add(
-                            egui::TextEdit::singleline(&mut self.scenes.query)
-                                .id(id)
-                                .hint_text("Find a scene or action")
-                                .desired_width(width - 40.),
-                        );
-                        if submit {
-                            field.surrender_focus();
-                        }
-                        if glyph(ui, Icon::Close, "Clear search and filters", false, 25.).clicked()
                         {
-                            self.scenes = ScenePanel::default();
-                            field.surrender_focus();
+                            self.scenes.filter = if self.scenes.filter == Filter::Issues {
+                                Filter::All
+                            } else {
+                                Filter::Issues
+                            };
+                        }
+                        if ui.available_width() >= 32. {
+                            super::tutorial::launch(ui, cmd);
                         }
                     });
-                    ui.separator();
-                    let query = self.scenes.query.trim().to_lowercase();
-                    let rows: Vec<_> = page
-                        .entries
-                        .iter()
-                        .filter(|item| match self.scenes.filter {
-                            Filter::All => true,
-                            Filter::Frames => item.event == "enter",
-                            Filter::Triggers => item.triggered(),
-                            Filter::Scripts => item.scripted,
-                            Filter::Issues => item.issue.is_some(),
-                        })
-                        .filter(|item| {
-                            query.is_empty()
-                                || item.name.to_lowercase().contains(&query)
-                                || detail(item, &page).to_lowercase().contains(&query)
-                        })
-                        .collect();
-                    if submit && let Some(item) = rows.iter().find(|e| !e.hidden) {
-                        *cmd = HudCommand::Focus(item.id);
-                    }
-                    if rows.is_empty() {
-                        ui.add_space(12.);
-                        ui.label(if page.entries.is_empty() {
-                            "Add a frame or try a scene template."
+                });
+                if page.issues == 0 && self.scenes.filter == Filter::Issues {
+                    self.scenes.filter = Filter::All;
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.;
+                    for (kind, count, label) in [
+                        (Filter::Frames, page.scenes, "Scenes"),
+                        (Filter::Triggers, page.triggers, "Triggers"),
+                        (Filter::Scripts, page.scripts, "Scripts"),
+                    ] {
+                        let on = self.scenes.filter == kind;
+                        let (r, response) =
+                            ui.allocate_exact_size(vec2((width - 6.) / 3., 46.), Sense::click());
+                        let p = ui.painter();
+                        p.rect_filled(
+                            r,
+                            6.,
+                            if on {
+                                ui.visuals().selection.bg_fill
+                            } else {
+                                ui.visuals().widgets.inactive.weak_bg_fill
+                            },
+                        );
+                        let ink = if on {
+                            ui.visuals().selection.stroke.color
                         } else {
-                            "No matches. Clear the filters to see the whole page."
+                            ui.visuals().text_color()
+                        };
+                        p.text(
+                            r.center() - vec2(0., 8.),
+                            Align2::CENTER_CENTER,
+                            count,
+                            FontId::proportional(17.),
+                            ink,
+                        );
+                        p.text(
+                            r.center() + vec2(0., 10.),
+                            Align2::CENTER_CENTER,
+                            label,
+                            FontId::proportional(12.),
+                            ink,
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, label)
                         });
-                        ui.add_space(12.);
-                    } else {
-                        egui::ScrollArea::vertical()
-                            .id_salt(("scene rows", self.scenes.filter, query.is_empty()))
-                            .max_height(height)
-                            .auto_shrink([false, true])
-                            .show_rows(ui, 48., rows.len(), |ui, range| {
-                                for item in &rows[range] {
-                                    ui.push_id(item.id.raw(), |ui| {
-                                        if row(ui, item, &detail(item, &page), view, has_frame, cmd)
-                                        {
-                                            edit = Some(item.id);
-                                        }
-                                    });
-                                }
-                            });
+                        if response
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(if on { "Show all" } else { label })
+                            .clicked()
+                        {
+                            self.scenes.filter = if on { Filter::All } else { kind };
+                        }
                     }
                 });
+                ui.add_space(3.);
+                let mut submit = false;
+                ui.horizontal(|ui| {
+                    let id = egui::Id::unique("scene search");
+                    submit = ui.memory(|m| m.has_focus(id))
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.scenes.query)
+                            .id(id)
+                            .hint_text("Find a scene or action")
+                            .desired_width(width - 40.),
+                    );
+                    if submit {
+                        field.surrender_focus();
+                    }
+                    if glyph(ui, Icon::Close, "Clear search and filters", false, 25.).clicked() {
+                        self.scenes = ScenePanel::default();
+                        field.surrender_focus();
+                    }
+                });
+                ui.separator();
+                let query = self.scenes.query.trim().to_lowercase();
+                let rows: Vec<_> = page
+                    .entries
+                    .iter()
+                    .filter(|item| match self.scenes.filter {
+                        Filter::All => true,
+                        Filter::Frames => item.event == "enter",
+                        Filter::Triggers => item.triggered(),
+                        Filter::Scripts => item.scripted,
+                        Filter::Issues => item.issue.is_some(),
+                    })
+                    .filter(|item| {
+                        query.is_empty()
+                            || item.name.to_lowercase().contains(&query)
+                            || detail(item, &page).to_lowercase().contains(&query)
+                    })
+                    .collect();
+                if submit && let Some(item) = rows.iter().find(|e| !e.hidden) {
+                    *cmd = HudCommand::Focus(item.id);
+                }
+                let height = ui.available_height().max(48.);
+                if rows.is_empty() {
+                    ui.add_space(12.);
+                    ui.label(if page.entries.is_empty() {
+                        "Add a frame or try a scene template."
+                    } else {
+                        "No matches. Clear the filters to see the whole page."
+                    });
+                    ui.add_space(12.);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt(("scene rows", self.scenes.filter, query.is_empty()))
+                        .max_height(height)
+                        .auto_shrink([false, true])
+                        .show_rows(ui, 48., rows.len(), |ui, range| {
+                            for item in &rows[range] {
+                                ui.push_id(item.id.raw(), |ui| {
+                                    if row(ui, item, &detail(item, &page), view, has_frame, cmd) {
+                                        edit = Some(item.id);
+                                    }
+                                });
+                            }
+                        });
+                }
             });
-        if matches!(cmd, HudCommand::Focus(_)) && size.x < 700. {
+        self.scene_window.rect = result.map(|r| {
+            let b = r.response.rect;
+            [b.left(), b.top(), b.right(), b.bottom()]
+        });
+        if matches!(cmd, HudCommand::Focus(_)) && (size.x < 700. || self.scene_window.maximized) {
             self.panel = None;
+            self.scene_window.minimized = true;
         }
         if let Some(id) = edit
             && let Some(e) = view.elements.iter().find(|e| e.id == id)

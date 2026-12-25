@@ -110,7 +110,10 @@ Use `board_toolbar` after `board_select` for `{"command":{"MergeShapes":"union"}
 Start with `board_work_area` to list presentations, animation owners and
 individual shaders, including gradients. Use `board_create_presentation`,
 `board_create_animation` or `board_create_shader` with empty arguments for
-editable starters. Supply a gradient to `board_create_shader` and use
+editable starters. For growth and wind scenes, fetch `board_plant_presets`,
+edit one recipe and call `board_create_plant` with `{"recipe": ...}`.
+`board_create_mandelbrot` takes empty arguments. Both operations return a
+frame ID for `board_get_script`. Supply a gradient to `board_create_shader` and use
 `board_convert_to_shader` to edit the generated formula. The same calls are
 available from a terminal on a connected host.
 

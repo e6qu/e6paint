@@ -19,6 +19,22 @@ impl BoardApi {
         })
     }
 
+    pub(super) fn nature_scene(
+        &mut self,
+        board: Vec<Element>,
+        size: Size,
+    ) -> Result<Value, String> {
+        if self.present.is_some() {
+            return Err("Exit playback before inserting a scene".into());
+        }
+        let parts = board
+            .len()
+            .checked_sub(1)
+            .ok_or("Missing generated frame")?;
+        let id = self.insert_scene(board, size)?;
+        Ok(json!({"id":id,"parts":parts}))
+    }
+
     pub(super) fn create_animation(&mut self, name: Option<String>) -> Result<Value, String> {
         if self.present.is_some() {
             return Err("Exit playback before creating an animation".into());
@@ -43,11 +59,8 @@ impl BoardApi {
         );
         frame.script = "frame 1\nloop pingpong\nobject 2\nat 0 1 0 -0.3 0 smooth\nat 900 1.4 0 0 -0.18 smooth\nat 1800 1 0 0.3 0 smooth".into();
         e6_editor::animation::compile(&frame.script)?;
-        self.keep_demo_copy()?;
-        let frames =
-            self.insert_layout(vec![frame, actor], size, None, self.chrome.scheme, false)?;
-        let id = frames.first().ok_or("Missing animation frame")?;
-        Ok(json!({"id":id, "reference":self.element(*id)?.reference()}))
+        let id = self.insert_scene(vec![frame, actor], size)?;
+        Ok(json!({"id":id, "reference":self.element(id)?.reference()}))
     }
 
     pub(super) fn create_shader(
@@ -173,6 +186,12 @@ impl BoardApi {
     pub(super) fn run_work_action(&mut self, action: e6_ui::WorkAction) -> Result<(), String> {
         use e6_ui::WorkAction::*;
         match action {
+            Plant(recipe) => {
+                self.execute(BoardCommand::CreatePlant { recipe })?;
+            }
+            Mandelbrot => {
+                self.execute(BoardCommand::CreateMandelbrot {})?;
+            }
             Project(kind) => {
                 self.chrome.project = Some(e6_ui::projects::Editor::new(kind));
                 self.chrome.panel = None;

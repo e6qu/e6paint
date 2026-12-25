@@ -1,4 +1,5 @@
 //! The canvas application: document, camera, tool gestures, and per-frame painting.
+//! Global tabs preserve each view while the document and its history stay shared.
 //! The command boundary also drives project regeneration and macro recording and replay.
 
 #[cfg(target_arch = "wasm32")]
@@ -50,6 +51,7 @@ mod preferences;
 mod projection;
 mod projects;
 mod story;
+mod tabs;
 mod templates;
 mod tutorial;
 mod work;
@@ -251,7 +253,8 @@ struct Renderer {
 /// One board controller shared by native, browser and headless hosts.
 pub struct BoardApi {
     recorder: macros::Recorder,
-    console_vars: macros::Scope,
+    console_vars: std::collections::BTreeMap<u64, macros::Scope>,
+    places: tabs::Places,
     tutorial: Option<Box<tutorial::Course>>,
     inline_stage: bool,
     overview: bool,
@@ -442,6 +445,7 @@ impl BoardApi {
         Self {
             recorder: Default::default(),
             console_vars: Default::default(),
+            places: Default::default(),
             tutorial: None,
             inline_stage: false,
             pending_capture: None,
@@ -848,6 +852,8 @@ impl BoardApi {
         self.recorder = Default::default();
         self.console_vars = Default::default();
         self.chrome.macros.console = Default::default();
+        self.chrome.reset_tabs();
+        self.places = Default::default();
         self.chrome.macros.animation.clear();
         self.chrome.macros.recording = false;
         self.chrome.project = None;
@@ -1623,6 +1629,13 @@ impl BoardApi {
             HudCommand::TogglePresentationControls => self.hide_controls = !self.hide_controls,
             HudCommand::BeginPresentation(i) => {
                 self.end_editing();
+                if self.present.is_none()
+                    && self.chrome.panel == Some(DrawerTab::Scenes)
+                    && let Some(scene) = self.presentation_frames().get(i)
+                {
+                    self.chrome.open_scene(scene.id);
+                    self.sync_tabs();
+                }
                 self.begin_path(i);
             }
             HudCommand::SaveButton | HudCommand::PreviewMoves => {
@@ -1684,6 +1697,10 @@ impl BoardApi {
             },
             HudCommand::Focus(id) => {
                 if let Some(e) = self.doc.elements().iter().find(|e| e.id == id && !e.hidden) {
+                    if e.kind == ElementKind::Frame {
+                        self.chrome.open_scene(id);
+                        self.sync_tabs();
+                    }
                     self.inspect_view();
                     self.apply_tool(Tool::Select);
                     self.select_groups(vec![id]);
@@ -1698,23 +1715,32 @@ impl BoardApi {
                         Some(DrawerTab::Layers | DrawerTab::Comments)
                     ) && !self.chrome.search.trim().is_empty()
                         && viewport.width >= 620. * self.pixels_per_point;
-                    let space = if matches!(
-                        self.chrome.panel,
-                        Some(DrawerTab::Scenes | DrawerTab::Presentations | DrawerTab::WorkArea)
-                    ) && viewport.width >= 700. * self.pixels_per_point
+                    let scale = self.pixels_per_point;
+                    let mut offset = 0.;
+                    let mut space = viewport;
+                    if self.chrome.panel == Some(DrawerTab::Scenes)
+                        && let Some([left, _, right, _]) = self.chrome.scene_window.rect
                     {
-                        Size::new(
-                            viewport.width - 372. * self.pixels_per_point,
-                            viewport.height,
-                        )
+                        let after = viewport.width - right * scale;
+                        let before = left * scale;
+                        if before.max(after) < 260. * scale {
+                            self.chrome.panel = None;
+                            self.chrome.scene_window.minimized = true;
+                        } else {
+                            space.width = before.max(after) - 24. * scale;
+                            if after > before {
+                                offset = viewport.width - space.width;
+                            }
+                        }
+                    } else if matches!(
+                        self.chrome.panel,
+                        Some(DrawerTab::Presentations | DrawerTab::WorkArea)
+                    ) && viewport.width >= 700. * scale
+                    {
+                        space.width -= 372. * scale;
                     } else if search {
-                        Size::new(
-                            viewport.width - 292. * self.pixels_per_point,
-                            viewport.height,
-                        )
-                    } else {
-                        viewport
-                    };
+                        space.width -= 292. * scale;
+                    }
                     let bounds = self
                         .doc
                         .with_elements(|es| e6_editor::group_bounds(es, e))
@@ -1727,6 +1753,7 @@ impl BoardApi {
                             2. / self.camera.zoom,
                         );
                     }
+                    self.camera.pan_by(Point::new(offset, 0.));
                 }
             }
             HudCommand::FillColor(_)
@@ -5714,6 +5741,9 @@ impl BoardApi {
                     .then_some(draft.reduced_motion),
             });
         }
+        self.sync_tabs();
+        self.console_vars
+            .retain(|id, _| self.chrome.macros.console.tabs.contains(*id));
         self.run_hud_command(command);
         self.macro_action();
         self.project_action(ui.ctx());

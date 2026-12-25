@@ -430,3 +430,173 @@ test("scene console keeps a binding and turns its edits into animation keys", as
   expect(elements.find(e => e.id === clip.scene).script).toBe(clip.animation);
   expect(elements.find(e => e.kind === "Rect").bounds.min.x).toBe(450);
 });
+
+test("acute merged borders stay near the rotated contour", async ({page}) => {
+  const script = source => send(page, {op: "macro", action: {kind: "eval", source}});
+  await script(`
+    let a = rect(500,340,330,160,"#3388aa").stroke("#000000",0)
+    let b = rect(500,340,330,160,"#1188cc").stroke("#000000",0).rotate(1)
+    select(a,b)
+    merge("exclude")
+    let c = selected()
+    let d = rect(880,380,55,80,"#5599aa").stroke("#000000",0).rotate(32)
+    select(c,d)
+    merge("union")
+    let e = selected()
+    e.rotate(19)
+  `);
+  await script('e.stroke("#ff0022",10)');
+  await send(page, {op:"select",ids:[]});
+  // Inspect the painted pixels. A valid document can still generate an
+  // unbounded miter when two edges have nearly opposite normals.
+  await expect.poll(async () => {
+    const png = (await page.screenshot()).toString("base64");
+    return page.evaluate(async data => {
+      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + data)).blob());
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const {data: rgba, width} = ctx.getImageData(0, 0, 1360, 840);
+      let border = 0, outside = 0;
+      for (let i=0; i<rgba.length; i+=4) {
+        if (rgba[i] < 235 || rgba[i+1] > 28 || rgba[i+2] > 60) continue;
+        const x = i/4 % width, y = Math.floor(i/4 / width);
+        if (y < 130 || y > 720 || x < 90 || x > 1280) continue;
+        if (x<460 || x>995 || y<245 || y>600) outside++;
+        else border++;
+      }
+      return {visible:border>1000, outside};
+    }, png);
+  }).toEqual({visible:true, outside:0});
+});
+
+function workspaceClick(page) {
+  return async (x,y) => {
+    await page.mouse.move(x,y);
+    await read(page);
+    await waitForFrame(page);
+    await page.mouse.click(x,y,{delay:50});
+    await waitForFrame(page);
+  };
+}
+
+test("canvas tabs keep scene positions and share board edits", async ({page}) => {
+  const {frames} = await send(page, {op:"insert_template", template:"OceanExplorer"});
+  await expect.poll(async () => (await read(page)).view.transitioning).toBe(false);
+  const initial = await read(page);
+  const tabs = async () => (await read(page)).workspace.canvas;
+  const click = workspaceClick(page);
+  await click(824,805);
+  await expect.poll(async () => (await read(page)).panel).toBe("Scenes");
+  await click(1100,395);
+  await expect.poll(async () => (await tabs()).active).toBe(2);
+  await send(page,{op:"view",center:{x:55,y:219},zoom:1.75});
+  await click(1100,499);
+  await expect.poll(async () => (await tabs()).tabs.map(t=>t.scene)).toEqual([null,frames[1],frames[2]]);
+  await click(310,805);
+  await expect.poll(async () => (await read(page)).selection).toEqual(initial.selection);
+  expect((await read(page)).view.center).toEqual(initial.view.center);
+  await click(450,805);
+  await expect.poll(async () => (await read(page)).view.center.x).toBeCloseTo(55);
+  expect((await read(page)).view.zoom).toBeCloseTo(1.75);
+  await click(763,805);
+  await expect.poll(async () => (await tabs()).tabs.length).toBe(4);
+  const {id} = await send(page,{op:"create",kind:"Rect",bounds:{min:{x:15,y:60},max:{x:80,y:110}}});
+  await page.mouse.move(308,805);
+  await page.mouse.down();
+  await page.mouse.move(655,805,{steps:10});
+  await page.mouse.up();
+  await expect.poll(async () => (await tabs()).tabs.map(t=>t.id)).toEqual([2,3,4,1]);
+  await click(663,805);
+  await expect.poll(async () => (await tabs()).active).toBe(1);
+  expect((await read(page)).elements.some(e=>e.id===id)).toBe(true);
+});
+
+test("console sessions isolate bindings and both tool windows restore their geometry", async ({page}) => {
+  const workspace = async () => (await read(page)).workspace;
+  const click = workspaceClick(page);
+  const drag = async (x,y,dx,dy) => {
+    await page.mouse.move(x,y);
+    await waitForFrame(page);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:8});
+    await page.mouse.up();
+    await waitForFrame(page);
+  };
+  for (const [key,x,y] of [["scenes_window",1094,36],["console_window",183,805]]) {
+    const rect = async () => (await workspace())[key].rect;
+    await click(x,y);
+    await expect.poll(rect).not.toBeNull();
+    const [left,top] = await rect();
+    await drag(left+136,top+28,-130,0);
+    await expect.poll(async () => (await rect())[0]).toBeLessThan(left-80);
+    const [, ,right,bottom] = await rect();
+    await drag(right-4,bottom-4,74,-54);
+    await expect.poll(async () => (await rect())[2]).toBeGreaterThan(right+35);
+    const original = await rect();
+    await click(original[2]-54,original[1]+28);
+    await expect.poll(async () => (await rect())[0]).toBeLessThan(12);
+    const large = await rect();
+    await click(large[2]-82,large[1]+28);
+    await expect.poll(async () => (await workspace())[key].minimized).toBe(true);
+    await click(key==="scenes_window"?824:x,805);
+    await expect.poll(async () => (await workspace())[key].minimized).toBe(false);
+    await click(large[2]-54,large[1]+28);
+    await expect.poll(rect).toEqual(original);
+    if (key==="scenes_window") await click(original[2]-26,original[1]+28);
+  }
+  const [left,top,right] = (await workspace()).console_window.rect;
+  const run = source => send(page,{op:"macro",action:{kind:"eval",source}});
+  await run("let n = 21");
+  await click(right-60,top+65);
+  await expect.poll(async () => (await workspace()).console.active).toBe(2);
+  await run("let n = 42");
+  await click(left+46,top+65);
+  await expect.poll(async () => (await workspace()).console.active).toBe(1);
+  expect((await run("print(n)")).output).toEqual(["21"]);
+  await click(left+153,top+65);
+  await expect.poll(async () => (await workspace()).console.active).toBe(2);
+  expect((await run("print(n)")).output).toEqual(["42"]);
+});
+
+test("canvas tabs suspend and resume the scene code editor", async ({ page }) => {
+  const click = workspaceClick(page);
+  const before = await read(page);
+  const {id} = await send(page,{op:"create_animation"});
+  await send(page,{op:"edit_presentation",id,editor:"code"});
+  const editor = async () => (await read(page)).authoring.animation_editor;
+  const draft = await editor();
+  expect(draft.id).toBe(id);
+  await expect.poll(async () => (await read(page)).workspace.canvas.tabs[1].draft).toBe(true);
+  await click(320,805);
+  await expect.poll(editor).toBeNull();
+  expect((await read(page)).selection).toEqual(before.selection);
+  expect((await read(page)).view.center).toEqual(before.view.center);
+  await click(450,805);
+  await expect.poll(editor).toEqual(draft);
+});
+
+test("plant studio creates editable growth, wind and fractal scenes", async ({page}) => {
+  const click = workspaceClick(page);
+  await send(page,{op:"settings",reduced_motion:true});
+  await click(1094,36);
+  await expect.poll(async () => (await read(page)).workspace.scenes_window.rect).not.toBeNull();
+  await click(1206,96);
+  await expect.poll(() => pixel(page, 260, 234)).toEqual([242,239,223,255]);
+  await page.keyboard.press("Escape");
+  await waitForFrame(page);
+  const recipes=(await send(page,{op:"plant_presets"})).recipes;
+  expect(recipes.length).toBeGreaterThanOrEqual(20);
+  const create = async source => (await send(page,{op:"macro",action:{kind:"eval",source}})).selection[0];
+  const growth = await create('plant("Sunflower")');
+  const wind = await create('plant("English oak", "wind")');
+  const zoom = await create('mandelbrot()');
+  const script = async id => (await send(page,{op:"get_script",id})).script;
+  expect(await script(growth)).toContain("grow ");
+  expect(await script(wind)).toContain("loop repeat");
+  expect(await script(zoom)).toContain("mandelbrot(");
+  expect((await read(page)).workspace.canvas.tabs.map(t=>t.scene)).toEqual([null,growth,wind,zoom]);
+  const index=(await read(page)).presentation.path.indexOf(wind);
+  await send(page,{op:"toolbar",command:{BeginPresentation:index}});
+  await expect.poll(async () => (await read(page)).presentation.animation?.duration_ms).toBe(12000);
+});

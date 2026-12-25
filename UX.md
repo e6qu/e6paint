@@ -34,6 +34,7 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 | Top center | Browse Templates on wide screens. Select an object to change its style, label, order, grouping or actions. |
 | Top right | Open Help, Presentations or Scenes, present, project, start a timer, view comments and participants, share or change theme. **Trash** opens the local-data confirmation. |
 | Bottom left | **+ Create & browse** opens the work area for presentations, animations and shaders. |
+| Bottom center | Switch canvas tabs, add a view, open Scenes or inspect the current selection. |
 | Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
 Open **AI** for CLI and MCP downloads and copyable setup commands for Codex,
@@ -118,11 +119,58 @@ project** removes the generated objects together. Undo restores them.
   completion. All zero-slack tasks and their tight
   dependencies are coral. Remove dependency cycles before generating.
 
+### Move around the canvas
+
+**Design** is your first view. Use **+** on the bottom tab strip to open
+another view of this board. Each tab remembers its own center, zoom and
+selection. Edits and undo history are shared. Pick a frame in **Scenes**
+to open a tab for it. Opening it again selects the existing tab. Switching
+away from the motion editor suspends its draft. Return to that tab to finish it.
+
+Drag tabs to reorder them. Right-click a title or open **…** on the strip to
+pin, move or close tabs, close other tabs, or close tabs to the right.
+The menu also lists tabs outside the visible strip. Pinned tabs stay on the
+left. Unpin them before closing. A scene with an open motion editor stays
+open until you save or cancel the edit. The last close starts a fresh view.
+Closing a tab leaves the artwork on the board. View state and drafts last
+for this board session.
+
+The status bar shows an object's name or reference, or the number selected,
+with the width, height and position of the selection in board units. Hover
+to see the full line. On a phone, look below the tabs.
+
+Drag the title of **Scenes** or **Scene console** to move the window.
+Drag an edge or corner to resize it. The minus minimizes the window and
+the square maximizes it. The overlapping squares restore its earlier size
+and position. Restore a minimized window with the clapperboard or terminal
+icon. The clapperboard is also at the top right.
+
+### Grow a plant or zoom into the Mandelbrot set
+
+1. Open **Scenes** and choose the leaf. The plant studio starts with a sunflower.
+2. Choose one of 24 trees, flowers or foliage plants. **Growth** extends
+   stems, unfurls leaves, then opens flowers. **Wind loop** starts with a
+   mature specimen. Drag the playhead or pause to inspect a branch.
+3. Try `start=X` on one line and `X=F[+XL][-XL]` on the next. Increase
+   **Generations** to repeat the branches. Try a different angle or wind strength.
+4. Choose **+** to insert the scene. The parts are ordinary vector objects.
+   Return to **Scenes** to play it or open the pen to edit animation code.
+   The original rules are comments in that code. Change rules in the studio
+   to generate another specimen.
+5. The infinity icon in the studio opens the Mandelbrot preview. Insert it
+   the same way. The shader zooms into Seahorse Valley over 28 seconds,
+   blending into the start of the next pass. It repeats indefinitely at a
+   finite zoom depth.
+
+These are stylized botanical studies. The branching and timing are artistic
+approximations. They do not predict how a particular plant will grow.
+
 ### Scene console
 
 Open the terminal icon beside **Macros**. On a phone, open **+ Create**
-and choose the terminal icon. The console stays over the canvas while you
-work. Drag its title to move it. Enter runs a submission. Shift + Enter
+and choose the terminal icon. Use the **+** inside the console for a separate session with its own
+input, history, variables and functions. All sessions edit the same canvas.
+The console stays over the canvas while you work. Drag its title to move it. Enter runs a submission. Shift + Enter
 adds a line. The up and down icons recall previous entries. The trash
 icon clears the local transcript and variables while keeping the artwork.
 

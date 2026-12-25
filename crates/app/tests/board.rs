@@ -3278,3 +3278,37 @@ fn recorded_timed_labels_and_outline_keep_literal_content_on_seek() -> TestResul
     }
     Ok(())
 }
+
+#[test]
+fn procedural_scenes_round_trip_and_reject_invalid_grammars_before_insertion() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let recipes = run(&mut api, json!({"op":"plant_presets"}))?;
+    let list = recipes["recipes"]
+        .as_array()
+        .ok_or("Missing plant recipes")?;
+    assert!(list.len() >= 20);
+    let mut bad = list[0].clone();
+    bad["rules"] = json!("start=F]");
+    assert!(run(&mut api, json!({"op":"create_plant","recipe":bad})).is_err());
+    assert!(snapshot(&mut api)?.elements().is_empty());
+    let plant = run(&mut api, json!({"op":"create_plant","recipe":list[0]}))?;
+    let stage = plant["id"].as_u64().ok_or("Missing growth frame")?;
+    let saved = snapshot(&mut api)?.elements();
+    let frame = saved
+        .iter()
+        .find(|e| e.id.raw() == stage)
+        .ok_or("Growth frame lost")?;
+    e6_editor::animation::compile(&frame.script)?.check(Some(frame.id), &saved)?;
+    assert!(frame.script.contains("grow "));
+    assert!(saved.iter().any(|e| !e.contours().is_empty()));
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert!(snapshot(&mut api)?.elements().is_empty());
+    let fractal = run(&mut api, json!({"op":"create_mandelbrot"}))?;
+    let script = run(&mut api, json!({"op":"get_script","id":fractal["id"]}))?;
+    assert!(
+        script["script"]
+            .as_str()
+            .is_some_and(|s| s.contains("mandelbrot("))
+    );
+    Ok(())
+}

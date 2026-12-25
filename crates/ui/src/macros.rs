@@ -79,8 +79,12 @@ impl Editor {
                     if super::chrome::glyph(
                         ui,
                         super::icons::Icon::Console,
-                        "Scene console",
-                        self.console.open,
+                        if self.console.window.minimized {
+                            "Restore console"
+                        } else {
+                            "Scene console"
+                        },
+                        self.console.open || self.console.window.minimized,
                         36.,
                     )
                     .clicked()

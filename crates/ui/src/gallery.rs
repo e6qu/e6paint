@@ -488,9 +488,10 @@ pub(super) fn preview_element(
         if e.stroke_width > 0. {
             for ring in e.contours().iter().flatten() {
                 let points = ring.iter().map(|p| project(e.contour_point(*p))).collect();
-                painter.add(egui::Shape::closed_line(
+                painter.add(crate::contour::stroke_mesh(
                     points,
                     Stroke::new(0.65, rgb(e.stroke_color)),
+                    painter.pixels_per_point().recip(),
                 ));
             }
         }

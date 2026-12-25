@@ -30,6 +30,12 @@ pub(super) fn code_action(source: &str) -> Option<&'static str> {
 
 impl Chrome {
     pub(super) fn edit_motion(&mut self, source: &Element, view: &BoardView<'_>) {
+        if source.kind == ElementKind::Frame {
+            self.open_scene(source.id);
+            if self.button_editor.is_some() {
+                return;
+            }
+        }
         self.open_motion(source, view.elements, None, false);
     }
 

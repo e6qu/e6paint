@@ -149,6 +149,21 @@ maps three root containers to a materialized `BoardState`.
 
 ## 6. Scene and rendering pipeline
 
+The shell owns canvas view bookmarks and suspended editor drafts keyed by
+local tab ID. Every view uses the same document. Switching resolves the
+saved IDs against visible elements and current groups. Console scopes use
+their own tab IDs. Replacing a board clears both sets of session state.
+
+The editor expands bounded L-systems to editable paths and seekable growth
+events. The preview and inserted scenes share geometry and a wind field
+evaluated from the playhead. The Mandelbrot scene uses the existing shader
+interpreter with a bounded double-precision escape calculation. Boolean
+outlines use bounded joins in web and preview meshes after projection.
+
+For background on bracketed branching and growth, see
+[The Algorithmic Beauty of Plants](https://www.algorithmicbotany.org/papers/abop/abop.lowquality.pdf).
+The species rules in the editor are original approximations.
+
 ### Board command boundary
 
 `app::BoardApi` owns the document, selection, gestures, camera, tool options,

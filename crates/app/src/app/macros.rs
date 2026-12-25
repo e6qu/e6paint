@@ -66,6 +66,8 @@ fn permitted(command: &BoardCommand) -> bool {
         | InsertTemplate { .. }
         | CreatePresentation { .. }
         | CreateAnimation { .. }
+        | CreatePlant { .. }
+        | CreateMandelbrot {}
         | CreateShader { .. }
         | ConvertToShader { .. }
         | SetAppearance { .. }
@@ -378,7 +380,8 @@ impl BoardApi {
             }
             Action::Read => {}
             Action::ClearConsole => {
-                self.console_vars = Default::default();
+                self.console_vars
+                    .remove(&self.chrome.macros.console.tabs.active());
                 return Ok(json!({"cleared":true}));
             }
             Action::Check { source } | Action::Run { source } | Action::Eval { source } => {
@@ -410,7 +413,10 @@ impl BoardApi {
                 trial.chrome.controls = self.chrome.controls;
                 if scene {
                     let vars = if interactive {
-                        self.console_vars.clone()
+                        self.console_vars
+                            .entry(self.chrome.macros.console.tabs.active())
+                            .or_default()
+                            .clone()
                     } else {
                         Scope::default()
                     };
@@ -419,7 +425,8 @@ impl BoardApi {
                     if run {
                         let (next, result) = language::evaluate(self, &source, vars)?;
                         if interactive {
-                            self.console_vars = next;
+                            self.console_vars
+                                .insert(self.chrome.macros.console.tabs.active(), next);
                         }
                         reply = result;
                     }
@@ -637,9 +644,8 @@ impl BoardApi {
                 self.chrome.macros.console.complete(source, response);
             }
             Ui::ClearConsole => {
-                self.console_vars = Default::default();
-                editor.console = Default::default();
-                editor.console.toggle();
+                self.console_vars.remove(&editor.console.tabs.active());
+                editor.console.clear();
             }
             Ui::EditAnimation => {
                 let elements = self.doc.elements();
@@ -647,9 +653,14 @@ impl BoardApi {
                 if let Some(scene) = elements
                     .iter()
                     .find(|e| Some(e.id) == self.recorder.scene && !e.locked && !e.hidden)
-                    && self
-                        .chrome
-                        .open_motion(scene, &elements, Some(&source), false)
+                    && {
+                        self.chrome.open_scene(scene.id);
+                        self.sync_tabs();
+                        self.chrome.button_editor.is_some()
+                            || self
+                                .chrome
+                                .open_motion(scene, &elements, Some(&source), false)
+                    }
                 {
                     self.chrome.macros.open = false;
                 } else {

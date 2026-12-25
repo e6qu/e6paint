@@ -8,6 +8,8 @@ use e6_editor::scenes::{Entry, Inventory, ShaderEntry, ShaderKind, work_area};
 use egui::{Align2, Context, vec2};
 
 pub enum WorkAction {
+    Plant(e6_editor::botany::Recipe),
+    Mandelbrot,
     Project(crate::projects::Kind),
     EditProject(ElementId),
     Presentation,
