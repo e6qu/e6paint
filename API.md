@@ -398,6 +398,61 @@ Missing or repeated dependencies and cycles are errors. Drawing limits are
 smaller than analysis limits. Use up to 64 KiB of source, 500 nodes and 1,500
 connections for automatic graph layout.
 
+## Scene language
+
+Use `macro` with `action.kind` set to `eval` for the same read, evaluate,
+print loop as the editor console. This small, JavaScript-like language
+executes only the supported board operations. Commands never evaluate
+host JavaScript. Bindings last for the current board session. Use
+`clear_console` to discard them. Results include `value`, printed `output`,
+the number of board operations in `steps`, `selection`, and `ran`.
+
+```js
+const evaluate = source => send({op:"macro", action:{kind:"eval",source}})
+await evaluate('let box = rect(240, 160, 120, 80, "#3862ca")')
+await evaluate('box.move(40, 0).rotate(15); print(box.x)')
+```
+
+Use a newline or semicolon between statements, double quotes for strings
+and `//` for comments. Write decimal numbers, parentheses and arithmetic
+with `+ - * / %`. The plus operator also joins strings. Conditions accept
+`<` and `>`. Variables use `let` and reassignment with `=`. A repeat block
+binds `i` starting at zero. Functions have local variables and can return a
+value. Existing shapes can be addressed by numeric ID or `get("@name")`.
+
+```js
+function badge(x, caption) {
+  let card = sticky(x, 200, 120, 100, caption, "#ffc234")
+  return card.rotate(8)
+}
+repeat(4) { badge(120 + i * 150, "Card " + i) }
+if (box.width > 100) { box.resize(100, 80) }
+```
+
+| Call | Effect |
+| --- | --- |
+| `rect(x,y,w,h,fill,label)`, `ellipse(x,y,w,h,fill,label)` | Create a shape. The last two arguments are optional. |
+| `text(x,y,w,h,label,fill)`, `sticky(...)`, `frame(...)` | Create text, paper or a scene. Label and fill are optional. |
+| `line(x1,y1,x2,y2,color,width)` | Draw a segment. |
+| `get(id)`, `selected()`, `select(a,b,c)` | Resolve a reference, get the first selected ID or replace the selection. `select()` clears it. |
+| `a.x`, `a.y`, `a.width`, `a.height`, `a.angle`, `a.id`, `a.text`, `a.fill` | Read live properties. Bounds use the unrotated rectangle. |
+| `a.move(dx,dy)`, `a.resize(w,h)`, `a.pivot(x,y)`, `a.rotate(degrees)` | Translate, size, set a fractional pivot or turn clockwise. |
+| `a.fill(color)`, `a.stroke(color,width)`, `a.label(s)`, `a.remove()` | Style, rename the label or delete. Colors are quoted #RRGGBB or #AARRGGBB. |
+| `group()`, `ungroup()`, `flipX()`, `flipY()`, `merge("union")`, `split()` | Operate on the current selection. Merge accepts the toolbar Boolean modes. |
+| `align("EqualGapsH")`, `grid(rows,columns,gap)` | Apply an alignment mode or arrange the current selection in a table. |
+| `stage.animate(a,dx,dy,degrees,ms)` | Give a blank frame a single motion track. Existing scripts are protected. |
+| `stage.script(source)`, `stage.play()` | Replace a frame's timeline with explicit animation code or preview it. |
+| `print(value)`, `command(jsonString)` | Print a result or issue an allowed macro command encoded as JSON. |
+
+`check` and `run` accept a complete scene program or the existing JSON
+lines format. Both start with fresh bindings. Interactive submissions
+retain the previous bindings only after a successful evaluation. Programs
+are checked against a private board copy before application. Each applied
+command retains its own undo entry. Keep each submission within 64 KiB,
+16,384 evaluation steps, 1,024 board calls and 100 prints. Use at most 128
+variables, 32 functions with up to 16 parameters, eight nested calls and
+1–256 iterations per repeat. Recursion is unavailable.
+
 ## Macros
 
 ```js
@@ -423,6 +478,24 @@ new objects to IDs 1 and 2 in subsequent commands and script references.
 validates on a private snapshot first. Each command keeps its normal undo
 boundary. Macros exclude host actions, file access, sharing, nested macros
 and history manipulation. Limit each macro to 10,000 commands and 2 MiB.
+
+The `animation` result is a separate editable timeline for changes to
+surviving objects. It records movement, turn, independent width and height,
+fill, outline, flips and label changes. New frames include the traveled
+bounds. A blank, editable scene receives the script and returns
+`animation_attached:true`. A pre-existing script stays intact. A recording
+without animated edits returns an empty animation. Replaying the JSON
+commands alone does not insert the automatically generated frame or script.
+
+A discrete change advances 400 ms and a pointer batch consisting only of
+movement advances 40 ms. Objects in one operation share a timestamp.
+A key's optional `height` suffix sets an independent vertical scale.
+`mirror`, `outline` and `texthex` are timed actions. The last preserves
+literal UTF-8 labels containing line breaks, repeated spaces or #.
+The recording keeps at most 8,192 changes and samples up to 512 keys
+across 32 tracks. Existing timeline limits apply, including 512 events
+and 32 KiB of code. An animation export error leaves the macro available.
+
 Recording state belongs to a running editor session.
 
 ## Arrange presentations

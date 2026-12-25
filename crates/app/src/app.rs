@@ -251,6 +251,7 @@ struct Renderer {
 /// One board controller shared by native, browser and headless hosts.
 pub struct BoardApi {
     recorder: macros::Recorder,
+    console_vars: macros::Scope,
     tutorial: Option<Box<tutorial::Course>>,
     inline_stage: bool,
     overview: bool,
@@ -440,6 +441,7 @@ impl BoardApi {
     pub fn empty() -> Self {
         Self {
             recorder: Default::default(),
+            console_vars: Default::default(),
             tutorial: None,
             inline_stage: false,
             pending_capture: None,
@@ -844,6 +846,9 @@ impl BoardApi {
 
     fn replace_doc(&mut self, doc: BoardDoc) {
         self.recorder = Default::default();
+        self.console_vars = Default::default();
+        self.chrome.macros.console = Default::default();
+        self.chrome.macros.animation.clear();
         self.chrome.macros.recording = false;
         self.chrome.project = None;
         #[cfg(target_arch = "wasm32")]

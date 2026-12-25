@@ -56,6 +56,7 @@ impl Studio {
                 keys.push(Key {
                     ms,
                     scale: step.zoom,
+                    scale_y: None,
                     turn: step.rotation,
                     shear: step.shear,
                     offset: step.translation,
@@ -876,6 +877,10 @@ impl Studio {
                         Action::Visible(id, v) => {
                             format!("{} · {}", name(view, *id), if *v { "Show" } else { "Hide" })
                         }
+                        Action::Outline(id, c, w) => {
+                            format!("{} · Outline {c:08X} · {w}", name(view, *id))
+                        }
+                        Action::Mirror(id, _, _) => format!("{} · Mirror", name(view, *id)),
                         Action::Color(id, c) => format!("{} · {c:08X}", name(view, *id)),
                         Action::Shader { target, .. } => {
                             format!("{} · Shader", name(view, *target))
@@ -991,6 +996,15 @@ impl Studio {
                     .prefix("Scale  ")
                     .suffix("×"),
             );
+            if let Some(height) = &mut k.scale_y {
+                ui.add(
+                    egui::DragValue::new(height)
+                        .speed(0.01)
+                        .range(0.01..=64.)
+                        .prefix("Height  ")
+                        .suffix("×"),
+                );
+            }
             ui.add(
                 egui::DragValue::new(&mut k.turn)
                     .speed(1.)

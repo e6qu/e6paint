@@ -1,9 +1,14 @@
 //! An editable transcript of the same commands consumed by automation clients.
+mod console;
 use super::chrome::{ACCENT, bar, surface};
 use egui::{Align2, Button, Color32, Context, RichText, TextEdit, vec2};
 use std::collections::BTreeMap;
 
 pub enum Action {
+    Eval(String),
+    ClearConsole,
+    Preview,
+    EditAnimation,
     Open,
     Record,
     Stop,
@@ -14,6 +19,8 @@ pub enum Action {
 
 #[derive(Default)]
 pub struct Editor {
+    pub console: console::Console,
+    pub animation: String,
     pub recording: bool,
     pub open: bool,
     pub steps: usize,
@@ -62,7 +69,29 @@ impl Editor {
                 }
             });
         }
+        if !narrow && size.y >= 470. {
+            bar(
+                ctx,
+                "scene console button",
+                Align2::LEFT_BOTTOM,
+                vec2(160., -12.),
+                |ui| {
+                    if super::chrome::glyph(
+                        ui,
+                        super::icons::Icon::Console,
+                        "Scene console",
+                        self.console.open,
+                        36.,
+                    )
+                    .clicked()
+                    {
+                        self.console.toggle();
+                    }
+                },
+            );
+        }
         if !self.open {
+            self.console.show(ctx, &mut self.action);
             return;
         }
         let modal = egui::Modal::new(egui::Id::unique("macro editor"))
@@ -80,6 +109,14 @@ impl Editor {
         ui.set_width((size.x - 56.).clamp(236., 740.));
         ui.horizontal(|ui| {
             ui.heading("Board macros");
+            if super::chrome::glyph(ui, super::icons::Icon::Console, "Scene console", false, 24.)
+                .clicked()
+            {
+                self.open = false;
+                if !self.console.open {
+                    self.console.toggle();
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Close").clicked() {
                     self.open = false;
@@ -90,7 +127,7 @@ impl Editor {
             .max_height((size.y - 115.).max(105.))
             .show(ui, |ui| self.edit_fields(ui, size));
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add(
                     Button::new(RichText::new("Run macro").strong().color(Color32::WHITE))
@@ -104,11 +141,46 @@ impl Editor {
             if ui.button("Check code").clicked() {
                 self.action = Some(Action::Check);
             }
+            if !self.animation.is_empty() {
+                if super::chrome::glyph(
+                    ui,
+                    super::icons::Icon::Play,
+                    "Preview recorded animation",
+                    false,
+                    32.,
+                )
+                .clicked()
+                {
+                    self.action = Some(Action::Preview);
+                }
+                if super::chrome::glyph(
+                    ui,
+                    super::icons::Icon::Motion,
+                    "Edit recorded animation",
+                    false,
+                    32.,
+                )
+                .clicked()
+                {
+                    self.action = Some(Action::EditAnimation);
+                }
+                if super::chrome::glyph(
+                    ui,
+                    super::icons::Icon::Duplicate,
+                    "Copy animation code",
+                    false,
+                    32.,
+                )
+                .clicked()
+                {
+                    ui.ctx().copy_text(self.animation.clone());
+                }
+            }
         });
     }
 
     fn edit_fields(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
-        ui.label("Record a drawing or edit, then change the code and run it again. Each line is a board command.");
+        ui.label("Record edits, or enter scene code. Check it on a copy before running it.");
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui|{
                     let record = if self.replace { "Replace draft and record" } else { "Record" };
@@ -193,6 +265,7 @@ impl Editor {
             }
         });
         ui.collapsing("How to edit commands", |ui| {
+                    ui.monospace("let box = rect(200, 200, 100, 64); box.rotate(30)");
                     ui.label("Use one JSON object per line. Start a comment with #. Change coordinates in board units. Keep bind lists to reconnect later commands to newly created objects.");
                     ui.monospace(r#"{"op":"move","dx":40,"dy":0}"#);
                     ui.monospace(r#"{"op":"create_animation","name":"Bounce"}"#);

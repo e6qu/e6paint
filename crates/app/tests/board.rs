@@ -3090,3 +3090,191 @@ fn equal_gaps_use_the_rotated_frame_and_keep_disjoint_paths_whole() -> TestResul
     assert_eq!(shapes[2].bounds.min.x, 1000.);
     Ok(())
 }
+
+fn scene_code(api: &mut BoardApi, kind: &str, source: &str) -> TestResult<Value> {
+    run(
+        api,
+        json!({"op":"macro","action":{"kind":kind,"source":source}}),
+    )
+}
+
+#[test]
+fn console_retains_objects_and_preflights_edits_before_touching_the_board() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let code = r##"// code runs on the shared command surface
+let dot = ellipse(120, 180, 90, 90, "#154f91")
+dot.move(50, -20).label("Hello").stroke("#fff000", 4)
+repeat(3) { rect(20 + i * 120, 420, 40, 50) }
+if (dot.x > 150) { print(dot.x) }"##;
+    let check = scene_code(&mut api, "check", code)?;
+    assert_eq!(check["ran"], false);
+    assert!(snapshot(&mut api)?.elements().is_empty());
+    let result = scene_code(&mut api, "eval", code)?;
+    assert_eq!(result["output"], json!(["170.0"]));
+    assert_eq!(snapshot(&mut api)?.elements().len(), 4);
+    let change = scene_code(&mut api, "eval", "dot.rotate(15); print(dot.text)")?;
+    assert_eq!(change["output"], json!(["Hello"]));
+    let before = run(&mut api, json!({"op":"read"}))?;
+    for bad in [
+        "dot.move(30, 20); missing.fill(1)",
+        "dot.move(1 / 0, 0)",
+        "repeat(0) { print(123) }",
+        "repeat(256) { repeat(256) {} }",
+        r#"command("{\"op\":\"reset\"}")"#,
+        "dot.move(40, 20); let bad = ",
+    ] {
+        assert!(scene_code(&mut api, "eval", bad).is_err(), "{bad}");
+        assert_eq!(run(&mut api, json!({"op":"read"}))?, before);
+    }
+    run(
+        &mut api,
+        json!({"op":"macro","action":{"kind":"clear_console"}}),
+    )?;
+    assert!(scene_code(&mut api, "eval", "dot.x").is_err());
+    assert_eq!(run(&mut api, json!({"op":"read"}))?, before);
+    Ok(())
+}
+
+#[test]
+fn recorded_scene_reconstructs_motion_rotation_width_and_fill_on_the_final_board() -> TestResult<()>
+{
+    let mut api = BoardApi::empty();
+    let id = scene_code(
+        &mut api,
+        "eval",
+        r##"let box = rect(100, 150, 100, 50, "#ff8800")"##,
+    )?["value"]
+        .clone();
+    run(&mut api, json!({"op":"macro","action":{"kind":"start"}}))?;
+    scene_code(
+        &mut api,
+        "eval",
+        r##"box.move(300, 20).resize(180, 50).rotate(90).fill("#112233")"##,
+    )?;
+    let result = run(&mut api, json!({"op":"macro","action":{"kind":"stop"}}))?;
+    assert_eq!(result["animation_attached"], true);
+    let clip =
+        e6_editor::animation::compile(result["animation"].as_str().ok_or("Missing animation")?)?;
+    assert_eq!(clip.duration(), 1600);
+    let doc = snapshot(&mut api)?;
+    let elements = doc.elements();
+    let frame = elements
+        .iter()
+        .find(|e| e.id == clip.frame)
+        .ok_or("Missing frame")?;
+    assert_eq!(frame.script, result["animation"]);
+    assert!(frame.bounds.min.x < 100.);
+    for (ms, x, y, w, angle, color) in [
+        (0, 100., 150., 100., 0., 0xffff8800_u32),
+        (200, 250., 160., 100., 0., 0xffff8800),
+        (400, 400., 170., 100., 0., 0xffff8800),
+        (800, 400., 170., 180., 0., 0xffff8800),
+        (1200, 400., 170., 180., 90., 0xffff8800),
+        (1600, 400., 170., 180., 90., 0xff112233),
+    ] {
+        let mut sample = elements.clone();
+        clip.transform(ms, frame.bounds, &mut sample)?;
+        let object = sample
+            .iter()
+            .find(|e| json!(e.id) == id)
+            .ok_or("Missing object")?;
+        assert!(
+            (object.bounds.min.x - x).abs() < 0.001 && (object.bounds.min.y - y).abs() < 0.001,
+            "{ms} {:?}",
+            object.bounds
+        );
+        assert!(
+            (object.bounds.size().width - w).abs() < 0.001
+                && (object.bounds.size().height - 50.).abs() < 0.001
+        );
+        assert!((object.rotation.to_degrees() - angle).abs() < 0.001);
+        assert_eq!(object.color, color);
+    }
+    run(&mut api, json!({"op":"toolbar","command":"Undo"}))?;
+    assert!(snapshot(&mut api)?.frames().is_empty());
+    Ok(())
+}
+
+#[test]
+fn scene_program_authors_a_clip_and_recording_keeps_existing_animation() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    scene_code(
+        &mut api,
+        "eval",
+        r##"
+let stage = frame(40, 50, 500, 300, "Motion")
+let actor = rect(90, 100, 40, 60, "#315898")
+let path = line(90, 200, 320, 200, "#ff00ff", 3)
+stage.animate(actor, 100, 0, 90, 1200)
+"##,
+    )?;
+    let first = snapshot(&mut api)?.frames()[0].script.clone();
+    assert!(first.contains("at 1200 1 90 0.2 0 smooth"));
+    run(&mut api, json!({"op":"macro","action":{"kind":"start"}}))?;
+    scene_code(&mut api, "eval", "actor.move(45, 80)")?;
+    let result = run(&mut api, json!({"op":"macro","action":{"kind":"stop"}}))?;
+    assert_eq!(result["animation_attached"], false);
+    assert!(
+        result["animation"]
+            .as_str()
+            .is_some_and(|s| s.contains("at 400"))
+    );
+    assert_eq!(snapshot(&mut api)?.frames()[0].script, first);
+    Ok(())
+}
+
+#[test]
+fn scene_functions_reuse_board_bindings_without_leaking_parameters() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    scene_code(
+        &mut api,
+        "eval",
+        r##"
+let x = 45
+function badge(x, caption) {
+  let card = sticky(x, 200, 120, 100, caption, "#ffc234")
+  return card.rotate(8)
+}"##,
+    )?;
+    scene_code(
+        &mut api,
+        "eval",
+        r#"repeat(3) { badge(160 * i, "Card " + i) }"#,
+    )?;
+    let elements = snapshot(&mut api)?.elements();
+    assert_eq!(elements.len(), 3);
+    assert_eq!(elements[2].text, "Card 2");
+    assert_eq!(scene_code(&mut api, "eval", "x")?["value"], 45);
+    assert!(scene_code(&mut api, "eval", "caption").is_err());
+    assert!(scene_code(&mut api, "eval", "function bad() { return bad() } bad()").is_err());
+    Ok(())
+}
+
+#[test]
+fn recorded_timed_labels_and_outline_keep_literal_content_on_seek() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let id = scene_code(&mut api, "eval", "let a = rect(200, 200, 100, 100)")?["value"].clone();
+    run(&mut api, json!({"op":"macro","action":{"kind":"start"}}))?;
+    scene_code(
+        &mut api,
+        "eval",
+        r##"a.label("note #1\n  two").stroke("#80112233", 7); select(a); flipX()"##,
+    )?;
+    let result = run(&mut api, json!({"op":"macro","action":{"kind":"stop"}}))?;
+    let clip =
+        e6_editor::animation::compile(result["animation"].as_str().ok_or("Missing motion")?)?;
+    let doc = snapshot(&mut api)?;
+    let stage = doc.frames()[0].bounds;
+    for ms in [1200, 0, 400, 800] {
+        let mut sample = doc.elements();
+        clip.transform(ms, stage, &mut sample)?;
+        let item = sample
+            .iter()
+            .find(|e| json!(e.id) == id)
+            .ok_or("Missing actor")?;
+        assert_eq!(item.text, if ms == 0 { "" } else { "note #1\n  two" });
+        assert_eq!(item.diagram.flip_x, ms >= 1200);
+        assert_eq!(item.stroke_color == 0x80112233, ms >= 800);
+    }
+    Ok(())
+}

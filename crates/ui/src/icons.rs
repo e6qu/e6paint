@@ -15,6 +15,7 @@ pub enum Icon {
     Repeat,
     Work,
     Agent,
+    Console,
     Macro(bool),
     Pivot,
     Rotate(bool),
@@ -121,6 +122,11 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
             ]);
             path(&[(19., 1.), (19., 9.)]);
             path(&[(15., 5.), (23., 5.)]);
+        }
+        Icon::Console => {
+            rect(1., 3., 22., 18.);
+            path(&[(5., 8.), (9., 12.), (5., 16.)]);
+            path(&[(12., 16.), (18., 16.)]);
         }
         Icon::Macro(recording) => {
             path(&[(6., 3.), (2., 3.), (2., 21.), (6., 21.)]);

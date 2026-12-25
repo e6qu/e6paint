@@ -96,6 +96,12 @@ Use `board_project`, `board_get_project`, `board_export_bpmn` and
 `board_delete_project` for [agile boards and diagrams](API.md#projects-and-scheduling).
 `board_critical_path` analyzes task dependencies without drawing.
 `board_macro` records, checks or runs [editable commands](API.md#macros).
+To keep bindings across calls, use `board_macro` with
+`{"action":{"kind":"eval","source":"let dot = ellipse(120,140,80,80)"}}`
+and then `{"action":{"kind":"eval","source":"dot.move(30,0)"}}` on the
+same board. See [scene code](API.md#scene-language). Recording also
+returns an editable `animation` and its `animation_attached` flag.
+
 Stopping a recording returns the scene frame ID alongside the editable code.
 Use `board_toolbar` after `board_select` for `{"command":{"MergeShapes":"union"}}`,
 `{"command":"SplitShapes"}`, `{"command":{"FillAlpha":128}}` or

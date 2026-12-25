@@ -382,7 +382,7 @@ jobs:
           if ! timeout --kill-after=5s 3m env E6PAINT_RELEASE_E2E=1 \
             xvfb-run -a npx playwright test e2e/animation.spec.js e2e/shapes.spec.js e2e/scenes.spec.js \
               --trace retain-on-failure \
-              --grep 'tutorial|two separate border|record a drawing|managed agile|Mermaid edge|combine shapes on a blank|standalone Merge|Split disconnected pieces|selection journey through|empty intersection keeps'; then
+              --grep 'tutorial|two separate border|record a drawing|managed agile|Mermaid edge|combine shapes on a blank|standalone Merge|Split disconnected pieces|selection journey through|empty intersection keeps|scene console keeps'; then
             browser_result=1
           fi
           if [ "$browser_result" -ne 0 ]; then

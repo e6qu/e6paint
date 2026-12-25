@@ -58,6 +58,8 @@ impl Mode {
 pub struct Key {
     pub ms: u32,
     pub scale: f32,
+    /// Object keys may animate height independently of width.
+    pub scale_y: Option<f32>,
     pub turn: f32,
     pub shear: f32,
     pub offset: Point,
@@ -67,6 +69,7 @@ impl Key {
     pub const ZERO: Self = Self {
         ms: 0,
         scale: 1.,
+        scale_y: None,
         turn: 0.,
         shear: 0.,
         offset: Point::ZERO,
@@ -75,6 +78,7 @@ impl Key {
     pub fn valid(self) -> bool {
         self.ms <= 600_000
             && (0.01..=64.).contains(&self.scale)
+            && self.scale_y.is_none_or(|v| (0.01..=64.).contains(&v))
             && self.shear.abs() <= 2.
             && self.turn.abs() <= 36_000.
             && self.offset.x.abs() <= 8.
@@ -106,6 +110,13 @@ impl Track {
         Key {
             ms,
             scale: mix(a.scale.ln(), b.scale.ln()).exp(),
+            scale_y: (a.scale_y.is_some() || b.scale_y.is_some()).then(|| {
+                mix(
+                    a.scale_y.unwrap_or(a.scale).ln(),
+                    b.scale_y.unwrap_or(b.scale).ln(),
+                )
+                .exp()
+            }),
             turn: mix(a.turn, b.turn),
             shear: mix(a.shear, b.shear),
             offset: Point::new(mix(a.offset.x, b.offset.x), mix(a.offset.y, b.offset.y)),
@@ -121,6 +132,8 @@ pub enum Action {
     Text(ElementId, String),
     Visible(ElementId, bool),
     Color(ElementId, u32),
+    Outline(ElementId, u32, f32),
+    Mirror(ElementId, bool, bool),
     Shader {
         target: ElementId,
         end: u32,
@@ -157,7 +170,11 @@ impl Action {
             Self::Timer { target, .. }
             | Self::Shader { target, .. }
             | Self::Instrument { target, .. } => Some(*target),
-            Self::Text(id, _) | Self::Visible(id, _) | Self::Color(id, _) => Some(*id),
+            Self::Text(id, _)
+            | Self::Visible(id, _)
+            | Self::Color(id, _)
+            | Self::Outline(id, ..)
+            | Self::Mirror(id, ..) => Some(*id),
         }
     }
 }
@@ -350,7 +367,7 @@ impl Timeline {
                             + ((orbit.x - pivot.x) + (v.x - c.x)) * k.scale
                             + k.offset.x * size.width,
                         pivot.y
-                            + ((orbit.y - pivot.y) + (v.y - c.y)) * k.scale
+                            + ((orbit.y - pivot.y) + (v.y - c.y)) * k.scale_y.unwrap_or(k.scale)
                             + k.offset.y * size.height,
                     )
                 };
@@ -361,8 +378,9 @@ impl Timeline {
                 for v in &mut e.points {
                     *v = p(*v)
                 }
-                e.font_size *= k.scale;
-                e.stroke_width *= k.scale;
+                let uniform = k.scale_y.map_or(k.scale, |height| height.min(k.scale));
+                e.font_size *= uniform;
+                e.stroke_width *= uniform;
                 e.rotation += radians;
             }
         }
@@ -376,6 +394,14 @@ impl Timeline {
                 Action::Text(_, text) => e.text.clone_from(text),
                 Action::Visible(_, visible) => e.hidden = !*visible,
                 Action::Color(_, color) => e.color = *color,
+                Action::Mirror(_, x, y) => {
+                    e.diagram.flip_x = *x;
+                    e.diagram.flip_y = *y;
+                }
+                Action::Outline(_, color, width) => {
+                    e.stroke_color = *color;
+                    e.stroke_width = *width;
+                }
                 Action::Timer { end, from, to, .. } => {
                     let elapsed = ms.min(*end) - start;
                     let delta = i64::from(to - from) * i64::from(elapsed);

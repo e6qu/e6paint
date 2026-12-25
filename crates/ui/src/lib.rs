@@ -1,4 +1,5 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! Console input, history and macro previews share one editor session.
 //! The alignment palette separates center spacing from equal edge gaps.
 //! Arrange opens rotation controls. Closing the dial preserves selection.
 //! The selection toolbar exposes path splitting and independent color and alpha controls.
