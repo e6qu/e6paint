@@ -290,7 +290,10 @@ test("the opt-in bridge targets the active browser board", async ({ page }) => {
   await once(server, "close");
   const token = require("node:crypto").randomBytes(32).toString("hex");
   const env = { ...process.env, E6PAINT_PORT: String(port), E6PAINT_API_TOKEN: token };
-  const bin = "target/debug/e6paint-desktop";
+  const bin = process.env.E6PAINT_RELEASE_E2E === "1"
+    ? process.env.E6PAINT_DESKTOP_BIN
+    : "target/debug/e6paint-desktop";
+  if (!bin) throw new Error("Set E6PAINT_DESKTOP_BIN to the packaged desktop executable");
   const bridge = spawn(bin, ["bridge"], { env });
   const errors = [];
   bridge.stderr.on("data", (chunk) => errors.push(String(chunk)));

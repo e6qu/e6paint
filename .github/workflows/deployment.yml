@@ -331,7 +331,14 @@ jobs:
           if-no-files-found: error
 
   web-export-browser:
-    needs: [version, web-release, relay-release]
+    needs: [version, web-release, relay-release, native-release]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      SHARD: ${{ matrix.shard }}
+      E6PAINT_DESKTOP_BIN: target/packaged/e6paint-desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -347,7 +354,13 @@ jobs:
         with:
           name: deployment-relay-amd64
           path: target/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-release-linux-amd64
+          path: release-assets
       - run: |
+          mkdir -p target/packaged
+          tar -xzf release-assets/e6paint-desktop-*-linux-amd64.tar.gz -C target/packaged e6paint-desktop
           npm ci
           npx playwright install --with-deps chromium
       - name: Exercise exports, projection, tutorials and editing from the release build
@@ -371,18 +384,20 @@ jobs:
             fi
           done
           browser_result=0
-          if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
-            npx playwright test e2e/export.spec.js; then
-            browser_result=1
-          fi
-          if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
-            xvfb-run -a npx playwright test e2e/projection.spec.js; then
-            browser_result=1
+          if [ "$SHARD" = 1 ]; then
+            if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
+              npx playwright test e2e/export.spec.js; then
+              browser_result=1
+            fi
+            if ! timeout --kill-after=5s 4m env E6PAINT_RELEASE_E2E=1 \
+              xvfb-run -a npx playwright test e2e/projection.spec.js; then
+              browser_result=1
+            fi
           fi
           if ! timeout --kill-after=5s 7m env E6PAINT_RELEASE_E2E=1 \
             xvfb-run -a npx playwright test e2e/animation.spec.js e2e/shapes.spec.js e2e/scenes.spec.js \
               e2e/board_controls.spec.js e2e/selection_overlay.spec.js \
-              --trace retain-on-failure \
+              --fully-parallel --workers=1 --shard="$SHARD/${{ strategy.job-total }}" --reporter=list --trace retain-on-failure \
               --grep 'shapes.spec.js|scenes.spec.js|board_controls.spec.js|selection_overlay.spec.js|tutorial|two separate border|record a drawing|combine shapes on a blank|standalone Merge|Split disconnected pieces|gradient from'; then
             browser_result=1
           fi
@@ -393,7 +408,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: editor-browser-traces
+          name: editor-browser-traces-${{ matrix.shard }}
           path: test-results/**/trace.zip
           retention-days: 3
 
