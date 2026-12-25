@@ -102,4 +102,41 @@ theorem split_requires_regions (m : Mode) :
     step m .Split = some (.Separate, .TwoObjects) ↔ m = .Joined := by
   cases m <;> decide
 
+-- One axis of four squares. Double centers avoid rounding half units.
+inductive Layout
+  | start | middle | finish | centers | gaps
+  deriving DecidableEq, Repr
+
+def sizes : List Nat := [20, 40, 30, 80]
+
+def layout (action : Layout) : List Nat :=
+  let lo := 10
+  let hi := 390
+  let first := lo + 20 / 2
+  let last := hi - 80 / 2
+  let gap := (hi - lo - sizes.sum) / 3
+  match action with
+  | .start => sizes.map fun _ => lo
+  | .middle => sizes.map fun w => (lo + hi - w) / 2
+  | .finish => sizes.map fun w => hi - w
+  | .centers => sizes.zipIdx.map fun (w, i) => first + i * (last - first) / 3 - w / 2
+  | .gaps => sizes.zipIdx.map fun (_, i) => lo + (sizes.take i).sum + gap * i
+
+def midpoints (mode : Layout) : List Nat :=
+  List.zipWith (fun x w => 2 * x + w) (layout mode) sizes
+
+def endsAt (mode : Layout) : List Nat := List.zipWith (· + ·) (layout mode) sizes
+
+def spacing (xs : List Nat) : List Nat := List.zipWith (· - ·) xs.tail xs
+
+theorem alignment_bounds :
+    layout .start = [10,10,10,10] ∧ midpoints .middle = [400,400,400,400] ∧
+    endsAt .finish = [390,390,390,390] := by decide
+
+theorem distribution_anchors :
+    (midpoints .centers).head? = some 40 ∧ (midpoints .centers).getLast? = some 700 ∧
+    spacing (midpoints .centers) = [220,220,220] ∧
+    (layout .gaps).head? = some 10 ∧ (endsAt .gaps).getLast? = some 390 ∧
+    List.zipWith (· - ·) (layout .gaps).tail (endsAt .gaps) = [70,70,70] := by decide
+
 end Editor

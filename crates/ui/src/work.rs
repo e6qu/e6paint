@@ -332,9 +332,25 @@ impl Chrome {
                                 }
                             }
                         });
-                        if size.x < 600. && ui.button("Macros…").clicked() {
-                            self.macros.action = Some(crate::macros::Action::Open);
-                            next = Some(None);
+                        if size.x < 600. {
+                            ui.horizontal(|ui| {
+                                if glyph(ui, Icon::Macro(false), "Macros", false, 26.).clicked() {
+                                    self.macros.action = Some(crate::macros::Action::Open);
+                                    next = Some(None);
+                                }
+                                if glyph(
+                                    ui,
+                                    Icon::Console,
+                                    "Scene console",
+                                    self.macros.console.open,
+                                    26.,
+                                )
+                                .clicked()
+                                {
+                                    self.macros.console.toggle();
+                                    next = Some(None);
+                                }
+                            });
                         }
                         if view.selection.len() == 1
                             && let Some(shape) = view.elements.iter().find(|e| {

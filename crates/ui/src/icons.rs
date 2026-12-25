@@ -15,6 +15,7 @@ pub enum Icon {
     Repeat,
     Work,
     Agent,
+    Console,
     Macro(bool),
     Pivot,
     Rotate(bool),
@@ -122,6 +123,11 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
             path(&[(19., 1.), (19., 9.)]);
             path(&[(15., 5.), (23., 5.)]);
         }
+        Icon::Console => {
+            rect(1., 3., 22., 18.);
+            path(&[(5., 8.), (9., 12.), (5., 16.)]);
+            path(&[(12., 16.), (18., 16.)]);
+        }
         Icon::Macro(recording) => {
             path(&[(6., 3.), (2., 3.), (2., 21.), (6., 21.)]);
             path(&[(18., 3.), (22., 3.), (22., 21.), (18., 21.)]);
@@ -205,12 +211,19 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         }
         Icon::Alignment(mode) => {
             use e6_editor::align::AlignMode::*;
-            let vertical = matches!(mode, Top | CenterV | Bottom | DistributeV);
+            let vertical = matches!(mode, Top | CenterV | Bottom | DistributeV | EqualGapsV);
             let xy = |x, y| if vertical { pt(y, x) } else { pt(x, y) };
             let bar = |x, y, w, h| {
                 p.rect_filled(Rect::from_two_pos(xy(x, y), xy(x + w, y + h)), 1., color);
             };
-            if matches!(mode, DistributeH | DistributeV) {
+            if matches!(mode, EqualGapsH | EqualGapsV) {
+                for (x, w) in [(1., 3.), (8., 7.), (19., 4.)] {
+                    bar(x, 5., w, 14.);
+                }
+                for x in [5., 16.] {
+                    p.line_segment([xy(x, 12.), xy(x + 2., 12.)], stroke);
+                }
+            } else if matches!(mode, DistributeH | DistributeV) {
                 for x in [2., 10., 18.] {
                     bar(x, 5., 4., 14.);
                 }

@@ -118,6 +118,38 @@ project** removes the generated objects together. Undo restores them.
   completion. All zero-slack tasks and their tight
   dependencies are coral. Remove dependency cycles before generating.
 
+### Scene console
+
+Open the terminal icon beside **Macros**. On a phone, open **+ Create**
+and choose the terminal icon. The console stays over the canvas while you
+work. Drag its title to move it. Enter runs a submission. Shift + Enter
+adds a line. The up and down icons recall previous entries. The trash
+icon clears the local transcript and variables while keeping the artwork.
+
+1. Choose the code icon to load the example. Press Enter. A purple circle
+   appears and the console returns its board ID.
+2. Enter `dot.move(120, 0).fill("#f19149")`. The same circle moves right
+   and turns orange. Try `print(dot.x)` to read its new position.
+3. Draw a shape on the canvas. Enter `let a = selected()`, followed by
+   `a.pivot(0, 0).rotate(30)` to turn it about its top left corner.
+4. Save reusable programs by pasting them into **Macros** and choosing
+   **Save locally**. Include the declarations your program needs. Each
+   macro run starts with a fresh scope.
+
+For a small animated scene, paste this whole example into the console.
+
+```js
+let stage = frame(80, 120, 640, 360, "Launch")
+let marker = rect(150, 260, 80, 60, "#4361ee", "Go")
+stage.animate(marker, 320, 0, 180, 1600)
+stage.play()
+```
+
+The marker travels 320 board units and turns half a revolution over 1.6
+seconds. Exit playback to change the scene. The
+[scene language reference](API.md#scene-language) lists the available
+functions, units and limits.
+
 ### Record a macro
 
 Choose **Macros** beside **+ Create & browse**, or open **+ Create** on a
@@ -127,6 +159,13 @@ inside a scene reuses that frame. Unchanged objects stay in place. Change a coor
 `{"op":"move","dx":60,"dy":0}`. **Check code** rehearses on a copy.
 **Run macro** applies the commands to the current board. Undo follows the
 recorded steps. Use **Save locally** to keep a named copy on this device.
+For a moving object, the play icon previews the captured motion, the motion
+icon opens its animation code, and the copy icon copies that code. A new
+scene includes the movement path. If the scene already has animation code,
+the captured clip is offered separately so you can choose what to keep.
+Timing uses edit steps. Change key times in the animation editor for pauses
+or different speeds.
+
 The [macro reference](API.md#macros) explains references and limits.
 
 ## Draw and connect
@@ -176,6 +215,18 @@ to one another, so a stretch across several tilted objects can end up
 wider or narrower than the pointer rectangle.
 Use **Arrange → Flip horizontally** or **Flip vertically** to mirror the
 selection across its center.
+
+Select two or more objects and open **Align and distribute** on the
+selection toolbar. The first row moves objects horizontally and the second
+moves them vertically. The first three icons in each row align the near
+edges, centers or far edges to the selection box.
+
+With three or more objects, the fourth icon spaces their centers evenly.
+The fifth leaves equal gaps between neighboring edges. Both keep the outer
+objects fixed when there is room. If the objects cannot fit without overlap,
+equal gaps keeps the first in place and packs the rest against it, extending
+right or down. Each group and each merged path counts once. Undo restores
+the layout and the selection together.
 
 Group a selection to give it one bounding box. For a table, select objects
 and choose **Arrange → Grid**. Set rows, columns and gap, then apply the

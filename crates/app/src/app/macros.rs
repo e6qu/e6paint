@@ -1,5 +1,8 @@
 //! A macro is a sequence of typed board operations. Host, sharing and storage
 //! commands are deliberately outside the replay language.
+mod language;
+pub(super) use language::Scope;
+mod motion;
 use super::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +19,8 @@ pub enum Action {
     Read,
     Check { source: String },
     Run { source: String },
+    Eval { source: String },
+    ClearConsole,
 }
 
 #[derive(Default)]
@@ -27,6 +32,9 @@ pub(super) struct Recorder {
     seen: BTreeSet<ElementId>,
     changed: BTreeSet<ElementId>,
     scene: Option<ElementId>,
+    motion: motion::Motion,
+    animation: String,
+    attached: bool,
 }
 
 fn permitted(command: &BoardCommand) -> bool {
@@ -214,6 +222,13 @@ impl BoardApi {
             && self.command_error.is_none()
             && let Some(before) = before
         {
+            let start = self.recorder.motion.now();
+            let interval = if matches!(&recorded,BoardCommand::Pointer{events,..} if events.iter().all(|e|matches!(e, gesture::PointerEvent::Move{..})))
+            {
+                40
+            } else {
+                400
+            };
             self.doc.with_elements(|items| {
                 let mut by_id = None;
                 for (i, e) in items.iter().enumerate() {
@@ -228,6 +243,9 @@ impl BoardApi {
                     });
                     if lookup.get(&e.id).copied() != Some(e) {
                         self.recorder.changed.insert(e.id);
+                        if let Some(old) = lookup.get(&e.id) {
+                            self.recorder.motion.capture(old, e, start, interval);
+                        }
                     }
                 }
             });
@@ -278,6 +296,11 @@ impl BoardApi {
             .flat_map(|e| e.rotated_corners())
             .collect::<Vec<_>>();
         let mut bounds = Aabb::from_points(&corners).ok_or("Missing recording bounds")?;
+        for e in &loose {
+            if let Some(extent) = self.recorder.motion.bounds(e.id) {
+                bounds = bounds.union(extent);
+            }
+        }
         bounds.min = Point::new(bounds.min.x - 32., bounds.min.y - 48.);
         bounds.max = Point::new(bounds.max.x + 32., bounds.max.y + 32.);
         api::check_bounds(bounds)?;
@@ -289,7 +312,6 @@ impl BoardApi {
             self.doc.attach_copy(e.id, frame).map_err(api::error)?;
         }
         self.doc.send_to_back(frame).map_err(api::error)?;
-        self.doc.commit();
         self.dirty = true;
         Ok(Some(frame))
     }
@@ -298,7 +320,8 @@ impl BoardApi {
         if !self.can_author() {
             return Err("Macros require an editable board".into());
         }
-        let run = matches!(action, Action::Run { .. });
+        let interactive = matches!(action, Action::Eval { .. });
+        let run = interactive || matches!(action, Action::Run { .. });
         match action {
             Action::Start => {
                 if self.recorder.active {
@@ -319,6 +342,7 @@ impl BoardApi {
                     )?;
                 }
                 self.chrome.macros.recording = true;
+                self.chrome.macros.animation.clear();
                 self.chrome.macros.steps = self.recorder.steps;
             }
             Action::Stop => {
@@ -330,16 +354,46 @@ impl BoardApi {
                 self.chrome.macros.source.clone_from(&self.recorder.source);
                 let changed = std::mem::take(&mut self.recorder.changed);
                 self.recorder.scene = self.recording_scene(&changed)?;
+                if let Some(scene) = self.recorder.scene {
+                    let frame = self.element(scene)?;
+                    let result = self
+                        .doc
+                        .with_elements(|elements| self.recorder.motion.source(&frame, elements));
+                    let source = match result {
+                        Ok(source) => source,
+                        Err(err) => {
+                            self.doc.commit();
+                            return Err(format!("Animation export failed · {err}"));
+                        }
+                    };
+                    if !source.is_empty() && frame.script.is_empty() && !frame.locked {
+                        self.doc.set_script(scene, &source).map_err(api::error)?;
+                        self.recorder.attached = true;
+                        self.dirty = true;
+                    }
+                    self.chrome.macros.animation.clone_from(&source);
+                    self.recorder.animation = source;
+                }
+                self.doc.commit();
             }
             Action::Read => {}
-            Action::Check { source } | Action::Run { source } => {
-                if self.recorder.active {
+            Action::ClearConsole => {
+                self.console_vars = Default::default();
+                return Ok(json!({"cleared":true}));
+            }
+            Action::Check { source } | Action::Run { source } | Action::Eval { source } => {
+                if self.recorder.active && !interactive {
                     return Err("Stop recording before replay".into());
                 }
                 if self.present.is_some() {
                     return Err("Exit playback before running a macro".into());
                 }
-                let steps = parse(&source)?;
+                let scene = interactive
+                    || source
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty() && !l.starts_with('#'))
+                        .is_some_and(|l| !l.starts_with('{'));
                 let mut trial = BoardApi::empty();
                 trial.doc = BoardDoc::from_snapshot(&self.doc.snapshot().map_err(api::error)?)
                     .map_err(api::error)?;
@@ -354,6 +408,26 @@ impl BoardApi {
                     .multi_rotation
                     .clone_from(&self.gesture.multi_rotation);
                 trial.chrome.controls = self.chrome.controls;
+                if scene {
+                    let vars = if interactive {
+                        self.console_vars.clone()
+                    } else {
+                        Scope::default()
+                    };
+                    let (_, mut reply) = language::evaluate(&mut trial, &source, vars.clone())?;
+                    drop(trial);
+                    if run {
+                        let (next, result) = language::evaluate(self, &source, vars)?;
+                        if interactive {
+                            self.console_vars = next;
+                        }
+                        reply = result;
+                    }
+                    reply["ran"] = json!(run);
+                    reply["selection"] = json!(self.selection.iter().collect::<Vec<_>>());
+                    return Ok(reply);
+                }
+                let steps = parse(&source)?;
                 replay(&mut trial, &steps)?;
                 drop(trial);
                 if run {
@@ -365,7 +439,8 @@ impl BoardApi {
             }
         }
         Ok(
-            json!({"recording":self.recorder.active,"scene":self.recorder.scene,"steps":self.recorder.steps,"source":self.recorder.source}),
+            json!({"recording":self.recorder.active,"scene":self.recorder.scene,"steps":self.recorder.steps,"source":self.recorder.source,
+                "animation":self.recorder.animation,"animation_attached":self.recorder.attached}),
         )
     }
 }
@@ -537,6 +612,65 @@ impl BoardApi {
         let editor = &mut self.chrome.macros;
         editor.feedback = None;
         match action {
+            Ui::Eval(source) => {
+                let response = self
+                    .execute(BoardCommand::Macro {
+                        action: Action::Eval {
+                            source: source.clone(),
+                        },
+                    })
+                    .map(|v| {
+                        let lines = v["output"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>();
+                        if lines.is_empty() {
+                            v["value"]
+                                .as_str()
+                                .map_or_else(|| v["value"].to_string(), str::to_owned)
+                        } else {
+                            lines.join("\n")
+                        }
+                    });
+                self.chrome.macros.console.complete(source, response);
+            }
+            Ui::ClearConsole => {
+                self.console_vars = Default::default();
+                editor.console = Default::default();
+                editor.console.toggle();
+            }
+            Ui::EditAnimation => {
+                let elements = self.doc.elements();
+                let source = editor.animation.clone();
+                if let Some(scene) = elements
+                    .iter()
+                    .find(|e| Some(e.id) == self.recorder.scene && !e.locked && !e.hidden)
+                    && self
+                        .chrome
+                        .open_motion(scene, &elements, Some(&source), false)
+                {
+                    self.chrome.macros.open = false;
+                } else {
+                    self.chrome.macros.feedback = Some(Err(
+                        "Restore and unlock the recorded scene to edit its animation".into(),
+                    ));
+                }
+            }
+            Ui::Preview => {
+                let source = editor.animation.clone();
+                match self.execute(BoardCommand::PreviewScript {
+                    source,
+                    time_ms: None,
+                }) {
+                    Ok(_) => self.chrome.macros.open = false,
+                    Err(message) => {
+                        self.chrome.macros.open = true;
+                        self.chrome.macros.feedback = Some(Err(message));
+                    }
+                }
+            }
             Ui::Open => {
                 editor.open = true;
                 match load() {
@@ -575,6 +709,15 @@ impl BoardApi {
                                 editor.open = true;
                                 editor.feedback = Some(Ok(if result["scene"].is_null() {
                                     format!("Recorded {steps} steps · no visible edits")
+                                } else if !editor.animation.is_empty() {
+                                    if result["animation_attached"] == true {
+                                        format!(
+                                            "Recorded {steps} steps · animation saved on scene {}",
+                                            result["scene"]
+                                        )
+                                    } else {
+                                        "Preview or copy the recorded animation. The existing scene script was preserved.".into()
+                                    }
                                 } else {
                                     format!("Recorded {steps} steps · scene {}", result["scene"])
                                 }));

@@ -151,6 +151,39 @@ def check_proofs(work):
     check_axiom_audit(work, lean, lean_dir)
 
 
+def check_layout(work, jar, coverage, geometry, measured):
+    examples = (FORMAL / "layout.tsv").read_text()
+    if geometry != examples or measured != examples:
+        raise SystemExit(f"Layout coordinates disagree. Lean\n{geometry}Rust\n{measured}")
+    rows = {}
+    for line in measured.splitlines():
+        action, *coords = line.split("\t")
+        if not re.fullmatch("[a-zA-Z]+", action) or action in rows or len(coords) != 4:
+            raise SystemExit(f"Malformed layout measurement {line}")
+        rows[action] = [int(x) for x in coords]
+
+    def write_coordinates():
+        fields = [f"{a} |-> <<{', '.join(map(str, xs))}>>" for a, xs in rows.items()]
+        (work / "RustLayout.tla").write_text(
+            "---- MODULE RustLayout ----\nRustStarts == [" + ",\n".join(fields) + "]\n====\n")
+
+    copy_model(work, "Layout")
+    command = tlc_command(jar, "Layout")
+    write_coordinates()
+    reached = check_baseline(command, work, "Layout")
+    mutations = (("CenterV", "Left", "Aligned"),
+                 ("DistributeH", "EqualGapsH", "CenterSpacing"),
+                 ("EqualGapsV", "DistributeV", "GapSpacing"))
+    for action, wrong, invariant in mutations:
+        saved = rows[action]
+        rows[action] = rows[wrong]
+        write_coordinates()
+        check_counterexample(command, work, invariant)
+        rows[action] = saved
+    write_coordinates()
+    coverage["Layout"] = (reached, len(mutations))
+
+
 def check_policy(work, jar, coverage, name, rust_probe, *mutations, composed=None):
     lean_dir = FORMAL / "lean"
     toolchain = (lean_dir / "lean-toolchain").read_text().strip()
@@ -164,10 +197,13 @@ def check_policy(work, jar, coverage, name, rust_probe, *mutations, composed=Non
         contract = rows((FORMAL / "editor.tsv").read_text())
         if expected != contract:
             raise SystemExit("Editor: Lean changed the reviewed editing journeys")
-        actual = rows(subprocess.check_output([
-            "cargo", "run", "--locked", "--quiet", "-p", "e6-app",
-            "--features", "native-tools", "--example", "editor_probe",
-        ], cwd=FORMAL.parent, text=True))
+        cargo = ["cargo", "run", "--locked", "--quiet", "-p", "e6-app",
+                 "--features", "native-tools", "--example", "editor_probe"]
+        actual = rows(subprocess.check_output(cargo, cwd=FORMAL.parent, text=True))
+        geometry = subprocess.check_output(lean + ["--run", lean_probe, "layout"],
+                                           cwd=lean_dir, env=env, text=True)
+        measured = subprocess.check_output(cargo + ["--", "layout"], cwd=FORMAL.parent, text=True)
+        check_layout(work, jar, coverage, geometry, measured)
     elif composed is None:
         probe = work / f"{name}-probe"
         subprocess.run(["rustc", "--edition=2024", "-D", "warnings",

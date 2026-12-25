@@ -407,3 +407,26 @@ test("empty intersection keeps an editable frame without painting a rectangle", 
   expect((await read(page)).selection).toEqual(ids);
   await expect.poll(() => pixel(page, 350, 350)).not.toEqual(background);
 });
+
+test("scene console keeps a binding and turns its edits into animation keys", async ({ page }) => {
+  await page.mouse.click(183, 805, { delay: 60 });
+  await waitForFrame(page);
+  await waitForFrame(page);
+  const enter = async source => {
+    await page.keyboard.insertText(source);
+    await waitForFrame(page);
+    await page.keyboard.press("Enter");
+    await waitForFrame(page);
+  };
+  await enter('let card = rect(300, 240, 150, 100, "#4877e9")');
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  await send(page, { op: "macro", action: { kind: "start" } });
+  await enter("card.move(150, 0).rotate(45)");
+  await expect.poll(async () => (await read(page)).elements[0].rotation).toBeCloseTo(Math.PI / 4);
+  const clip = await send(page, { op: "macro", action: { kind: "stop" } });
+  expect(clip.animation_attached).toBe(true);
+  expect(clip.animation).toContain("at 800 1 0 0 0 linear");
+  const { elements } = await read(page);
+  expect(elements.find(e => e.id === clip.scene).script).toBe(clip.animation);
+  expect(elements.find(e => e.kind === "Rect").bounds.min.x).toBe(450);
+});

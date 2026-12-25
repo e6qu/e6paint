@@ -34,7 +34,7 @@ pub(super) fn operands<'a>(words: &[&'a str]) -> Result<Vec<&'a str>, String> {
         "wait" | "caption" | "at" | "after" => &["ms"],
         "cue" => &["ms", "words"],
         "locator" => &["ms", "state"],
-        "show" | "hide" => &["id", "ms"],
+        "show" | "hide" | "cleartext" => &["id", "ms"],
         "text" => &["id", "ms", "words"],
         "position" => &["id", "ms", "x", "y"],
         "color" => &["id", "ms", "hex"],

@@ -355,6 +355,16 @@ field keeps the original primitive or layered geometry.
 Selection metadata lives on the local Loro undo and redo entries. A group
 selects and outlines its visible members as one unit. Macro recording tracks
 changes during successful local commands and frames loose artwork on stop.
+A bounded expression interpreter in the shell sends typed board commands
+through the macro permission check. A private snapshot runs each submission
+before the live board. Console bindings and transcript are local. Board
+replacement clears them. There is no host code evaluation.
+
+Each recorded edit compares before and after poses. A shared logical clock
+assigns matching times to members of a simultaneous edit. The recorder
+computes offsets relative to the final board and unwraps turns backwards
+from the final angle. Sampled tracks have an optional independent height
+scale. The existing frame script takes precedence over attaching a new clip.
 Frame creation leaves unrelated objects inside its bounds unparented.
 
 Editable Boolean geometry and saved fill and outline shader stacks live in an optional

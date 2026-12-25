@@ -1523,6 +1523,7 @@ name = "e6-editor"
 version = "1.2.1"
 dependencies = [
  "e6-scene",
+ "hex",
  "i_overlay",
  "schemars",
  "serde",

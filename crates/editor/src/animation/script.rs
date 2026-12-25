@@ -23,7 +23,12 @@ impl Timeline {
                 Action::Locator(on) => format!("locator {ms} {}\n", if *on { "on" } else { "off" }),
                 Action::Caption(label) => format!("caption {ms} {label}\n"),
                 Action::Cue(label) => format!("cue {ms} {label}\n"),
+                Action::Text(id,text) if text.is_empty() => format!("cleartext {} {ms}\n", id.raw()),
+                Action::Text(id,text) if text.contains('#') || text.split_whitespace().collect::<Vec<_>>().join(" ")!=*text =>
+                    format!("texthex {} {ms} {}\n",id.raw(),hex::encode(text)),
                 Action::Text(id, text) => format!("text {} {ms} {text}\n", id.raw()),
+                Action::Outline(id,c,width)=>format!("outline {} {ms} {c:08X} {width}\n",id.raw()),
+                Action::Mirror(id,x,y)=>format!("mirror {} {ms} {} {}\n",id.raw(),u8::from(*x),u8::from(*y)),
                 Action::Visible(id, v) => {
                     format!("{} {} {ms}\n", if *v { "show" } else { "hide" }, id.raw())
                 }
@@ -77,7 +82,9 @@ impl Timeline {
                     Easing::EaseOut => "out",
                     Easing::Hold => "hold",
                 };
-                let skew = if k.shear == 0. {
+                let skew = if let Some(y) = k.scale_y {
+                    format!(" height {y}")
+                } else if k.shear == 0. {
                     String::new()
                 } else {
                     format!(" shear {}", k.shear)
@@ -117,6 +124,10 @@ pub fn rewrite_refs(source: &str, mut lookup: impl FnMut(&str, usize) -> Option<
                 | "hide"
                 | "show"
                 | "color"
+                | "outline"
+                | "mirror"
+                | "cleartext"
+                | "texthex"
                 | "shader"
                 | "survey"
                 | "flight"
@@ -287,6 +298,28 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                         return Err("Use one cue per timestamp".into());
                     }
                     events.push((ms, Action::Cue(label.join(" "))));
+                }
+                ["texthex", target, ms, encoded] => {
+                    let bytes = hex::decode(encoded).map_err(|_| "Invalid encoded label")?;
+                    let label = String::from_utf8(bytes).map_err(|_| "Invalid UTF-8 label")?;
+                    events.push((time(ms)?, Action::Text(id(target)?, label)));
+                }
+                ["mirror", target, ms, x @ ("0" | "1"), y @ ("0" | "1")] => {
+                    events.push((time(ms)?, Action::Mirror(id(target)?, *x == "1", *y == "1")));
+                }
+                ["outline", target, ms, hex, width] => {
+                    let width = value(width)?;
+                    if !(0. ..=1024.).contains(&width)
+                        || hex.len() != 8
+                        || !hex.bytes().all(|c| c.is_ascii_hexdigit())
+                    {
+                        return Err("Use AARRGGBB and a line width from 0 to 1024".into());
+                    }
+                    let color = u32::from_str_radix(hex, 16).map_err(|_| "Invalid line color")?;
+                    events.push((time(ms)?, Action::Outline(id(target)?, color, width)));
+                }
+                ["cleartext", target, ms] => {
+                    events.push((time(ms)?, Action::Text(id(target)?, String::new())));
                 }
                 ["text", target, ms, label @ ..] if !label.is_empty() => {
                     events.push((time(ms)?, Action::Text(id(target)?, label.join(" "))));
@@ -514,6 +547,12 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                     let t = tracks
                         .last_mut()
                         .ok_or("Start a camera or object track first")?;
+                    let (tail, scale_y) = match tail {
+                        [prefix @ .., "height", n] if t.object.is_some() => {
+                            (prefix, Some(value(n)?))
+                        }
+                        _ => (tail, None),
+                    };
                     let (tail, shear) = match tail {
                         [prefix @ .., "shear", n] => {
                             if t.object.is_some() {
@@ -542,6 +581,7 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                     let k = Key {
                         ms,
                         scale: value(scale)?,
+                        scale_y,
                         turn: value(turn)?,
                         shear,
                         offset: Point::new(value(x)?, value(y)?),
@@ -563,7 +603,10 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
         };
 
         run().map_err(|e| format!("Line {line_num} · {e}"))?;
-        if matches!(words.first(), Some(&"text" | &"cue" | &"caption")) {
+        if matches!(
+            words.first(),
+            Some(&"text" | &"texthex" | &"cue" | &"caption")
+        ) {
             labels += line.len();
             if labels > 32768 {
                 return Err(format!("Line {line_num} · Expanded labels exceed 32 KiB"));
