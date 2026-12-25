@@ -1,4 +1,5 @@
 //! Metadata shared by the released native executables.
+//! The updater verifies release archives against lowercase SHA-256 digests.
 
 #[cfg(feature = "update")]
 pub mod update;

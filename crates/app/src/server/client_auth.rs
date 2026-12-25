@@ -432,7 +432,7 @@ impl CredentialFile {
         let identity =
             serde_json::to_vec(&(target.origin.as_str(), &config.issuer, &config.client_id))
                 .map_err(|error| error.to_string())?;
-        let name = format!("{:x}.json", Sha256::digest(identity));
+        let name = format!("{}.json", hex::encode(Sha256::digest(identity)));
         Ok(Self {
             path: directory.join(name),
         })

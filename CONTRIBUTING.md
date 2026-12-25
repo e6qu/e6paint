@@ -105,6 +105,11 @@ tokens out of logs, screenshots and commits.
   `[workspace.dependencies]` and commit `Cargo.lock`. For bundled assets,
   record the source URL, pinned commit and AGPL-compatible license. Vendor
   icon sets remain user-loaded.
+- Dependabot checks Cargo and GitHub Actions weekly. Both have a three-day
+  [cooldown](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown)
+  from release for version updates. Security updates are exempt. When
+  incorporating a version update manually, check the release timestamp,
+  since the PR creation date can be later.
 
 ### Editing the guides
 
