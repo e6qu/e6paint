@@ -379,8 +379,8 @@ test("combine shapes on a blank slide and run the compound fill's actual source"
     await click(page, 330, 612);
     await page.keyboard.press(modKey + "+a");
     await waitForFrame(page);
-    await page.keyboard.type(savedVariation);
-    await expect.poll(() => pixel(page, 900, 300)).toEqual(blue);
+    await page.keyboard.insertText(savedVariation);
+    await expect.poll(() => pixel(page, 900, 300), { timeout: 15000 }).toEqual(blue);
   };
   await expect.poll(slideColor).toEqual(red);
   await click(page, 60, 35); // Fill shaders

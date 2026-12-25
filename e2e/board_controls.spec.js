@@ -5,7 +5,12 @@ test.use({
   viewport: { width: 1360, height: 840 },
   launchOptions: {
     headless: false,
-    args: ["--force-device-scale-factor=1"],
+    args: [
+      "--force-device-scale-factor=1",
+      ...(process.env.E6PAINT_RELEASE_E2E === "1"
+        ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+        : []),
+    ],
   },
 });
 
@@ -610,8 +615,12 @@ test("align text from the toolbar, preserve preferences and confirm a local rese
   for (const [x, align] of [[809, "Left"], [842, "Center"], [875, "Right"]]) {
     await click(x, 90);
     await expect.poll(alignment).toBe(align);
-    const ink = await firstInk();
-    expect(ink).toBeGreaterThan(last + 100);
+    // The rendered frame can lag the document after a toolbar command.
+    let ink;
+    await expect.poll(async () => {
+      ink = await firstInk();
+      return ink;
+    }).toBeGreaterThan(last + 100);
     last = ink;
   }
   expect((await call({ op: "export", format: "svg" })).svg).toContain('text-anchor="end"');
