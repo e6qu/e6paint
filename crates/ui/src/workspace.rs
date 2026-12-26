@@ -2,7 +2,7 @@
 mod inspector;
 use crate::{Chrome, DrawerTab, TabChange, floating::Floating};
 use e6_scene::Element;
-pub use inspector::{Page, Workspace};
+pub use inspector::{Page, ShapeSource, Workspace};
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

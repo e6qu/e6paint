@@ -1,4 +1,5 @@
 //! e6paint application shell: eframe + egui + Vello composition.
+//! The Actions log updates retained geometry in place and preserves brush edits as operations.
 //! Scene REPLs retain private bindings and drafts. The read-only action log renders
 //! explicit edits as scene calls and ignores idle frames and automatic window layout.
 //! Board JSON remains the editable document source.

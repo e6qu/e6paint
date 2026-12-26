@@ -56,6 +56,7 @@ fn permitted(command: &BoardCommand) -> bool {
         | Grow { .. }
         | Reconnect { .. }
         | Place { .. }
+        | Erase { .. }
         | Pointer { .. }
         | Pick { .. }
         | Settings { .. }

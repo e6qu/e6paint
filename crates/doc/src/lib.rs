@@ -1,4 +1,5 @@
 //! The board document: a Loro-backed CRDT scene store.
+//! Brush cuts replace affected geometry in one undo step while preserving each object ID.
 //! The workspace inspector uses the portable JSON representation and refreshes it
 //! after local or remote commits without taking a snapshot of an unfinished gesture.
 //! Local history entries retain the selection separately from synchronized shape geometry.
@@ -196,7 +197,12 @@ fn write_diagram(map: &LoroMap, diagram: Diagram) -> Result<(), DocError> {
 }
 
 fn check_appearance(kind: ElementKind, appearance: &Appearance) -> Result<(), DocError> {
-    check_shape_kind(kind)?;
+    if !matches!(kind, ElementKind::Stroke | ElementKind::Connector)
+        || appearance.has_geometry()
+        || !appearance.layers.is_empty()
+    {
+        check_shape_kind(kind)?;
+    }
     appearance.check().map_err(DocError::Corrupt)
 }
 
@@ -256,7 +262,12 @@ struct ShapeState<'a> {
 
 impl ShapeState<'_> {
     fn check(&self, kind: ElementKind) -> Result<(), DocError> {
-        check_geometry(self.bounds, self.rotation, self.appearance.is_some())?;
+        check_geometry(
+            self.bounds,
+            self.rotation,
+            self.appearance.is_some()
+                && !matches!(kind, ElementKind::Stroke | ElementKind::Connector),
+        )?;
         if let Some(appearance) = &self.appearance {
             check_appearance(kind, appearance)?;
         }
@@ -474,7 +485,11 @@ impl GeometryWrite {
                 slot.appearance.as_deref(),
             )?)
         } else {
-            check_geometry(bounds, rotation, slot.appearance.is_some())?;
+            check_geometry(
+                bounds,
+                rotation,
+                slot.appearance.is_some() && !slot.is_ink_path(),
+            )?;
             None
         };
         let font = origin
@@ -524,7 +539,11 @@ type EncodedAppearance = Option<(&'static str, String)>;
 fn element_encoding(spec: &ElementSpec) -> Result<(f32, EncodedAppearance), DocError> {
     let rotation = Element::normalize_rotation(spec.rotation);
     let appearance = spec.appearance.as_deref();
-    check_geometry(spec.bounds, rotation, appearance.is_some())?;
+    check_geometry(
+        spec.bounds,
+        rotation,
+        appearance.is_some() && !matches!(spec.kind, ElementKind::Stroke | ElementKind::Connector),
+    )?;
     let compound = appearance.is_some_and(|fill| fill.has_geometry());
     let encoded = if compound {
         Some((
@@ -1302,7 +1321,11 @@ impl BoardDoc {
                 encode_compound_state(slot.kind, bounds, rotation, slot.appearance.as_deref())?;
             map.insert(COMPOUND_STATE, encoded.as_str())?;
         } else {
-            check_geometry(bounds, rotation, slot.appearance.is_some())?;
+            check_geometry(
+                bounds,
+                rotation,
+                slot.appearance.is_some() && !slot.is_ink_path(),
+            )?;
             if bounds != slot.bounds {
                 write_bounds(&map, bounds)?;
             }
@@ -1527,6 +1550,59 @@ impl BoardDoc {
         Ok(())
     }
 
+    /// Keep identity, stacking, attachments and metadata when a brush converts
+    /// freehand ink to filled contours. Validate the entire stroke before writing.
+    pub fn apply_cutouts(&self, cuts: &[(ElementId, ElementSpec)]) -> Result<(), DocError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| DocError::Corrupt("state mutex poisoned".into()))?;
+        let mut plans = Vec::with_capacity(cuts.len());
+        for (id, spec) in cuts {
+            let index = state
+                .elements
+                .iter()
+                .position(|e| e.id == *id)
+                .ok_or(DocError::NoSuchElement(*id))?;
+            if !spec
+                .appearance
+                .as_ref()
+                .is_some_and(|paint| paint.contours.is_some())
+            {
+                return Err(DocError::Corrupt("Expected a brush contour".into()));
+            }
+            let (rotation, encoded) = element_encoding(spec)?;
+            plans.push((
+                self.element_container(&id_key(*id))?,
+                index,
+                rotation,
+                encoded,
+                spec,
+            ));
+        }
+        for (map, index, rotation, encoded, spec) in plans {
+            let slot = &mut state.elements[index];
+            write_element_fields(&map, spec, rotation, encoded)?;
+            if spec.diagram == Diagram::for_kind(spec.kind) && slot.diagram != spec.diagram {
+                write_diagram(&map, spec.diagram)?;
+            }
+            if !slot.points.is_empty() {
+                map.delete("points")?;
+            }
+            slot.kind = spec.kind;
+            slot.bounds = spec.bounds;
+            slot.appearance.clone_from(&spec.appearance);
+            slot.color = spec.color;
+            slot.stroke_color = spec.stroke_color;
+            slot.stroke_width = spec.stroke_width;
+            slot.diagram = spec.diagram;
+            slot.points.clear();
+        }
+        state.lanes_dirty = true;
+        resolve_links(&mut state.elements, None);
+        Ok(())
+    }
+
     pub fn set_appearance(
         &self,
         id: ElementId,
@@ -1543,8 +1619,10 @@ impl BoardDoc {
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
-        check_shape_kind(element.kind)?;
-        check_geometry(bounds, element.rotation, true)?;
+        if !element.is_ink_path() {
+            check_shape_kind(element.kind)?;
+        }
+        check_geometry(bounds, element.rotation, !element.is_ink_path())?;
         if has_compound_state(&map, element)
             || appearance.as_ref().is_some_and(|fill| fill.has_geometry())
         {

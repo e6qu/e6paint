@@ -165,6 +165,26 @@ icon. The clapperboard is also at the top right.
 These are stylized botanical studies. The branching and timing are artistic
 approximations. They do not predict how a particular plant will grow.
 
+### Draw, reshape and light a stroke
+
+- Press **P** to draw. Toggle the curved line icon before drawing, or select
+  an existing freehand stroke with at least three points and click the curve
+  icon. Click again to restore the original samples.
+- Press **B** for a cubic Bézier. Drag from the start toward the first control
+  point and release. Drag from the end toward the second control point and
+  release to finish.
+- Press **E**, choose a diameter and drag across the artwork. A single click
+  cuts a disk. One Undo restores the whole gesture. Cut strokes become filled
+  outlines. Use Split to separate disconnected pieces. The brush skips locked
+  and hidden objects, text, images, frames, project owners and anchored connectors.
+- Select a path or vector shape and click the sparkles. Hover over the icons
+  to find **Fire writing**, **Cyan glow**, **Neon pulse**, **Electric arc** and
+  **Aurora**. Click one to add a pass. Stack a second effect and lower its
+  opacity to let the first show through. Adjust **Reach** for the stack
+  and choose **Save effects**. Move a different object over the glow and
+  use Bring to front to change the stacking order. Reduced motion freezes
+  automatic playback.
+
 ### Actions log and workspace code
 
 Open **</>** next to the terminal on the bottom bar. The read-only
@@ -173,7 +193,9 @@ automatic adjustments to the viewport leave the log unchanged. Dragging
 a window records its position and size. The prompt marks
 are visual. Copying a line gives you just the executable code.
 
-1. Draw a rectangle and drag it. Look for a shape call and one move.
+1. Draw a rectangle. Move and resize it several times. Watch the coordinates
+   change in the same `rect(...)` line. For an older object with no retained
+   creation call, the first move adds one position command. Later drags update it.
 2. Click the canvas Undo arrow. Copy the resulting `undo()` with the
    icon on its left.
 3. Open the terminal, paste and press Enter. This undoes the next edit on
@@ -665,7 +687,7 @@ Use Ctrl on Windows and Linux or Cmd on macOS for the shortcuts below.
 | Pan | Wheel, two fingers, Space + drag, middle drag or right drag |
 | Zoom around the pointer | Pinch or Ctrl/Cmd + wheel |
 | Select or pan | V for Select, H for Hand |
-| Draw | P Pen, E Eraser, S Shapes, O Ellipse, A Arrow, L Line |
+| Draw | P Pen, B Bézier, E Brush eraser, S Shapes, O Ellipse, A Arrow, L Line |
 | Add content | N Sticky, T Text, F Frame, C Comment |
 | Switch by number | Keys 1–9 activate Select, Hand, Pen, Rectangle, Ellipse, Arrow, Text, Sticky and Frame in order |
 | Select several | Drag on blank space. Shift-drag adds to the selection. Shift-click toggles an object or group. Ctrl/Cmd + A selects all visible unlocked objects. |

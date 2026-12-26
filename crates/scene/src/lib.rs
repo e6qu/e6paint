@@ -1,4 +1,5 @@
 //! Scene model: elements, geometry, camera, spatial index.
+//! Stroke curves retain their samples or cubic controls. Outline effects share a local alpha field.
 //! An explicit empty path retains editing bounds and has no painted coverage.
 //! A path stores one normalized exterior and any interior rings per connected component.
 //! Project records track generated geometry and task timings. Shape pivots use local fractions.
@@ -12,7 +13,7 @@ pub mod demo;
 pub mod diagram;
 pub use diagram::{
     Anchor, Diagram, Family, FillStyle, Form, LabelPosition, Pattern, PortalScene,
-    PresentationPlayback, Route, Side, TextAlign, Tip, Typography,
+    PresentationPlayback, Route, Side, StrokeCurve, TextAlign, Tip, Typography,
 };
 pub mod element;
 pub mod geom;

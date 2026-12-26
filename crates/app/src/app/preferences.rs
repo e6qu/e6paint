@@ -15,7 +15,8 @@ extern "C" {
 }
 
 pub(super) fn validate(d: DrawingDefaults) -> Result<(), String> {
-    if d.font_size.is_some_and(|s| !(1.0..=1024.).contains(&s))
+    if !(0.5..=1024.).contains(&d.eraser_width)
+        || d.font_size.is_some_and(|s| !(1.0..=1024.).contains(&s))
         || [Some(d.pen), d.frame_stroke]
             .into_iter()
             .flatten()

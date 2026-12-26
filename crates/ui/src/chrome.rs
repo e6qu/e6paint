@@ -359,6 +359,8 @@ pub fn minimap_height(height: f32) -> f32 {
 pub struct DrawingDefaults {
     pub pins: Pins,
     pub pen: PenSettings,
+    pub eraser_width: f32,
+    pub smooth_pen: bool,
     pub fill: u32,
     pub sticky: u32,
     pub comment: u32,
@@ -388,6 +390,8 @@ impl Default for DrawingDefaults {
         Self {
             pins: Pins::default(),
             pen: PenSettings::default(),
+            eraser_width: 22.,
+            smooth_pen: false,
             fill: 0,
             sticky: STICKY_COLORS[0],
             comment: 0xFFFF_FFFF,
@@ -1078,6 +1082,7 @@ impl Chrome {
                     | Tool::Line
                     | Tool::Connector
                     | Tool::Pen
+                    | Tool::Bezier
                     | Tool::Eraser
             ) {
                 bar(
@@ -1106,8 +1111,9 @@ impl Chrome {
                                         self.drawing.sticky = c;
                                     }
                                 });
-                            } else if matches!(view.active, Tool::Pen | Tool::Eraser) {
-                                freehand(ui, &mut self.drawing.pen, view, &mut cmd);
+                            } else if matches!(view.active, Tool::Pen | Tool::Bezier | Tool::Eraser)
+                            {
+                                freehand(ui, &mut self.drawing, view, &mut cmd);
                             } else {
                                 crate::diagram::ribbon(ui, self, view.active, &mut cmd, a.sketch);
                             }
@@ -1392,7 +1398,9 @@ impl Chrome {
                             for (icon, label, panel, tool) in tools {
                                 let on = match icon {
                                     Icon::Tool(t) => {
-                                        t == active || (t == Tool::Pen && active == Tool::Eraser)
+                                        t == active
+                                            || (t == Tool::Pen
+                                                && matches!(active, Tool::Bezier | Tool::Eraser))
                                     }
                                     Icon::Shapes => matches!(
                                         active,
@@ -2708,14 +2716,66 @@ pub fn pen_settings(ui: &mut Ui, pen: &mut PenSettings) {
     });
 }
 
-fn freehand(ui: &mut Ui, pen: &mut PenSettings, view: &BoardView<'_>, cmd: &mut HudCommand) {
-    for (tool, name) in [(Tool::Pen, "Draw   P"), (Tool::Eraser, "Eraser   E")] {
+fn freehand(
+    ui: &mut Ui,
+    drawing: &mut DrawingDefaults,
+    view: &BoardView<'_>,
+    cmd: &mut HudCommand,
+) {
+    for (tool, name) in [
+        (Tool::Pen, "Draw   P"),
+        (
+            Tool::Bezier,
+            "Bézier   B · Drag from each endpoint toward its control handle",
+        ),
+        (Tool::Eraser, "Brush eraser   E"),
+    ] {
         if glyph(ui, Icon::Tool(tool), name, tool == view.active, 32.).clicked() {
             *cmd = HudCommand::Tool(tool);
         }
     }
     ui.separator();
-    let wide = ui.ctx().content_rect().width() >= 610.;
+    if view.active == Tool::Eraser {
+        for width in [6., 14., 28., 56.] {
+            let b = ui.add_sized(
+                [30., 32.],
+                egui::Button::selectable(drawing.eraser_width == width, "")
+                    .frame_when_inactive(true),
+            );
+            ui.painter().circle_filled(
+                b.rect.center(),
+                2. + width * 0.15,
+                ui.visuals().text_color(),
+            );
+            if b.on_hover_text(format!("Eraser diameter · {width} px"))
+                .clicked()
+            {
+                drawing.eraser_width = width;
+            }
+        }
+        ui.add(
+            egui::DragValue::new(&mut drawing.eraser_width)
+                .range(0.5..=1024.)
+                .speed(0.5)
+                .suffix(" px"),
+        )
+        .on_hover_text("Eraser diameter");
+        return;
+    }
+    if view.active == Tool::Pen
+        && glyph(
+            ui,
+            Icon::Smooth,
+            "Snap freehand strokes to smooth Bézier curves",
+            drawing.smooth_pen,
+            32.,
+        )
+        .clicked()
+    {
+        drawing.smooth_pen = !drawing.smooth_pen;
+    }
+    let pen = &mut drawing.pen;
+    let wide = ui.ctx().content_rect().width() >= 710.;
     if wide {
         ui.allocate_ui(vec2(182., 34.), |ui| pen_colors(ui, pen));
         ui.separator();

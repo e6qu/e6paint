@@ -733,3 +733,80 @@ test("idle redraws and automatic window layout leave the actions log alone", asy
     expect((await state()).code.lines).toBe(1);
   }
 });
+
+test("redrawing updates one declaration without panel or extra movement calls", async ({page}) => {
+  await page.evaluate(() => { Clipboard.prototype.writeText = async s => { window.code = s; }; });
+  const click = workspaceClick(page);
+  await click(222,805);
+  await click(487,195);
+  const lines = async () => (await read(page)).workspace.code.lines;
+  await expect.poll(lines).toBe(0);
+  await page.keyboard.press("s");
+  await expect.poll(async () => (await read(page)).tool).toBe("Rect");
+  await quickDrag(page,680,320,880,440);
+  await expect.poll(lines).toBe(2);
+  await quickDrag(page,770,380,810,410);
+  await expect.poll(async () => (await read(page)).elements[0].bounds.min).toEqual({x:720,y:350});
+  await quickDrag(page,920,470,960,495,{ctrlKey:true});
+  await expect.poll(async () => (await read(page)).elements[0].bounds.max).toEqual({x:960,y:495});
+  expect(await lines()).toBe(2);
+  await click(518,195);
+  await expect.poll(() => page.evaluate(() => window.code)).toMatch(/^tool\("Rect"\)\nrect\(720, 350, 240, 145,/);
+});
+
+test("Bézier controls, reversible freehand curves and a single brush cut", async ({page}) => {
+  const tool = async (key, name) => {
+    await page.keyboard.press(key);
+    await expect.poll(async () => (await read(page)).tool).toBe(name);
+  };
+  const elements = async () => (await read(page)).elements;
+  await tool("b","Bezier");
+  await quickDrag(page,620,450,620,170);
+  expect(await elements()).toHaveLength(0);
+  await quickDrag(page,1040,450,1040,170);
+  await expect.poll(async () => (await elements())[0].diagram.stroke_curve).toBe("Bezier");
+  expect((await elements())[0].points).toEqual([{x:620,y:450},{x:620,y:170},{x:1040,y:170},{x:1040,y:450}]);
+  await tool("p","Pen");
+  await page.mouse.move(625,530);
+  await waitForFrame(page);
+  await page.mouse.down();
+  await page.mouse.move(830,610,{steps:8});
+  await page.mouse.move(1035,530,{steps:8});
+  await page.mouse.up();
+  await expect.poll(async () => (await elements()).length).toBe(2);
+  const original=await elements();
+  const run = source => send(page,{op:"macro",action:{kind:"eval",source}});
+  await run("smooth(2)");
+  expect((await elements())[1].diagram.stroke_curve).toBe("Smooth");
+  await run("unsmooth(2)");
+  expect((await elements())[1].points).toEqual(original[1].points);
+  await tool("e","Eraser");
+  await quickDrag(page,831,130,831,670);
+  await expect.poll(async () => (await elements()).map(e=>e.appearance?.contours.length)).toEqual([2,2]);
+  expect((await elements()).map(e=>e.id)).toEqual(original.map(e=>e.id));
+  await run("undo()");
+  expect(await elements()).toEqual(original);
+});
+
+test("path shaders stay with their owner across stacking changes", async ({ page }) => {
+  const run = source => send(page, { op: "macro", action: { kind: "eval", source } });
+  await run(`let a = bezier(300,400,480,400,720,400,900,400,"#FFFFFF",14)
+effect(a,"glow")
+let b = rect(550,340,100,120,"#113399")
+effect(b,"fire")
+select()`);
+  const blue = [17, 51, 153, 255];
+  await expect.poll(() => pixel(page, 600, 400)).toEqual(blue);
+  const cyan = async x => {
+    const [red, green, blue] = await pixel(page, x, 400);
+    return red > 205 && green > 225 && blue > 245;
+  };
+  await expect.poll(() => cyan(440)).toBe(true);
+  await run('select(a)\ncommand({"op":"toolbar","command":"BringToFront"})\nselect()');
+  await expect.poll(() => cyan(600)).toBe(true);
+  const lines = (await read(page)).workspace.code.lines;
+  for (let i = 0; i < 4; i++) await waitForFrame(page);
+  expect((await read(page)).workspace.code.lines).toBe(lines);
+  await run('select(b)\ncommand({"op":"toolbar","command":"BringToFront"})\nselect()');
+  await expect.poll(() => pixel(page, 600, 400)).toEqual(blue);
+});

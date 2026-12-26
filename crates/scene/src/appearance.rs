@@ -81,6 +81,9 @@ pub struct Appearance {
     pub layers: Vec<ShaderLayer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub line_layers: Vec<ShaderLayer>,
+    /// World-space reach beyond the stroke, sampled as an alpha falloff.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub halo: Option<f32>,
     /// Each connected component has one outer ring followed by its holes.
     /// Vertices are normalized in the element's unrotated bounds.
     /// Omitted for primitives. An explicit empty list is a path with no ink.
@@ -383,6 +386,10 @@ impl Element {
         self.kind == ElementKind::Image && self.appearance.is_some()
     }
 
+    pub fn is_ink_path(&self) -> bool {
+        matches!(self.kind, ElementKind::Stroke | ElementKind::Connector) && self.points.len() >= 2
+    }
+
     pub fn has_shape_fill(&self) -> bool {
         self.appearance
             .as_deref()
@@ -507,6 +514,15 @@ impl Appearance {
         self.layers.iter().chain(&self.line_layers)
     }
 
+    pub fn animates_ink(&self) -> bool {
+        self.halo.is_some()
+            && self.line_layers.iter().any(|l| {
+                l.enabled
+                    && l.opacity > 0.
+                    && (l.source.contains("time") || l.source.contains("progress"))
+            })
+    }
+
     pub fn samples_line(&self, ms: u32) -> bool {
         self.line_layers
             .iter()
@@ -556,6 +572,10 @@ impl Appearance {
                 .any(|layer| layer.enabled && layer.opacity > 0. && layer.start_ms <= ms)
     }
 
+    pub fn can_paint(element: &Element) -> bool {
+        Self::accepts(element) || element.is_ink_path()
+    }
+
     pub fn accepts(element: &Element) -> bool {
         matches!(element.kind, ElementKind::Rect | ElementKind::Ellipse)
             && element.bounds.size().is_positive()
@@ -566,6 +586,9 @@ impl Appearance {
     }
 
     fn check_tree(&self, depth: u8, passes: &mut usize) -> Result<(), String> {
+        if self.halo.is_some_and(|r| !(0.0..=512.0).contains(&r)) {
+            return Err("Use an effect radius from 0 to 512".into());
+        }
         if let Some(parts) = &self.contours
             && (self.compound.is_some()
                 || parts.iter().any(|part| {

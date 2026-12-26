@@ -256,7 +256,7 @@ the same arguments, with the operation name supplied separately.
 | --- | --- |
 | `create_presentation` | `deck` and `slide` for one blank slide. Optional `name` and world-space `origin` as in [deck creation](#arrange-presentations). |
 | `create_animation` | `id` and `reference` of a new frame with a working three-key object track. Optional `name`. Pass the ID to `get_script` or `edit_presentation` with `editor` set to `motion`. |
-| `create_shader` | Shape `id`, `reference`, zero-based layer `index` and `line` flag. Supply an existing shape `id` to append or omit it to create a rectangle. Optional `name`, `line` (default false) and either `source` or `gradient`. |
+| `create_shader` | Shape `id`, `reference`, zero-based layer `index` and `line` flag. Supply an existing shape `id` to append or omit it to create a rectangle. Optional `name`, `line` (default false) and one of `source`, `gradient` or `effect`. Paths use the line stack. |
 | `convert_to_shader` | Replaces one visual gradient with its editable `source`. Pass `id`, `index`, optional `line` and optional `operand` from the saved layer. |
 | `work_area` | Arrays of `presentations`, `animations`, `shaders` and `projects` across the board, including hidden owners and disabled layers. |
 
@@ -282,6 +282,33 @@ await send({op: "work_area"})
 Gradient colors are unsigned ARGB integers. Directions are `across` (default),
 `down`, `diagonal` and `radial`. Line shaders use the shape's stroke color,
 width and pattern. Set a positive stroke width first on a borderless shape.
+
+### Curves, erasing and stroke effects
+
+Create a `Stroke` with `diagram.stroke_curve` set to `Bezier` for exactly four
+points in start, first control, second control, end order. For freehand paths
+use `Smooth` or `Polyline` (default). The `style` command accepts `stroke_curve`
+without replacing the samples. In the Scene REPL, use `smooth(id)` and
+`unsmooth(id)` on freehand strokes with at least three points.
+
+```js
+let ink = bezier(100,300,200,40,400,560,500,300,"#FFFFFFFF",8)
+effect(ink,"fire")
+effect(ink,"glow")
+```
+
+The equivalent preset request is `{"op":"create_shader","id":1,"effect":"fire"}`.
+Choose `fire`, `glow`, `neon`, `electric` or `aurora`. Presets supply a default
+reach even on a borderless shape. Use `set_appearance` with the edited
+appearance to adjust `halo` (0–512 world units) and ordered `line_layers`.
+The first layer reads the stroke coverage in `input.a`. Later layers receive
+the preceding RGBA result. Use `vec4` to return alpha. The stack shares one
+reach and inherits the owner's z-order. Stroke opacity applies once to the result.
+
+`{"op":"erase","points":[{"x":230,"y":50},{"x":230,"y":400}],"width":18}`
+subtracts a round brush along 1–65,536 world points. The diameter range is
+0.5–1,024. Cut strokes and layered operands become flat vector contours.
+The operation keeps object IDs and commits all cuts as one edit.
 
 For pointer gestures, click an already selected ungrouped shape to switch
 between resize and rotation handles. The `read.rotation_owner` field identifies

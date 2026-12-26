@@ -1,4 +1,5 @@
 //! Tools, selection, and the pointer-gesture reducer.
+//! Brush gestures subtract a swept vector area. The paint cache composites path shaders in layer order.
 //! Bracketed L-systems produce editable vector parts with seekable growth and wind.
 //! Animation keys can stretch height separately and replay timed outline and mirror events.
 //! Alignment uses the rotated extents of each independent item.
@@ -39,6 +40,7 @@ pub enum Tool {
     Select,
     Pan,
     Pen,
+    Bezier,
     Line,
     Eraser,
     Comment,

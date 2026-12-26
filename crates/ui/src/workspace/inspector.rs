@@ -18,6 +18,18 @@ pub enum Page {
     Shader(ElementId, Vec<usize>, bool, usize),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ShapeSource {
+    Drawing,
+    Detailed,
+    Existing,
+}
+
+struct Entry {
+    code: String,
+    shape: Option<(ElementId, ShapeSource)>,
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct Workspace {
     pub open: bool,
@@ -25,7 +37,7 @@ pub struct Workspace {
     pub paused: bool,
     pub page: Page,
     #[serde(serialize_with = "count")]
-    pub lines: VecDeque<String>,
+    lines: VecDeque<Entry>,
     #[serde(skip)]
     bytes: usize,
     #[serde(skip)]
@@ -43,12 +55,44 @@ pub struct Workspace {
 }
 
 // A board read reports availability without publishing the local transcript.
-fn count<S: serde::Serializer>(lines: &VecDeque<String>, s: S) -> Result<S::Ok, S::Error> {
+fn count<S: serde::Serializer>(lines: &VecDeque<Entry>, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_u64(lines.len() as u64)
 }
 
 impl Workspace {
+    pub fn lines(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
+        self.lines.iter().map(|line| line.code.as_str())
+    }
+
+    pub fn shape_source(&self, id: ElementId) -> Option<ShapeSource> {
+        self.lines.iter().find_map(|line| {
+            let (owner, source) = line.shape?;
+            (id == owner).then_some(source)
+        })
+    }
+
+    pub fn finish_shape(&mut self, id: ElementId) {
+        for entry in &mut self.lines {
+            if entry.shape.is_some_and(|(owner, _)| id == owner) {
+                entry.shape = None;
+            }
+        }
+    }
+
+    pub fn update_shape(&mut self, id: ElementId, source: ShapeSource, code: String) {
+        self.record(code, None, Some((id, source)));
+    }
+
     pub fn push(&mut self, line: String, key: Option<String>) {
+        self.record(line, key, None);
+    }
+
+    fn record(
+        &mut self,
+        line: String,
+        key: Option<String>,
+        shape: Option<(ElementId, ShapeSource)>,
+    ) {
         if self.paused {
             return;
         }
@@ -58,18 +102,28 @@ impl Workspace {
             self.last = None;
             return;
         }
-        if key.is_some()
-            && self.last == key
-            && let Some(old) = self.lines.pop_back()
-        {
-            self.bytes -= old.len()
-        }
+        // Keep the creation in its original position, before commands that use it.
+        let replace = if let Some((id, _)) = shape {
+            self.lines
+                .iter()
+                .position(|row| row.shape.is_some_and(|(owner, _)| id == owner))
+        } else if key.is_some() && self.last == key {
+            self.lines.len().checked_sub(1)
+        } else {
+            None
+        };
         self.last = key;
         self.bytes += line.len();
-        self.lines.push_back(line);
+        let entry = Entry { code: line, shape };
+        if let Some(index) = replace {
+            self.bytes -= self.lines[index].code.len();
+            self.lines[index] = entry;
+        } else {
+            self.lines.push_back(entry);
+        }
         while self.lines.len() > LIMIT || self.bytes + self.lines.len().saturating_sub(1) > BYTES {
             if let Some(old) = self.lines.pop_front() {
-                self.bytes -= old.len()
+                self.bytes -= old.code.len()
             }
         }
     }
@@ -185,13 +239,8 @@ impl Workspace {
                             self.error = None;
                         }
                         if glyph(ui, Icon::Duplicate, "Copy actions", false, 28.).clicked() {
-                            ui.ctx().copy_text(
-                                self.lines
-                                    .iter()
-                                    .map(String::as_str)
-                                    .collect::<Vec<_>>()
-                                    .join("\n"),
-                            );
+                            ui.ctx()
+                                .copy_text(self.lines().collect::<Vec<_>>().join("\n"));
                         }
                     } else if let Some((source, edit)) = self.source(view.elements) {
                         if glyph(ui, Icon::Duplicate, "Copy source", false, 28.).clicked() {
@@ -324,7 +373,7 @@ impl Workspace {
             .stick_to_bottom(true)
             .show_rows(ui, 26., self.lines.len(), |ui, range| {
                 for i in range {
-                    let line = &self.lines[i];
+                    let line = &self.lines[i].code;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.;
                         if glyph(ui, Icon::Duplicate, "Copy action", false, 26.).clicked() {

@@ -425,6 +425,20 @@ geometry returns. The read model derives endpoints after appearance edits,
 reloads and animation sampling. Expanding the sampling bounds preserves the
 authored label size.
 
+Stroke geometry retains freehand samples or the four controls of a cubic.
+Rendering and picking consume the same sampled path. Brush erasure subtracts
+the swept disk from the visible geometry, expanding strokes into contours.
+It preflights the affected objects together and keeps their identities.
+The Actions log updates retained geometry by ID. A cut seals the earlier
+declaration so later moves apply to the cut result.
+
+Path shaders and shape halos use a distance field around the local centerline
+or contour. The padded image exists only in the display list. It occupies the
+owner's position in paint order, under its fill and labels. The passes share
+a coverage mask, compose straight RGBA and apply stroke opacity once. The
+viewport supplies a separate clock for animated halos outside scene playback.
+Explicit scene sampling remains deterministic.
+
 A visual gradient is a generated fragment program. A comment describes the
 two colors and direction. The editor offers visual controls only when the
 whole program matches the generator. Converting to code removes the comment.

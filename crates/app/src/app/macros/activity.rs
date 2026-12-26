@@ -4,16 +4,16 @@ use super::*;
 use BoardCommand as C;
 use HudCommand as H;
 use e6_editor::shortcut::ShortcutAction as Key;
+use e6_ui::ShapeSource;
 use gesture::Command as Edit;
 
 #[derive(Default)]
 pub(in crate::app) struct Gesture {
-    moved: Option<(ElementId, f32, f32)>,
-    resized: Option<(ElementId, Aabb)>,
+    geometry: BTreeSet<ElementId>,
     rotated: f32,
     pivot: Option<(ElementId, Point)>,
     selected: bool,
-    removed: Vec<ElementId>,
+
     extra: Option<C>,
 }
 
@@ -21,15 +21,9 @@ impl Gesture {
     pub(in crate::app) fn observe(&mut self, commands: &[Edit], doc: &BoardDoc) {
         for cmd in commands {
             match *cmd {
-                Edit::Translate { id, dx, dy } => {
-                    // The reducer sends the same translation for each selected member.
-                    let (first, x, y) = self.moved.get_or_insert((id, 0., 0.));
-                    if *first == id {
-                        *x += dx;
-                        *y += dy;
-                    }
+                Edit::Translate { id, .. } | Edit::SetGeometry { id, .. } => {
+                    self.geometry.insert(id);
                 }
-                Edit::SetGeometry { id, bounds, .. } => self.resized = Some((id, bounds)),
                 Edit::RotateSelection { delta } => self.rotated += delta,
                 Edit::SetRotation { id, angle } => {
                     if let Some(old) =
@@ -42,7 +36,12 @@ impl Gesture {
                 Edit::Select(_) | Edit::ToggleSelect(_) | Edit::ClearSelection => {
                     self.selected = true
                 }
-                Edit::Remove(id) => self.removed.push(id),
+                Edit::Erase { ref points, width } => {
+                    self.extra = Some(C::Erase {
+                        points: points.clone(),
+                        width,
+                    })
+                }
                 Edit::Grow(anchor) => self.extra = Some(C::Grow { anchor }),
                 Edit::Reconnect {
                     id,
@@ -60,34 +59,17 @@ impl Gesture {
         }
     }
 
-    fn finish(self, board: &BoardApi) -> Result<Option<String>, String> {
+    fn finish(self, board: &mut BoardApi) -> Result<Option<String>, String> {
         if let Some(cmd) = self.extra {
             return command(&cmd).map(Some);
         }
         if let Some(id) = board.last_inserted {
-            return board.doc.with_elements(|es| {
-                let e = es
-                    .iter()
-                    .find(|e| e.id == id)
-                    .ok_or("Missing inserted object")?;
-                creation(e).map(Some)
-            });
+            board.drawn_shape(id, ShapeSource::Drawing)?;
+            return Ok(None);
         }
-        if !self.removed.is_empty() {
-            return Ok(Some(
-                self.removed
-                    .iter()
-                    .map(|id| format!("remove({})", json!(id)))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ));
-        }
-        if let Some((id, bounds)) = self.resized {
-            return command(&C::Geometry {
-                id: id.into(),
-                bounds,
-            })
-            .map(Some);
+        if !self.geometry.is_empty() {
+            board.update_shape_lines(&self.geometry)?;
+            return Ok(None);
         }
         if let Some((id, p)) = self.pivot {
             return Ok(Some(format!("pivot({}, {}, {})", json!(id), p.x, p.y)));
@@ -103,11 +85,6 @@ impl Gesture {
                 return Ok(Some(format!("rotate({id}, {angle})")));
             }
             Some(format!("rotate({angle})"))
-        } else if let Some((_, dx, dy)) = self.moved {
-            if let Some(id) = single {
-                return Ok(Some(format!("move({id}, {dx}, {dy})")));
-            }
-            Some(format!("move({dx}, {dy})"))
         } else {
             None
         };
@@ -133,8 +110,24 @@ fn select(ids: &[ElementId]) -> String {
     )
 }
 
-fn creation(e: &Element) -> Result<String, String> {
+fn shape_code(e: &Element, source: ShapeSource) -> Result<String, String> {
     let b = e.bounds;
+    if source == ShapeSource::Existing {
+        if !b.size().is_positive() {
+            let id = json!(e.id);
+            return Ok(format!(
+                "move({id}, {} - get({id}).x, {} - get({id}).y)",
+                b.min.x, b.min.y
+            ));
+        }
+        return command(&C::Geometry {
+            id: e.id.into(),
+            bounds: b,
+        });
+    }
+    if source == ShapeSource::Detailed {
+        return detailed_creation(e);
+    }
     let pos = format!(
         "{}, {}, {}, {}",
         b.min.x,
@@ -152,20 +145,30 @@ fn creation(e: &Element) -> Result<String, String> {
         ElementKind::Sticky => format!("sticky({pos}, {text}, {color})"),
         ElementKind::Frame => format!("frame({pos}, {text}, {color})"),
         ElementKind::Text => format!("text({pos}, {text}, {color})"),
-        _ => command(&C::Create {
-            name: None,
-            kind: e.kind,
-            bounds: b,
-            text: Some(e.text.clone()),
-            fill: Some(e.color),
-            stroke: Some(e6_ui::PenSettings {
-                color: e.stroke_color,
-                width: e.stroke_width,
-            }),
-            diagram: Some(e.diagram),
-            points: Some(e.points.clone()),
-            font_size: Some(e.font_size),
-        })?,
+        _ => detailed_creation(e)?,
+    })
+}
+
+fn detailed_creation(e: &Element) -> Result<String, String> {
+    // The create command validates the box before deriving exact bounds from points.
+    let mut bounds = e.bounds;
+    if !e.points.is_empty() {
+        bounds.max.x = bounds.max.x.max(bounds.min.x + 1.);
+        bounds.max.y = bounds.max.y.max(bounds.min.y + 1.);
+    }
+    command(&C::Create {
+        name: (!e.alias.is_empty()).then(|| e.alias.clone()),
+        kind: e.kind,
+        bounds,
+        text: Some(e.text.clone()),
+        fill: Some(e.color),
+        stroke: Some(e6_ui::PenSettings {
+            color: e.stroke_color,
+            width: e.stroke_width,
+        }),
+        diagram: Some(e.diagram),
+        points: Some(e.points.clone()),
+        font_size: Some(e.font_size),
     })
 }
 
@@ -226,6 +229,23 @@ impl BoardApi {
         }
     }
 
+    fn drawn_shape(&mut self, id: ElementId, source: ShapeSource) -> Result<(), String> {
+        let line = shape_code(&self.element(id)?, source)?;
+        self.chrome.workspace.update_shape(id, source, line);
+        Ok(())
+    }
+
+    fn update_shape_lines(&mut self, ids: &BTreeSet<ElementId>) -> Result<(), String> {
+        let log = &mut self.chrome.workspace;
+        self.doc.with_elements(|es| {
+            for e in es.iter().filter(|e| ids.contains(&e.id)) {
+                let source = log.shape_source(e.id).unwrap_or(ShapeSource::Existing);
+                log.update_shape(e.id, source, shape_code(e, source)?);
+            }
+            Ok(())
+        })
+    }
+
     fn view_call(&self) -> String {
         let center = self.viewport_center_world();
         format!("view({}, {}, {})", center.x, center.y, self.camera.zoom)
@@ -257,7 +277,21 @@ impl BoardApi {
                 line
             }
             C::Select { .. } => select(&self.selection.iter().collect::<Vec<_>>()),
-            C::Move { dx, dy } => format!("move({dx}, {dy})"),
+            C::Move { .. }
+            | C::Shortcut {
+                action: Key::NudgeSelection { .. },
+            } => {
+                return self.update_shape_lines(&self.selection.iter().collect());
+            }
+            C::Geometry { id, .. } => {
+                return self.update_shape_lines(&BTreeSet::from([id.clone().resolve(self)?]));
+            }
+            C::Place { .. } if self.last_inserted.is_some() => {
+                return self.drawn_shape(
+                    self.last_inserted.ok_or("Missing placed shape")?,
+                    ShapeSource::Drawing,
+                );
+            }
             C::Label { id, text } => format!("label({}, {})", json!(id), json!(text)),
             C::SetScript { id, source } => format!("script({}, {})", json!(id), json!(source)),
             C::Create {
@@ -275,7 +309,11 @@ impl BoardApi {
             }) =>
             {
                 let id = serde_json::from_value(reply["id"].clone()).map_err(|e| e.to_string())?;
-                creation(&self.element(id)?)?
+                return self.drawn_shape(id, ShapeSource::Drawing);
+            }
+            C::Create { .. } => {
+                let id = serde_json::from_value(reply["id"].clone()).map_err(|e| e.to_string())?;
+                return self.drawn_shape(id, ShapeSource::Detailed);
             }
             C::CreateMandelbrot {} => "mandelbrot()".into(),
             C::CreatePlant { recipe }
@@ -426,9 +464,7 @@ mod tests {
         board
             .chrome
             .workspace
-            .lines
-            .iter()
-            .map(String::as_str)
+            .lines()
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -469,8 +505,8 @@ mod tests {
             send(&mut b, json!({"op":"label","id":1,"text":text}))?;
         }
         let source = trace(&b);
-        assert!(source.contains("rect(100, 100, 120, 100"), "{source}");
-        assert_eq!(source.matches("move(").count(), 1, "{source}");
+        assert!(source.contains("rect(130, 100, 120, 100"), "{source}");
+        assert!(!source.contains("move("), "{source}");
         assert_eq!(source.matches("label(").count(), 1, "{source}");
         assert!(!source.contains("pointer"));
         assert!(!b.recorder.active);
@@ -538,7 +574,7 @@ command("{\"op\":\"move\",\"dx\":5,\"dy\":6}")"##;
         b.process_macro(Action::Eval {
             source: source.into(),
         })?;
-        assert_eq!(b.chrome.workspace.lines.len(), 8);
+        assert_eq!(b.chrome.workspace.lines().len(), 6);
         let lines = trace(&b);
         assert!(lines.contains("fill(\"#FF112233\")"), "{lines}");
         let mut copy = BoardApi::empty();
@@ -550,9 +586,9 @@ command("{\"op\":\"move\",\"dx\":5,\"dy\":6}")"##;
             })
             .is_err()
         );
-        assert_eq!(b.chrome.workspace.lines.len(), 8);
+        assert_eq!(b.chrome.workspace.lines().len(), 6);
         let state = b.execute(C::Read {})?;
-        assert_eq!(state["workspace"]["code"]["lines"], 8);
+        assert_eq!(state["workspace"]["code"]["lines"], 6);
         assert!(!state["workspace"]["code"].to_string().contains("leaf"));
         b.replace_doc(BoardDoc::new());
         assert!(trace(&b).is_empty());
@@ -594,6 +630,183 @@ command("{\"op\":\"move\",\"dx\":5,\"dy\":6}")"##;
         Ok(())
     }
 
+    #[test]
+    fn geometry_updates_its_original_line_even_across_other_shapes() -> Result<(), String> {
+        let mut b = BoardApi::empty();
+        eval(
+            &mut b,
+            "rect(20,30,40,50)\nellipse(200,40,60,70)\nselect(1,2)",
+        )?;
+        eval(&mut b, "move(15,5)\nmove(10,20)\nresize(1,55,80)")?;
+        let source = trace(&b);
+        assert!(source.starts_with("rect(45, 55, 55, 80,"), "{source}");
+        assert!(source.contains("ellipse(225, 65, 60, 70,"), "{source}");
+        assert_eq!(b.chrome.workspace.lines().len(), 3);
+        let mut copy = BoardApi::empty();
+        eval(&mut copy, &source)?;
+        let bounds = |b: &BoardApi| {
+            b.doc
+                .elements()
+                .iter()
+                .map(|e| e.bounds)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bounds(&b), bounds(&copy));
+        b.chrome.workspace = Default::default();
+        eval(&mut b, "move(5,0)\nmove(10,15)")?;
+        assert_eq!(b.chrome.workspace.lines().len(), 2);
+        eval(&mut copy, &trace(&b))?;
+        assert_eq!(bounds(&b), bounds(&copy));
+        Ok(())
+    }
+
+    #[test]
+    fn brush_cuts_the_swept_region_and_undo_restores_the_original_objects() -> Result<(), String> {
+        let mut b = BoardApi::empty();
+        eval(
+            &mut b,
+            r##"rect(10, 10, 100, 80, "#ff8811")
+line(10,140,110,140,"#336699",6)
+rect(10,170,100,50,"#eef123")
+command({"op":"toolbar","command":"ToggleLock"})"##,
+        )?;
+        let before = b.doc.elements();
+        eval(
+            &mut b,
+            r#"command({"op":"erase","points":[{"x":60,"y":0},{"x":60,"y":250}],"width":16})"#,
+        )?;
+        let after = b.doc.elements();
+        assert_eq!(before.len(), after.len());
+        for (i, y) in [(0, 40.), (1, 140.)] {
+            let e = &after[i];
+            assert_eq!(e.id, before[i].id);
+            assert!(e.contains_shape_at(Point::new(30., y)));
+            assert!(!e.contains_shape_at(Point::new(60., y)));
+            assert!(e.contains_shape_at(Point::new(90., y)));
+            assert_eq!(e.contours().len(), 2);
+        }
+        assert_eq!(after[2], before[2]);
+        let restored =
+            BoardDoc::from_snapshot(&b.doc.snapshot().map_err(api::error)?).map_err(api::error)?;
+        assert_eq!(restored.elements(), after);
+        let mut copy = BoardApi::empty();
+        eval(&mut copy, &trace(&b))?;
+        assert_eq!(copy.doc.elements(), after);
+        eval(&mut copy, "move(2, 20, 35)")?;
+        let mut replay = BoardApi::empty();
+        eval(&mut replay, &trace(&copy))?;
+        assert_eq!(replay.doc.elements(), copy.doc.elements());
+        eval(&mut b, "undo()")?;
+        assert_eq!(before, b.doc.elements());
+        eval(&mut b, "redo()")?;
+        assert_eq!(after, b.doc.elements());
+        Ok(())
+    }
+
+    #[test]
+    fn curves_retain_control_points_and_smoothing_is_reversible() -> Result<(), String> {
+        let mut b = BoardApi::empty();
+        eval(
+            &mut b,
+            r##"bezier(10,110,10,10,110,10,110,110,"#4466ff",6)"##,
+        )?;
+        let id = ElementId::from_raw(1);
+        let e = b.element(id)?;
+        assert_eq!(e.points.len(), 4);
+        assert_eq!(e.path()[32], Point::new(60., 35.));
+        assert!(gesture::topmost_at_zoom(&[e], Point::new(60., 35.), 1.).is_some());
+        eval(
+            &mut b,
+            r#"command({"op":"create","kind":"Stroke","points":[{"x":10,"y":0},{"x":20,"y":25},{"x":45,"y":50}],"bounds":{"min":{"x":10,"y":0},"max":{"x":45,"y":50}}})"#,
+        )?;
+        let id = ElementId::from_raw(2);
+        let original = b.element(id)?;
+        eval(&mut b, "smooth(2)")?;
+        let smooth = b.element(id)?;
+        assert_eq!(original.points, smooth.points);
+        assert!(smooth.path().len() > smooth.points.len());
+        let json = b.doc.json_dump().map_err(api::error)?;
+        assert_eq!(
+            BoardDoc::from_json(json.as_bytes())
+                .map_err(api::error)?
+                .elements(),
+            b.doc.elements()
+        );
+        eval(&mut b, "unsmooth(2)")?;
+        assert_eq!(original, b.element(id)?);
+        Ok(())
+    }
+
+    #[test]
+    fn path_effects_keep_alpha_and_owner_order() -> Result<(), String> {
+        let mut b = BoardApi::empty();
+        eval(
+            &mut b,
+            r##"let p = line(0,20,180,20,"#3355ff",5)
+let q = rect(40,8,90,25,"#11ff66")
+effect(p,"fire")
+effect(q,"glow")"##,
+        )?;
+        let es = b.doc.elements();
+        let mut cache = e6_editor::animation::FillCache::default();
+        let layers = cache.layers(&es, 500, 192)?;
+        assert_eq!(
+            layers.iter().map(|e| e.id).collect::<Vec<_>>(),
+            vec![es[0].id, es[1].id, es[1].id]
+        );
+        let fire = layers[0].image.as_ref().ok_or("Missing fire")?;
+        assert_eq!(fire.rgba[3], 0);
+        let alpha = fire
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3])
+            .collect::<Vec<_>>();
+        assert!(alpha.iter().any(|a| *a > 0 && *a < 240));
+        assert!(alpha.iter().any(|a| *a > 240));
+        assert_ne!(
+            fire.rgba,
+            cache
+                .image(&es[0], 1100, 192)?
+                .ok_or("Missing later image")?
+                .rgba
+        );
+        let mut faded = es[0].clone();
+        faded.stroke_color = 0x803355ff;
+        let faded = cache
+            .image(&faded, 500, 192)?
+            .ok_or("Missing translucent fire")?;
+        for (p, a) in faded.rgba.as_chunks::<4>().0.iter().zip(alpha) {
+            assert_eq!(p[3], ((u16::from(a) * 128 + 127) / 255) as u8);
+        }
+        let mut reverse = es.clone();
+        reverse.reverse();
+        assert_eq!(
+            cache.layers(&reverse, 500, 192)?.last().map(|e| e.id),
+            Some(es[0].id)
+        );
+        for preset in e6_editor::animation::ink::PRESETS {
+            eval(&mut b, &format!(r#"effect(p,"{}")"#, preset.id))?;
+        }
+        let bytes = b.doc.snapshot().map_err(api::error)?;
+        assert_eq!(
+            b.doc.elements(),
+            BoardDoc::from_snapshot(&bytes)
+                .map_err(api::error)?
+                .elements()
+        );
+        let json = b.doc.json_dump().map_err(api::error)?;
+        assert_eq!(
+            b.doc.elements(),
+            BoardDoc::from_json(json.as_bytes())
+                .map_err(api::error)?
+                .elements()
+        );
+        eval(&mut b, "p.move(4,8)")?;
+        Ok(())
+    }
+
     fn eval(b: &mut BoardApi, s: &str) -> Result<Value, String> {
         b.process_macro(Action::Eval { source: s.into() })
     }
@@ -606,10 +819,10 @@ command("{\"op\":\"move\",\"dx\":5,\"dy\":6}")"##;
         let undo = b
             .chrome
             .workspace
-            .lines
-            .back()
+            .lines()
+            .next_back()
             .ok_or("Missing undo action")?
-            .clone();
+            .to_owned();
         assert_eq!(undo, "undo()");
         assert_eq!(eval(&mut b, "a.x")?["value"], 20.);
         eval(&mut b, &undo)?;
@@ -621,18 +834,11 @@ command("{\"op\":\"move\",\"dx\":5,\"dy\":6}")"##;
         assert!(
             b.chrome
                 .workspace
-                .lines
-                .back()
+                .lines()
+                .next_back()
                 .is_some_and(|s| s == "redo()")
         );
-        let lines = b
-            .chrome
-            .workspace
-            .lines
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let lines = b.chrome.workspace.lines().collect::<Vec<_>>().join("\n");
         let mut other = BoardApi::empty();
         eval(&mut other, &lines)?;
         assert_eq!(other.doc.elements(), b.doc.elements());

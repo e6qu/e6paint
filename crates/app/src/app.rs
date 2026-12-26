@@ -311,6 +311,7 @@ pub struct BoardApi {
     camera: Camera,
     hud: HudState,
     last_frame: Option<Instant>,
+    effect_epoch: Instant,
     /// Set once the first egui frame has run; announces readiness for e2e.
     painted_once: bool,
     /// Opened via a share link: content belongs to the room, so the local demo
@@ -505,6 +506,7 @@ impl BoardApi {
                 notice_until: None,
             },
             last_frame: None,
+            effect_epoch: Instant::now(),
             painted_once: false,
             room_first: false,
             demo: false,
@@ -3050,6 +3052,7 @@ impl BoardApi {
                 (Key::V, Tool::Select),
                 (Key::H, Tool::Pan),
                 (Key::P, Tool::Pen),
+                (Key::B, Tool::Bezier),
                 (Key::E, Tool::Eraser),
                 (Key::N, Tool::Sticky),
                 (Key::T, Tool::Text),
@@ -3063,7 +3066,9 @@ impl BoardApi {
                 if plain_key
                     && Self::key_pressed_with_modifiers(ctx, key).is_some_and(|m| m.is_none())
                 {
-                    self.send(BoardCommand::Panel { tab: None });
+                    if self.chrome.panel.is_some() {
+                        self.send(BoardCommand::Panel { tab: None });
+                    }
                     self.run_hud_command(HudCommand::Tool(t));
                     return;
                 }
@@ -3904,6 +3909,14 @@ impl BoardApi {
     /// egui can receive a press, movement and release between two paints.
     /// Its drag response never starts in that case. Use the ordered samples
     /// for drawing, and only capture a press that started on the canvas.
+    fn stroke_curve(&self) -> e6_scene::StrokeCurve {
+        match self.gesture.tool {
+            Tool::Bezier => e6_scene::StrokeCurve::Bezier,
+            Tool::Pen if self.chrome.drawing.smooth_pen => e6_scene::StrokeCurve::Smooth,
+            _ => e6_scene::StrokeCurve::Polyline,
+        }
+    }
+
     fn draw_samples(&mut self, response: &egui::Response, viewport: CanvasViewport) {
         use egui::{Event, PointerButton};
         use gesture::PointerEvent::{Move, Press, Release};
@@ -4036,7 +4049,7 @@ impl BoardApi {
         let middle = egui::PointerButton::Middle;
         let wants_pan = self.gesture.tool == Tool::Pan
             || (self.gesture.draft.is_none() && self.space_held(&response.ctx));
-        if (wants_pan || matches!(self.gesture.tool, Tool::Select | Tool::Eraser))
+        if (wants_pan || self.gesture.tool == Tool::Select)
             && let Some((start, end)) = self.quick_drag(response)
         {
             if self.editing.is_some() {
@@ -4109,6 +4122,8 @@ impl BoardApi {
                 | Tool::Connector
                 | Tool::Frame
                 | Tool::Pen
+                | Tool::Bezier
+                | Tool::Eraser
                 | Tool::Sticky
                 | Tool::Text
                 | Tool::Comment
@@ -4247,11 +4262,10 @@ impl BoardApi {
                 Ok(()) => self.dirty = true,
                 Err(err) => self.fail(format!("rotate failed: {err}")),
             },
-            gesture::Command::Remove(id) => {
-                if let Err(err) = self.doc.remove_element(id) {
-                    self.fail(format!("erase failed: {err}"));
+            gesture::Command::Erase { points, width } => {
+                if let Err(err) = self.erase_ink(&points, width) {
+                    self.fail(err);
                 }
-                self.dirty = true;
             }
             e6_editor::gesture::Command::Translate { id, dx, dy } => {
                 if let Err(err) = self.doc.translate(id, dx, dy) {
@@ -4322,6 +4336,7 @@ impl BoardApi {
                     .outlined(color, width)
                     .with_points(points);
                 spec.diagram.pattern = self.chrome.drawing.pattern;
+                spec.diagram.stroke_curve = self.stroke_curve();
                 match self.doc.insert_element(&spec) {
                     Ok(id) => self.last_inserted = Some(id),
                     Err(err) => self.fail(format!("stroke insert failed: {err}")),
@@ -4557,7 +4572,20 @@ impl BoardApi {
                         self.chrome.drawing.pen.color,
                     );
                     element.stroke_width = self.chrome.drawing.pen.width;
+                    element.stroke_color = self.chrome.drawing.pen.color;
+                    element.diagram.stroke_curve = self.stroke_curve();
+                    if self.gesture.tool == Tool::Eraser {
+                        element.stroke_width = self.chrome.drawing.eraser_width;
+                        element.stroke_color = 0x75ee6677;
+                    }
                     element.points = points.clone();
+                    if self.gesture.tool == Tool::Bezier
+                        && points.len() == 2
+                        && let Some(pos) = hover
+                    {
+                        let p = self.camera.screen_to_world(viewport.local_pixels(pos));
+                        element.points.extend([p, p]);
+                    }
                     element
                 }
                 e6_editor::gesture::Draft::Shape { kind, start, end } => {
@@ -4647,6 +4675,28 @@ impl BoardApi {
         }
         if self.chrome.dark {
             e6_render::dark_palette(elements.to_mut());
+        }
+        if self.animation.is_none()
+            && !self.chrome.reduced_motion
+            && !self.chrome.system_reduced_motion
+            && elements.iter().any(|e| {
+                e.paints_on_canvas() && e.appearance.as_ref().is_some_and(|p| p.animates_ink()) && {
+                    let mut effect = Element::new(
+                        e.id,
+                        ElementKind::Image,
+                        e6_editor::animation::ink::bounds(e),
+                        0,
+                    );
+                    effect.rotation = e.rotation;
+                    e6_render::bounds_intersect_view(
+                        &effect,
+                        self.camera.viewport_aabb(size),
+                        self.shear,
+                    )
+                }
+            })
+        {
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
         let (painted, errors) = self.sample_viewport_layers(&elements, size);
         self.paint_layers(renderer, ui, viewport, (&painted, errors), hover);
@@ -4801,6 +4851,25 @@ impl BoardApi {
         }
 
         let project = |world| viewport.project(&self.camera, world);
+        if self.gesture.tool == Tool::Eraser
+            && let Some(pos) = hover
+        {
+            let r = self.chrome.drawing.eraser_width * self.camera.zoom
+                / (2. * viewport.pixels_per_point);
+            painter.circle_stroke(pos, r, (3., egui::Color32::WHITE));
+            painter.circle_stroke(pos, r, (1.5, egui::Color32::from_rgb(185, 49, 82)));
+        }
+        if self.gesture.tool == Tool::Bezier
+            && let Some(gesture::Draft::Pen { points, .. }) = &self.gesture.draft
+        {
+            for pair in points.as_chunks::<2>().0 {
+                let ink = egui::Color32::from_rgb(91, 83, 225);
+                painter.line_segment([project(pair[0]), project(pair[1])], (1., ink));
+                for p in pair {
+                    painter.circle(project(*p), 4., egui::Color32::WHITE, (1.5, ink));
+                }
+            }
+        }
         if let Some(gesture::Draft::Shape { kind, start, end }) = self.gesture.draft
             && let Some(preview) = elements.last()
         {
@@ -5818,6 +5887,7 @@ impl BoardApi {
                 Tool::Pan => egui::CursorIcon::Grab,
                 Tool::Text => egui::CursorIcon::Text,
                 Tool::Pen
+                | Tool::Bezier
                 | Tool::Line
                 | Tool::Comment
                 | Tool::Eraser

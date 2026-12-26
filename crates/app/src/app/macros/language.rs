@@ -492,6 +492,37 @@ impl Session<'_> {
                 }
                 Ok(self.send(v)?["id"].clone())
             }
+            ("bezier", [x, y, ax, ay, bx, by, ex, ey, c, width]) => {
+                let points =
+                    [(x, y), (ax, ay), (bx, by), (ex, ey)].map(|(x, y)| -> Result<Point, String> {
+                        Ok(Point::new(num(x)? as f32, num(y)? as f32))
+                    });
+                let points = points.into_iter().collect::<Result<Vec<_>, _>>()?;
+                let mut bounds = Aabb::from_points(&points).ok_or("Missing Bézier points")?;
+                bounds.max.x = bounds.max.x.max(bounds.min.x + 1.);
+                bounds.max.y = bounds.max.y.max(bounds.min.y + 1.);
+                Ok(self.send(json!({"op":"create","kind":"Stroke","bounds":bounds,"points":points,
+                "diagram":{"stroke_curve":"Bezier"},"stroke":{"color":color(c)?,"width":num(width)?}}))?["id"].clone())
+            }
+            ("effect", [id, preset]) => Ok(self
+                .send(json!({"op":"create_shader","id":id,"effect":text(preset)?}))?["id"]
+                .clone()),
+            ("smooth" | "unsmooth", [id]) => {
+                let e = self.element(id)?;
+                if e.kind != ElementKind::Stroke
+                    || e.points.len() < 3
+                    || e.diagram.stroke_curve == e6_scene::StrokeCurve::Bezier
+                {
+                    return Err("Choose a freehand path with three or more samples".into());
+                }
+                let curve = if name == "smooth" {
+                    e6_scene::StrokeCurve::Smooth
+                } else {
+                    e6_scene::StrokeCurve::Polyline
+                };
+                self.send(json!({"op":"style","id":id,"stroke_curve":curve}))?;
+                Ok(id.clone())
+            }
             ("line", [x1, y1, x2, y2, c, width]) => {
                 let (x1, y1, x2, y2) = (num(x1)?, num(y1)?, num(x2)?, num(y2)?);
                 if x1 == x2 && y1 == y2 {
