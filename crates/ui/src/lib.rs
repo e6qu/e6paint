@@ -1,7 +1,8 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
 //! Web and preview contours bevel acute joins after projection.
 //! Canvas tabs track scene identity across edits. Console tabs own separate transcripts.
-//! Console input, history and macro previews share one editor session.
+//! The read-only Actions log has its own window, separate from all REPL tabs.
+//! Source inspection opens the existing scene and shader editors.
 //! The alignment palette separates center spacing from equal edge gaps.
 //! Arrange opens rotation controls. Closing the dial preserves selection.
 //! The selection toolbar exposes path splitting and independent color and alpha controls.
@@ -42,7 +43,9 @@ mod nature;
 mod playback_code;
 mod scenes;
 mod tabs;
-pub use tabs::{MotionDraft, Tabs};
+pub use tabs::{Change as TabChange, MotionDraft, Tabs};
+mod workspace;
+pub use workspace::{Page as WorkspacePage, WindowName, WindowState, WorkspaceAction};
 mod work;
 pub use work::WorkAction;
 mod timeline;

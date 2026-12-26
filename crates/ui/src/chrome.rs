@@ -427,6 +427,7 @@ pub struct Chrome {
     pub(super) parked: std::collections::BTreeMap<u64, crate::MotionDraft>,
     pub scene_window: crate::floating::Floating,
     pub macros: crate::macros::Editor,
+    pub workspace: crate::workspace::Workspace,
     pub project: Option<crate::projects::Editor>,
     pub projecting: bool,
     pub system_reduced_motion: bool,
@@ -1031,7 +1032,28 @@ impl Chrome {
             );
         }
         self.work_button(ctx, view, &mut cmd);
-        self.macros.show(ctx, view.read_only);
+        if !view.read_only {
+            if ctx.content_rect().width() >= 810.
+                && !crate::compact_landscape(ctx.content_rect().size())
+            {
+                bar(
+                    ctx,
+                    "code tools",
+                    Align2::LEFT_BOTTOM,
+                    vec2(160., -12.),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            self.macros.console.button(ui, 36.);
+                            self.workspace.button(ui, 36.);
+                        });
+                    },
+                );
+            }
+            if !self.macros.open {
+                self.workspace.show(ctx, view, &mut self.work_action);
+            }
+            self.macros.show(ctx);
+        }
         if view.read_only {
             self.project = None;
         } else if let Some(editor) = &mut self.project {

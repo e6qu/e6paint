@@ -1,4 +1,6 @@
 //! The board document: a Loro-backed CRDT scene store.
+//! The workspace inspector uses the portable JSON representation and refreshes it
+//! after local or remote commits without taking a snapshot of an unfinished gesture.
 //! Local history entries retain the selection separately from synchronized shape geometry.
 //! Project frames persist source and initial coordinates. Card counts derive from live geometry.
 //!
@@ -873,6 +875,11 @@ impl BoardDoc {
         self.doc
             .export(ExportMode::all_updates())
             .map_err(|err| DocError::Loro(err.to_string()))
+    }
+
+    /// Invalidate cached source after committed local or remote edits within this document.
+    pub fn source_revision(&self) -> usize {
+        self.doc.len_ops()
     }
 
     /// Count authored operations independently of imported remote changes.

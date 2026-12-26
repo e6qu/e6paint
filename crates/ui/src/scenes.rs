@@ -429,10 +429,7 @@ impl Chrome {
                         });
                 }
             });
-        self.scene_window.rect = result.map(|r| {
-            let b = r.response.rect;
-            [b.left(), b.top(), b.right(), b.bottom()]
-        });
+        self.scene_window.capture(result);
         if matches!(cmd, HudCommand::Focus(_)) && (size.x < 700. || self.scene_window.maximized) {
             self.panel = None;
             self.scene_window.minimized = true;

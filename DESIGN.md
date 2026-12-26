@@ -154,6 +154,20 @@ local tab ID. Every view uses the same document. Switching resolves the
 saved IDs against visible elements and current groups. Console scopes use
 their own tab IDs. Replacing a board clears both sets of session state.
 
+The workspace inspector reads the portable board JSON on demand. A draft
+keeps its starting document revision. Applying it checks that revision and
+uses the existing board file validator and replacement path. Script and
+paint sources open their own editors. A separate bounded local action log
+observes successful outer commands, combines pointer samples at release
+and renders scene expressions. The log owns no interpreter and supplies
+no input or history to REPLs. Board reads expose only log metadata.
+
+REPL workspace commands share tab and window operations with the UI.
+The interpreter parses the entire submission before acting. Explicit
+top-level history calls use the live document because its undo manager
+is local. Each block between them is checked on a fresh snapshot of the
+board at that point. A later error preserves earlier history operations.
+
 The editor expands bounded L-systems to editable paths and seekable growth
 events. The preview and inserted scenes share geometry and a wind field
 evaluated from the playhead. The Mandelbrot scene uses the existing shader

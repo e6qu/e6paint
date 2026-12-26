@@ -1,5 +1,7 @@
 //! A macro is a sequence of typed board operations. Host, sharing and storage
 //! commands are deliberately outside the replay language.
+mod activity;
+pub(super) use activity::Gesture;
 mod language;
 pub(super) use language::Scope;
 mod motion;
@@ -153,12 +155,17 @@ fn ids(board: &BoardDoc) -> BTreeSet<ElementId> {
     board.with_elements(|es| es.iter().map(|e| e.id).collect())
 }
 
+fn compact(command: &BoardCommand) -> Result<Value, String> {
+    let mut line = serde_json::to_value(command).map_err(|e| e.to_string())?;
+    if let Some(fields) = line.as_object_mut() {
+        fields.retain(|_, v| !v.is_null());
+    }
+    Ok(line)
+}
+
 impl Recorder {
     fn push(&mut self, command: BoardCommand, board: &BoardDoc) -> Result<(), String> {
-        let mut line = serde_json::to_value(&command).map_err(|e| e.to_string())?;
-        if let Some(fields) = line.as_object_mut() {
-            fields.retain(|_, v| !v.is_null());
-        }
+        let mut line = compact(&command)?;
         // Only a completed gesture can insert an object, except Alt-drag.
         if !matches!(&command, BoardCommand::Pointer { events, centered: false, .. }
             if events.iter().all(|e| matches!(e, gesture::PointerEvent::Move {..} | gesture::PointerEvent::Press {..})))
@@ -186,16 +193,23 @@ impl Recorder {
 
 impl BoardApi {
     pub(super) fn record_dispatch(&mut self, command: BoardCommand) -> Result<Value, String> {
-        if !self.recorder.active
-            || self.recorder.nested
-            || matches!(command, BoardCommand::Macro { .. })
+        let tracing = !self.chrome.workspace.paused;
+        if self.recorder.nested
+            || (!self.recorder.active && !tracing)
+            || !(activity::visible(&command)
+                || matches!(
+                    command,
+                    BoardCommand::Toolbar {
+                        command: HudCommand::Code(_)
+                    }
+                ))
         {
             return self.apply_board_command(command);
         }
         self.command_error = None;
         let mut recorded = command.clone();
         match &mut recorded {
-            BoardCommand::Pointer { events, screen, .. } if *screen => {
+            BoardCommand::Pointer { events, screen, .. } if self.recorder.active && *screen => {
                 for event in events {
                     use gesture::PointerEvent::*;
                     let (Press { at } | Move { at } | Release { at } | DoubleClick { at }) = event;
@@ -216,14 +230,22 @@ impl BoardApi {
         }
         // Observe just this local edit. A remote update between commands must
         // never cause an unrelated shape to become a member of this scene.
-        let before = permitted(&recorded).then(|| self.doc.elements());
+        let before = (self.recorder.active && permitted(&recorded)).then(|| self.doc.elements());
         self.recorder.nested = true;
         let result = self.apply_board_command(command);
         self.recorder.nested = false;
-        if result.is_ok()
-            && self.command_error.is_none()
-            && let Some(before) = before
-        {
+        let Ok(reply) = &result else {
+            self.code_gesture = Default::default();
+            return result;
+        };
+        if self.command_error.is_some() {
+            self.code_gesture = Default::default();
+            return result;
+        }
+        if tracing && let Err(message) = self.activity(&recorded, reply) {
+            self.chrome.workspace.error = Some(message);
+        }
+        if let Some(before) = before {
             let start = self.recorder.motion.now();
             let interval = if matches!(&recorded,BoardCommand::Pointer{events,..} if events.iter().all(|e|matches!(e, gesture::PointerEvent::Move{..})))
             {
@@ -318,6 +340,45 @@ impl BoardApi {
         Ok(Some(frame))
     }
 
+    fn trial(&self) -> Result<BoardApi, String> {
+        let mut trial = BoardApi::empty();
+        trial.doc = BoardDoc::from_snapshot(&self.doc.snapshot().map_err(api::error)?)
+            .map_err(api::error)?;
+        trial.chrome.workspace.paused = true;
+        trial.selection = self.selection.clone();
+        trial.camera = self.camera;
+        trial.pixels_per_point = self.pixels_per_point;
+        trial.last_viewport = self.last_viewport;
+        trial.gesture.tool = self.gesture.tool;
+        trial.gesture.rotate = self.gesture.rotate;
+        trial
+            .gesture
+            .multi_rotation
+            .clone_from(&self.gesture.multi_rotation);
+        trial.chrome.controls = self.chrome.controls;
+        trial.chrome.tabs = self.chrome.tabs.clone();
+        trial.chrome.macros.console.tabs = self.chrome.macros.console.tabs.clone();
+        trial.chrome.macros.console.open = self.chrome.macros.console.open;
+        trial.chrome.macros.console.window = self.chrome.macros.console.window.clone();
+        trial.chrome.workspace.open = self.chrome.workspace.open;
+        trial
+            .chrome
+            .workspace
+            .page
+            .clone_from(&self.chrome.workspace.page);
+        if self.chrome.workspace.draft.is_some() {
+            trial.chrome.workspace.draft = Some(String::new());
+        }
+        trial.chrome.workspace.window = self.chrome.workspace.window.clone();
+        trial.chrome.scene_window = self.chrome.scene_window.clone();
+        trial.places = self.places.clone();
+        trial.clipboard = self.clipboard.clone();
+        trial.present = self.present;
+        trial.angle = self.angle;
+        trial.shear = self.shear;
+        Ok(trial)
+    }
+
     pub(super) fn process_macro(&mut self, action: Action) -> Result<Value, String> {
         if !self.can_author() {
             return Err("Macros require an editable board".into());
@@ -388,7 +449,7 @@ impl BoardApi {
                 if self.recorder.active && !interactive {
                     return Err("Stop recording before replay".into());
                 }
-                if self.present.is_some() {
+                if self.present.is_some() && !interactive {
                     return Err("Exit playback before running a macro".into());
                 }
                 let scene = interactive
@@ -397,43 +458,23 @@ impl BoardApi {
                         .map(str::trim)
                         .find(|l| !l.is_empty() && !l.starts_with('#'))
                         .is_some_and(|l| !l.starts_with('{'));
-                let mut trial = BoardApi::empty();
-                trial.doc = BoardDoc::from_snapshot(&self.doc.snapshot().map_err(api::error)?)
-                    .map_err(api::error)?;
-                trial.selection = self.selection.clone();
-                trial.camera = self.camera;
-                trial.pixels_per_point = self.pixels_per_point;
-                trial.last_viewport = self.last_viewport;
-                trial.gesture.tool = self.gesture.tool;
-                trial.gesture.rotate = self.gesture.rotate;
-                trial
-                    .gesture
-                    .multi_rotation
-                    .clone_from(&self.gesture.multi_rotation);
-                trial.chrome.controls = self.chrome.controls;
                 if scene {
+                    let tab = self.chrome.macros.console.tabs.active();
                     let vars = if interactive {
-                        self.console_vars
-                            .entry(self.chrome.macros.console.tabs.active())
-                            .or_default()
-                            .clone()
+                        self.console_vars.get(&tab).cloned().unwrap_or_default()
                     } else {
                         Scope::default()
                     };
-                    let (_, mut reply) = language::evaluate(&mut trial, &source, vars.clone())?;
-                    drop(trial);
-                    if run {
-                        let (next, result) = language::evaluate(self, &source, vars)?;
-                        if interactive {
-                            self.console_vars
-                                .insert(self.chrome.macros.console.tabs.active(), next);
-                        }
-                        reply = result;
+                    let (next, mut reply) =
+                        language::evaluate(self, &source, vars, interactive, run)?;
+                    if interactive && self.chrome.macros.console.tabs.contains(tab) {
+                        self.console_vars.insert(tab, next);
                     }
                     reply["ran"] = json!(run);
                     reply["selection"] = json!(self.selection.iter().collect::<Vec<_>>());
                     return Ok(reply);
                 }
+                let mut trial = self.trial()?;
                 let steps = parse(&source)?;
                 replay(&mut trial, &steps)?;
                 drop(trial);
@@ -620,6 +661,7 @@ impl BoardApi {
         editor.feedback = None;
         match action {
             Ui::Eval(source) => {
+                let origin = editor.console.tabs.active();
                 let response = self
                     .execute(BoardCommand::Macro {
                         action: Action::Eval {
@@ -641,7 +683,10 @@ impl BoardApi {
                             lines.join("\n")
                         }
                     });
-                self.chrome.macros.console.complete(source, response);
+                self.chrome
+                    .macros
+                    .console
+                    .complete(origin, source, response);
             }
             Ui::ClearConsole => {
                 self.console_vars.remove(&editor.console.tabs.active());

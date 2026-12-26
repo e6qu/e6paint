@@ -472,7 +472,9 @@ if (box.width > 100) { box.resize(100, 80) }
 | `align("EqualGapsH")`, `grid(rows,columns,gap)` | Apply an alignment mode or arrange the current selection in a table. |
 | `stage.animate(a,dx,dy,degrees,ms)` | Give a blank frame a single motion track. Existing scripts are protected. |
 | `stage.script(source)`, `stage.play()` | Replace a frame's timeline with explicit animation code or preview it. |
-| `print(value)`, `command(jsonString)` | Print a result or issue an allowed macro command encoded as JSON. |
+| `move(dx,dy)`, `rotate(degrees)`, `fill(color)`, `lineColor(color)` | Operate on the current selection or change the toolbar color defaults. |
+| `tool("Rect")`, `view(x,y,zoom)` | Choose a tool or change the camera. |
+| `print(value)`, `command({"op":"select","ids":[1]})` | Print a result or issue an allowed board command. Quoted JSON strings still work. |
 
 `check` and `run` accept a complete scene program or the existing JSON
 lines format. Both start with fresh bindings. Interactive submissions
@@ -482,6 +484,51 @@ command retains its own undo entry. Keep each submission within 64 KiB,
 16,384 evaluation steps, 1,024 board calls and 100 prints. Use at most 128
 variables, 32 functions with up to 16 parameters, eight nested calls and
 1–256 iterations per repeat. Recursion is unavailable.
+
+### Workspace control
+
+Interactive `eval` also provides these controls. The terminal and
+`board_macro` use the same evaluator. The code inspector shows recent
+local actions in this language. Each REPL has its own transcript. An
+action is evaluated only if you submit it.
+
+| Call | Effect |
+| --- | --- |
+| `read()`, `workspace()`, `board()` | Inspect live editor state, local workspace metadata or the declarative JSON board. |
+| `board().elements.at(0).kind`, `read().selection.length` | Inspect fields and zero-based lists. |
+| `undo()`, `redo()` | Use the current board's undo or redo stack as top-level statements. |
+| `rename("Plan")`, `panel("Scenes")`, `panel()` | Change the title, open a panel or close it. |
+| `workspace({"canvas":"new"})`, `workspace({"repl":"new"})` | Create a view or REPL session. |
+| `workspace({"canvas":{"select":2}})` | Use a stable tab ID. Other actions are `pin` (toggle), `close`, `others`, `right` and `move` with `[id, zeroBasedPosition]`. The same actions work on `repl`. |
+| `workspace({"window":{"name":"code","state":"open"}})` | Choose `code`, `repl` or `scenes`. States are `open`, `close`, `minimize`, `maximize` and `restore`. |
+| `workspace({"layout":{"name":"code","rect":[160,240,600,580]}})` | Position the window in screen points using left, top, right and bottom. The UI constrains the result to the viewport. |
+| `workspace({"source":"actions"})` | Inspect `actions`, `board`, `{"script":id}` or `{"shader":[id,operandPath,line,index]}`. |
+| `workspace({"logging":false})` | Pause reflection. Pass `true` to resume. |
+
+The board API accepts `{"op":"workspace","action":{"canvas":"new"}}`.
+CLI and MCP use `workspace` and `board_workspace` respectively.
+The `workspace.code` field of `read` exposes the page, window, paused
+flag and line count. It omits action text, board drafts and REPL contents.
+
+```js
+let box = rect(120, 100, 240, 150, "#305cca")
+box.move(12, 0)
+undo()
+redo()
+print(box.x)
+command({"op":"work_area"})
+```
+
+A JSON argument to `command` or `workspace` is a single-line literal.
+Interactive commands cover the ordinary editing operations plus panel,
+clipboard, tab, window, search and inspection requests. File dialogs,
+host access, invitations, nested macros and board replacement remain
+outside the language. Calls that return an ID yield that ID. Other calls
+yield their result. REPL history operations are explicit execution
+boundaries. Each subsequent block is checked against the board after
+the history change. A later error leaves earlier blocks applied.
+The reusable macro formats continue to exclude history and workspace
+management.
 
 ## Macros
 

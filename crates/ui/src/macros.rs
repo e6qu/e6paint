@@ -33,10 +33,7 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub(super) fn show(&mut self, ctx: &Context, read_only: bool) {
-        if read_only {
-            return;
-        }
+    pub(super) fn show(&mut self, ctx: &Context) {
         let size = ctx.content_rect().size();
         let narrow = size.x < 600.;
         if !narrow || self.recording {
@@ -68,31 +65,6 @@ impl Editor {
                     });
                 }
             });
-        }
-        if !narrow && size.y >= 470. {
-            bar(
-                ctx,
-                "scene console button",
-                Align2::LEFT_BOTTOM,
-                vec2(160., -12.),
-                |ui| {
-                    if super::chrome::glyph(
-                        ui,
-                        super::icons::Icon::Console,
-                        if self.console.window.minimized {
-                            "Restore console"
-                        } else {
-                            "Scene console"
-                        },
-                        self.console.open || self.console.window.minimized,
-                        36.,
-                    )
-                    .clicked()
-                    {
-                        self.console.toggle();
-                    }
-                },
-            );
         }
         if !self.open {
             self.console.show(ctx, &mut self.action);

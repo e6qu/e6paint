@@ -229,6 +229,24 @@ fn cli_http_and_mcp_share_commands_and_schema() -> TestResult<()> {
         invoke("board_pin", json!({"tool":"Arrow","pinned":true}))?["isError"],
         false
     );
+    assert_eq!(
+        invoke("board_workspace", json!({"action":{"canvas":"new"}}))?["isError"],
+        false
+    );
+    let workspace = invoke("board_read", json!({}))?;
+    assert_eq!(
+        workspace["structuredContent"]["workspace"]["canvas"]["active"],
+        2
+    );
+    assert!(workspace["structuredContent"]["workspace"]["code"]["lines"].is_number());
+    let close = cli()
+        .args(["workspace", r#"{"action":{"canvas":{"close":2}}}"#])
+        .output()?;
+    assert!(
+        close.status.success(),
+        "{}",
+        String::from_utf8_lossy(&close.stderr)
+    );
     let search = cli().args(["search", r#"{"query":"review"}"#]).output()?;
     assert!(
         search.status.success(),

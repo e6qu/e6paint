@@ -139,7 +139,7 @@ The status bar shows an object's name or reference, or the number selected,
 with the width, height and position of the selection in board units. Hover
 to see the full line. On a phone, look below the tabs.
 
-Drag the title of **Scenes** or **Scene console** to move the window.
+Drag the title of **Scenes**, **Actions log** or **Scene REPL** to move the window.
 Drag an edge or corner to resize it. The minus minimizes the window and
 the square maximizes it. The overlapping squares restore its earlier size
 and position. Restore a minimized window with the clapperboard or terminal
@@ -164,6 +164,32 @@ icon. The clapperboard is also at the top right.
 
 These are stylized botanical studies. The branching and timing are artistic
 approximations. They do not predict how a particular plant will grow.
+
+### Actions log and workspace code
+
+Open **</>** next to the terminal on the bottom bar. The read-only
+**Actions log** follows local edits even when closed. The prompt marks
+are visual. Copying a line gives you just the executable code.
+
+1. Draw a rectangle and drag it. Look for a shape call and one move.
+2. Click the canvas Undo arrow. Copy the resulting `undo()` with the
+   icon on its left.
+3. Open the terminal, paste and press Enter. This undoes the next edit on
+   the same board. Enter `redo()` to restore it. Each REPL keeps its
+   own input, history, variables and functions. The log never sends it code.
+4. Use the top copy icon for all retained lines. Pause to stop capturing
+   actions or use the trash icon to forget them. The log holds the latest
+   200 entries within 64 KiB, including edits to text you later deleted.
+   Opening another board clears the log. Calls use the current board IDs,
+   selection and history. Use a macro for portable recordings that rebind IDs.
+
+The source picker also lists **Board JSON**, saved scene scripts, and
+fill and line shaders. A timeline shader stays in its scene script.
+Use the pen to open the corresponding editor. Board JSON preserves the
+complete editable artwork. On a local board you can review a JSON draft
+and explicitly replace the board. Replacement resets undo and open tabs.
+If the board changed, copy the draft before discarding it and reopening the
+current version. Shared rooms allow source inspection without replacement.
 
 ### Scene console
 

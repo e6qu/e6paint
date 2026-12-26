@@ -90,6 +90,16 @@ with `["--connect"]` and supply the running host's
 server environment. This adapter forwards commands to the existing host.
 It reports an error if that host is missing or refuses access.
 
+## Inspect or control the workspace
+
+Use `board_read` for current tab IDs, the active panel and window state.
+Use `board_workspace` with `{"action":{"canvas":"new"}}` for another
+view or `{"action":{"window":{"name":"code","state":"open"}}}` for
+the code inspector. The CLI uses `workspace` with the same arguments.
+Use `board_export` with `{"format":"json"}` for the editable document.
+The local Actions log and REPL transcripts stay private. See the
+[workspace operations](API.md#workspace-control).
+
 ## Edit a demo presentation
 
 Use `board_project`, `board_get_project`, `board_export_bpmn` and

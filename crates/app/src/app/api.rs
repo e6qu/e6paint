@@ -104,6 +104,8 @@ pub enum BoardCommand {
     Move { dx: f32, dy: f32 },
     /// Inspect elements, selection, editing state, camera, tools and presentation path.
     Read {},
+    /// Manage canvas and REPL tabs, floating windows and workspace sources.
+    Workspace { action: e6_ui::WorkspaceAction },
     /// Inspect a saved script, its named form and any simple camera steps by ID or @name.
     GetScript { id: Target },
     /// Open a slide or its code, motion, or shape fill editor. Defaults to the active slide or sole selection.
@@ -405,6 +407,13 @@ pub(super) fn error(e: e6_doc::DocError) -> String {
 }
 
 impl BoardApi {
+    pub(super) fn workspace_state(&self) -> Value {
+        let chrome = &self.chrome;
+        json!({"canvas":&chrome.tabs,"console":&chrome.macros.console.tabs,
+                "console_open":chrome.macros.console.open, "console_window": &chrome.macros.console.window,
+                "scenes_window": &chrome.scene_window, "code":&chrome.workspace})
+    }
+
     fn state(&self) -> Value {
         let elements = self.doc.with_elements(|es| {
             es.iter()
@@ -456,9 +465,7 @@ impl BoardApi {
             "selection_angle":self.gesture.rotation_owner(&self.selection).and(self.gesture.multi_rotation.as_ref()).map(|m|m.angle),
             "selection": self.selection.iter().collect::<Vec<_>>(),
             "tool": self.gesture.tool, "editing": self.editing,
-            "workspace":{"canvas":&chrome.tabs,"console":&chrome.macros.console.tabs,
-                "console_open":chrome.macros.console.open, "console_window": &chrome.macros.console.window,
-                "scenes_window": &chrome.scene_window},
+            "workspace":self.workspace_state(),
             "panel": chrome.panel, "search":chrome.search, "template_search":chrome.template_search, "sketch": self.doc.sketch(),
             "clipboard_count":self.clipboard.len(),
             "code_errors":chrome.code.errors,
@@ -728,6 +735,13 @@ impl BoardApi {
                 self.commit_edit();
             }
             Read {} => return Ok(self.state()),
+            Workspace { action } => {
+                self.doc
+                    .with_elements(|es| self.chrome.apply_workspace(action, es))?;
+                self.sync_tabs();
+                self.console_vars
+                    .retain(|id, _| self.chrome.macros.console.tabs.contains(*id));
+            }
             GetScript { id } => {
                 let e = self.element(id.resolve(self)?)?;
                 let named = self
@@ -1260,6 +1274,9 @@ impl BoardApi {
                             DoubleClick { .. } => self.gesture.press = None,
                         }
                         continue;
+                    }
+                    if matches!(event, Press { .. }) {
+                        self.code_gesture = Default::default();
                     }
                     if centered
                         && tool == Tool::Select

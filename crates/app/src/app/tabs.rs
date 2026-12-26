@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[derive(Clone)]
 struct Place {
     center: Point,
     zoom: f32,
@@ -11,7 +12,7 @@ struct Place {
     selection: Vec<ElementId>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Places {
     active: Option<u64>,
     saved: BTreeMap<u64, Place>,

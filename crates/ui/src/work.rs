@@ -340,16 +340,9 @@ impl Chrome {
                                     self.macros.action = Some(crate::macros::Action::Open);
                                     next = Some(None);
                                 }
-                                if glyph(
-                                    ui,
-                                    Icon::Console,
-                                    "Scene console",
-                                    self.macros.console.open,
-                                    26.,
-                                )
-                                .clicked()
+                                if self.macros.console.button(ui, 26.)
+                                    || self.workspace.button(ui, 26.)
                                 {
-                                    self.macros.console.toggle();
                                     next = Some(None);
                                 }
                             });

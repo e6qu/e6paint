@@ -49,7 +49,21 @@ impl<'a> Parser<'a> {
             let mut s = line.trim();
             while !s.is_empty() && !s.starts_with("//") {
                 let b = s.as_bytes()[0];
-                let len = if b == b'"' {
+                // Keep command payloads declarative. Braces in control flow still
+                // delimit blocks and a payload can never contain scene expressions.
+                let len = if b == b'{'
+                    && matches!(
+                        tokens.as_slice(),
+                        [.., (_, "command" | "workspace"), (_, "(")]
+                    ) {
+                    let mut stream =
+                        serde_json::Deserializer::from_str(s).into_iter::<serde::de::IgnoredAny>();
+                    stream
+                        .next()
+                        .ok_or("Missing board command")?
+                        .map_err(|e| format!("Line {} · {e}", i + 1))?;
+                    stream.byte_offset()
+                } else if b == b'"' {
                     let mut escaped = false;
                     let mut end = None;
                     for (n, c) in s.char_indices().skip(1) {
@@ -219,7 +233,7 @@ impl<'a> Parser<'a> {
             let v = self.expr(0, depth + 1)?;
             self.need(")")?;
             v
-        } else if token.starts_with('"') || token.starts_with(|c: char| c.is_ascii_digit()) {
+        } else if token.starts_with(['"', '{']) || token.starts_with(|c: char| c.is_ascii_digit()) {
             self.pos += 1;
             Expr::Literal(serde_json::from_str(token).map_err(|e| e.to_string())?)
         } else {
@@ -283,6 +297,7 @@ fn color(v: &Value) -> Result<u32, String> {
 }
 
 struct Session<'a> {
+    interactive: bool,
     board: &'a mut BoardApi,
     vars: BTreeMap<String, Value>,
     functions: BTreeMap<String, Arc<Function>>,
@@ -309,7 +324,7 @@ impl Session<'_> {
     }
     fn send(&mut self, v: Value) -> Result<Value, String> {
         let cmd: BoardCommand = serde_json::from_value(v).map_err(|e| e.to_string())?;
-        if !permitted(&cmd) {
+        if !(permitted(&cmd) || self.interactive && activity::interactive(&cmd)) {
             return Err("This command is unavailable in scene code".into());
         }
         self.steps += 1;
@@ -329,6 +344,17 @@ impl Session<'_> {
                 .ok_or_else(|| format!("Unknown variable {name}")),
             Expr::Property(id, key) => {
                 let id = self.expr(id)?;
+                if let Value::Object(object) = &id {
+                    return object
+                        .get(key)
+                        .cloned()
+                        .ok_or_else(|| format!("Unknown field {key}"));
+                }
+                if let Value::Array(values) = &id
+                    && key == "length"
+                {
+                    return Ok(json!(values.len()));
+                }
                 let element = self.element(&id)?;
                 let b = element.bounds;
                 Ok(match key.as_str() {
@@ -399,6 +425,28 @@ impl Session<'_> {
             return Ok(self.returned.take().unwrap_or(Value::Null));
         }
         match (name, args) {
+            ("workspace", []) if self.interactive => Ok(self.board.workspace_state()),
+            ("workspace", [action]) if self.interactive => {
+                self.send(json!({"op":"workspace","action":action}))
+            }
+            ("board", []) if self.interactive => self.send(json!({"op":"export","format":"json"})),
+            ("read", []) if self.interactive => self.send(json!({"op":"read"})),
+            ("at", [Value::Array(items), index]) => {
+                let i = index
+                    .as_u64()
+                    .and_then(|i| usize::try_from(i).ok())
+                    .ok_or("Expected a nonnegative array index")?;
+                items
+                    .get(i)
+                    .cloned()
+                    .ok_or_else(|| "Index outside list".to_owned())
+            }
+            ("rename", [s]) if self.interactive => {
+                self.send(json!({"op":"rename","title":text(s)?}))
+            }
+            ("panel", []) if self.interactive => self.send(json!({"op":"panel","tab":null})),
+            ("panel", [s]) if self.interactive => self.send(json!({"op":"panel","tab":text(s)?})),
+            ("tool", [s]) => self.send(json!({"op":"toolbar","command":{"Tool":text(s)?}})),
             ("mandelbrot", []) => Ok(self.send(json!({"op":"create_mandelbrot"}))?["id"].clone()),
             ("plant", [species, rest @ ..]) if rest.len() <= 1 => {
                 let mut recipe = e6_editor::botany::species(text(species)?)?.recipe();
@@ -512,6 +560,21 @@ impl Session<'_> {
             ("select", ids) => {
                 Ok(self.send(json!({"op":"select","ids":ids}))?["selection"].clone())
             }
+            ("view", [x, y, zoom]) => {
+                self.send(json!({"op":"view","center":{"x":num(x)?,"y":num(y)?},"zoom":num(zoom)?}))
+            }
+            ("move", [dx, dy]) => self.send(json!({"op":"move","dx":num(dx)?,"dy":num(dy)?})),
+            ("rotate", [angle]) => {
+                self.send(json!({"op":"toolbar","command":{"Rotate":num(angle)?.to_radians()}}))
+            }
+            ("fill" | "lineColor", [value]) => {
+                let key = if name == "fill" {
+                    "FillColor"
+                } else {
+                    "LineColor"
+                };
+                self.send(json!({"op":"toolbar","command":{(key):color(value)?}}))
+            }
             ("move", [id, dx, dy]) => {
                 self.send(json!({"op":"select","ids":[id]}))?;
                 self.send(json!({"op":"move","dx":num(dx)?,"dy":num(dy)?}))?;
@@ -579,14 +642,18 @@ impl Session<'_> {
                 Ok(v.clone())
             }
             ("command", [s]) => {
-                let v = serde_json::from_str(text(s)?).map_err(|e| e.to_string())?;
+                let v = if s.is_object() {
+                    s.clone()
+                } else {
+                    serde_json::from_str(text(s)?).map_err(|e| e.to_string())?
+                };
                 let result = self.send(v)?;
-                Ok(result.get("id").cloned().unwrap_or(Value::Null))
+                Ok(result.get("id").cloned().unwrap_or(result))
             }
             _ => Err(format!("Unknown function or wrong arguments for {name}")),
         }
     }
-    fn block(&mut self, body: &Program) -> Result<(), String> {
+    fn block(&mut self, body: &[(usize, Statement)]) -> Result<(), String> {
         for (line, stmt) in body {
             self.spend()?;
             let mut perform = || -> Result<(), String> {
@@ -668,6 +735,8 @@ pub(super) fn evaluate(
     board: &mut BoardApi,
     source: &str,
     vars: Scope,
+    interactive: bool,
+    run: bool,
 ) -> Result<(Scope, Value), String> {
     let mut parser = Parser::new(source)?;
     let program = parser
@@ -677,6 +746,7 @@ pub(super) fn evaluate(
         return Err(format!("Line {} · Expected a statement", parser.line()));
     }
     let mut session = Session {
+        interactive,
         board,
         vars: vars.values,
         functions: vars.functions,
@@ -687,7 +757,58 @@ pub(super) fn evaluate(
         budget: 16384,
         steps: 0,
     };
-    session.block(&program)?;
+    // A snapshot has no local undo stack. Explicit REPL history operations
+    // are boundaries: preflight each following block against its actual input.
+    let mut start = 0;
+    for end in 0..=program.len() {
+        let history = match program.get(end) {
+            Some((_, Statement::Eval(None, Expr::Call(name, args))))
+                if interactive && args.is_empty() && name == "undo" =>
+            {
+                Some(HudCommand::Undo)
+            }
+            Some((_, Statement::Eval(None, Expr::Call(name, args))))
+                if interactive && args.is_empty() && name == "redo" =>
+            {
+                Some(HudCommand::Redo)
+            }
+            None => None,
+            _ => continue,
+        };
+        if end > start {
+            let block = &program[start..end];
+            let mut board = session.board.trial()?;
+            let mut trial = Session {
+                board: &mut board,
+                interactive,
+                vars: session.vars.clone(),
+                functions: session.functions.clone(),
+                output: session.output.clone(),
+                last: Value::Null,
+                stack: Vec::new(),
+                returned: None,
+                budget: session.budget,
+                steps: session.steps,
+            };
+            trial.block(block)?;
+            if run {
+                session.block(block)?;
+            } else {
+                session.last = trial.last;
+                session.output = trial.output;
+                session.steps = trial.steps;
+            }
+        }
+        if let Some(command) = history {
+            session.spend()?;
+            session.steps += 1;
+            if session.steps > 1024 {
+                return Err("Use at most 1024 board operations per submission".into());
+            }
+            session.last = session.board.execute(BoardCommand::Toolbar { command })?;
+        }
+        start = end + 1;
+    }
     Ok((
         Scope {
             values: session.vars,

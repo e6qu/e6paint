@@ -253,6 +253,7 @@ struct Renderer {
 /// One board controller shared by native, browser and headless hosts.
 pub struct BoardApi {
     recorder: macros::Recorder,
+    code_gesture: macros::Gesture,
     console_vars: std::collections::BTreeMap<u64, macros::Scope>,
     places: tabs::Places,
     tutorial: Option<Box<tutorial::Course>>,
@@ -444,6 +445,7 @@ impl BoardApi {
     pub fn empty() -> Self {
         Self {
             recorder: Default::default(),
+            code_gesture: Default::default(),
             console_vars: Default::default(),
             places: Default::default(),
             tutorial: None,
@@ -851,7 +853,9 @@ impl BoardApi {
     fn replace_doc(&mut self, doc: BoardDoc) {
         self.recorder = Default::default();
         self.console_vars = Default::default();
+        self.code_gesture = Default::default();
         self.chrome.macros.console = Default::default();
+        self.chrome.workspace = Default::default();
         self.chrome.reset_tabs();
         self.places = Default::default();
         self.chrome.macros.animation.clear();
@@ -4153,6 +4157,9 @@ impl BoardApi {
 
     fn apply_gesture_commands(&mut self, commands: Vec<gesture::Command>) {
         use e6_doc::GeometryEdit;
+        if !self.chrome.workspace.paused {
+            self.code_gesture.observe(&commands, &self.doc);
+        }
         let mut edits = Vec::new();
         for command in commands {
             match command {
@@ -5537,6 +5544,9 @@ impl BoardApi {
             self.fit_camera(viewport.size());
         }
         let read_only = !self.can_author();
+        self.refresh_workspace_code();
+        let windows = self.chrome.window_states();
+        let source_page = self.chrome.workspace.page.clone();
         self.hud.title = if self.demo {
             "Demo · temporary board".into()
         } else {
@@ -5700,6 +5710,7 @@ impl BoardApi {
         if popup_open {
             ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
+        self.reflect_workspace(windows, source_page);
         let draft = std::mem::replace(&mut self.chrome.controls, controls);
         if draft.panel != controls.panel {
             self.send(BoardCommand::Panel { tab: draft.panel });
@@ -5746,6 +5757,14 @@ impl BoardApi {
             .retain(|id, _| self.chrome.macros.console.tabs.contains(*id));
         self.run_hud_command(command);
         self.macro_action();
+        if self.chrome.workspace.apply {
+            self.apply_workspace_code();
+            ui.ctx().request_repaint();
+            return;
+        }
+        if self.chrome.workspace.needs_board() && self.chrome.workspace.board.is_none() {
+            ui.ctx().request_repaint();
+        }
         self.project_action(ui.ctx());
         if let Some(action) = self.chrome.work_action.take() {
             if let Err(message) = self.run_work_action(action) {
