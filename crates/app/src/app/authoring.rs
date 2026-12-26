@@ -89,7 +89,7 @@ impl BoardApi {
         };
         match editor {
             PresentationEditor::Slide => {}
-            PresentationEditor::Fill if !Appearance::accepts(&source) => {
+            PresentationEditor::Fill if !Appearance::can_paint(&source) => {
                 return Err("Choose a visible shape to edit its fill".into());
             }
             PresentationEditor::Code | PresentationEditor::Motion

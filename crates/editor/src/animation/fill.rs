@@ -33,6 +33,7 @@ fn check_programs(appearance: &Appearance) -> Result<(), String> {
 #[derive(Clone, PartialEq)]
 struct Key {
     appearance: Arc<Appearance>,
+    ink: Option<Vec<Vec<Point>>>,
     form: Form,
     size: Size,
     brush: SurfacePaint,
@@ -134,7 +135,14 @@ impl FillCache {
         edge: u32,
     ) -> Result<Option<ImageAsset>, String> {
         self.generation = self.generation.saturating_add(1);
-        self.sample_image(element, ms, edge)
+        let ink = element
+            .appearance
+            .as_ref()
+            .is_some_and(|a| (element.is_ink_path() || a.halo.is_some()) && a.samples_line(ms));
+        if element.is_ink_path() && !ink {
+            return Ok(None);
+        }
+        self.sample_image(element, ms, edge, ink)
     }
 
     fn sample_image(
@@ -142,11 +150,12 @@ impl FillCache {
         element: &Element,
         ms: u32,
         edge: u32,
+        ink: bool,
     ) -> Result<Option<ImageAsset>, String> {
         let Some(appearance) = &element.appearance else {
             return Ok(None);
         };
-        if !Appearance::accepts(element)
+        if !Appearance::can_paint(element)
             && !(element.kind == ElementKind::Image
                 && element.bounds.size().is_positive()
                 && element.image.is_some())
@@ -156,7 +165,13 @@ impl FillCache {
         let key = Key {
             appearance: appearance.clone(),
             form: element.diagram.form,
-            size: element.bounds.size(),
+            ink: ink.then(|| super::ink::paths(element)),
+            size: if ink {
+                super::ink::bounds(element)
+            } else {
+                element.bounds
+            }
+            .size(),
             brush: SurfacePaint {
                 color: element.color,
                 label: element.label_ink(),
@@ -211,15 +226,55 @@ impl FillCache {
             points: &points,
             clip: None,
         };
-        let image = sampler
-            .paint(region, key.brush, key.seed.as_ref())
-            .map(|rgba| ImageAsset {
-                width: width as u32,
-                height: height as u32,
-                rgba: Arc::new(rgba.into_iter().flatten().collect()),
-                encoded: Arc::default(),
-            });
-        let bytes = image
+        let samples = if let Some(paths) = &key.ink {
+            let alpha = super::ink::mask(
+                paths,
+                dims,
+                key.size,
+                element.stroke_width,
+                appearance.halo.unwrap_or(0.),
+            );
+            let mask = alpha.iter().map(|&a| a > 0).collect::<Vec<_>>();
+            let mut ink = vec![rgba(element.stroke_color); alpha.len()];
+            for (p, &a) in ink.iter_mut().zip(&alpha) {
+                p[3] = a;
+            }
+            sampler
+                .stack(
+                    &appearance.line_layers,
+                    &points,
+                    &mask,
+                    key.size,
+                    element.stroke_color,
+                    &mut ink,
+                )
+                .map(|()| {
+                    // Apply stroke opacity once, after compositing all passes.
+                    let opacity = if element.stroke_width > 0. {
+                        (element.stroke_color >> 24) as u16
+                    } else {
+                        255
+                    };
+                    for (p, a) in ink.iter_mut().zip(alpha) {
+                        p[3] = ((u16::from(p[3].min(a)) * opacity + 127) / 255) as u8;
+                    }
+                    ink
+                })
+        } else {
+            sampler.paint(region, key.brush, key.seed.as_ref())
+        };
+        let image = samples.map(|rgba| ImageAsset {
+            width: width as u32,
+            height: height as u32,
+            rgba: Arc::new(rgba.into_iter().flatten().collect()),
+            encoded: Arc::default(),
+        });
+        let bytes = key.ink.as_ref().map_or(0, |paths| {
+            paths
+                .iter()
+                .map(|path| std::mem::size_of_val(path.as_slice()))
+                .sum::<usize>()
+        }) + image
             .as_ref()
             .map_or_else(String::len, |asset| asset.rgba.len())
             + key
@@ -285,10 +340,71 @@ impl FillCache {
         edge: u32,
         visible: impl Fn(&Element) -> bool,
     ) -> (Cow<'a, [Element]>, Vec<String>) {
+        self.display_with_ink_clock(elements, ms, ms, edge, visible)
+    }
+
+    /// The canvas can animate effects independently of a paused document.
+    pub fn display_with_ink_clock<'a>(
+        &mut self,
+        elements: &'a [Element],
+        ms: u32,
+        ink_ms: u32,
+        edge: u32,
+        visible: impl Fn(&Element) -> bool,
+    ) -> (Cow<'a, [Element]>, Vec<String>) {
         self.generation = self.generation.saturating_add(1);
         let mut output = None;
         let mut errors = Vec::new();
         for (index, element) in elements.iter().enumerate() {
+            let effect_ms = if element
+                .appearance
+                .as_ref()
+                .is_some_and(|a| a.animates_ink())
+            {
+                ink_ms
+            } else {
+                ms
+            };
+            // Emit the effect beside its owner, never as a global overlay.
+            let mut base;
+            let element = if element.paints_on_canvas()
+                && element.appearance.as_ref().is_some_and(|a| {
+                    (element.is_ink_path() || a.halo.is_some()) && a.samples_line(effect_ms)
+                }) {
+                let mut effect = Element::new(
+                    element.id,
+                    ElementKind::Image,
+                    super::ink::bounds(element),
+                    0,
+                );
+                effect.rotation = element.rotation;
+                effect.diagram.flip_x = element.diagram.flip_x;
+                effect.diagram.flip_y = element.diagram.flip_y;
+                if visible(&effect) {
+                    let display = output.get_or_insert_with(|| elements[..index].to_vec());
+                    match self.sample_image(element, effect_ms, edge, true) {
+                        Ok(Some(asset)) => {
+                            effect.image = Some(asset);
+                            display.push(effect);
+                        }
+                        Ok(None) => {
+                            errors.push(format!("Missing effect for {}", element.reference()))
+                        }
+                        Err(error) => errors.push(error),
+                    }
+                    if element.is_ink_path() && element.text.is_empty() {
+                        continue;
+                    }
+                }
+                base = element.clone();
+                base.stroke_width = 0.;
+                if let Some(a) = &mut base.appearance {
+                    Arc::make_mut(a).line_layers.clear();
+                }
+                &base
+            } else {
+                element
+            };
             let wants_fill = element.appearance.as_deref().is_some_and(|appearance| {
                 appearance.needs_sampling(ms)
                     || (appearance.contours.is_some()
@@ -305,7 +421,7 @@ impl FillCache {
             }
             let output = output.get_or_insert_with(|| elements[..index].to_vec());
             if wants_fill {
-                match self.sample_image(element, ms, edge) {
+                match self.sample_image(element, ms, edge, false) {
                     Ok(Some(image)) => {
                         let mut fill = Element::new(
                             element.id,
@@ -800,6 +916,7 @@ mod tests {
         result.appearance = Some(Arc::new(Appearance {
             contours: None,
             line_layers: vec![],
+            halo: None,
             compound: Some(Box::new(Compound {
                 operation: BooleanOp::Subtract,
                 operands: [

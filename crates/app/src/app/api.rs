@@ -165,6 +165,7 @@ pub enum BoardCommand {
         line: bool,
         source: Option<String>,
         gradient: Option<e6_editor::animation::gradient::Gradient>,
+        effect: Option<String>,
     },
     /// Convert a gradient layer into editable shader source without changing its pixels. Use work_area for zero-based operand and index.
     ConvertToShader {
@@ -253,6 +254,8 @@ pub enum BoardCommand {
     PasteAt { at: Point },
     /// Click once with a tool at a world point, using the current drawing settings.
     Place { tool: Tool, at: Point },
+    /// Subtract a round brush along a world-space path in one edit.
+    Erase { points: Vec<Point>, width: f32 },
     /// Obtain the edit or viewer URL of an attached browser room. Treat links as secrets.
     RoomLink { view: bool },
     /// Obtain a browser invitation URL for the viewer, editor or admin role.
@@ -309,6 +312,7 @@ pub enum BoardCommand {
         fill: Option<u32>,
         stroke: Option<PenSettings>,
         pattern: Option<Pattern>,
+        stroke_curve: Option<e6_scene::StrokeCurve>,
         route: Option<Route>,
         tips: Option<[Tip; 2]>,
         font_size: Option<f32>,
@@ -390,6 +394,20 @@ pub(super) fn check_bounds(bounds: Aabb) -> Result<(), String> {
     }
     Ok(())
 }
+fn check_curve(
+    curve: e6_scene::StrokeCurve,
+    kind: ElementKind,
+    count: usize,
+) -> Result<(), String> {
+    use e6_scene::StrokeCurve;
+    match curve {
+        StrokeCurve::Polyline => Ok(()),
+        StrokeCurve::Smooth if kind == ElementKind::Stroke && count >= 2 => Ok(()),
+        StrokeCurve::Bezier if kind == ElementKind::Stroke && count == 4 => Ok(()),
+        _ => Err("Use a freehand stroke or four cubic Bézier points".into()),
+    }
+}
+
 fn check_pen(p: PenSettings) -> Result<(), String> {
     if !(0.0..=1024.).contains(&p.width) {
         return Err("Invalid pen width".into());
@@ -758,7 +776,7 @@ impl BoardApi {
             }
             GetAppearance { id } => {
                 let shape = self.element(id.resolve(self)?)?;
-                if !e6_scene::appearance::Appearance::accepts(&shape) {
+                if !e6_scene::appearance::Appearance::can_paint(&shape) {
                     return Err("Choose a shape with a fill".into());
                 }
                 return Ok(json!({
@@ -819,6 +837,7 @@ impl BoardApi {
                 line,
                 source,
                 gradient,
+                effect,
             } => {
                 return self.create_shader(
                     id.map(|i| i.resolve(self)).transpose()?,
@@ -826,6 +845,7 @@ impl BoardApi {
                     line,
                     source,
                     gradient,
+                    effect,
                 );
             }
             ConvertToShader {
@@ -1077,10 +1097,16 @@ impl BoardApi {
                     Point::new(at.x - center.x, at.y - center.y),
                 );
             }
+            Erase { points, width } => self.erase_ink(&points, width)?,
             Place { tool, at } => {
                 if matches!(
                     tool,
-                    Tool::Select | Tool::Pan | Tool::Image | Tool::Pen | Tool::Eraser
+                    Tool::Select
+                        | Tool::Pan
+                        | Tool::Image
+                        | Tool::Pen
+                        | Tool::Bezier
+                        | Tool::Eraser
                 ) {
                     return Err("Expected a click-to-place tool".into());
                 }
@@ -1164,6 +1190,7 @@ impl BoardApi {
                     H::Diagram(style) => {
                         for id in self.selection.iter() {
                             let e = self.editable(id)?;
+                            check_curve(style.stroke_curve, e.kind, e.points.len())?;
                             if e.is_compound() && style.form != e.diagram.form {
                                 return Err("Edit the operand forms in Shape fill".into());
                             }
@@ -1252,7 +1279,11 @@ impl BoardApi {
                     fill: self.chrome.drawing.fill,
                     sticky: self.chrome.note_color(),
                     pen_color: self.chrome.drawing.pen.color,
-                    pen_width: self.chrome.drawing.pen.width,
+                    pen_width: if tool == Tool::Eraser {
+                        self.chrome.drawing.eraser_width
+                    } else {
+                        self.chrome.drawing.pen.width
+                    },
                     shift,
                     free,
                     centered,
@@ -1325,6 +1356,7 @@ impl BoardApi {
                 fill,
                 stroke,
                 pattern,
+                stroke_curve,
                 route,
                 tips,
                 font_size,
@@ -1358,6 +1390,10 @@ impl BoardApi {
                 }
                 if font_size.is_some_and(|s| !(1.0..=1024.).contains(&s)) {
                     return Err("Invalid font size".into());
+                }
+                if let Some(curve) = stroke_curve {
+                    check_curve(curve, e.kind, e.points.len())?;
+                    style.stroke_curve = curve;
                 }
                 if let Some(value) = pattern {
                     style.pattern = value;
@@ -1532,6 +1568,7 @@ impl BoardApi {
                 }
                 spec.text = text.unwrap_or_default();
                 spec.points = points.unwrap_or_default();
+                check_curve(spec.diagram.stroke_curve, kind, spec.points.len())?;
                 for &p in &spec.points {
                     check_point(p)?;
                 }

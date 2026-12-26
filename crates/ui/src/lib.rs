@@ -1,4 +1,5 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! Pen controls offer cubic and smooth paths. The stroke editor previews layered alpha effects.
 //! Web and preview contours bevel acute joins after projection.
 //! Canvas tabs track scene identity across edits. Console tabs own separate transcripts.
 //! The read-only Actions log has its own window, separate from all REPL tabs.
@@ -45,7 +46,7 @@ mod scenes;
 mod tabs;
 pub use tabs::{Change as TabChange, MotionDraft, Tabs};
 mod workspace;
-pub use workspace::{Page as WorkspacePage, WindowName, WindowState, WorkspaceAction};
+pub use workspace::{Page as WorkspacePage, ShapeSource, WindowName, WindowState, WorkspaceAction};
 mod work;
 pub use work::WorkAction;
 mod timeline;

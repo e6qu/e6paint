@@ -1259,7 +1259,7 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
                 });
             }
             pattern_options(ui, &mut diagram.pattern);
-            if shape
+            if (shape || e.is_ink_path())
                 && ui
                     .add_enabled(pen.width > 0., egui::Button::new("Gradients & shaders…"))
                     .on_disabled_hover_text("Choose a line width first")
@@ -1272,6 +1272,43 @@ pub fn toolbar(ui: &mut Ui, e: &Element, cmd: &mut HudCommand, compact: bool) {
                 *cmd = HudCommand::Outline(PenSettings { width: 0., ..pen });
             }
         });
+    }
+    if (shape || e.is_ink_path())
+        && glyph(
+            ui,
+            Icon::Effects,
+            "Stroke shaders · Fire writing, glow and more",
+            false,
+            32.,
+        )
+        .clicked()
+    {
+        *cmd = HudCommand::EditLinePaint(e.id);
+    }
+    if e.kind == ElementKind::Stroke
+        && e.points.len() > 2
+        && diagram.stroke_curve != e6_scene::StrokeCurve::Bezier
+    {
+        let smooth = diagram.stroke_curve == e6_scene::StrokeCurve::Smooth;
+        if glyph(
+            ui,
+            Icon::Smooth,
+            if smooth {
+                "Restore hand-drawn path"
+            } else {
+                "Snap path to smooth Bézier curves"
+            },
+            smooth,
+            32.,
+        )
+        .clicked()
+        {
+            diagram.stroke_curve = if smooth {
+                e6_scene::StrokeCurve::Polyline
+            } else {
+                e6_scene::StrokeCurve::Smooth
+            };
+        }
     }
     if e.is_line() {
         let line = glyph(

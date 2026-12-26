@@ -70,10 +70,26 @@ impl BoardApi {
         line: bool,
         source: Option<String>,
         gradient: Option<Gradient>,
+        effect: Option<String>,
     ) -> Result<Value, String> {
         if self.present.is_some() {
             return Err("Exit playback before creating a shader".into());
         }
+        let preset = effect
+            .as_ref()
+            .map(|key| {
+                e6_editor::animation::ink::PRESETS
+                    .iter()
+                    .find(|p| p.id == key)
+                    .ok_or("Unknown ink effect")
+            })
+            .transpose()?;
+        if preset.is_some() && (source.is_some() || gradient.is_some()) {
+            return Err("Use either an effect preset or custom source".into());
+        }
+        let source = source.or_else(|| preset.map(|p| p.source.to_owned()));
+        let name = name.or_else(|| preset.map(|p| p.name.to_owned()));
+        let line = line || preset.is_some();
         let source = match (source, gradient) {
             (Some(_), Some(_)) => return Err("Provide either source or gradient".into()),
             (Some(code), None) => code,
@@ -82,10 +98,10 @@ impl BoardApi {
         };
         let mut shape = if let Some(id) = id {
             let e = self.editable(id)?;
-            if !Appearance::accepts(&e) {
-                return Err("Choose a rectangle or ellipse".into());
+            if !Appearance::can_paint(&e) {
+                return Err("Choose a shape or path".into());
             }
-            if line && e.stroke_width == 0. {
+            if line && preset.is_none() && e.stroke_width == 0. {
                 return Err("Set a nonzero line width first".into());
             }
             e
@@ -98,6 +114,10 @@ impl BoardApi {
                 .outlined(0xff5346d7, if line { 18. } else { 0. })
         };
         let mut appearance = shape.appearance.as_deref().cloned().unwrap_or_default();
+        let line = line || shape.is_ink_path();
+        if let Some(p) = preset {
+            appearance.halo = Some(p.radius);
+        }
         let layers = if line {
             &mut appearance.line_layers
         } else {
@@ -232,6 +252,7 @@ impl BoardApi {
                     line: false,
                     source: None,
                     gradient: None,
+                    effect: None,
                 })?;
                 let id = self.edit_presentation(target, PresentationEditor::Fill, None)?;
                 self.select_paint(id, false, vec![], index)?;

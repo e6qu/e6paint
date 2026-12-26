@@ -287,7 +287,10 @@ pub enum Command {
         name: String,
         stroke: Option<(u32, f32)>,
     },
-    Remove(ElementId),
+    Erase {
+        points: Vec<Point>,
+        width: f32,
+    },
     Select(Vec<ElementId>),
     ToggleSelect(ElementId),
     ClearSelection,
@@ -326,10 +329,11 @@ pub fn step(
     }
     match state.tool {
         Tool::Select => select_step(state, elements, selection, view, event),
-        Tool::Pen => pen_step(state, view, event),
+        Tool::Pen | Tool::Eraser => pen_step(state, view, event),
+        Tool::Bezier => bezier_step(state, view, event),
         Tool::Rect | Tool::Ellipse => shape_step(state, view, event),
         Tool::Connector | Tool::Line => crate::connection::step(state, elements, view, event),
-        Tool::Eraser => erase_step(state, elements, view, event),
+
         Tool::Text | Tool::Sticky | Tool::Frame | Tool::Comment => {
             place_step(state, elements, view, event)
         }
@@ -416,28 +420,53 @@ pub fn topmost_at_zoom(elements: &[Element], world: Point, zoom: f32) -> Option<
     hit.or(frame)
 }
 
-fn erase_step(
-    state: &mut GestureState,
-    elements: &[Element],
-    view: View,
-    event: PointerEvent,
-) -> Vec<Command> {
-    let at = match event {
-        PointerEvent::Press { at } | PointerEvent::Move { at } => at,
-        PointerEvent::Release { at } => {
-            if state.press.take().is_some() {
-                return vec![Command::Commit];
+fn bezier_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<Command> {
+    match event {
+        PointerEvent::Press { at } => {
+            state.press = Some(at);
+            if let Some(Draft::Pen { points, .. }) = &mut state.draft {
+                points.truncate(2);
+                points.extend([at, at]);
+            } else {
+                state.draft = Some(Draft::Pen {
+                    points: vec![at, at],
+                    last: at,
+                });
             }
-            return topmost_at_zoom(elements, at, view.zoom)
-                .filter(|e| e.kind != ElementKind::Frame)
-                .map_or_else(Vec::new, |e| vec![Command::Remove(e.id), Command::Commit]);
         }
-        PointerEvent::DoubleClick { .. } => return Vec::new(),
-    };
-    state.press = Some(at);
-    topmost_at_zoom(elements, at, view.zoom)
-        .filter(|e| e.kind != ElementKind::Frame)
-        .map_or_else(Vec::new, |e| vec![Command::Remove(e.id)])
+        PointerEvent::Move { at } | PointerEvent::Release { at } if state.press.is_some() => {
+            let release = matches!(event, PointerEvent::Release { .. });
+            if release {
+                state.press = None;
+            }
+            if let Some(Draft::Pen { points, .. }) = &mut state.draft {
+                match points.as_mut_slice() {
+                    [_, handle] => *handle = at,
+                    [_, _, handle, _] => {
+                        *handle = at;
+                        if release && let Some(bounds) = Aabb::from_points(points) {
+                            let points = std::mem::take(points);
+                            state.draft = None;
+                            if bounds.size().width > 0. || bounds.size().height > 0. {
+                                return vec![
+                                    Command::InsertStroke {
+                                        bounds,
+                                        points,
+                                        color: view.pen_color,
+                                        width: view.pen_width,
+                                    },
+                                    Command::Commit,
+                                ];
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    Vec::new()
 }
 
 /// Move nested slides with their parent, keeping each slide's own attachment tags.
@@ -1027,18 +1056,31 @@ fn pen_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec<Co
                     *last = at;
                 }
             }
-            if matches!(event, PointerEvent::Release { .. })
-                && let Some(Draft::Pen { points, .. }) = state.draft.take()
-                && points.len() >= 2
-                && let Some(bounds) = Aabb::from_points(&points)
-            {
-                commands.push(Command::InsertStroke {
-                    bounds,
-                    points,
-                    color: view.pen_color,
-                    width: view.pen_width,
-                });
-                commands.push(Command::Commit);
+            if matches!(event, PointerEvent::Release { .. }) {
+                let mut points = match state.draft.take() {
+                    Some(Draft::Pen { points, .. }) => points,
+                    _ if state.tool == Tool::Eraser => vec![at],
+                    _ => return commands,
+                };
+                if points.last() != Some(&at) {
+                    points.push(at);
+                }
+                if state.tool == Tool::Eraser {
+                    commands.push(Command::Erase {
+                        points,
+                        width: view.pen_width,
+                    });
+                } else if points.len() >= 2
+                    && let Some(bounds) = Aabb::from_points(&points)
+                {
+                    commands.push(Command::InsertStroke {
+                        bounds,
+                        points,
+                        color: view.pen_color,
+                        width: view.pen_width,
+                    });
+                    commands.push(Command::Commit);
+                }
             }
         }
         PointerEvent::DoubleClick { .. } => {}
@@ -1953,14 +1995,11 @@ mod tests {
         assert!(topmost_at_zoom(std::slice::from_ref(&line), at(10., 14.), 4.).is_none());
         let mut h = Harness::new(Tool::Eraser, vec![line]);
         h.feed(release(50., 50.));
-        assert_eq!(
-            h.commands,
-            [Command::Remove(ElementId::from_raw(1)), Command::Commit]
+        assert!(
+            matches!(h.commands.as_slice(), [Command::Erase {points,..}] if points == &[at(50.,50.)])
         );
         h.elements[0].locked = true;
-        h.commands.clear();
-        h.feed(release(50., 50.));
-        assert!(h.commands.is_empty());
+        assert!(topmost_at_zoom(&h.elements, at(50., 50.), 1.).is_none());
         Ok(())
     }
 

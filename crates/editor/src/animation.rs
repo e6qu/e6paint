@@ -4,6 +4,7 @@ use crate::catalog::planets::Instrument;
 use e6_scene::{Aabb, Easing, Element, ElementId, ElementKind, Point};
 mod fill;
 pub mod gradient;
+pub mod ink;
 pub mod mandelbrot;
 mod parameters;
 mod script;

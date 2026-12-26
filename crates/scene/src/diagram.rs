@@ -194,6 +194,9 @@ pub struct Diagram {
     /// Reflect local paint before applying the world-space rotation.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub flip_x: bool,
+    /// Freehand smoothing retains its samples. An explicit cubic stores two control points.
+    #[serde(skip_serializing_if = "StrokeCurve::is_polyline")]
+    pub stroke_curve: StrokeCurve,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub flip_y: bool,
     /// Local fractions of width and height, measured from the unrotated top left.
@@ -308,6 +311,67 @@ pub enum LabelPosition {
     End,
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StrokeCurve {
+    #[default]
+    Polyline,
+    Smooth,
+    Bezier,
+}
+
+impl StrokeCurve {
+    fn is_polyline(&self) -> bool {
+        *self == Self::Polyline
+    }
+
+    /// Interpolate freehand samples with cubic segments whose shared tangents
+    /// agree at every interior knot. Keep the unmodified samples for toggling.
+    pub fn path<'a>(self, samples: &'a [Point]) -> Cow<'a, [Point]> {
+        match (self, samples) {
+            (Self::Bezier, &[start, a, b, end]) => {
+                let mut out = vec![start];
+                cubic(&mut out, start, a, b, end, 64);
+                Cow::Owned(out)
+            }
+            (Self::Smooth, [_, _, _, ..]) => {
+                let mut out = vec![samples[0]];
+                let control = |a: Point, b: Point, c: Point| {
+                    Point::new(a.x + (b.x - c.x) / 6., a.y + (b.y - c.y) / 6.)
+                };
+                for (i, pair) in samples.windows(2).enumerate() {
+                    let (a, b) = (pair[0], pair[1]);
+                    let before = samples[i.saturating_sub(1)];
+                    let after = samples[(i + 2).min(samples.len() - 1)];
+                    cubic(
+                        &mut out,
+                        a,
+                        control(a, b, before),
+                        control(b, a, after),
+                        b,
+                        8,
+                    );
+                }
+                Cow::Owned(out)
+            }
+            _ => Cow::Borrowed(samples),
+        }
+    }
+}
+
+fn cubic(out: &mut Vec<Point>, a: Point, p: Point, q: Point, b: Point, steps: usize) {
+    for i in 1..=steps {
+        let t = i as f32 / steps as f32;
+        let u = 1. - t;
+        let interp =
+            |a, p, q, b| u * u * u * a + 3. * u * u * t * p + 3. * u * t * t * q + t * t * t * b;
+        out.push(Point::new(
+            interp(a.x, p.x, q.x, b.x),
+            interp(a.y, p.y, q.y, b.y),
+        ));
+    }
+}
+
 impl Diagram {
     pub fn for_kind(kind: ElementKind) -> Self {
         let mut style = Self::default();
@@ -353,18 +417,9 @@ impl Diagram {
             }
             return Cow::Owned(vec![*a, p, q, *b]);
         }
-        Cow::Owned(
-            (0..=32)
-                .map(|i| {
-                    let t = i as f32 / 32.;
-                    let u = 1. - t;
-                    let cubic = |a, p, q, b| {
-                        u * u * u * a + 3. * u * u * t * p + 3. * u * t * t * q + t * t * t * b
-                    };
-                    Point::new(cubic(a.x, p.x, q.x, b.x), cubic(a.y, p.y, q.y, b.y))
-                })
-                .collect(),
-        )
+        let mut path = vec![*a];
+        cubic(&mut path, *a, p, q, *b, 32);
+        Cow::Owned(path)
     }
 }
 
@@ -449,7 +504,11 @@ impl Element {
         self.is_node() || self.is_line() || self.kind == ElementKind::Frame
     }
     pub fn path(&self) -> Cow<'_, [Point]> {
-        self.diagram.path(&self.points)
+        if self.kind == ElementKind::Stroke && self.diagram.stroke_curve != StrokeCurve::Polyline {
+            self.diagram.stroke_curve.path(&self.points)
+        } else {
+            self.diagram.path(&self.points)
+        }
     }
     pub fn port(&self, side: Side) -> Point {
         let d = side.direction();

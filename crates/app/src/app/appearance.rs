@@ -137,12 +137,14 @@ impl BoardApi {
             return Err("Open the shape on the board to save its fill".into());
         }
         let element = self.editable(id)?;
-        if !Appearance::accepts(&element) {
-            return Err("Choose a rectangle or ellipse to edit its fill".into());
+        if !Appearance::can_paint(&element) {
+            return Err("Choose a shape or path to edit its paint".into());
         }
         e6_editor::animation::check_fill(&appearance)?;
         let bounds = appearance.fit_bounds(element.bounds, element.rotation);
-        api::check_bounds(bounds)?;
+        if !element.is_ink_path() {
+            api::check_bounds(bounds)?;
+        }
         appearance.check()?;
         let appearance = if appearance.is_empty() {
             None
@@ -157,6 +159,76 @@ impl BoardApi {
             self.doc
                 .set_appearance(id, appearance, bounds)
                 .map_err(api::error)?;
+            self.doc.commit();
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn erase_ink(&mut self, points: &[Point], width: f32) -> Result<(), String> {
+        for p in points {
+            api::check_point(*p)?;
+        }
+        let brush = contours::Brush::new(points, width)?;
+        let mut changes = Vec::new();
+        self.doc.with_elements(|es| -> Result<(), String> {
+            for e in es {
+                if e.locked || !e.visible_on_canvas() || !brush.near(e) || e.project.is_some() {
+                    continue;
+                }
+                let line = matches!(e.kind, ElementKind::Stroke | ElementKind::Connector);
+                let shape = Appearance::accepts(e);
+                if line && (e.stroke_width <= 0. || e.diagram.anchors.iter().any(Option::is_some)) {
+                    continue;
+                }
+                if !shape
+                    && !line
+                    && !matches!(
+                        e.kind,
+                        ElementKind::Sector | ElementKind::Sticky | ElementKind::Comment
+                    )
+                {
+                    continue;
+                }
+                let outline = line
+                    || (shape
+                        && e.color >> 24 == 0
+                        && e.stroke_width > 0.
+                        && e.appearance
+                            .as_ref()
+                            .is_none_or(|a| a.layers.is_empty() && a.compound.is_none()));
+                let ink = if line { None } else { Some(coverage(e)?) };
+                let Some((bounds, parts)) = brush.cut(e, ink, outline) else {
+                    continue;
+                };
+                let mut spec = flat_shape(e, bounds, parts);
+                spec.rotation = e.rotation;
+                spec.diagram = e.diagram;
+                if shape {
+                    spec.kind = e.kind;
+                }
+                if outline {
+                    spec.color = e.stroke_color;
+                    spec.stroke_width = 0.;
+                    spec.diagram.stroke_curve = Default::default();
+                    spec.diagram.fill_style = Default::default();
+                    if let Some(paint) = spec.appearance.as_mut() {
+                        let p = Arc::make_mut(paint);
+                        if p.halo.is_none() {
+                            p.layers = std::mem::take(&mut p.line_layers);
+                        }
+                    }
+                }
+                changes.push((e.id, spec));
+            }
+            Ok(())
+        })?;
+        if !changes.is_empty() {
+            self.doc.apply_cutouts(&changes).map_err(api::error)?;
+            // A later move must keep the original path before its eraser command.
+            for (id, _) in &changes {
+                self.chrome.workspace.finish_shape(*id);
+            }
             self.doc.commit();
             self.dirty = true;
         }
@@ -372,7 +444,7 @@ impl BoardApi {
             return Err("Choose a visible shape on the active slide".into());
         }
         let shape = self.element(id)?;
-        if !Appearance::accepts(&shape) {
+        if !Appearance::can_paint(&shape) {
             return Err("Choose a shape with a fill".into());
         }
         Ok(shape)
@@ -384,7 +456,7 @@ impl BoardApi {
         } else {
             self.editable(id)?
         };
-        if !Appearance::accepts(&shape) {
+        if !Appearance::can_paint(&shape) {
             return Err("Choose a visible shape to edit its fill".into());
         }
         if self.present.is_some() {
@@ -398,6 +470,9 @@ impl BoardApi {
         }
         let saved = shape.appearance.as_deref().cloned().unwrap_or_default();
         let mut editor = e6_ui::FillEditor::new(id, saved, shape.stroke_width);
+        if shape.is_ink_path() {
+            editor.path_mode();
+        }
         if let Some(rehearsal) = self.preview_fills.get(&id) {
             editor.draft.clone_from(rehearsal);
         }
@@ -478,9 +553,17 @@ impl BoardApi {
     ) -> (Cow<'a, [Element]>, Vec<String>) {
         let ms = self.animation.as_ref().map_or(0, |a| a.ms);
         let view = self.camera.viewport_aabb(size);
+        let ink_ms = if self.animation.is_none()
+            && !self.chrome.reduced_motion
+            && !self.chrome.system_reduced_motion
+        {
+            (self.effect_epoch.elapsed().as_millis() % 10000) as u32
+        } else {
+            ms
+        };
         self.fills
             .borrow_mut()
-            .display_where(elements, ms, 384, |element| {
+            .display_with_ink_clock(elements, ms, ink_ms, 384, |element| {
                 e6_render::bounds_intersect_view(element, view, self.shear)
             })
     }
@@ -562,7 +645,9 @@ impl BoardApi {
         let mut element = shape.clone();
         let mut fitted = draft.clone();
         element.bounds = fitted.fit_bounds(shape.bounds, shape.rotation);
-        api::check_bounds(element.bounds)?;
+        if !element.is_ink_path() {
+            api::check_bounds(element.bounds)?;
+        }
         fitted.check()?;
         element.appearance = Some(std::sync::Arc::new(fitted));
         Ok(element)

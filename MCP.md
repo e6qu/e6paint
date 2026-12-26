@@ -117,6 +117,11 @@ Use `board_toolbar` after `board_select` for `{"command":{"MergeShapes":"union"}
 `{"command":"SplitShapes"}`, `{"command":{"FillAlpha":128}}` or
 `{"command":{"LineAlpha":255}}`. The CLI uses the same names without the `board_` prefix.
 
+Use `board_style` with `{"id":1,"stroke_curve":"Smooth"}` on freehand ink.
+Append a translucent effect with `board_create_shader` and
+`{"id":1,"effect":"glow"}`. Use `board_erase` for a swept vector cut.
+See [curves and effects](API.md#curves-erasing-and-stroke-effects) for parameters.
+
 Start with `board_work_area` to list presentations, animation owners and
 individual shaders, including gradients. Use `board_create_presentation`,
 `board_create_animation` or `board_create_shader` with empty arguments for

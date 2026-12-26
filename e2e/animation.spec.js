@@ -1009,8 +1009,8 @@ test("convert a gradient from Fill style and save its editable shader", async ({
   const { id } = await send(page, { op: "create_shader", name: "Horizon", gradient });
   const layer = async () => (await send(page, { op: "work_area" })).shaders[0];
   await expect.poll(layer).toMatchObject({ id, gradient });
-  await click(page, 438, 90); // Fill style
-  await click(page, 508, 270); // Gradients & shaders
+  await click(page, 421, 90); // Fill style
+  await click(page, 491, 270); // Gradients & shaders
   await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
   await click(page, 330, 656); // Convert to shader
   await click(page, 290, 658); // Save fill

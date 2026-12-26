@@ -27,6 +27,7 @@ pub struct FillEditor {
     operand: Vec<usize>,
     layer: usize,
     line: bool,
+    path: bool,
     line_width: f32,
     preview_ms: u32,
     cache: FillCache,
@@ -49,6 +50,7 @@ impl FillEditor {
             operand: Vec::new(),
             layer: 0,
             line: false,
+            path: false,
             line_width,
             preview_ms: 0,
             cache: FillCache::default(),
@@ -84,6 +86,11 @@ impl FillEditor {
         Ok(())
     }
 
+    pub fn path_mode(&mut self) {
+        self.path = true;
+        self.line = true;
+    }
+
     pub fn line_tab(&mut self) {
         self.line = true;
     }
@@ -111,7 +118,9 @@ impl FillEditor {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 ui.horizontal(|ui| {
-                    ui.heading(if rehearsal {
+                    ui.heading(if self.line {
+                        "Stroke effects"
+                    } else if rehearsal {
                         "Fill shaders"
                     } else {
                         "Shape fill"
@@ -151,7 +160,13 @@ impl FillEditor {
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
                     action.apply = ui
-                        .button(if rehearsal { "Run code" } else { "Save fill" })
+                        .button(if rehearsal {
+                            "Run code"
+                        } else if self.line {
+                            "Save effects"
+                        } else {
+                            "Save fill"
+                        })
                         .clicked();
                     if rehearsal && can_author {
                         action.edit_on_board = ui.button("Edit saved fill").clicked();
@@ -222,13 +237,64 @@ impl FillEditor {
         }
         ui.horizontal(|ui| {
             let previous = self.line;
-            ui.selectable_value(&mut self.line, false, "Fill");
+            if !self.path {
+                ui.selectable_value(&mut self.line, false, "Fill");
+            }
             ui.selectable_value(&mut self.line, true, "Line");
             if self.line != previous {
                 self.layer = 0;
             }
         });
-        if self.line && line_width == 0. {
+        if self.line && self.operand.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for p in e6_editor::animation::ink::PRESETS {
+                    use crate::icons::Icon;
+                    let icon = match p.id {
+                        "fire" => Icon::Flame,
+                        "glow" => Icon::Glow,
+                        "neon" => Icon::Pulse,
+                        "electric" => Icon::Bolt,
+                        _ => Icon::Effects,
+                    };
+                    if super::chrome::glyph(ui, icon, p.name, false, 34.).clicked() {
+                        self.layer = appearance.line_layers.len();
+                        appearance.halo = Some(p.radius);
+                        appearance.line_layers.push(ShaderLayer {
+                            name: p.name.into(),
+                            source: p.source.into(),
+                            blend: if self.layer == 0 {
+                                Blend::Replace
+                            } else {
+                                Blend::Over
+                            },
+                            opacity: 1.,
+                            enabled: true,
+                            start_ms: 0,
+                            end_ms: 10000,
+                        });
+                        self.error = None;
+                    }
+                }
+            });
+            if !appearance.line_layers.is_empty() {
+                ui.horizontal(|ui| {
+                    let mut r = appearance.halo.unwrap_or(0.);
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut r)
+                                .prefix("Reach ")
+                                .suffix(" px")
+                                .range(0.0..=512.0),
+                        )
+                        .changed()
+                    {
+                        appearance.halo = (r > 0.).then_some(r);
+                    }
+                    ui.weak("input.a fades from the stroke to its edge");
+                });
+            }
+        }
+        if self.line && line_width == 0. && appearance.halo.is_none() {
             ui.label(if self.operand.is_empty() {
                 "Set a width in Line style to see line paint."
             } else {
@@ -457,7 +523,10 @@ impl FillEditor {
         };
         match self.cache.layers(std::slice::from_ref(&element), time, 192) {
             Ok(layers) => {
-                let Some(preview_bounds) = e6_scene::Aabb::from_points(&element.rotated_corners())
+                let Some(preview_bounds) = layers
+                    .iter()
+                    .filter_map(|e| e6_scene::Aabb::from_points(&e.rotated_corners()))
+                    .reduce(e6_scene::Aabb::union)
                 else {
                     ui.colored_label(
                         ui.visuals().error_fg_color,
