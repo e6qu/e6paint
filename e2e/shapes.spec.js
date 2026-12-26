@@ -326,13 +326,13 @@ test("Split disconnected pieces keeps the merged object selected on undo", async
   await send(page, { op: "toolbar", command: { MergeShapes: "union" } });
   const merged = (await read(page)).elements[0];
   expect(merged.appearance.contours).toHaveLength(3);
-  await expect.poll(() => pixel(page, 403, 91)).toEqual([133, 201, 246, 255]);
+  await expect.poll(() => pixel(page, 386, 91)).toEqual([133, 201, 246, 255]);
   await page.mouse.click(540, 620, { delay: 50 });
   await expect.poll(async () => (await read(page)).selection).toEqual([]);
   await page.mouse.click(1050, 360, { delay: 50 });
   await expect.poll(async () => (await read(page)).selection).toEqual([merged.id]);
-  await expect.poll(() => pixel(page, 403, 91)).toEqual([133, 201, 246, 255]);
-  await page.mouse.click(368, 91, { delay: 50 }); // Split disconnected pieces
+  await expect.poll(() => pixel(page, 386, 91)).toEqual([133, 201, 246, 255]);
+  await page.mouse.click(351, 91, { delay: 50 }); // Split disconnected pieces
   await expect.poll(async () => (await read(page)).selection.length).toBe(3);
   const parts = (await read(page)).elements;
   expect(parts.every(e => e.appearance.contours.length === 1)).toBe(true);
