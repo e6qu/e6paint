@@ -19,6 +19,14 @@ test.beforeEach(async ({ page }) => {
   await waitForFrame(page);
 });
 
+// egui times clicks on release. Let it see the first click for a frame
+// without adding CDP round trips and fixed sleeps to every press and release.
+async function doubleClickCanvas(page, x, y) {
+  await page.mouse.click(x, y);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  await page.mouse.click(x, y);
+}
+
 // Deliver both endpoints synchronously, with no animation frame for egui to
 // recognize a drag. A fast pointer can also skip all intermediate moves.
 async function quickDrag(page, x, y, endX, endY, modifiers = {}) {
@@ -140,7 +148,7 @@ test("exit repeat mode, size a blank note and edit on double-click", async ({ pa
   expect(note.bounds).toEqual({ min: { x: 520, y: 300 }, max: { x: 780, y: 500 } });
   expect(note.text).toBe("");
   expect(await read(page)).toMatchObject({ editing: null, tool: "Select", selection: [note.id] });
-  await page.mouse.dblclick(640, 380, { delay: 75 });
+  await doubleClickCanvas(page, 640, 380);
   await expect.poll(async () => (await read(page)).editing).toBe(note.id);
   await page.keyboard.type("Ship it");
   await page.keyboard.press("Enter");
@@ -152,7 +160,7 @@ test("exit repeat mode, size a blank note and edit on double-click", async ({ pa
 });
 
 test("place multiple blank notes without dismissing a text editor", async ({ page }) => {
-  await page.mouse.dblclick(320, 250, { delay: 75 });
+  await doubleClickCanvas(page, 320, 250);
   await expect.poll(async () => (await read(page)).elements.length).toBe(1);
   await page.keyboard.press("n");
   await expect.poll(async () => (await read(page)).tool).toBe("Sticky");
@@ -217,7 +225,7 @@ test("click a selected shape to rotate, then switch back to resize", async ({ pa
     bounds: { min: { x: 400, y: 300 }, max: { x: 600, y: 400 } } });
   await send(page, { op: "select", ids: [] });
   await waitForFrame(page);
-  await page.mouse.dblclick(500, 350, { delay: 50 });
+  await doubleClickCanvas(page, 500, 350);
   const id = (await read(page)).elements[0].id;
   await expect.poll(async () => (await read(page)).rotation_owner).toBe(id);
   await quickDrag(page, 600, 350, 500, 450);
