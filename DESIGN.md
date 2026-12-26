@@ -159,8 +159,11 @@ keeps its starting document revision. Applying it checks that revision and
 uses the existing board file validator and replacement path. Script and
 paint sources open their own editors. A separate bounded local action log
 observes successful outer commands, combines pointer samples at release
-and renders scene expressions. The log owns no interpreter and supplies
-no input or history to REPLs. Board reads expose only log metadata.
+and renders scene expressions. The UI only reflects input-driven frames.
+Only window drags and explicit layout commands record geometry changes.
+Inbox commands are handled independently of UI input. The log owns no
+interpreter and supplies no input or history to REPLs. Board reads
+expose only log metadata.
 
 REPL workspace commands share tab and window operations with the UI.
 The interpreter parses the entire submission before acting. Explicit

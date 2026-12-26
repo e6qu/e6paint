@@ -254,6 +254,7 @@ struct Renderer {
 pub struct BoardApi {
     recorder: macros::Recorder,
     code_gesture: macros::Gesture,
+    passive_frame: bool,
     console_vars: std::collections::BTreeMap<u64, macros::Scope>,
     places: tabs::Places,
     tutorial: Option<Box<tutorial::Course>>,
@@ -446,6 +447,7 @@ impl BoardApi {
         Self {
             recorder: Default::default(),
             code_gesture: Default::default(),
+            passive_frame: false,
             console_vars: Default::default(),
             places: Default::default(),
             tutorial: None,
@@ -4157,7 +4159,7 @@ impl BoardApi {
 
     fn apply_gesture_commands(&mut self, commands: Vec<gesture::Command>) {
         use e6_doc::GeometryEdit;
-        if !self.chrome.workspace.paused {
+        if self.logging_actions() {
             self.code_gesture.observe(&commands, &self.doc);
         }
         let mut edits = Vec::new();
@@ -5111,6 +5113,17 @@ fn resize_cursor(handle: resize::ResizeHandle) -> egui::CursorIcon {
 mod context;
 mod minimap;
 
+fn has_editor_input(input: &egui::InputState) -> bool {
+    use egui::Event;
+    input.translation_delta() != egui::Vec2::ZERO
+        || input.zoom_delta() != 1.
+        || input.events.iter().any(|event| match event {
+            Event::PointerMoved(_) | Event::MouseMoved(_) => input.pointer.any_down(),
+            Event::PointerGone | Event::WindowFocused(_) | Event::ModifiersChanged(_) => false,
+            _ => true,
+        })
+}
+
 impl eframe::App for E6App {
     #[cfg(target_arch = "wasm32")]
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
@@ -5137,7 +5150,10 @@ impl eframe::App for E6App {
             }
             self.api.chrome.system_reduced_motion = preferences::prefers_reduced_motion();
         }
+        // The inbox above contains explicit commands even on frames without UI input.
+        self.api.passive_frame = !ui.input(has_editor_input);
         self.api.board_ui(ui, &self.renderer);
+        self.api.passive_frame = false;
         #[cfg(target_arch = "wasm32")]
         self.api.update_room_leave_guard();
         if self.api.in_motion() || self.api.pending_capture.is_some() {
@@ -5710,7 +5726,8 @@ impl BoardApi {
         if popup_open {
             ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
-        self.reflect_workspace(windows, source_page);
+        let dragging = ui.ctx().dragged_id().is_some() || ui.ctx().drag_stopped_id().is_some();
+        self.reflect_workspace(windows, source_page, dragging);
         let draft = std::mem::replace(&mut self.chrome.controls, controls);
         if draft.panel != controls.panel {
             self.send(BoardCommand::Panel { tab: draft.panel });
@@ -5817,7 +5834,11 @@ impl BoardApi {
                 self.chrome.panel,
                 Some(DrawerTab::Scenes | DrawerTab::Presentations | DrawerTab::WorkArea)
             ) && viewport.rect.width() >= 700.;
-            if !tracking && !matches!(self.chrome.panel, Some(DrawerTab::Code | DrawerTab::Layers))
+            if !tracking
+                && !matches!(
+                    self.chrome.panel,
+                    None | Some(DrawerTab::Code | DrawerTab::Layers)
+                )
             {
                 self.send(BoardCommand::Panel { tab: None });
             }

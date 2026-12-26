@@ -168,7 +168,9 @@ approximations. They do not predict how a particular plant will grow.
 ### Actions log and workspace code
 
 Open **</>** next to the terminal on the bottom bar. The read-only
-**Actions log** follows local edits even when closed. The prompt marks
+**Actions log** follows local edits even when closed. Idle redraws and
+automatic adjustments to the viewport leave the log unchanged. Dragging
+a window records its position and size. The prompt marks
 are visual. Copying a line gives you just the executable code.
 
 1. Draw a rectangle and drag it. Look for a shape call and one move.

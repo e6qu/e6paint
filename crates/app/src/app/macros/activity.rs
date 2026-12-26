@@ -175,17 +175,26 @@ fn command(cmd: &C) -> Result<String, String> {
 }
 
 impl BoardApi {
+    pub(in crate::app) fn logging_actions(&self) -> bool {
+        !self.passive_frame && !self.chrome.workspace.paused
+    }
+
     pub(in crate::app) fn reflect_workspace(
         &mut self,
         before: [(e6_ui::WindowName, e6_ui::WindowState, Option<[f32; 4]>); 3],
         page: e6_ui::WorkspacePage,
+        dragging: bool,
     ) {
         use e6_ui::{WindowName as N, WindowState as W, WorkspaceAction as A};
         let mut events = self.chrome.tab_events().collect::<Vec<_>>();
+        if !self.logging_actions() {
+            return;
+        }
         let source = &self.chrome.workspace.page;
         if page != *source {
             events.push(A::Source(source.clone()));
         }
+        // egui also constrains windows to the viewport during passive layout.
         for ((_, old, rect), (name, state, next)) in
             before.into_iter().zip(self.chrome.window_states())
         {
@@ -202,7 +211,8 @@ impl BoardApi {
                     };
                     events.push(A::Window { name, state });
                 }
-            } else if state == W::Open
+            } else if dragging
+                && state == W::Open
                 && let (Some(a), Some(b)) = (rect, next)
                 && a != b
             {
@@ -467,6 +477,25 @@ mod tests {
         let mut copy = BoardApi::empty();
         copy.process_macro(Action::Eval { source })?;
         assert_eq!(copy.doc.elements(), b.doc.elements());
+        Ok(())
+    }
+
+    #[test]
+    fn repaints_never_publish_actions_or_replace_the_last_camera_edit() -> Result<(), String> {
+        let mut b = BoardApi::empty();
+        eval(&mut b, "view(100, 50, 1)")?;
+        let original = trace(&b);
+        b.passive_frame = true;
+        for _ in 0..3 {
+            b.execute(C::Pan {
+                delta: Point::new(1., 0.),
+            })?;
+            b.execute(C::Panel { tab: None })?;
+        }
+        assert_eq!(trace(&b), original);
+        b.passive_frame = false;
+        eval(&mut b, "rect(20, 10, 70, 50)\nmove(12, 0)\nundo()\nundo()")?;
+        assert!(trace(&b).ends_with("undo()\nundo()"));
         Ok(())
     }
 

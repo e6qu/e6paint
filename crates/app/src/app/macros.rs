@@ -193,7 +193,7 @@ impl Recorder {
 
 impl BoardApi {
     pub(super) fn record_dispatch(&mut self, command: BoardCommand) -> Result<Value, String> {
-        let tracing = !self.chrome.workspace.paused;
+        let tracing = self.logging_actions();
         if self.recorder.nested
             || (!self.recorder.active && !tracing)
             || !(activity::visible(&command)

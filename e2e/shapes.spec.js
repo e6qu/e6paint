@@ -689,3 +689,47 @@ test("workspace code exposes board JSON and independent scene and shader sources
   await expect.poll(async () => (await read(page)).workspace.code.window.rect).toEqual([160,240,600,580]);
   expect((await read(page)).workspace.console_open).toBe(false);
 });
+
+test("idle redraws and automatic window layout leave the actions log alone", async ({page}) => {
+  const click = workspaceClick(page);
+  const state = async () => (await read(page)).workspace;
+  await page.evaluate(() => {
+    Clipboard.prototype.writeText = async text => { window.copiedCode = text; };
+  });
+  await click(222,805);
+  await click(183,805);
+  await send(page,{op:"panel",tab:"Scenes"});
+  await expect.poll(async () => (await state()).scenes_window.rect).not.toBeNull();
+  await click(487,195);
+  await expect.poll(async () => (await state()).code.lines).toBe(0);
+  for (const width of [1120, 980, 910]) {
+    await page.setViewportSize({width,height:720});
+    await expect.poll(async () => (await state()).console_window.rect[2]).toBeLessThan(width);
+    await waitForFrame(page);
+    expect((await state()).code.lines).toBe(0);
+  }
+  await page.setViewportSize({width:1360,height:840});
+  await send(page,{op:"panel",tab:null});
+  await send(page,{op:"workspace",action:{window:{name:"repl",state:"close"}}});
+  await waitForFrame(page);
+  await click(487,195);
+  await expect.poll(async () => (await state()).code.lines).toBe(0);
+  await page.mouse.move(222,158);
+  await waitForFrame(page);
+  await page.mouse.down();
+  await page.mouse.move(382,188,{steps:10});
+  await page.mouse.up();
+  await expect.poll(async () => (await state()).code.window.rect[0]).toBeGreaterThan(170);
+  await waitForFrame(page);
+  const {code} = await state();
+  expect(code.lines).toBe(1);
+  const rect = code.window.rect;
+  await click(rect[2]-36,rect[1]+65);
+  const copied = () => page.evaluate(() => window.copiedCode);
+  await expect.poll(copied).toMatch(/^workspace\(.+\)$/);
+  expect(JSON.parse((await copied()).slice(10,-1))).toEqual({layout:{name:"code",rect}});
+  for (let i=0; i<5; i++) {
+    await waitForFrame(page);
+    expect((await state()).code.lines).toBe(1);
+  }
+});
