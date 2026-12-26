@@ -24,6 +24,25 @@ struct Transcript {
 }
 
 impl Console {
+    pub(crate) fn button(&mut self, ui: &mut egui::Ui, size: f32) -> bool {
+        if glyph(
+            ui,
+            Icon::Console,
+            if self.window.minimized {
+                "Restore scene REPL"
+            } else {
+                "Scene REPL · Run scene code"
+            },
+            self.open || self.window.minimized,
+            size,
+        )
+        .clicked()
+        {
+            self.toggle();
+            return true;
+        }
+        false
+    }
     pub fn toggle(&mut self) {
         self.open = !self.open;
         self.window.minimized = false;
@@ -40,8 +59,13 @@ impl Console {
         self.sessions.remove(&self.tabs.active());
         self.active().focus = true;
     }
-    pub fn complete(&mut self, source: String, result: Result<String, String>) {
-        self.active().complete(source, result);
+    pub fn complete(&mut self, origin: u64, source: String, result: Result<String, String>) {
+        if self.tabs.contains(origin) {
+            self.sessions
+                .entry(origin)
+                .or_default()
+                .complete(source, result);
+        }
     }
     pub fn show(&mut self, ctx: &Context, action: &mut Option<Action>) {
         if !self.open {
@@ -57,16 +81,7 @@ impl Console {
             .window(ctx, "Scene console", initial)
             .show(ctx, |ui| {
                 ui.set_min_size(ui.available_size());
-                ui.horizontal(|ui| {
-                    ui.strong("Scene console")
-                        .on_hover_text("Drag to move · Resize from any edge");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.;
-                        if self.window.controls(ui, "console") || self.window.minimized {
-                            self.open = false;
-                        }
-                    });
-                });
+                self.window.header(ui, "Scene REPL", &mut self.open);
                 let id = self.tabs.active();
                 let width = ui.available_width();
                 ui.horizontal(|ui| self.tabs.strip(ui, width, None));
@@ -82,10 +97,7 @@ impl Console {
                         .show(ui, |ui| self.active().body(ui, action, height));
                 });
             });
-        self.window.rect = result.map(|r| {
-            let b = r.response.rect;
-            [b.left(), b.top(), b.right(), b.bottom()]
-        });
+        self.window.capture(result);
     }
 }
 
@@ -162,6 +174,10 @@ impl Transcript {
                         ui.collapsing("Scene commands", |ui| {
                     ui.label("Use board coordinates and degrees. Colors are #RRGGBB or #AARRGGBB.");
                     for s in [
+                        "undo()",
+                        "redo()",
+                        "print(board().title)",
+                        "print(workspace().canvas.active)",
                         "let a = selected()",
                         "a.move(20, 0).rotate(15)",
                         "a.resize(140, 80).fill(\"#fdab41\")",

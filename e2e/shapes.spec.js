@@ -19,6 +19,14 @@ test.beforeEach(async ({ page }) => {
   await waitForFrame(page);
 });
 
+// egui times clicks on release. Let it see the first click for a frame
+// without adding CDP round trips and fixed sleeps to every press and release.
+async function doubleClickCanvas(page, x, y) {
+  await page.mouse.click(x, y);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  await page.mouse.click(x, y);
+}
+
 // Deliver both endpoints synchronously, with no animation frame for egui to
 // recognize a drag. A fast pointer can also skip all intermediate moves.
 async function quickDrag(page, x, y, endX, endY, modifiers = {}) {
@@ -140,7 +148,7 @@ test("exit repeat mode, size a blank note and edit on double-click", async ({ pa
   expect(note.bounds).toEqual({ min: { x: 520, y: 300 }, max: { x: 780, y: 500 } });
   expect(note.text).toBe("");
   expect(await read(page)).toMatchObject({ editing: null, tool: "Select", selection: [note.id] });
-  await page.mouse.dblclick(640, 380, { delay: 75 });
+  await doubleClickCanvas(page, 640, 380);
   await expect.poll(async () => (await read(page)).editing).toBe(note.id);
   await page.keyboard.type("Ship it");
   await page.keyboard.press("Enter");
@@ -152,7 +160,7 @@ test("exit repeat mode, size a blank note and edit on double-click", async ({ pa
 });
 
 test("place multiple blank notes without dismissing a text editor", async ({ page }) => {
-  await page.mouse.dblclick(320, 250, { delay: 75 });
+  await doubleClickCanvas(page, 320, 250);
   await expect.poll(async () => (await read(page)).elements.length).toBe(1);
   await page.keyboard.press("n");
   await expect.poll(async () => (await read(page)).tool).toBe("Sticky");
@@ -217,7 +225,7 @@ test("click a selected shape to rotate, then switch back to resize", async ({ pa
     bounds: { min: { x: 400, y: 300 }, max: { x: 600, y: 400 } } });
   await send(page, { op: "select", ids: [] });
   await waitForFrame(page);
-  await page.mouse.dblclick(500, 350, { delay: 50 });
+  await doubleClickCanvas(page, 500, 350);
   const id = (await read(page)).elements[0].id;
   await expect.poll(async () => (await read(page)).rotation_owner).toBe(id);
   await quickDrag(page, 600, 350, 500, 450);
@@ -599,4 +607,85 @@ test("plant studio creates editable growth, wind and fractal scenes", async ({pa
   const index=(await read(page)).presentation.path.indexOf(wind);
   await send(page,{op:"toolbar",command:{BeginPresentation:index}});
   await expect.poll(async () => (await read(page)).presentation.animation?.duration_ms).toBe(12000);
+});
+
+test("actions log copies executable undo without writing to either REPL", async ({page}) => {
+  await page.evaluate(() => {
+    Clipboard.prototype.writeText = async text => { window.copiedCode = text; };
+  });
+  const click = workspaceClick(page);
+  const state = async () => (await read(page)).workspace;
+  const evaluate = source => send(page, {op:"macro", action:{kind:"eval",source}});
+  const copied = () => page.evaluate(() => window.copiedCode);
+  await click(222,805);
+  await expect.poll(async () => (await state()).code.open).toBe(true);
+  expect((await state()).console_open).toBe(false);
+  await click(183,805);
+  await expect.poll(async () => (await state()).console_open).toBe(true);
+  await click(930,640);
+  await page.keyboard.insertText("let keep = 16");
+  await waitForFrame(page);
+  await click(1280,415);
+  await expect.poll(async () => (await state()).console.active).toBe(2);
+  await click(930,640);
+  await page.keyboard.insertText("let keep = 32");
+  await waitForFrame(page);
+  await evaluate("rect(660,200,100,100)\nmove(50,0)");
+  await click(487,195);
+  await expect.poll(async () => (await state()).code.lines).toBe(0);
+  await click(35,614);
+  await expect.poll(async () => (await read(page)).elements[0].bounds.min.x).toBe(660);
+  expect((await state()).code.lines).toBe(1);
+  await click(115,259);
+  await expect.poll(copied).toBe("undo()");
+  const line = await copied();
+  await click(1070,710); // Copy REPL input independently.
+  await expect.poll(copied).toBe("let keep = 32");
+  await click(903,415);
+  await expect.poll(async () => (await state()).console.active).toBe(1);
+  await click(1070,710);
+  await expect.poll(copied).toBe("let keep = 16");
+  await click(930,640);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(line);
+  await waitForFrame(page);
+  expect((await read(page)).elements).toHaveLength(1);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await read(page)).elements).toHaveLength(0);
+  await page.keyboard.insertText("redo()");
+  await waitForFrame(page);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await read(page)).elements).toHaveLength(1);
+  await click(518,195);
+  await expect.poll(copied).toMatch(/^undo\(\)\nworkspace\(.+\)\nundo\(\)\nredo\(\)$/);
+});
+
+test("workspace code exposes board JSON and independent scene and shader sources",async ({page})=>{
+  const click = workspaceClick(page);
+  await page.evaluate(() => {
+    Clipboard.prototype.writeText = async text => { window.copiedCode = text; };
+  });
+  const copied = () => page.evaluate(() => window.copiedCode);
+  const source = async pageName => {
+    await send(page,{op:"workspace",action:{source:pageName}});
+    await expect.poll(async () => (await read(page)).workspace.code.page).toEqual(pageName);
+    await waitForFrame(page);
+    await click(485,195);
+  };
+  const {id} = await send(page,{op:"create_animation",name:"Orbit"});
+  const shader="return vec3(uv.x, uv.y, 0.6);";
+  const shape=await send(page,{op:"create_shader",source:shader});
+  await source("board");
+  await expect.poll(copied).toContain('"title"');
+  const board=JSON.parse(await copied());
+  expect(board.elements.find(e=>e.id===id).text).toBe("Orbit");
+  const script=board.elements.find(e=>e.id===id).script;
+  await source({script:id});
+  await expect.poll(copied).toBe(script);
+  await source({shader:[shape.id,[],false,0]});
+  await expect.poll(copied).toBe(shader);
+  await send(page,{op:"macro",action:{kind:"eval",source:'workspace({"layout":{"name":"code","rect":[160,240,600,580]}})'}});
+  await waitForFrame(page);
+  await expect.poll(async () => (await read(page)).workspace.code.window.rect).toEqual([160,240,600,580]);
+  expect((await read(page)).workspace.console_open).toBe(false);
 });

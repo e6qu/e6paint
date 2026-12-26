@@ -3,6 +3,55 @@
 use super::*;
 
 impl BoardApi {
+    pub(super) fn refresh_workspace_code(&mut self) {
+        let inspector = &mut self.chrome.workspace;
+        if !inspector.needs_board() || self.doc.has_pending_local_edits() {
+            return;
+        }
+        let revision = self.doc.source_revision();
+        if inspector
+            .board
+            .as_ref()
+            .is_some_and(|(v, _)| *v == revision)
+        {
+            return;
+        }
+        match self.doc.json_dump() {
+            Ok(source) => {
+                inspector.board = Some((revision, source));
+                inspector.error = None;
+            }
+            Err(err) => {
+                inspector.error = Some(err.to_string());
+                inspector.board = None;
+            }
+        }
+    }
+
+    pub(super) fn apply_workspace_code(&mut self) {
+        let inspector = &mut self.chrome.workspace;
+        inspector.apply = false;
+        let Some(source) = inspector.draft.take() else {
+            return;
+        };
+        let result = if self.doc.has_pending_local_edits()
+            || !inspector
+                .board
+                .as_ref()
+                .is_some_and(|(v, _)| *v == self.doc.source_revision())
+        {
+            Err("Board changed. Copy your draft and reopen the current source.".into())
+        } else if self.chrome.macros.recording || self.chrome.has_motion_drafts() {
+            Err("Finish recording or editing the scene first.".into())
+        } else {
+            self.open_board_bytes(source.as_bytes())
+        };
+        if let Err(message) = result {
+            self.chrome.workspace.draft = Some(source);
+            self.chrome.workspace.error = Some(message);
+        }
+    }
+
     pub(super) fn open_board_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
         if self.room_first || self.collab.is_some() || self.join_flow.is_some() {

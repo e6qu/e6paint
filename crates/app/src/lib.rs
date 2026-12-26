@@ -1,5 +1,6 @@
 //! e6paint application shell: eframe + egui + Vello composition.
-//! The scene console evaluates bounded scripts and captures edits as timeline keys.
+//! Scene REPLs retain private bindings and drafts. The read-only action log renders
+//! successful commands as scene calls. Board JSON remains the editable document source.
 //! Layout translates each group's pivot with the group and commits one undo entry.
 //! Board reads expose one world pivot per independently rotating object or group.
 //! The board controller applies merge, split and recording scene edits across all clients.

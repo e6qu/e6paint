@@ -6,14 +6,36 @@ use crate::{
 };
 use egui::{Context, Rect, Ui, vec2};
 
-#[derive(Default, serde::Serialize)]
+#[derive(Default, Clone, serde::Serialize)]
 pub struct Floating {
     pub maximized: bool,
+    #[serde(skip)]
+    pub(crate) requested: Option<Rect>,
     pub minimized: bool,
     pub rect: Option<[f32; 4]>,
 }
 
 impl Floating {
+    pub(super) fn header(&mut self, ui: &mut Ui, title: &str, open: &mut bool) {
+        ui.horizontal(|ui| {
+            ui.strong(title)
+                .on_hover_text("Drag to move · Resize from any edge");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                if self.controls(ui, title) || self.minimized {
+                    *open = false;
+                }
+            });
+        });
+    }
+    pub(super) fn capture<R>(&mut self, result: Option<egui::InnerResponse<R>>) {
+        self.requested = None;
+        self.rect = result.map(|r| {
+            let b = r.response.rect;
+            [b.left(), b.top(), b.right(), b.bottom()]
+        });
+    }
+
     pub(super) fn window(
         &self,
         ctx: &Context,
@@ -46,6 +68,8 @@ impl Floating {
             .max_size(limit);
         if self.maximized {
             window.fixed_rect(bounds).movable(false).resizable(false)
+        } else if let Some(rect) = self.requested {
+            window.current_pos(rect.min).fixed_size(rect.size())
         } else {
             window
                 .movable(true)

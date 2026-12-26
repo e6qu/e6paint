@@ -7,7 +7,7 @@ use crate::{
 use e6_scene::{Element, ElementId};
 use egui::{Align2, Color32, Context, FontId, Rect, Sense, Ui, vec2};
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct Tab {
     id: u64,
     scene: Option<ElementId>,
@@ -15,8 +15,10 @@ struct Tab {
     draft: bool,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct Tabs {
+    #[serde(skip)]
+    pub(crate) clicked: Option<Change>,
     active: u64,
     tabs: Vec<Tab>,
     #[serde(skip)]
@@ -28,6 +30,7 @@ pub struct Tabs {
 impl Default for Tabs {
     fn default() -> Self {
         Self {
+            clicked: None,
             active: 1,
             tabs: vec![Tab {
                 id: 1,
@@ -41,8 +44,10 @@ impl Default for Tabs {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Change {
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
     New,
     Select(u64),
     Pin(u64),
@@ -85,6 +90,32 @@ impl Tabs {
         } else {
             self.add(Some(id));
         }
+    }
+
+    pub(crate) fn apply(&mut self, action: Change) -> Result<(), String> {
+        use Change::*;
+        let id = match action {
+            New => {
+                self.add(None);
+                return Ok(());
+            }
+            Select(id) | Pin(id) | Move(id, _) | Close(id) | Right(id) | Others(id) => id,
+        };
+        let tab = self
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or("Unknown tab ID")?;
+        if matches!(action, Close(_)) && (tab.draft || tab.pinned) {
+            return Err("Finish editing and unpin the tab before closing it".into());
+        }
+        if let Move(_, at) = action
+            && !self.tabs.get(at).is_some_and(|t| t.pinned == tab.pinned)
+        {
+            return Err("Choose an existing position in the same pinned section".into());
+        }
+        self.change(action);
+        Ok(())
     }
 
     fn change(&mut self, action: Change) {
@@ -391,6 +422,7 @@ impl Tabs {
         });
         if let Some(action) = change {
             self.change(action);
+            self.clicked = Some(action);
             ui.ctx().request_repaint();
         }
     }
@@ -448,6 +480,10 @@ impl Chrome {
         }
     }
 
+    pub fn has_motion_drafts(&self) -> bool {
+        self.button_editor.is_some() || !self.parked.is_empty()
+    }
+
     pub fn reset_tabs(&mut self) {
         self.tabs = Tabs::default();
         self.parked.clear();
@@ -462,9 +498,13 @@ impl Chrome {
         let width = if compact {
             (size.x - 90.).clamp(208., 560.)
         } else {
-            (size.x - 536.).clamp(260., 760.)
+            (size.x - 568.).clamp(238., 760.)
         };
-        let shift = if compact { 30. } else { -40. };
+        let shift = if compact {
+            30.
+        } else {
+            (-40.0_f32).max(248. - (size.x - width) * 0.5)
+        };
         let offset = if compact { -65. } else { -12. };
         let previous = self.tabs.active;
         let editing = self.button_editor.is_some();
@@ -488,7 +528,7 @@ impl Chrome {
                         let console = compact;
                         let space = width
                             - 33.
-                            - if console && !view.read_only { 32. } else { 0. }
+                            - if console && !view.read_only { 64. } else { 0. }
                             - if status { 178. } else { 0. };
                         self.tabs.strip(ui, space, Some(view.elements));
                         if glyph(
@@ -506,22 +546,9 @@ impl Chrome {
                         {
                             self.toggle(DrawerTab::Scenes);
                         }
-                        if console
-                            && !view.read_only
-                            && glyph(
-                                ui,
-                                Icon::Console,
-                                if self.macros.console.window.minimized {
-                                    "Restore console"
-                                } else {
-                                    "Open console"
-                                },
-                                self.macros.console.open || self.macros.console.window.minimized,
-                                30.,
-                            )
-                            .clicked()
-                        {
-                            self.macros.console.toggle();
+                        if console && !view.read_only {
+                            self.macros.console.button(ui, 30.);
+                            self.workspace.button(ui, 30.);
                         }
                         if status {
                             ui.separator();
@@ -538,6 +565,10 @@ impl Chrome {
         if editing && !egui::Popup::is_any_open(ctx) {
             ctx.move_to_top(layer);
         }
+        self.finish_tab_change(previous);
+    }
+
+    pub(crate) fn finish_tab_change(&mut self, previous: u64) {
         if previous != self.tabs.active {
             self.park_editor(previous);
             self.resume_editor();
