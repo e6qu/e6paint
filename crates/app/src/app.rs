@@ -2087,6 +2087,20 @@ impl BoardApi {
             )
         };
         let result = match entry {
+            LibraryEntry::Emoji(symbol) => {
+                let artwork = match e6_ui::emoji::artwork(symbol) {
+                    Ok(artwork) => artwork,
+                    Err(message) => return self.fail(message),
+                };
+                let s = artwork.bounds.size();
+                let mut spec = ElementSpec::simple(
+                    ElementKind::Rect,
+                    place((-s.width * 0.5, -s.height * 0.5), (s.width, s.height)),
+                    artwork.color,
+                );
+                spec.appearance = artwork.appearance;
+                self.doc.insert_element(&spec)
+            }
             LibraryEntry::Stamp(text, color) => {
                 let mut stamp = ElementSpec::simple(
                     ElementKind::Sticky,

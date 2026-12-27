@@ -219,7 +219,12 @@ own version and capabilities. The stdio adapter also understands a legacy
 handshake for the life of its process. HTTP uses the negotiated version
 header and holds no session. A private stdio host advances its headless
 controller while waiting on a bounded input queue. Connected stdio delegates
-to an existing loopback host using the CLI client. Only the owner resolves
+to a loopback host or a named remote profile using the CLI client. The
+public profile selects the account server explicitly and reuses the CLI
+credential store. Account commands load and save by authenticated subject
+and revision. An optional HTTP MCP account endpoint advertises the configured
+issuer and requires its own client, audience and scope. The local automation
+bearer and the account access token are separate. Only the owner resolves
 top-level `@name` references against live elements, after checking write permissions.
 See [API.md](API.md) for wire examples.
 
@@ -404,6 +409,11 @@ computes offsets relative to the final board and unwraps turns backwards
 from the final angle. Sampled tracks have an optional independent height
 scale. The existing frame script takes precedence over attaching a new clip.
 Frame creation leaves unrelated objects inside its bounds unparented.
+
+The emoji picker measures bundled font contours after winding normalization.
+Both preview and insertion use this fitted geometry. Native applications embed
+the subset. The web shell loads it as a separate same-origin font asset.
+The document stores only the resulting vector paths.
 
 Flat Boolean operations clip in world coordinates and retain normalized
 vector contours with holes and disconnected components. Strokes expand in

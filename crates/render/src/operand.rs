@@ -103,6 +103,24 @@ impl ttf_parser::OutlineBuilder for Glyph<'_> {
     }
 }
 
+/// Return actual glyph ink, excluding advance width and line spacing.
+pub fn emoji_paths(font: &[u8], symbol: char) -> Result<Vec<Vec<Point>>, String> {
+    let face = ttf_parser::Face::parse(font, 0).map_err(|e| e.to_string())?;
+    let id = face
+        .glyph_index(symbol)
+        .ok_or_else(|| format!("Unsupported emoji {symbol}"))?;
+    let mut rings = Vec::new();
+    let mut glyph = Glyph {
+        rings: &mut rings,
+        ring: Vec::new(),
+        base: Point::ZERO,
+        scale: 1.,
+    };
+    face.outline_glyph(id, &mut glyph)
+        .ok_or("Missing emoji outline")?;
+    Ok(rings)
+}
+
 /// Trace the bundled font in the label's own coordinates. Merge consumes
 /// these outlines directly, before any optional layered paint is sampled.
 pub fn label_paths(e: &Element) -> Result<Vec<Vec<Point>>, String> {

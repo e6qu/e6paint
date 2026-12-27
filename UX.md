@@ -37,7 +37,11 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 | Bottom center | Switch canvas tabs, add a view, open Scenes or inspect the current selection. |
 | Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
-Click the robot face for **AI setup**, CLI and MCP downloads and copyable setup commands for Codex,
+Click the robot face for **AI setup**. Choose **Private board** or
+**Saved online board**, choose the client and shell, then click the copy
+icon beside Close. Paste the entire block into your terminal.
+For a saved board, sign in through the printed browser link and ask the
+agent to call `board_read` on `e6paint-cloud`. Setup supports Codex,
 Claude Code, Pi and OpenCode. On narrow screens, **Main menu → AI setup** is
 also available. [Install CLI and MCP](docs/releases.md#cli-and-mcp)
 
@@ -344,6 +348,15 @@ the layout and the selection together.
 Group a selection to give it one bounding box. For a table, select objects
 and choose **Arrange → Grid**. Set rows, columns and gap, then apply the
 preview. Each group uses one cell.
+
+### Emoji and paper stickers
+
+Click the smiling face on the drawing toolbar. Scroll through 131 symbols in
+Faces, Reactions, Nature, Food & play and Objects. Hover over one to read
+its name, then click to place it at the center of the view. Each emoji is
+one recolorable vector shape. Its selection box fits the visible outline.
+Use Fill to recolor it, or drag the corners to resize it. The five paper
+stickers follow the emoji in the same picker.
 
 ### Combine shapes and paint the result
 

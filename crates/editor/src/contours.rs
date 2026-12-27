@@ -144,6 +144,32 @@ pub fn merge<'a>(
     fit_in(parts, Some(area))
 }
 
+/// Normalize font winding into separate components before measuring ink.
+pub fn glyph(outlines: Vec<Vec<Point>>) -> Result<(Aabb, Components), String> {
+    let rings: Rings = outlines
+        .into_iter()
+        .map(|r| {
+            r.into_iter()
+                .map(|p| [f64::from(p.x), f64::from(p.y)])
+                .collect()
+        })
+        .collect();
+    let parts = rings
+        .simplify_shape(FillRule::NonZero)
+        .into_iter()
+        .map(|part| {
+            part.into_iter()
+                .map(|ring| {
+                    ring.into_iter()
+                        .map(|[x, y]| Point::new(x as f32, y as f32))
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+    fit(parts)
+}
+
 pub fn fit(parts: Components) -> Result<(Aabb, Components), String> {
     fit_in(parts, None)
 }

@@ -24,6 +24,8 @@ use another terminal for commands. [Token-protected example](README.md#cli)
 | `e6paint-server serve --browser-board` | [An explicitly attached tab on the server website](deploy/README.md#automate-a-browser-board) |
 | `e6paint-cli serve` | Headless board with a 1280 × 800 viewport |
 | `e6paint-mcp` | Private headless MCP server over stdio |
+| `e6paint-mcp --public` | Saved account board after `e6paint-mcp --public login` |
+| `e6paint-mcp --instance public` | Configured public profile, sharing CLI sign-in and refresh |
 | `e6paint-mcp --connect` | MCP stdio adapter for a running local host |
 | `e6paint-cli bridge` | A local browser tab attached explicitly below |
 
@@ -318,6 +320,10 @@ For `pointer` events, pen and cubic endpoints snap to nearby path endpoints,
 segments or shape outlines within six screen pixels. Pass `"free":true` for
 exact placement. Direct geometry commands such as `set_bezier` use the
 coordinates supplied without snapping.
+
+Insert a vector emoji with
+`{"op":"toolbar","command":{"Panel":{"Insert":{"Emoji":"🚀"}}}}`.
+Its fitted contours are saved directly, so other viewers need no emoji font.
 
 For pointer gestures, click an already selected ungrouped shape to switch
 between resize and rotation handles. The `read.rotation_owner` field identifies

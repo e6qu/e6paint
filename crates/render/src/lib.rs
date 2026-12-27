@@ -16,7 +16,7 @@ pub mod lcg;
 pub mod lighting;
 mod operand;
 pub mod sticky;
-pub use operand::{label_paths, sample_operand};
+pub use operand::{emoji_paths, label_paths, sample_operand};
 
 use vello::Scene;
 use vello::kurbo::{

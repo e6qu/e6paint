@@ -24,9 +24,9 @@ On Windows each executable has an `.exe` extension.
 
 On macOS, check **Apple menu → About This Mac**. On Windows, check
 **Settings → System → About → System type**. On Linux, run `uname -m`.
-The commands below use `v1.2.3` as an example. Substitute the version and
-architecture you downloaded. For the server, CLI or MCP, use the matching archive
-prefix and executable shown above.
+For MCP, go directly to [Connect an agent](#connect-an-agent). The desktop
+commands below expect exactly one matching desktop archive in the current
+folder alongside the downloaded checksum file.
 
 ## macOS
 
@@ -35,11 +35,16 @@ Compare the command output with the matching line in `SHA256SUMS` before
 extracting.
 
 ```sh
-shasum -a 256 e6paint-desktop-v1.2.3-macos-arm64.tar.gz
-mkdir e6paint-desktop-v1.2.3
-tar -xzf e6paint-desktop-v1.2.3-macos-arm64.tar.gz -C e6paint-desktop-v1.2.3
-cd e6paint-desktop-v1.2.3
-./e6paint-desktop
+(
+  set -e
+  set -- e6paint-desktop-v*-macos-*.tar.gz
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  awk -v file="$1" '$2 == file { print }' SHA256SUMS | shasum -a 256 -c -
+  mkdir e6paint-desktop-app
+  tar -xzf "$1" -C e6paint-desktop-app
+  cd e6paint-desktop-app
+  ./e6paint-desktop
+)
 ```
 
 The executable has no Developer ID signature or Apple notarization. If
@@ -57,9 +62,12 @@ Compare the reported hash with the matching line in `SHA256SUMS`
 (case is irrelevant).
 
 ```powershell
-Get-FileHash .\e6paint-desktop-v1.2.3-windows-amd64.zip -Algorithm SHA256
-Expand-Archive .\e6paint-desktop-v1.2.3-windows-amd64.zip .\e6paint-desktop-v1.2.3
-Set-Location .\e6paint-desktop-v1.2.3
+$archive = @(Get-ChildItem -File e6paint-desktop-v*-windows-*.zip)
+if ($archive.Count -ne 1) { throw "Choose one desktop archive" }
+$expected = (Get-Content SHA256SUMS | Where-Object { ($_ -split '\s+')[1] -eq $archive[0].Name })
+if (!$expected -or (Get-FileHash $archive[0].FullName).Hash -ne ($expected -split '\s+')[0]) { throw "Checksum mismatch" }
+Expand-Archive $archive[0].FullName .\e6paint-desktop-app -ErrorAction Stop
+Set-Location .\e6paint-desktop-app
 .\e6paint-desktop.exe
 ```
 
@@ -81,11 +89,16 @@ Compare the first command's output with the matching
 line in `SHA256SUMS` before extracting.
 
 ```sh
-sha256sum e6paint-desktop-v1.2.3-linux-amd64.tar.gz
-mkdir e6paint-desktop-v1.2.3
-tar -xzf e6paint-desktop-v1.2.3-linux-amd64.tar.gz -C e6paint-desktop-v1.2.3
-cd e6paint-desktop-v1.2.3
-./e6paint-desktop
+(
+  set -e
+  set -- e6paint-desktop-v*-linux-*.tar.gz
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  awk -v file="$1" '$2 == file { print }' SHA256SUMS | sha256sum -c -
+  mkdir e6paint-desktop-app
+  tar -xzf "$1" -C e6paint-desktop-app
+  cd e6paint-desktop-app
+  ./e6paint-desktop
+)
 ```
 
 ## Check the build
@@ -210,48 +223,258 @@ for registering another E6Paint server.
 
 ### Connect an agent
 
-Extract the `e6paint-mcp` archive. From the extracted directory, set the
-absolute path and check that the binary launches.
+Download **e6paint-mcp** for your system and extract it to a permanent
+folder. Open a terminal in that folder with your agent installed. Paste
+one block for your client. The shell resolves the full executable path,
+including spaces. Start a fresh session and ask it to call `board_read`.
+
+#### Private board
+
+This board lasts for one agent process. These commands also work with v1.2.1.
+
+#### macOS and Linux
+
+**Codex**
 
 ```sh
-server="$PWD/e6paint-mcp"
-"$server" --version
+./e6paint-mcp --version &&
+codex mcp add e6paint -- "$(pwd -P)/e6paint-mcp" &&
+codex mcp get e6paint
 ```
 
-In Windows PowerShell, use the `.exe` path.
+**Claude Code**
+
+```sh
+./e6paint-mcp --version &&
+claude mcp add --scope user --transport stdio e6paint -- "$(pwd -P)/e6paint-mcp" &&
+claude mcp list
+```
+
+**Pi**
+
+```sh
+./e6paint-mcp --version &&
+pi mcp add e6paint -- "$(pwd -P)/e6paint-mcp" &&
+pi mcp list
+```
+
+**OpenCode 2**
+
+```sh
+./e6paint-mcp --version &&
+opencode mcp add --global e6paint -- "$(pwd -P)/e6paint-mcp" &&
+opencode debug config --standalone | grep e6paint
+```
+
+#### PowerShell 7 or later
+
+**Codex**
 
 ```powershell
-$server = (Resolve-Path .\e6paint-mcp.exe).Path
-& $server --version
+.\e6paint-mcp.exe --version &&
+codex mcp add e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
+codex mcp get e6paint
 ```
 
-Run the pair of commands for your client in the same shell.
+**Claude Code**
 
-| Client | Register the server | Check the registration |
-| --- | --- | --- |
-| [Codex](https://developers.openai.com/codex/mcp) | `codex mcp add e6paint -- "$server"` | `codex mcp get e6paint` |
-| [Claude Code](https://code.claude.com/docs/en/mcp) | `claude mcp add --scope user --transport stdio e6paint -- "$server"` | `claude mcp list` |
-| [OpenCode 2](https://opencode.ai/docs/mcp-servers/#local) | `opencode mcp add --global e6paint -- "$server"` | `opencode debug config` shows `e6paint` under `mcp.servers` |
-| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md) | `pi mcp add e6paint -- "$server"` | `pi mcp list` |
+```powershell
+.\e6paint-mcp.exe --version &&
+claude mcp add --scope user --transport stdio e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
+claude mcp list
+```
 
-Open a new agent session and ask it to call `board_read` on E6Paint. The
-client starts a private board over standard input and output. For a saved
-board or edits shared with the desktop, browser, or CLI, see the
-[MCP guide and agent skill](../MCP.md#protocol-and-documentation).
+**Pi**
 
-## Containers
+```powershell
+.\e6paint-mcp.exe --version &&
+pi mcp add e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
+pi mcp list
+```
 
-The images use Linux `amd64` and `arm64` manifests. Use the plain version
-tag to let the container runtime pick the platform, or append the architecture
-to select a single image.
+**OpenCode 2**
 
-| Component | Multiarch | AMD64 | ARM64 |
-| --- | --- | --- | --- |
-| Web | `ghcr.io/e6qu/e6paint-web:v1.2.3` | `ghcr.io/e6qu/e6paint-web:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-web:v1.2.3-arm64` |
-| Relay | `ghcr.io/e6qu/e6paint-relay:v1.2.3` | `ghcr.io/e6qu/e6paint-relay:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-relay:v1.2.3-arm64` |
-| Server | `ghcr.io/e6qu/e6paint-server:v1.2.3` | `ghcr.io/e6qu/e6paint-server:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-server:v1.2.3-arm64` |
+```powershell
+.\e6paint-mcp.exe --version &&
+opencode mcp add --global e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
+opencode debug config --standalone | Select-String e6paint
+```
 
-The [deployment guide](../deploy/README.md) covers
-volumes, environment variables, and how the images work together.
+### Connect to a saved online board
 
-[Quickstart](quickstart.md) · [All guides](../README.md#pick-a-guide)
+Use an MCP build whose `--help` lists `--public`. The client opens the saved
+board at [paint.dev.e6qu.dev](https://paint.dev.e6qu.dev). Paste one block,
+open the printed URL in a browser and approve access. The registration
+uses the name `e6paint-cloud` so it can coexist with a private board.
+Start a new session and ask for `board_read` on `e6paint-cloud`. Changes
+are saved to your account. Reload the saved board in the browser to see them.
+
+#### macOS and Linux
+
+**Codex**
+
+```sh
+./e6paint-mcp --version &&
+./e6paint-mcp --public login &&
+codex mcp add e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
+codex mcp get e6paint-cloud
+```
+
+**Claude Code**
+
+```sh
+./e6paint-mcp --version &&
+./e6paint-mcp --public login &&
+claude mcp add --scope user --transport stdio e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
+claude mcp list
+```
+
+**Pi**
+
+```sh
+./e6paint-mcp --version &&
+./e6paint-mcp --public login &&
+pi mcp add e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
+pi mcp list
+```
+
+**OpenCode 2**
+
+```sh
+./e6paint-mcp --version &&
+./e6paint-mcp --public login &&
+opencode mcp add --global e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
+opencode debug config --standalone | grep e6paint-cloud
+```
+
+#### PowerShell 7 or later
+
+**Codex**
+
+```powershell
+.\e6paint-mcp.exe --version &&
+.\e6paint-mcp.exe --public login &&
+codex mcp add e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
+codex mcp get e6paint-cloud
+```
+
+**Claude Code**
+
+```powershell
+.\e6paint-mcp.exe --version &&
+.\e6paint-mcp.exe --public login &&
+claude mcp add --scope user --transport stdio e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
+claude mcp list
+```
+
+**Pi**
+
+```powershell
+.\e6paint-mcp.exe --version &&
+.\e6paint-mcp.exe --public login &&
+pi mcp add e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
+pi mcp list
+```
+
+**OpenCode 2**
+
+```powershell
+.\e6paint-mcp.exe --version &&
+.\e6paint-mcp.exe --public login &&
+opencode mcp add --global e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
+opencode debug config --standalone | Select-String e6paint-cloud
+```
+
+#### Building the remote adapter before the next release
+
+v1.2.1 supports private boards and local hosts. For online boards install
+[Rust and the native build prerequisites](https://github.com/e6qu/e6paint/blob/main/CONTRIBUTING.md)
+and use the current main branch. The following commands build the adapter
+and register it without requiring the download above.
+
+#### macOS and Linux
+
+**Codex**
+
+```sh
+cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
+e6paint-mcp --version &&
+e6paint-mcp --public login &&
+codex mcp add e6paint-cloud -- "$(command -v e6paint-mcp)" --public &&
+codex mcp get e6paint-cloud
+```
+
+**Claude Code**
+
+```sh
+cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
+e6paint-mcp --version &&
+e6paint-mcp --public login &&
+claude mcp add --scope user --transport stdio e6paint-cloud -- "$(command -v e6paint-mcp)" --public &&
+claude mcp list
+```
+
+**Pi**
+
+```sh
+cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
+e6paint-mcp --version &&
+e6paint-mcp --public login &&
+pi mcp add e6paint-cloud -- "$(command -v e6paint-mcp)" --public &&
+pi mcp list
+```
+
+**OpenCode 2**
+
+```sh
+cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
+e6paint-mcp --version &&
+e6paint-mcp --public login &&
+opencode mcp add --global e6paint-cloud -- "$(command -v e6paint-mcp)" --public &&
+opencode debug config --standalone | grep e6paint-cloud
+```
+
+#### PowerShell 7 or later
+
+**Codex**
+
+```powershell
+cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
+e6paint-mcp --version &&
+e6paint-mcp --public login &&
+codex mcp add e6paint-cloud -- (Get-Command e6paint-mcp.exe).Source --public &&
+codex mcp get e6paint-cloud
+```
+
+**Claude Code**
+
+```powershell
+cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
+e6paint-mcp --version &&
+e6paint-mcp --public login &&
+claude mcp add --scope user --transport stdio e6paint-cloud -- (Get-Command e6paint-mcp.exe).Source --public &&
+claude mcp list
+```
+
+**Pi**
+
+```powershell
+cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
+e6paint-mcp --version &&
+e6paint-mcp --public login &&
+pi mcp add e6paint-cloud -- (Get-Command e6paint-mcp.exe).Source --public &&
+pi mcp list
+```
+
+**OpenCode 2**
+
+```powershell
+cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
+e6paint-mcp --version &&
+e6paint-mcp --public login &&
+opencode mcp add --global e6paint-cloud -- (Get-Command e6paint-mcp.exe).Source --public &&
+opencode debug config --standalone | Select-String e6paint-cloud
+```
+
+For a shared local host or other OAuth providers, see the
+[MCP guide](https://github.com/e6qu/e6paint/blob/main/MCP.md).

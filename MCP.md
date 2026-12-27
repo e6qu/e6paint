@@ -6,6 +6,7 @@ Choose how your Model Context Protocol (MCP) client reaches a board.
 
 | Goal | Connection |
 | --- | --- |
+| Open the saved board on paint.dev.e6qu.dev | [Sign in with OAuth](#saved-online-board) and start `e6paint-mcp --public`. |
 | Give the agent its own board | Start `e6paint-mcp` over stdio. |
 | See edits in the CLI, desktop app or a local browser | Connect to the running host at `http://127.0.0.1:7456/mcp`. |
 | Share a host with a stdio-only client | Start `e6paint-mcp --connect` with the host's token and port. |
@@ -22,21 +23,90 @@ exits. To keep it, set `E6PAINT_BOARD_DIR` to an absolute, dedicated
 directory in the server configuration. Use a single writer per directory.
 Use a shared host when several clients need to see the same changes.
 
-### Other local clients
+### Register Codex
 
-For clients that accept an `mcpServers` JSON configuration, use the same
-absolute path. Enter it as the command in graphical stdio setup screens.
+Extract the MCP archive to a permanent folder. Open a terminal in that
+folder and paste the block for your system.
+
+#### macOS and Linux
+
+**Codex**
+
+```sh
+./e6paint-mcp --version &&
+codex mcp add e6paint -- "$(pwd -P)/e6paint-mcp" &&
+codex mcp get e6paint
+```
+
+#### PowerShell 7 or later
+
+**Codex**
+
+```powershell
+.\e6paint-mcp.exe --version &&
+codex mcp add e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
+codex mcp get e6paint
+```
+
+For other clients that accept JSON, install `e6paint-mcp` on the agent's
+PATH, then use the following configuration.
 
 ```json
-{
-  "mcpServers": {
-    "e6paint": {
-      "command": "/absolute/path/to/e6paint-mcp",
-      "args": []
-    }
-  }
-}
+{"mcpServers":{"e6paint":{"command":"e6paint-mcp","args":[]}}}
 ```
+
+## Saved online board
+
+The following commands register a separate `e6paint-cloud` tool. Use a
+build with `--public` support. For v1.2.1, follow the
+[build and setup instructions](https://github.com/e6qu/e6paint/blob/main/docs/releases.md#building-the-remote-adapter-before-the-next-release).
+Open the URL printed during login and approve access in your browser.
+The adapter reuses your per-user OAuth login and refreshes it when needed.
+The agent can change your saved board on [paint.dev.e6qu.dev](https://paint.dev.e6qu.dev).
+
+#### macOS and Linux
+
+**Codex**
+
+```sh
+./e6paint-mcp --version &&
+./e6paint-mcp --public login &&
+codex mcp add e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
+codex mcp get e6paint-cloud
+```
+
+#### PowerShell 7 or later
+
+**Codex**
+
+```powershell
+.\e6paint-mcp.exe --version &&
+.\e6paint-mcp.exe --public login &&
+codex mcp add e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
+codex mcp get e6paint-cloud
+```
+
+For a computer without a browser run `e6paint-mcp --public login --device-code`
+first and complete authorization on another device. Register the server
+with `--public` as its sole argument. A new session can call `board_read`.
+Each command reads the latest saved board and saves changes with a revision
+check. Run dependent selection and edit steps together in one `board_macro`
+evaluation. A session does not control your open web tab.
+
+### Another account server
+
+The CLI and MCP share [instance settings](docs/releases.md#choose-a-cli-instance).
+With the `public` profile from that guide, run the following from your PATH.
+
+```sh
+e6paint-mcp --instance public login &&
+codex mcp add e6paint-account -- e6paint-mcp --instance public &&
+codex mcp get e6paint-account
+```
+
+Use the `oauth` table for another OpenID Connect provider. The `shauth`
+spelling remains supported. Server administrators can also enable
+[Streamable HTTP with OAuth](deploy/README.md#account-mcp-over-oauth).
 
 ## Shared board
 
@@ -126,7 +196,7 @@ Start with `board_work_area` to list presentations, animation owners and
 individual shaders, including gradients. Use `board_create_presentation`,
 `board_create_animation` or `board_create_shader` with empty arguments for
 editable starters. For growth and wind scenes, fetch `board_plant_presets`,
-edit one recipe and call `board_create_plant` with `{"recipe": ...}`.
+edit one recipe and pass it as the `recipe` field of `board_create_plant`.
 `board_create_mandelbrot` takes empty arguments. Both operations return a
 frame ID for `board_get_script`. Supply a gradient to `board_create_shader` and use
 `board_convert_to_shader` to edit the generated formula. The same calls are
@@ -181,8 +251,8 @@ host to include controls. Use `board_hit_test` with `screen: true` to
 resolve a point in the screenshot. `board_search` finds layers by text
 or reference. `board_read` returns the full board state.
 
-For every operation, `board_<op>` takes the fields you pass to
-`e6paint-cli <op>`. HTTP clients add `"op":"<op>"` to the same fields and POST
+For example, `board_create` takes the fields you pass to
+`e6paint-cli create`. HTTP clients add `"op":"create"` to the same fields and POST
 to `/api/v1/command`. Inspect the catalog with `e6paint-cli tools` or
 one operation with `e6paint-cli create --help`. The [API reference](API.md)
 covers drawing, presentations, scripts, lessons and export. See the

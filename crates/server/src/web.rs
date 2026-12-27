@@ -27,6 +27,7 @@ pub fn router(account: bool, browser_automation: bool) -> Result<Router, String>
     for name in [
         "index.html",
         "account.js",
+        "fonts/Emoji.ttf",
         "display/controller.js",
         "worker/render_worker_entry.js",
         "worker/render_worker_bg.wasm",
@@ -65,6 +66,7 @@ fn response(files: &Files, name: &str) -> Response {
     let content_type = match Path::new(name).extension().and_then(|ext| ext.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
+        Some("ttf") => "font/ttf",
         Some("js" | "mjs") => "text/javascript; charset=utf-8",
         Some("wasm") => "application/wasm",
         Some("svg") => "image/svg+xml",

@@ -69,7 +69,7 @@ pub(super) fn verify_session(target: &Target, access: &str) -> Result<(), String
         .send()
         .map_err(|error| {
             format!(
-                "Could not verify the Shauth login with {}: {}",
+                "Could not verify the OAuth login with {}: {}",
                 target.name,
                 error.without_url()
             )
@@ -80,7 +80,7 @@ pub(super) fn verify_session(target: &Target, access: &str) -> Result<(), String
         .and_then(Value::as_str)
         .is_none_or(str::is_empty)
     {
-        return Err("The E6Paint server did not confirm the Shauth account".into());
+        return Err("The E6Paint server did not confirm the OAuth account".into());
     }
     Ok(())
 }
@@ -89,7 +89,7 @@ fn parse_response(target: &Target, response: Response) -> Result<Value, String> 
     let status = response.status();
     if status == StatusCode::UNAUTHORIZED && target.shauth.is_some() {
         return Err(format!(
-            "{} rejected the Shauth login. Run e6paint-cli login for this instance.",
+            "{} rejected the OAuth login. Run e6paint-cli login for this instance.",
             target.name
         ));
     }

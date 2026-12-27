@@ -3354,3 +3354,32 @@ merge("union")"##}}),
     }
     Ok(())
 }
+
+#[test]
+fn emoji_ink_fits_selection_and_survives_merge_and_snapshot() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"Panel":{"Insert":{"Emoji":"🚀"}}}}),
+    )?;
+    let items = snapshot(&mut api)?.elements();
+    let e = items.first().ok_or("missing rocket")?;
+    let points = e
+        .contours()
+        .iter()
+        .flatten()
+        .flatten()
+        .map(|p| e.contour_point(*p))
+        .collect::<Vec<_>>();
+    assert_eq!(e6_scene::Aabb::from_points(&points), Some(e.bounds));
+    let rect = make(&mut api, "Rect", 900)?;
+    run(&mut api, json!({"op":"select","ids":[e.id,rect]}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"MergeShapes":"union"}}),
+    )?;
+    let svg = run(&mut api, json!({"op":"export","format":"svg"}))?;
+    let text = svg["svg"].as_str().ok_or("missing svg")?;
+    assert!(text.contains("evenodd") && !text.contains("<image"));
+    Ok(())
+}

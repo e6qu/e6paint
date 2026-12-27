@@ -885,3 +885,37 @@ test("Bézier endpoints snap to another path or move freely with Control", async
   await quickDrag(page, 503, 243, 500, 236);
   await expect.poll(endpoint).toEqual({ x: 500, y: 240 });
 });
+
+test("emoji picker inserts tightly fitted vector artwork", async ({ page }) => {
+  await page.mouse.click(37, 473);
+  await expect.poll(async () => (await read(page)).panel).toBe("Stickers");
+  await waitForFrame(page);
+  await page.mouse.click(107, 171);
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  const { elements: [face], selection } = await read(page);
+  expect(selection).toEqual([face.id]);
+  expect(face.kind).toBe("Rect");
+  const points = face.appearance.contours.flat(2);
+  for (const axis of ["x", "y"]) {
+    expect(Math.min(...points.map(p => p[axis]))).toBe(0);
+    expect(Math.max(...points.map(p => p[axis]))).toBe(1);
+  }
+  expect(face.bounds.max.x - face.bounds.min.x).toBeCloseTo(80);
+  expect(face.bounds.max.y - face.bounds.min.y).toBeLessThan(80);
+  await send(page, {op:"toolbar",command:"Undo"});
+  expect((await read(page)).elements).toHaveLength(0);
+});
+
+test("robot setup copies complete private and online MCP instructions", async ({ page }) => {
+  await page.evaluate(() => { Clipboard.prototype.writeText = async s => { window.setupCommands = s; }; });
+  const click = workspaceClick(page);
+  const copied = () => page.evaluate(() => window.setupCommands);
+  await click(446, 35);
+  await click(883, 253);
+  await expect.poll(copied).toContain('codex mcp add e6paint -- "$(pwd -P)/e6paint-mcp"');
+  await click(605, 297);
+  await click(883, 253);
+  await expect.poll(copied).toContain("e6paint-mcp --public login");
+  expect(await copied()).toContain('codex mcp add e6paint-cloud -- "$(command -v e6paint-mcp)" --public');
+  expect(await copied()).toContain("codex mcp get e6paint-cloud");
+});

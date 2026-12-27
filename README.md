@@ -121,6 +121,12 @@ deployed with Terraform, Helm, or Ansible.
 ## License
 
 AGPL-3.0-or-later, verbatim [LICENSE](LICENSE). The board controls use original vector icons.
+The emoji picker uses a subset of [Noto Emoji Regular](https://raw.githubusercontent.com/emilk/egui/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/epaint_default_fonts/fonts/NotoEmoji-Regular.ttf)
+from the same pinned font crate, copyright 2013 Google Inc.
+[Open Font License 1.1](crates/render/fonts/OFL.txt). HarfBuzz 15.2.0
+`hb-subset` selected the characters in `crates/ui/src/emoji.rs` with
+`--no-hinting` to produce `crates/render/fonts/Emoji.ttf`.
+
 The export renderer uses [Ubuntu Light](https://raw.githubusercontent.com/emilk/egui/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/epaint_default_fonts/fonts/Ubuntu-Light.ttf)
 and [Hack Regular](https://raw.githubusercontent.com/emilk/egui/21a8dcf42b84f2e8cbdcfd8b2b414488535d0d67/crates/epaint_default_fonts/fonts/Hack-Regular.ttf)
 from `epaint_default_fonts` 0.38.0.

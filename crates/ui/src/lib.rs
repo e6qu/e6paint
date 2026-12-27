@@ -1,4 +1,5 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! Emoji previews share tightly fitted vector outlines with canvas objects.
 //! Pen controls offer cubic and smooth paths. The stroke editor previews layered alpha effects.
 //! Web and preview contours bevel acute joins after projection.
 //! Canvas tabs track scene identity across edits. Console tabs own separate transcripts.
@@ -30,6 +31,7 @@ mod chrome;
 mod contour;
 mod decks;
 mod diagram;
+pub mod emoji;
 mod gallery;
 mod grid;
 pub mod macros;
@@ -81,6 +83,7 @@ pub enum LibraryEntry {
     FlowTrio,
     Diagram(e6_editor::templates::Template),
     Stamp(char, u32),
+    Emoji(char),
 }
 
 /// Kind display names for the layers list.

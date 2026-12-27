@@ -1377,7 +1377,7 @@ impl Chrome {
                 None,
                 Some(Tool::Frame),
             ),
-            (Icon::Sticker, "Stickers", Some(D::Stickers), None),
+            (Icon::Sticker, "Emoji & stickers", Some(D::Stickers), None),
             (
                 Icon::Tool(Tool::Comment),
                 "Comment   C",
@@ -1724,7 +1724,7 @@ impl Chrome {
             Shapes => ("Shapes and lines", false),
             Pen => ("Freehand drawing", false),
             Notes => ("Sticky notes", false),
-            Stickers => ("Stickers", false),
+            Stickers => ("Emoji & stickers", false),
             Tools => ("More tools", false),
             Layers => ("Frames and layers", true),
             Code => ("Diagram code", true),
@@ -1827,6 +1827,11 @@ impl Chrome {
                                 }
                             }
                             Stickers => {
+                                if let Some(entry)=crate::emoji::picker(ui) {
+                                    *cmd=HudCommand::Panel(PanelAction::Insert(entry));
+                                    self.panel=None;
+                                }
+                                ui.strong("Paper stickers");
                                 ui.horizontal_wrapped(|ui| {
                                     for (stamp, col) in [
                                         ('★', 0xFFEE_9800),

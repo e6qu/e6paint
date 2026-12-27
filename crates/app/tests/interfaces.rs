@@ -589,3 +589,96 @@ fn setup_guide_runs_as_written() -> TestResult<()> {
     assert!(image);
     Ok(())
 }
+
+#[test]
+fn public_mcp_requires_account_login_instead_of_opening_a_private_board() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let result = stdio(
+        Command::new(BIN)
+            .env("E6PAINT_CREDENTIALS_DIR", dir.path().join("credentials"))
+            .env("E6PAINT_CONFIG_FILE", dir.path().join("nonexistent"))
+            .env("E6PAINT_PORT", "unused")
+            .args(["mcp", "--public"]),
+        &[tool(1, "board_read", json!({}))],
+    )?;
+    assert_eq!(result[0]["result"]["isError"], true);
+    assert!(
+        result[0]["result"]["content"][0]["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("--public login"))
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_instance_logs_in_refreshes_and_reads_the_remote_board() -> TestResult<()> {
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, StatusCode},
+        routing::{get, post},
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let origin = format!("http://{}", listener.local_addr()?);
+    let discovery = json!({
+        "issuer":format!("{origin}/tenant"),
+        "authorization_endpoint":format!("{origin}/authorize"),
+        "token_endpoint":format!("{origin}/token"),
+        "device_authorization_endpoint":format!("{origin}/device")
+    });
+    let device = json!({"device_code":"test","user_code":"TEST","verification_uri":format!("{origin}/verify"),"interval":1,"expires_in":30});
+    let app=Router::new()
+        .route("/tenant/.well-known/openid-configuration",get(move ||async {Json(discovery)}))
+        .route("/device",post(move ||async {Json(device)}))
+        .route("/token",post(|body:String|async move{
+            if body.contains("grant_type=refresh_token") && body.contains("refresh_token=renew") {
+                Json(json!({"token_type":"Bearer","access_token":"current","expires_in":300}))
+            } else {
+                Json(json!({"token_type":"Bearer","access_token":"initial","refresh_token":"renew","expires_in":5}))
+            }
+        }))
+        .route("/api/v1/account/session",get(|h:HeaderMap|async move {
+            if h.get("authorization").is_some_and(|v|v=="Bearer initial") { Ok(Json(json!({"subject":"tester"}))) } else { Err(StatusCode::UNAUTHORIZED) }
+        }))
+        .route("/api/v1/account/command",post(|h:HeaderMap,Json(input):Json<Value>|async move {
+            if h.get("authorization").is_some_and(|v|v=="Bearer current") && input["op"]=="read" {
+                Ok(Json(json!({"title":"Saved on remote"})))
+            } else { Err(StatusCode::UNAUTHORIZED) }
+        }));
+    let server = tokio::spawn(axum::serve(listener, app).into_future());
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        format!(
+            r#"default_instance="work"
+[instances.work]
+kind="server"
+url="{origin}"
+[instances.work.oauth]
+issuer="{origin}/tenant"
+client_id="test-client"
+"#
+        ),
+    )?;
+    let adapter = || {
+        let mut cmd = Command::new(BIN);
+        cmd.env("E6PAINT_CONFIG_FILE", &path)
+            .env("E6PAINT_CREDENTIALS_DIR", dir.path().join("credentials"))
+            .env("E6PAINT_API_TOKEN", "unrelated-local-host")
+            .args(["mcp", "--instance", "work"]);
+        cmd
+    };
+    let login = adapter().args(["login", "--device-code"]).output()?;
+    assert!(
+        login.status.success(),
+        "{}",
+        String::from_utf8_lossy(&login.stderr)
+    );
+    let replies = stdio(&mut adapter(), &[tool(1, "board_read", json!({}))])?;
+    server.abort();
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["title"], "Saved on remote",
+        "{replies:?}"
+    );
+    Ok(())
+}

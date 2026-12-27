@@ -21,7 +21,7 @@ pub(super) enum Kind {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Shauth {
+pub(super) struct OAuth {
     pub issuer: String,
     pub client_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,8 +33,8 @@ pub(super) struct Shauth {
 struct Instance {
     kind: Kind,
     url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    shauth: Option<Shauth>,
+    #[serde(default, alias = "oauth", skip_serializing_if = "Option::is_none")]
+    shauth: Option<OAuth>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -47,10 +47,25 @@ struct Config {
 pub(super) struct Target {
     pub name: String,
     pub origin: Url,
-    pub shauth: Option<Shauth>,
+    pub shauth: Option<OAuth>,
 }
 
 impl Target {
+    pub fn public() -> Result<Self, String> {
+        Self::from_instance(
+            "public",
+            Instance {
+                kind: Kind::Server,
+                url: "https://paint.dev.e6qu.dev".into(),
+                shauth: Some(OAuth {
+                    issuer: "https://auth.dev.e6qu.dev".into(),
+                    client_id: "e6paint-cli".into(),
+                    callback_port: Some(17652),
+                }),
+            },
+        )
+    }
+
     pub fn local() -> Result<Self, String> {
         Self::from_instance(DEFAULT_INSTANCE, default_instance()?)
     }
@@ -84,15 +99,15 @@ impl Target {
             );
         }
         if instance.shauth.is_some() && origin.scheme() != "https" && !loopback(&origin) {
-            return Err("A server using Shauth must use HTTPS".into());
+            return Err("A server using OAuth must use HTTPS".into());
         }
         if let Some(auth) = &instance.shauth {
-            parse_origin(&auth.issuer)?;
+            parse_issuer(&auth.issuer)?;
             if auth.client_id.is_empty()
                 || auth.client_id.len() > 255
                 || auth.callback_port == Some(0)
             {
-                return Err("Invalid Shauth client ID or callback port".into());
+                return Err("Invalid OAuth client ID or callback port".into());
             }
         }
         Ok(Self {
@@ -181,13 +196,20 @@ pub(super) fn loopback(url: &Url) -> bool {
 }
 
 pub(super) fn parse_origin(value: &str) -> Result<Url, String> {
+    let url = parse_issuer(value)?;
+    if url.path() != "/" {
+        return Err("Expected an origin without a path".into());
+    }
+    Ok(url)
+}
+
+pub(super) fn parse_issuer(value: &str) -> Result<Url, String> {
     let url = Url::parse(value).map_err(|error| format!("Invalid instance origin: {error}"))?;
     if url.host().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
-        || url.path() != "/"
         || !(url.scheme() == "https" || url.scheme() == "http" && loopback(&url))
     {
         return Err("Expected an HTTPS origin or a loopback HTTP origin".into());
