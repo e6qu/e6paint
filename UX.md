@@ -37,13 +37,12 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 | Bottom center | Switch canvas tabs, add a view, open Scenes or inspect the current selection. |
 | Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
-Click the robot face for **AI setup**. Choose **Private board** or
-**Saved online board**, choose the client and shell, then click the copy
-icon beside Close. Paste the entire block into your terminal.
-For a saved board, sign in through the printed browser link and ask the
-agent to call `board_read` on `e6paint-cloud`. Setup supports Codex,
-Claude Code, Pi and OpenCode. On narrow screens, **Main menu → AI setup** is
-also available. [Install CLI and MCP](docs/releases.md#cli-and-mcp)
+Open **AI setup** from the robot face or the main menu. Copy the hosted
+server URL or choose a client for exact setup instructions. Follow the
+client’s sign-in link to authorize access to your saved board. The account
+menu checks for new saved revisions when opened, on focus and every 15 seconds.
+Download a saved board and open it explicitly to replace your canvas.
+[Connect an agent](docs/releases.md#connect-an-agent)
 
 ## Use a touchscreen
 

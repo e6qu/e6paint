@@ -127,8 +127,18 @@ client ID, subject, expiry, scope and a single audience. Shauth identifies
 access tokens with `token_use=access_token`. Generic providers may use
 `token_type=Bearer` when `token_use` is absent.
 
-For native OAuth-capable HTTP MCP clients, pre-register the client's redirect
-URI with this issuer and set `E6PAINT_MCP_OAUTH_CLIENT_ID` to its client ID.
+For direct HTTP clients, register the public client `e6paint-mcp` with
+authorization code and S256 PKCE. Register exact redirect URLs.
+The public guide uses `http://127.0.0.1:17653/callback` for Pi,
+`http://127.0.0.1:17653/callback/8mRwdURdYUX9` for Codex on the public URL,
+`http://localhost:17654/callback` for Claude Code and
+`http://127.0.0.1:17655/callback` for OpenCode. Other server URLs can
+change the Codex callback path. Use the callback reported by the client.
+
+Set `E6PAINT_MCP_OAUTH_CLIENT_ID=e6paint-mcp`. For Shauth, inject
+`E6PAINT_MCP_INTROSPECTION_PASSWORD` separately from the CLI secret.
+Generic providers can use the configured resource server credentials for
+both endpoints or a dedicated MCP password with the MCP client ID.
 Expose the following paths through the HTTPS reverse proxy to the account API.
 
 * `POST /api/v1/account/mcp` runs the same MCP protocol against the signed-in

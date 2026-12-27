@@ -626,7 +626,7 @@ jobs:
             printf '[Installation guide](%s) · [MCP setup for Codex, Claude Code, OpenCode, and Pi](%s#connect-an-agent)\n\n' "$guide" "$guide"
             printf "The desktop executable is now \`e6paint-desktop\`. Use \`e6paint-server\` for the [single-binary website and API](%s#run-the-server). Run any native executable with \`--release-info\` to see its build information.\n\n" "$guide"
             tar -xOf "e6paint-mcp-$RELEASE_TAG-linux-amd64.tar.gz" README.md |
-              sed -n '/^### Connect an agent$/,/^#### Building the remote adapter/{ /^#### Building the remote adapter/!p; }'
+              sed -n '/^### Connect an agent$/,$p'
             printf '## SHA-256 checksums\n\n```text\n'
             cat SHA256SUMS
             printf '```\n'

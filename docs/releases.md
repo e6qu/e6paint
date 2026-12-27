@@ -223,258 +223,56 @@ for registering another E6Paint server.
 
 ### Connect an agent
 
-Download **e6paint-mcp** for your system and extract it to a permanent
-folder. Open a terminal in that folder with your agent installed. Paste
-one block for your client. The shell resolves the full executable path,
-including spaces. Start a fresh session and ask it to call `board_read`.
+Use your existing MCP client with the saved board on [E6Paint](https://paint.dev.e6qu.dev).
+No local E6Paint installation, adapter, API key or client secret is needed.
 
-#### Private board
+1. Choose one setup below. The client provides a sign-in link.
+2. Open that link on the same computer, sign in with Shauth and approve
+   access to read and change your saved board. Never paste tokens into chat.
+3. Return to your agent and ask it to call `board_read` on `e6paint-cloud`.
+   In the editor, use **Account → Download saved board**, then **Open board**
+   to load the result. Save local edits first. The live canvas stays separate.
 
-This board lasts for one agent process. These commands also work with v1.2.1.
+If discovery returns 404, the host has not enabled account MCP. Installing
+a local executable will not enable the hosted endpoint.
 
-#### macOS and Linux
+#### Server URL
 
-**Codex**
+Choose Streamable HTTP and OAuth in your client. If asked, use client ID e6paint-mcp and scope e6paint.mcp.
+
+```text
+https://paint.dev.e6qu.dev/api/v1/account/mcp
+```
+
+#### Codex
+
+Paste into your terminal. Codex prints the authorization link. To sign in again, run `codex -c mcp_oauth_callback_port=17653 mcp login e6paint-cloud`.
 
 ```sh
-./e6paint-mcp --version &&
-codex mcp add e6paint -- "$(pwd -P)/e6paint-mcp" &&
-codex mcp get e6paint
+codex -c mcp_oauth_callback_port=17653 mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp
 ```
 
-**Claude Code**
+#### Claude Code
+
+Paste into your terminal. In Claude Code, open /mcp, select e6paint-cloud and choose Authenticate.
 
 ```sh
-./e6paint-mcp --version &&
-claude mcp add --scope user --transport stdio e6paint -- "$(pwd -P)/e6paint-mcp" &&
-claude mcp list
+claude mcp add --scope user --transport http --client-id e6paint-mcp --callback-port 17654 e6paint-cloud https://paint.dev.e6qu.dev/api/v1/account/mcp
 ```
 
-**Pi**
+#### Pi
+
+Paste both lines into your terminal. Pi prints the authorization link.
 
 ```sh
-./e6paint-mcp --version &&
-pi mcp add e6paint -- "$(pwd -P)/e6paint-mcp" &&
-pi mcp list
+pi mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp --oauth-callback-port 17653
+pi mcp login e6paint-cloud
 ```
 
-**OpenCode 2**
+#### OpenCode 2
 
-```sh
-./e6paint-mcp --version &&
-opencode mcp add --global e6paint -- "$(pwd -P)/e6paint-mcp" &&
-opencode debug config --standalone | grep e6paint
+Create opencode.jsonc with this block or merge the server entry into your existing config. Then run `opencode mcp auth --standalone e6paint-cloud`.
+
+```json
+{"mcp":{"servers":{"e6paint-cloud":{"type":"remote","url":"https://paint.dev.e6qu.dev/api/v1/account/mcp","oauth":{"client_id":"e6paint-mcp","scope":"e6paint.mcp","redirect_uri":"http://127.0.0.1:17655/callback"}}}}}
 ```
-
-#### PowerShell 7 or later
-
-**Codex**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-codex mcp add e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
-codex mcp get e6paint
-```
-
-**Claude Code**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-claude mcp add --scope user --transport stdio e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
-claude mcp list
-```
-
-**Pi**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-pi mcp add e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
-pi mcp list
-```
-
-**OpenCode 2**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-opencode mcp add --global e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
-opencode debug config --standalone | Select-String e6paint
-```
-
-### Connect to a saved online board
-
-Use an MCP build whose `--help` lists `--public`. The client opens the saved
-board at [paint.dev.e6qu.dev](https://paint.dev.e6qu.dev). Paste one block,
-open the printed URL in a browser and approve access. The registration
-uses the name `e6paint-cloud` so it can coexist with a private board.
-Start a new session and ask for `board_read` on `e6paint-cloud`. Changes
-are saved to your account. Reload the saved board in the browser to see them.
-
-#### macOS and Linux
-
-**Codex**
-
-```sh
-./e6paint-mcp --version &&
-./e6paint-mcp --public login &&
-codex mcp add e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
-codex mcp get e6paint-cloud
-```
-
-**Claude Code**
-
-```sh
-./e6paint-mcp --version &&
-./e6paint-mcp --public login &&
-claude mcp add --scope user --transport stdio e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
-claude mcp list
-```
-
-**Pi**
-
-```sh
-./e6paint-mcp --version &&
-./e6paint-mcp --public login &&
-pi mcp add e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
-pi mcp list
-```
-
-**OpenCode 2**
-
-```sh
-./e6paint-mcp --version &&
-./e6paint-mcp --public login &&
-opencode mcp add --global e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
-opencode debug config --standalone | grep e6paint-cloud
-```
-
-#### PowerShell 7 or later
-
-**Codex**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-.\e6paint-mcp.exe --public login &&
-codex mcp add e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
-codex mcp get e6paint-cloud
-```
-
-**Claude Code**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-.\e6paint-mcp.exe --public login &&
-claude mcp add --scope user --transport stdio e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
-claude mcp list
-```
-
-**Pi**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-.\e6paint-mcp.exe --public login &&
-pi mcp add e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
-pi mcp list
-```
-
-**OpenCode 2**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-.\e6paint-mcp.exe --public login &&
-opencode mcp add --global e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
-opencode debug config --standalone | Select-String e6paint-cloud
-```
-
-#### Building the remote adapter before the next release
-
-v1.2.1 supports private boards and local hosts. For online boards install
-[Rust and the native build prerequisites](https://github.com/e6qu/e6paint/blob/main/CONTRIBUTING.md)
-and use the current main branch. The following commands build the adapter
-and register it without requiring the download above.
-
-#### macOS and Linux
-
-**Codex**
-
-```sh
-cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
-e6paint-mcp --version &&
-e6paint-mcp --public login &&
-codex mcp add e6paint-cloud -- "$(command -v e6paint-mcp)" --public &&
-codex mcp get e6paint-cloud
-```
-
-**Claude Code**
-
-```sh
-cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
-e6paint-mcp --version &&
-e6paint-mcp --public login &&
-claude mcp add --scope user --transport stdio e6paint-cloud -- "$(command -v e6paint-mcp)" --public &&
-claude mcp list
-```
-
-**Pi**
-
-```sh
-cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
-e6paint-mcp --version &&
-e6paint-mcp --public login &&
-pi mcp add e6paint-cloud -- "$(command -v e6paint-mcp)" --public &&
-pi mcp list
-```
-
-**OpenCode 2**
-
-```sh
-cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
-e6paint-mcp --version &&
-e6paint-mcp --public login &&
-opencode mcp add --global e6paint-cloud -- "$(command -v e6paint-mcp)" --public &&
-opencode debug config --standalone | grep e6paint-cloud
-```
-
-#### PowerShell 7 or later
-
-**Codex**
-
-```powershell
-cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
-e6paint-mcp --version &&
-e6paint-mcp --public login &&
-codex mcp add e6paint-cloud -- (Get-Command e6paint-mcp.exe).Source --public &&
-codex mcp get e6paint-cloud
-```
-
-**Claude Code**
-
-```powershell
-cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
-e6paint-mcp --version &&
-e6paint-mcp --public login &&
-claude mcp add --scope user --transport stdio e6paint-cloud -- (Get-Command e6paint-mcp.exe).Source --public &&
-claude mcp list
-```
-
-**Pi**
-
-```powershell
-cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
-e6paint-mcp --version &&
-e6paint-mcp --public login &&
-pi mcp add e6paint-cloud -- (Get-Command e6paint-mcp.exe).Source --public &&
-pi mcp list
-```
-
-**OpenCode 2**
-
-```powershell
-cargo install --locked --git https://github.com/e6qu/e6paint --branch main --features native-tools --bin e6paint-mcp e6-app &&
-e6paint-mcp --version &&
-e6paint-mcp --public login &&
-opencode mcp add --global e6paint-cloud -- (Get-Command e6paint-mcp.exe).Source --public &&
-opencode debug config --standalone | Select-String e6paint-cloud
-```
-
-For a shared local host or other OAuth providers, see the
-[MCP guide](https://github.com/e6qu/e6paint/blob/main/MCP.md).

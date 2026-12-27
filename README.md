@@ -81,8 +81,8 @@ in place of `serve`. See [host options and persistence](API.md#choose-a-host).
 
 ### MCP
 
-Connect Codex, Claude Code, OpenCode, or Pi to a private board using the **AI**
-button or the [release setup](docs/releases.md#connect-an-agent). To share your
+Use the robot button or [connect an agent](docs/releases.md#connect-an-agent)
+to your saved board with browser OAuth. No E6Paint installation is required. To share your
 desktop or headless board with an agent, follow the [shared board guide](MCP.md#shared-board).
 
 ### API

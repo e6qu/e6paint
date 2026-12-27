@@ -1,112 +1,74 @@
 # Connect an agent to e6paint
 
-[Private board](#private-board) · [Shared board](#shared-board) · [Test a connection](#verify-the-connection) · [Troubleshooting](#troubleshooting)
+Use your existing MCP client with the saved board on [E6Paint](https://paint.dev.e6qu.dev).
+No local E6Paint installation, adapter, API key or client secret is needed.
 
-Choose how your Model Context Protocol (MCP) client reaches a board.
+1. Choose one setup below. The client provides a sign-in link.
+2. Open that link on the same computer, sign in with Shauth and approve
+   access to read and change your saved board. Never paste tokens into chat.
+3. Return to your agent and ask it to call `board_read` on `e6paint-cloud`.
+   In the editor, use **Account → Download saved board**, then **Open board**
+   to load the result. Save local edits first. The live canvas stays separate.
 
-| Goal | Connection |
-| --- | --- |
-| Open the saved board on paint.dev.e6qu.dev | [Sign in with OAuth](#saved-online-board) and start `e6paint-mcp --public`. |
-| Give the agent its own board | Start `e6paint-mcp` over stdio. |
-| See edits in the CLI, desktop app or a local browser | Connect to the running host at `http://127.0.0.1:7456/mcp`. |
-| Share a host with a stdio-only client | Start `e6paint-mcp --connect` with the host's token and port. |
+If discovery returns 404, the host has not enabled account MCP. Installing
+a local executable will not enable the hosted endpoint.
 
-## Private board
+### Server URL
 
-Install the standalone server and register its absolute path with
-[Codex, Claude Code, OpenCode, or Pi](docs/releases.md#connect-an-agent).
-The client starts `e6paint-mcp` with an empty argument list. Running it
-in a terminal waits for a JSON-RPC message on stdin.
+Choose Streamable HTTP and OAuth in your client. If asked, use client ID e6paint-mcp and scope e6paint.mcp.
 
-Each process owns one board. By default it disappears when the process
-exits. To keep it, set `E6PAINT_BOARD_DIR` to an absolute, dedicated
-directory in the server configuration. Use a single writer per directory.
-Use a shared host when several clients need to see the same changes.
+```text
+https://paint.dev.e6qu.dev/api/v1/account/mcp
+```
 
-### Register Codex
+### Codex
 
-Extract the MCP archive to a permanent folder. Open a terminal in that
-folder and paste the block for your system.
-
-#### macOS and Linux
-
-**Codex**
+Paste into your terminal. Codex prints the authorization link. To sign in again, run `codex -c mcp_oauth_callback_port=17653 mcp login e6paint-cloud`.
 
 ```sh
-./e6paint-mcp --version &&
-codex mcp add e6paint -- "$(pwd -P)/e6paint-mcp" &&
-codex mcp get e6paint
+codex -c mcp_oauth_callback_port=17653 mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp
 ```
 
-#### PowerShell 7 or later
+### Claude Code
 
-**Codex**
+Paste into your terminal. In Claude Code, open /mcp, select e6paint-cloud and choose Authenticate.
 
-```powershell
-.\e6paint-mcp.exe --version &&
-codex mcp add e6paint -- (Resolve-Path .\e6paint-mcp.exe).Path &&
-codex mcp get e6paint
+```sh
+claude mcp add --scope user --transport http --client-id e6paint-mcp --callback-port 17654 e6paint-cloud https://paint.dev.e6qu.dev/api/v1/account/mcp
 ```
 
-For other clients that accept JSON, install `e6paint-mcp` on the agent's
-PATH, then use the following configuration.
+### Pi
+
+Paste both lines into your terminal. Pi prints the authorization link.
+
+```sh
+pi mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp --oauth-callback-port 17653
+pi mcp login e6paint-cloud
+```
+
+### OpenCode 2
+
+Create opencode.jsonc with this block or merge the server entry into your existing config. Then run `opencode mcp auth --standalone e6paint-cloud`.
 
 ```json
-{"mcpServers":{"e6paint":{"command":"e6paint-mcp","args":[]}}}
+{"mcp":{"servers":{"e6paint-cloud":{"type":"remote","url":"https://paint.dev.e6qu.dev/api/v1/account/mcp","oauth":{"client_id":"e6paint-mcp","scope":"e6paint.mcp","redirect_uri":"http://127.0.0.1:17655/callback"}}}}}
 ```
 
-## Saved online board
+## Saved board behavior
 
-The following commands register a separate `e6paint-cloud` tool. Use a
-build with `--public` support. For v1.2.1, follow the
-[build and setup instructions](https://github.com/e6qu/e6paint/blob/main/docs/releases.md#building-the-remote-adapter-before-the-next-release).
-Open the URL printed during login and approve access in your browser.
-The adapter reuses your per-user OAuth login and refreshes it when needed.
-The agent can change your saved board on [paint.dev.e6qu.dev](https://paint.dev.e6qu.dev).
+Each HTTP tool call loads the current saved revision for your account.
+A write fails if someone saved a newer revision during the call. Read again
+before retrying. Use names or IDs across calls. A selection or undo stack
+in one request does not persist to the next. Use a single macro for steps
+that depend on a selection. Editor capture and interactive controls need a
+live host. [Operator configuration](deploy/README.md#account-mcp-over-oauth)
 
-#### macOS and Linux
+## Optional local modes
 
-**Codex**
+### Private board
 
-```sh
-./e6paint-mcp --version &&
-./e6paint-mcp --public login &&
-codex mcp add e6paint-cloud -- "$(pwd -P)/e6paint-mcp" --public &&
-codex mcp get e6paint-cloud
-```
-
-#### PowerShell 7 or later
-
-**Codex**
-
-```powershell
-.\e6paint-mcp.exe --version &&
-.\e6paint-mcp.exe --public login &&
-codex mcp add e6paint-cloud -- (Resolve-Path .\e6paint-mcp.exe).Path --public &&
-codex mcp get e6paint-cloud
-```
-
-For a computer without a browser run `e6paint-mcp --public login --device-code`
-first and complete authorization on another device. Register the server
-with `--public` as its sole argument. A new session can call `board_read`.
-Each command reads the latest saved board and saves changes with a revision
-check. Run dependent selection and edit steps together in one `board_macro`
-evaluation. A session does not control your open web tab.
-
-### Another account server
-
-The CLI and MCP share [instance settings](docs/releases.md#choose-a-cli-instance).
-With the `public` profile from that guide, run the following from your PATH.
-
-```sh
-e6paint-mcp --instance public login &&
-codex mcp add e6paint-account -- e6paint-mcp --instance public &&
-codex mcp get e6paint-account
-```
-
-Use the `oauth` table for another OpenID Connect provider. The `shauth`
-spelling remains supported. Server administrators can also enable
-[Streamable HTTP with OAuth](deploy/README.md#account-mcp-over-oauth).
+The standalone stdio adapter owns a private board for the life of its
+process. Set `E6PAINT_BOARD_DIR` to a dedicated directory for persistence.
 
 ## Shared board
 
@@ -262,10 +224,10 @@ covers drawing, presentations, scripts, lessons and export. See the
 
 | Symptom | Check |
 | --- | --- |
-| Tools missing | Check the binary path and arguments with your client's [registration command](docs/releases.md#connect-an-agent), then restart the client. |
+| Tools missing | Check your [registration](docs/releases.md#connect-an-agent) and sign in again. |
 | Wrong board | A private stdio process has its own document. Use HTTP or `e6paint-mcp --connect` for the live board. |
 | Connection refused | Check the host process and port. Set `E6PAINT_PORT` on both ends and update the URL for a custom port. |
-| HTTP 401 | Ensure the host and client inherit the same token. |
+| HTTP 401 | Follow the OAuth prompt for the hosted board. For loopback, check the local API token. |
 | No browser attached | Open the local web app and run the attachment command in the intended tab. |
 | Editor capture unavailable | Use viewport capture in headless mode, or start a desktop or browser host. |
 | Changes vanished after restart | Use a dedicated board directory for persistence. The process lifetime determines the lifetime of an in-memory board. |

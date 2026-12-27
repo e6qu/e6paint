@@ -708,3 +708,48 @@ test("top Help toggles without interrupting the drawing tool", async ({ page }) 
     expect((await state()).tool).toBe("Rect");
   }
 });
+
+test("account refresh finds another client's first save without replacing local edits", async ({ page }) => {
+  const log = collector(page);
+  let revision = 0;
+  let checks = 0;
+  let bytes;
+  await page.route("**/deployment.js", route => route.fulfill({
+    contentType: "text/javascript", body: "window.e6paintDeployment = {account:true};",
+  }));
+  await page.route("**/auth/session", route => route.fulfill({ json: { subject:"alice", username:"Alice" } }));
+  await page.route("**/api/account/board", route => {
+    const req = route.request();
+    expect(req.headers()["e6paint-account-subject"]).toBe("alice");
+    const headers = { "e6paint-board-revision": String(revision) };
+    if (req.method() === "HEAD") {
+      checks++;
+      return route.fulfill(revision ? {status:200, headers} : {status:204});
+    }
+    expect(req.method()).toBe("GET");
+    return route.fulfill({status:200, headers, body:bytes, contentType:"application/octet-stream"});
+  });
+  await page.goto("/?demo=1");
+  await waitPainted(page, log);
+  await page.locator("#account-user").click();
+  const download=page.locator("#account-download");
+  await expect(download).toBeDisabled();
+  await expect.poll(() => checks).toBeGreaterThan(0);
+  const send = cmd => page.evaluate(c => window.e6paint.command(c), cmd);
+  bytes=Buffer.from((await send({op:"export",format:"snapshot"})).base64,"base64");
+  await send({op:"create",kind:"Rect",bounds:{min:{x:200,y:200},max:{x:280,y:250}}});
+  const local=(await send({op:"read"})).elements;
+  revision=1;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(download).toBeEnabled();
+  await expect(page.locator("#account-status")).toContainText("available");
+  const pending=page.waitForEvent("download");
+  await download.click();
+  const file=await pending;
+  expect(require("node:fs").readFileSync(await file.path())).toEqual(bytes);
+  expect((await send({op:"read"})).elements).toEqual(local);
+  revision=2;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator("#account-status")).toContainText("available");
+  expect((await send({op:"read"})).elements).toEqual(local);
+});

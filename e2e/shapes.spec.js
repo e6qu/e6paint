@@ -906,16 +906,21 @@ test("emoji picker inserts tightly fitted vector artwork", async ({ page }) => {
   expect((await read(page)).elements).toHaveLength(0);
 });
 
-test("robot setup copies complete private and online MCP instructions", async ({ page }) => {
+test("robot setup copies the hosted OAuth URL and client instructions", async ({ page }) => {
   await page.evaluate(() => { Clipboard.prototype.writeText = async s => { window.setupCommands = s; }; });
   const click = workspaceClick(page);
   const copied = () => page.evaluate(() => window.setupCommands);
   await click(446, 35);
   await click(883, 253);
-  await expect.poll(copied).toContain('codex mcp add e6paint -- "$(pwd -P)/e6paint-mcp"');
-  await click(605, 297);
+  await expect.poll(copied).toBe("https://paint.dev.e6qu.dev/api/v1/account/mcp");
+  await click(541, 361);
   await click(883, 253);
-  await expect.poll(copied).toContain("e6paint-mcp --public login");
-  expect(await copied()).toContain('codex mcp add e6paint-cloud -- "$(command -v e6paint-mcp)" --public');
-  expect(await copied()).toContain("codex mcp get e6paint-cloud");
+  await expect.poll(copied).toBe("codex -c mcp_oauth_callback_port=17653 mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp");
+  await click(699, 361);
+  await click(883, 253);
+  await expect.poll(copied).toBe("pi mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp --oauth-callback-port 17653\npi mcp login e6paint-cloud");
+  await click(770, 361);
+  await click(883, 253);
+  await expect.poll(copied).toContain('"client_id":"e6paint-mcp"');
+  expect(JSON.parse(await copied()).mcp.servers["e6paint-cloud"].url).toBe("https://paint.dev.e6qu.dev/api/v1/account/mcp");
 });

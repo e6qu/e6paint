@@ -9,6 +9,9 @@
     let busy = false;
     let message = "";
     let refreshPromise;
+    // A response from a check that predates a save or download must not
+    // change the subject or the revision approved for that operation.
+    let generation = 0;
     let ready = false;
     let sessionKnown = !enabled;
 
@@ -50,8 +53,10 @@
     }
 
     async function readSession() {
+        const check = generation;
         try {
             const response = await request("/auth/session");
+            if (generation !== check) return;
             if (response.status === 401) {
                 if (user) message = "Your session ended. Sign in to use your account board.";
                 user = null;
@@ -60,6 +65,7 @@
             }
             if (!response.ok) throw new Error("Sign-in is temporarily unavailable.");
             const session = await response.json();
+            if (generation !== check) return;
             if (!session.subject || !session.username) throw new Error("Could not read the signed-in account.");
             if (user?.subject !== session.subject) {
                 revision = null;
@@ -67,6 +73,7 @@
             }
             user = session;
         } catch (error) {
+            if (generation !== check) return;
             user = null;
             revision = null;
             message = error.message || "Sign-in is temporarily unavailable.";
@@ -75,19 +82,27 @@
             sessionKnown = true;
             render();
         }
-        if (revision !== null) return;
         try {
             const response = await request(boardPath, { method: "HEAD", headers: { [subjectHeader]: user.subject } });
+            if (generation !== check) return;
             if (!response.ok) throw new Error("Could not check your saved board.");
-            revision = response.status === 204 ? 0 : responseRevision(response);
-            message = "";
+            const next = response.status === 204 ? 0 : responseRevision(response);
+            if (next !== revision) {
+                message = next > 0
+                    ? "A saved board is available. Download it from your account menu. Your canvas is unchanged."
+                    : "";
+                revision = next;
+            }
         } catch (error) {
+            if (generation !== check) return;
+            revision = null;
             message = error.message || "Account storage is temporarily unavailable.";
         }
         render();
     }
 
     function refresh() {
+        if (busy) return;
         refreshPromise ??= readSession().finally(() => { refreshPromise = undefined; });
         return refreshPromise;
     }
@@ -133,12 +148,14 @@
         });
         document.getElementById("account-save").addEventListener("click", () => {
             if (revision > 0 && !window.confirm("Replace the board saved to your account?")) return;
+            generation++;
             pending = true;
             busy = true;
             message = "Saving to your account…";
             render();
         });
         document.getElementById("account-download").addEventListener("click", async () => {
+            generation++;
             busy = true;
             render();
             try {
@@ -160,6 +177,9 @@
                 busy = false;
                 render();
             }
+        });
+        document.getElementById("account-menu").addEventListener("toggle", event => {
+            if (event.target.open) refresh();
         });
         window.addEventListener("focus", refresh);
         setInterval(refresh, 15000);

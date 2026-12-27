@@ -68,14 +68,13 @@ fn ai_and_trash_have_distinct_entry_points() -> Result<(), Box<dyn std::error::E
     let mut setup = board(state);
     setup.run();
     for label in [
-        "Download CLI and MCP",
+        "Server URL",
         "Codex",
         "Claude Code",
         "Pi",
         "OpenCode 2",
-        "Copy setup commands",
-        "Private board",
-        "Saved online board",
+        "Copy setup",
+        "Connection help",
     ] {
         assert!(setup.query_by_label(label).is_some(), "{label}");
     }

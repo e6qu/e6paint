@@ -59,6 +59,7 @@ flowchart LR
     Browser -->|WebSocket room sync| Relay["Room relay"]
     Relay --> DB[("SQLite journal and checkpoints")]
     CLI["CLI or MCP client"] -->|Loopback HTTP| Host["Desktop API, headless host or browser bridge"]
+    CLI -->|Streamable HTTP with OAuth| Account["Saved account board"]
     CLI -->|MCP stdio| Private["Private board host"]
     Host --> Core
     Private --> Core
@@ -223,7 +224,9 @@ to a loopback host or a named remote profile using the CLI client. The
 public profile selects the account server explicitly and reuses the CLI
 credential store. Account commands load and save by authenticated subject
 and revision. An optional HTTP MCP account endpoint advertises the configured
-issuer and requires its own client, audience and scope. The local automation
+issuer and requires its own client, endpoint URL audience and scope.
+The MCP client owns the authorization link, PKCE exchange and token storage.
+The browser checks the saved revision without replacing the open canvas. The local automation
 bearer and the account access token are separate. Only the owner resolves
 top-level `@name` references against live elements, after checking write permissions.
 See [API.md](API.md) for wire examples.

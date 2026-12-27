@@ -149,6 +149,7 @@ struct Auth {
     mcp_client: Option<String>,
     generic: bool,
     basic: Option<BasicAuth>,
+    mcp_basic: Option<BasicAuth>,
 }
 
 #[derive(Clone)]
@@ -214,6 +215,12 @@ fn safe_url(value: &str, variable: &str) -> Result<Url, String> {
 impl Auth {
     fn from_env(audience: Option<&str>) -> Result<Option<Self>, String> {
         let mcp_client = environment("E6PAINT_MCP_OAUTH_CLIENT_ID")?;
+        let mcp_password = environment("E6PAINT_MCP_INTROSPECTION_PASSWORD")?;
+        if mcp_password.is_some() && mcp_client.is_none() {
+            return Err(
+                "Set E6PAINT_MCP_OAUTH_CLIENT_ID with the MCP introspection password".into(),
+            );
+        }
         let generic = environment("E6PAINT_OAUTH_ISSUER")?.is_some();
         let setting = |key: &str| -> Result<Option<String>, String> {
             let standard = environment(&format!("E6PAINT_OAUTH_{key}"))?;
@@ -255,6 +262,19 @@ impl Auth {
             (None, None) if loopback(&endpoint) => None,
             _ => return Err("Set both OAuth introspection credentials for a non-loopback introspection endpoint".into()),
         };
+        let mcp_basic = match (&mcp_client, mcp_password) {
+            (Some(client), Some(password)) => Some(BasicAuth {
+                username: client.clone(),
+                password,
+            }),
+            (Some(_), None) if !generic && !loopback(&endpoint) => {
+                return Err(
+                    "Set E6PAINT_MCP_INTROSPECTION_PASSWORD for the Shauth MCP client".into(),
+                );
+            }
+            (Some(_), None) if generic => basic.clone(),
+            _ => None,
+        };
         let http = reqwest::Client::builder()
             .redirect(Policy::none())
             .no_proxy()
@@ -278,6 +298,7 @@ impl Auth {
                 .origin()
                 .ascii_serialization(),
             basic,
+            mcp_basic,
         }))
     }
 
@@ -308,7 +329,7 @@ impl Auth {
             .http
             .post(self.endpoint.clone())
             .form(&[("token", token), ("token_type_hint", "access_token")]);
-        let request = match &self.basic {
+        let request = match if mcp { &self.mcp_basic } else { &self.basic } {
             Some(auth) => request.basic_auth(&auth.username, Some(&auth.password)),
             None => request,
         };
@@ -421,7 +442,7 @@ pub(super) fn router(relay: Arc<RelayState>, audience: Option<&str>) -> Result<R
 
 pub(super) fn relay_router(public_origin: &str, relay: &str) -> Result<Router, String> {
     let auth = Auth::from_env(Some(public_origin))?
-        .ok_or("The account API requires a configured Shauth introspection endpoint")?;
+        .ok_or("The account API requires a configured OAuth introspection endpoint")?;
     let relay = safe_url(relay, "E6PAINT_ACCOUNT_RELAY_URL")?;
     if !loopback(&relay) || relay.path() != "/" {
         return Err("E6PAINT_ACCOUNT_RELAY_URL must point to a loopback relay origin".into());
@@ -588,6 +609,7 @@ mod tests {
             client_id: "cli".into(),
             mcp_client: Some("agent".into()),
             basic: None,
+            mcp_basic: None,
             generic: false,
         })
     }
@@ -655,6 +677,109 @@ mod tests {
             mcp(State(api), headers, Bytes::new()).await.status(),
             StatusCode::FORBIDDEN
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn oauth_mcp_persists_only_the_callers_board() -> Result<(), Box<dyn Error>> {
+        use tokio::net::TcpListener;
+        let mut auth = auth()?;
+        let temp = tempfile::tempdir()?;
+        let api = TcpListener::bind("127.0.0.1:0").await?;
+        let issuer = TcpListener::bind("127.0.0.1:0").await?;
+        auth.audience = format!("http://{}", api.local_addr()?);
+        auth.issuer = format!("http://{}", issuer.local_addr()?);
+        auth.endpoint = Url::parse(&format!("{}/introspect", auth.issuer))?;
+        auth.basic = Some(BasicAuth {
+            username: "cli".into(),
+            password: "cli-test".into(),
+        });
+        auth.mcp_basic = Some(BasicAuth {
+            username: "agent".into(),
+            password: "test".into(),
+        });
+        let endpoint = auth.resource();
+        let http = auth.http.clone();
+        let claims = json!({"active":true,"client_id":"agent","iss":auth.issuer,
+            "aud":[endpoint],"token_use":"access_token","scope":MCP_SCOPE,"exp":u64::MAX});
+        let provider =
+            Router::new().route(
+                "/introspect",
+                post(
+                    move |headers: HeaderMap,
+                          axum::Form(form): axum::Form<
+                        std::collections::HashMap<String, String>,
+                    >| async move {
+                        let mut token = claims;
+                        assert_eq!(headers[header::AUTHORIZATION], "Basic YWdlbnQ6dGVzdA==");
+                        match form["token"].as_str() {
+                            "alice" | "bob" => token["sub"] = json!(form["token"]),
+                            "other-scope" => {
+                                token["sub"] = json!("alice");
+                                token["scope"] = json!(SCOPE);
+                            }
+                            _ => token = json!({"active":false}),
+                        }
+                        Json(token)
+                    },
+                ),
+            );
+        let service = routes(Api {
+            boards: Boards::Local(Arc::new(RelayState::open(
+                temp.path().join("test.db"),
+                2048,
+            )?)),
+            tools: Arc::new(e6_app::server::mcp_catalog()?),
+            auth,
+        });
+        let oauth_task = tokio::spawn(axum::serve(issuer, provider).into_future());
+        let api_task = tokio::spawn(axum::serve(api, service).into_future());
+        let call = |bearer: &str, name: &str, args: Value| {
+            http.post(&endpoint)
+            .header("MCP-Protocol-Version","2025-11-25")
+            .bearer_auth(bearer)
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}))
+        };
+        let challenge = http.post(&endpoint).send().await?;
+        assert_eq!(challenge.status(), StatusCode::UNAUTHORIZED);
+        let discovery = challenge.headers()[header::WWW_AUTHENTICATE]
+            .to_str()?
+            .split('"')
+            .nth(1)
+            .ok_or("missing metadata URL")?;
+        assert_eq!(
+            http.get(discovery).send().await?.json::<Value>().await?["resource"],
+            endpoint
+        );
+        for (bearer, status) in [
+            ("inactive", StatusCode::UNAUTHORIZED),
+            ("other-scope", StatusCode::FORBIDDEN),
+        ] {
+            assert_eq!(
+                call(bearer, "board_read", json!({})).send().await?.status(),
+                status
+            );
+        }
+        let init=http.post(&endpoint).bearer_auth("alice").json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).send().await?.json::<Value>().await?;
+        assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+        let created=call("alice","board_create",json!({"name":"sky","kind":"Rect","bounds":{"min":{"x":0,"y":0},"max":{"x":180,"y":120}}})).send().await?.json::<Value>().await?;
+        assert_eq!(created["result"]["isError"], false, "{created}");
+        for (user, count) in [("alice", 1), ("bob", 0)] {
+            let result = call(user, "board_read", json!({}))
+                .send()
+                .await?
+                .json::<Value>()
+                .await?;
+            assert_eq!(
+                result["result"]["structuredContent"]["elements"]
+                    .as_array()
+                    .ok_or("missing elements")?
+                    .len(),
+                count
+            );
+        }
+        api_task.abort();
+        oauth_task.abort();
         Ok(())
     }
 }
