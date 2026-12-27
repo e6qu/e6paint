@@ -51,6 +51,7 @@ fn permitted(command: &BoardCommand) -> bool {
         | Style { .. }
         | Label { .. }
         | Geometry { .. }
+        | SetBezier { .. }
         | Move { .. }
         | Select { .. }
         | Grow { .. }

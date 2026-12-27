@@ -172,7 +172,11 @@ approximations. They do not predict how a particular plant will grow.
   icon. Click again to restore the original samples.
 - Press **B** for a cubic Bézier. Drag from the start toward the first control
   point and release. Drag from the end toward the second control point and
-  release to finish.
+  release to finish. The curve stays selected. Drag a round control point to
+  change its tangent, or drag a diamond to move one endpoint. Click the
+  curve with Select to bring the handles back later. Drag the stroke
+  between handles to move it. Shift-drag a corner to scale proportionally
+  when a point covers the resize handle. Escape cancels a point drag.
 - Press **E**, choose a diameter and drag across the artwork. A single click
   cuts a disk. One Undo restores the whole gesture. Cut strokes become filled
   outlines. Use Split to separate disconnected pieces. The brush skips locked

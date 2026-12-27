@@ -1,5 +1,5 @@
 //! Scene model: elements, geometry, camera, spatial index.
-//! Stroke curves retain their samples or cubic controls. Outline effects share a local alpha field.
+//! Stroke curves retain freehand samples or four editable cubic points. Outline effects share a local alpha field.
 //! An explicit empty path retains editing bounds and has no painted coverage.
 //! A path stores one normalized exterior and any interior rings per connected component.
 //! Project records track generated geometry and task timings. Shape pivots use local fractions.

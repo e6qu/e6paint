@@ -30,6 +30,12 @@ web app can open a separate room document synchronized through a relay.
 | D16 | Self-hosted relay | A separate process serves room traffic and journals committed room updates and checkpoints in SQLite. |
 | D18 | Arrows and blocks | Diagram families share a lexer and statement syntax. |
 
+On Linux, eframe uses the [NexAccess 0.3.11 Unix adapter](https://github.com/thirawat27/nexaccess/tree/c12b67cec6bc5ab9121b8c52950e6c9d2455cb44/shim/accesskit_unix)
+through the existing AccessKit interface. This pinned fork keeps AT-SPI
+support on the patched zbus 6 line while the upstream adapter requires
+zbus 5 ([RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)).
+Remove the Cargo patch once the upstream stack supports a fixed release.
+
 ## 3. Boundaries
 
 The relay grants access with room links. Account management and a public
@@ -426,7 +432,9 @@ reloads and animation sampling. Expanding the sampling bounds preserves the
 authored label size.
 
 Stroke geometry retains freehand samples or the four controls of a cubic.
-Rendering and picking consume the same sampled path. Brush erasure subtracts
+Rendering and picking consume the same sampled path. Bézier handle drags
+preview the original object before effect sampling. On release the document
+writes all four points and their bounds together. Brush erasure subtracts
 the swept disk from the visible geometry, expanding strokes into contours.
 It preflights the affected objects together and keeps their identities.
 The Actions log updates retained geometry by ID. A cut seals the earlier

@@ -810,3 +810,40 @@ select()`);
   await run('select(b)\ncommand({"op":"toolbar","command":"BringToFront"})\nselect()');
   await expect.poll(() => pixel(page, 600, 400)).toEqual(blue);
 });
+
+test("edit both Bézier tangents and endpoints after drawing and reselecting", async ({ page }) => {
+  await page.keyboard.press("b");
+  await expect.poll(async () => (await read(page)).tool).toBe("Bezier");
+  await quickDrag(page, 620, 450, 620, 170);
+  await quickDrag(page, 1040, 450, 1040, 170);
+  await expect.poll(async () => (await read(page)).tool).toBe("Select");
+  const created = await read(page);
+  const { id, points } = created.elements[0];
+  expect(created.selection).toEqual([id]);
+  const curve = async () => (await read(page)).elements.find(e => e.id === id);
+  const edit = async (index, x, y) => {
+    const p = points[index];
+    await quickDrag(page, p.x, p.y, x, y);
+    points[index] = { x, y };
+    await expect.poll(async () => (await curve()).points).toEqual(points);
+  };
+  // All four points initially coincide with ordinary resize corners.
+  await edit(1, 710, 210);
+  expect((await read(page)).workspace.code.lines).toBe(created.workspace.code.lines);
+  await page.mouse.click(550, 630);
+  await expect.poll(async () => (await read(page)).selection).toEqual([]);
+  await page.mouse.click(864, 255);
+  await expect.poll(async () => (await read(page)).selection).toEqual([id]);
+  await send(page, { op: "create_shader", id, effect: "glow" });
+  await edit(2, 960, 155);
+  await edit(0, 560, 490);
+  const before = await curve();
+  await edit(3, 1100, 565);
+  const after = await curve();
+  expect(after.bounds).toEqual({ min: { x: 560, y: 155 }, max: { x: 1100, y: 565 } });
+  expect(after.appearance).toEqual(before.appearance);
+  await send(page, { op: "toolbar", command: "Undo" });
+  expect(await curve()).toEqual(before);
+  await send(page, { op: "toolbar", command: "Redo" });
+  expect(await curve()).toEqual(after);
+});
