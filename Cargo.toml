@@ -17,6 +17,11 @@ members = [
     "crates/server",
 ]
 
+# accesskit_winit still requires accesskit_unix 0.24.2. The NexAccess 0.3.11
+# release forwards this API to zbus 6. Remove after the upstream AT-SPI migration.
+[patch.crates-io]
+accesskit_unix = { git = "https://github.com/thirawat27/nexaccess", rev = "c12b67cec6bc5ab9121b8c52950e6c9d2455cb44" }
+
 [workspace.package]
 version = "1.2.1"
 edition = "2024"
