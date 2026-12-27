@@ -1,5 +1,6 @@
 //! Shared scene geometry, Vello display lists, standalone SVG and rasterized PNG.
-//! Merged paths share an even-odd fill rule across Vello and SVG.
+//! Merged paths and hatches share an even-odd fill rule across Vello and SVG.
+//! Text merges use bundled glyph outlines in local coordinates.
 //! Sticky folds, shadows and paper texture share deterministic geometry across backends.
 //!
 //! The shell owns GPU resources and the interactive label overlay. SVG carries
@@ -15,7 +16,7 @@ pub mod lcg;
 pub mod lighting;
 mod operand;
 pub mod sticky;
-pub use operand::sample_operand;
+pub use operand::{label_paths, sample_operand};
 
 use vello::Scene;
 use vello::kurbo::{
@@ -311,7 +312,7 @@ pub fn build_display_list_themed(
                 scene.fill(Fill::NonZero, transform, &brush, None, &card);
             }
             ElementKind::Text => {}
-            ElementKind::Rect if !element.contours().is_empty() => {
+            ElementKind::Rect | ElementKind::Ellipse if !element.contours().is_empty() => {
                 let mut path = BezPath::new();
                 for ring in element.contours().iter().flatten() {
                     for (i, p) in ring.iter().enumerate() {
@@ -989,7 +990,7 @@ fn svg_document(
             ));
         }
         match element.kind {
-            ElementKind::Rect if !element.contours().is_empty() => {
+            ElementKind::Rect | ElementKind::Ellipse if !element.contours().is_empty() => {
                 let mut path = String::new();
                 for ring in element.contours().iter().flatten() {
                     let points = ring.iter().map(|p|element.contour_point(*p)).collect::<Vec<_>>();

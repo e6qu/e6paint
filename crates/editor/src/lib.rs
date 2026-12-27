@@ -1,4 +1,5 @@
 //! Tools, selection, and the pointer-gesture reducer.
+//! Drawing and dragging snap in screen space to transformed paths, endpoints and contours.
 //! Bézier handles preview point edits until release and share hit testing with the canvas.
 //! Brush gestures subtract a swept vector area. The paint cache composites path shaders in layer order.
 //! Bracketed L-systems produce editable vector parts with seekable growth and wind.
@@ -26,6 +27,7 @@ pub mod gesture;
 pub mod resize;
 pub mod scenes;
 pub mod shortcut;
+mod snap;
 pub mod templates;
 pub mod tutorial;
 

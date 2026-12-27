@@ -122,6 +122,7 @@ fn endpoint(
     at: Point,
     view: View,
     anchor: Option<Anchor>,
+    editing: Option<(ElementId, bool)>,
 ) -> (Point, Option<Anchor>) {
     let mut target = at;
     if view.shift {
@@ -136,7 +137,14 @@ fn endpoint(
             target = Point::new(start.x + length.copysign(dx), start.y + length.copysign(dy));
         }
     }
-    snap(elements, target, view, anchor.map(|a| a.id))
+    let port = snap(elements, target, view, anchor.map(|a| a.id));
+    if port.1.is_none()
+        && !view.shift
+        && let Some(p) = crate::snap::point(elements, target, view, editing.map(|(id, _)| id), true)
+    {
+        return (p, None);
+    }
+    port
 }
 
 pub fn step(
@@ -148,7 +156,8 @@ pub fn step(
     match event {
         PointerEvent::Press { at } => {
             state.press = Some(at);
-            let (start, anchor) = snap(elements, at, view, None);
+            let (start, anchor) = endpoint(elements, at, at, view, None, None);
+            state.snap_point = (start != at).then_some(start);
             state.draft = Some(Draft::Connector {
                 start,
                 end: start,
@@ -161,10 +170,11 @@ pub fn step(
                 start,
                 end,
                 anchors,
-                ..
+                editing,
             }) = &mut state.draft
             {
-                (*end, anchors[1]) = endpoint(elements, *start, at, view, anchors[0]);
+                (*end, anchors[1]) = endpoint(elements, *start, at, view, anchors[0], *editing);
+                state.snap_point = (!view.shift && *end != at).then_some(*end);
             }
         }
         PointerEvent::Release { at } => {
@@ -189,7 +199,8 @@ pub fn step(
                     {
                         stamp(p)
                     } else {
-                        let (end, anchor) = endpoint(elements, start, at, view, anchors[0]);
+                        let (end, anchor) =
+                            endpoint(elements, start, at, view, anchors[0], editing);
                         anchors[1] = anchor;
                         (start, end, anchors, editing)
                     }

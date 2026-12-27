@@ -79,6 +79,7 @@ pub struct GestureState {
     pub guides_x: Vec<f32>,
     /// World y positions of the active horizontal alignment guides.
     pub guides_y: Vec<f32>,
+    pub snap_point: Option<Point>,
 }
 
 /// The angle is a common delta. Only actual groups have a temporary
@@ -319,6 +320,7 @@ pub fn step(
     view: View,
     event: PointerEvent,
 ) -> Vec<Command> {
+    state.snap_point = None;
     if matches!(state.draft, Some(Draft::Connector { .. })) {
         return crate::connection::step(state, elements, view, event);
     }
@@ -331,6 +333,24 @@ pub fn step(
             crate::connection::start_handle(state, elements, selection, view, event)
     {
         return commands;
+    }
+    let mut event = event;
+    let target = match (&mut event, state.tool) {
+        (PointerEvent::Press { at }, Tool::Bezier | Tool::Pen)
+        | (PointerEvent::Release { at }, Tool::Pen) => Some((at, false)),
+        (
+            PointerEvent::Press { at } | PointerEvent::Move { at } | PointerEvent::Release { at },
+            Tool::Rect,
+        ) if !view.shift && !view.centered => Some((at, true)),
+        _ => None,
+    };
+    if let Some((at, paths_only)) = target
+        && let Some(p) = crate::snap::point(elements, *at, view, None, paths_only)
+    {
+        *at = p;
+        if !matches!(event, PointerEvent::Release { .. }) {
+            state.snap_point = Some(p);
+        }
     }
     match state.tool {
         Tool::Select => select_step(state, elements, selection, view, event),
@@ -349,6 +369,7 @@ pub fn step(
 /// Escape exits the innermost interaction before clearing the selection.
 pub fn cancel(state: &mut GestureState) -> Vec<Command> {
     state.press = None;
+    state.snap_point = None;
     let rotating = state.rotate.take().is_some();
     state.multi_rotation = None;
     state.guides_x.clear();
@@ -666,6 +687,7 @@ pub struct BezierDrag {
     pub id: ElementId,
     pub index: usize,
     offset: Point,
+    press: Point,
     at: Point,
 }
 
@@ -705,14 +727,28 @@ fn select_step(
     event: PointerEvent,
 ) -> Vec<Command> {
     if let Some(mut drag) = state.bezier.take() {
+        if let PointerEvent::Move { at } | PointerEvent::Release { at } = event {
+            drag.at = at;
+            if at == drag.press && matches!(event, PointerEvent::Release { .. }) {
+                return Vec::new();
+            }
+            if at != drag.press && matches!(drag.index, 0 | 3) {
+                let endpoint = Point::new(at.x - drag.offset.x, at.y - drag.offset.y);
+                if let Some(p) = crate::snap::point(elements, endpoint, view, Some(drag.id), false)
+                {
+                    drag.at = Point::new(p.x + drag.offset.x, p.y + drag.offset.y);
+                    if matches!(event, PointerEvent::Move { .. }) {
+                        state.snap_point = Some(p);
+                    }
+                }
+            }
+        }
         match event {
-            PointerEvent::Move { at } => {
-                drag.at = at;
+            PointerEvent::Move { .. } => {
                 state.bezier = Some(drag);
                 return Vec::new();
             }
-            PointerEvent::Release { at } => {
-                drag.at = at;
+            PointerEvent::Release { .. } => {
                 if selection.len() == 1
                     && selection.contains(drag.id)
                     && let Some(e) = elements.iter().find(|e| e.id == drag.id)
@@ -750,6 +786,7 @@ fn select_step(
                 id: e.id,
                 index,
                 at,
+                press: at,
                 offset: Point::new(at.x - handles[index].x, at.y - handles[index].y),
             });
         }
@@ -956,6 +993,11 @@ fn select_step(
                 if let Some(moving) = selection_bounds(elements, selection) {
                     let (sdx, sdy, gx, gy) = if view.free {
                         (0., 0., Vec::new(), Vec::new())
+                    } else if let Some((correction, mark)) =
+                        crate::snap::translation(elements, selection, Point::new(dx, dy), view.zoom)
+                    {
+                        state.snap_point = Some(mark);
+                        (correction.x, correction.y, Vec::new(), Vec::new())
                     } else {
                         snapped_delta(elements, selection, moving, dx, dy, view.zoom)
                     };
@@ -1470,6 +1512,103 @@ mod tests {
     }
 
     #[test]
+    fn snap_tracks_curve_interiors_endpoints_and_screen_tolerance() -> Result<(), String> {
+        let mut curve = rect(1, 0., 0., 100., 100.).with_points(vec![
+            at(0., 100.),
+            at(0., 0.),
+            at(100., 0.),
+            at(100., 100.),
+        ]);
+        curve.kind = ElementKind::Stroke;
+        curve.diagram.stroke_curve = e6_scene::StrokeCurve::Bezier;
+        let mut h = Harness::new(Tool::Bezier, vec![curve.clone()]);
+        h.feed(press(2., 96.));
+        assert_eq!(h.state.snap_point, Some(at(0., 100.)));
+        h.feed(release(3., 97.));
+        h.feed(press(50., 21.));
+        assert_eq!(h.state.snap_point, Some(at(50., 25.)));
+        h.feed(release(50., 23.));
+        assert_eq!(h.state.snap_point, None);
+        let Some(Command::InsertStroke { points, .. }) = h.commands.first() else {
+            return Err("Missing snapped curve".into());
+        };
+        assert_eq!(
+            points,
+            &[at(0., 100.), at(3., 97.), at(50., 23.), at(50., 25.)]
+        );
+        for v in [
+            View {
+                free: true,
+                ..view()
+            },
+            View { zoom: 2., ..view() },
+        ] {
+            assert_eq!(
+                crate::snap::point(&h.elements, at(50., 21.), v, None, false),
+                None
+            );
+        }
+        assert_eq!(
+            crate::snap::point(&h.elements, at(50., 21.), view(), Some(curve.id), false),
+            None
+        );
+        curve.hidden = true;
+        assert_eq!(
+            crate::snap::point(&[curve], at(50., 21.), view(), None, false),
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clicking_a_curve_endpoint_beside_an_edge_does_not_move_it() -> Result<(), String> {
+        let mut curve = rect(1, 0., 0., 100., 100.).with_points(vec![
+            at(0., 100.),
+            at(0., 0.),
+            at(100., 0.),
+            at(100., 100.),
+        ]);
+        curve.kind = ElementKind::Stroke;
+        curve.diagram.stroke_curve = e6_scene::StrokeCurve::Bezier;
+        let mut h = Harness::new(Tool::Select, vec![curve, rect(2, 104., 80., 30., 50.)]);
+        h.selection.set([ElementId::from_raw(1)]);
+        h.feed(press(101., 100.));
+        h.feed(release(101., 100.));
+        assert!(h.commands.is_empty());
+        h.feed(press(101., 100.));
+        h.feed(move_to(103., 110.));
+        assert_eq!(h.state.snap_point, Some(at(104., 110.)));
+        h.feed(release(103., 110.));
+        let Some(Command::SetBezier { points, .. }) = h.commands.first() else {
+            return Err("Missing endpoint edit".into());
+        };
+        assert_eq!(points[3], at(104., 110.));
+        Ok(())
+    }
+
+    #[test]
+    fn snap_moves_the_whole_object_to_a_transformed_spline() -> Result<(), String> {
+        let mut curve = rect(1, 0., 0., 100., 100.).with_points(vec![
+            at(0., 100.),
+            at(50., 0.),
+            at(100., 100.),
+        ]);
+        curve.kind = ElementKind::Stroke;
+        curve.diagram.stroke_curve = e6_scene::StrokeCurve::Smooth;
+        curve.rotation = std::f32::consts::FRAC_PI_2;
+        let shape = rect(2, 150., 40., 20., 20.);
+        let mut h = Harness::new(Tool::Select, vec![curve, shape]);
+        h.feed(press(160., 50.));
+        h.feed(move_to(113., 50.));
+        let p = h.state.snap_point.ok_or("Missing contact")?;
+        assert!((p.x - 100.).abs() < 0.001 && (p.y - 50.).abs() < 0.001);
+        assert!((h.elements[1].bounds.min.x - 100.).abs() < 0.001);
+        h.feed(release(113., 50.));
+        assert_eq!(h.state.snap_point, None);
+        Ok(())
+    }
+
+    #[test]
     fn cubic_tangents_use_screen_slop_and_cancel_without_writing() -> Result<(), String> {
         let mut e = rect(1, 0., 0., 100., 100.).with_points(vec![
             at(0., 100.),
@@ -1522,6 +1661,7 @@ mod tests {
         let drag = BezierDrag {
             id: e.id,
             index: 2,
+            press: Point::ZERO,
             offset: Point::ZERO,
             at: expected[2],
         };

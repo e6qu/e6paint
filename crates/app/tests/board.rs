@@ -3312,3 +3312,45 @@ fn procedural_scenes_round_trip_and_reject_invalid_grammars_before_insertion() -
     );
     Ok(())
 }
+
+#[test]
+fn merge_keeps_thin_cubic_ink_as_vector_geometry() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(
+        &mut api,
+        json!({"op":"macro","action":{"kind":"eval","source":r##"let p = bezier(0,1000,0,0,1000,0,1000,1000,"#4466ff",2)
+let q = rect(1200,100,100,100)
+select(p,q)
+merge("union")"##}}),
+    )?;
+    let items = snapshot(&mut api)?.elements();
+    assert_eq!(items.len(), 1);
+    let shape = &items[0];
+    assert_eq!(shape.contours().len(), 2);
+    assert!((shape.bounds.min.x + 1.).abs() < 0.1);
+    assert!((shape.bounds.max.y - 1001.).abs() < 0.1);
+    assert!(shape.contours().iter().flatten().any(|ring| {
+        ring.windows(2)
+            .any(|p| p[0].x != p[1].x && p[0].y != p[1].y)
+    }));
+    for (y, hit) in [(250, true), (253, false)] {
+        let reply = run(&mut api, json!({"op":"hit_test","at":{"x":500,"y":y}}))?;
+        assert_eq!(!reply["id"].is_null(), hit);
+    }
+    for (style, mark) in [
+        ("Solid", "<path"),
+        ("Hatch", "stroke-width=\"1.3\""),
+        ("Shade", "Gradient"),
+    ] {
+        run(
+            &mut api,
+            json!({"op":"style","id":shape.id,"fill_style":style}),
+        )?;
+        let exported = run(&mut api, json!({"op":"export","format":"svg"}))?;
+        let svg = exported["svg"].as_str().ok_or("Missing SVG")?;
+        assert!(svg.contains("fill-rule=\"evenodd\""));
+        assert!(!svg.contains("<image"));
+        assert!(svg.contains(mark), "{style}");
+    }
+    Ok(())
+}

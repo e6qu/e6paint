@@ -359,7 +359,9 @@ impl StrokeCurve {
     }
 }
 
-fn cubic(out: &mut Vec<Point>, a: Point, p: Point, q: Point, b: Point, steps: usize) {
+/// Append a cubic polyline after its start point. Font outlines and
+/// drawing paths use the same local-coordinate construction.
+pub fn cubic(out: &mut Vec<Point>, a: Point, p: Point, q: Point, b: Point, steps: usize) {
     for i in 1..=steps {
         let t = i as f32 / steps as f32;
         let u = 1. - t;

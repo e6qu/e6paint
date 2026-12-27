@@ -154,6 +154,9 @@ opt-level = "z"
 [profile.release.package.e6-editor]
 opt-level = "z"
 
+[profile.release.package.e6-render]
+opt-level = "z"
+
 [profile.release.package.egui]
 opt-level = "z"
 

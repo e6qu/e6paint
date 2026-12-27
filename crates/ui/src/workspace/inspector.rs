@@ -2,7 +2,7 @@
 use crate::{BoardView, WorkAction, chrome::glyph, floating::Floating, icons::Icon};
 use e6_scene::{Element, ElementId, appearance::Appearance};
 use egui::{Color32, Context, RichText, Ui, vec2};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 const LIMIT: usize = 200;
 const BYTES: usize = 64 * 1024;
@@ -26,6 +26,7 @@ pub enum ShapeSource {
 }
 
 struct Entry {
+    kind: String,
     code: String,
     shape: Option<(ElementId, ShapeSource)>,
 }
@@ -38,6 +39,8 @@ pub struct Workspace {
     pub page: Page,
     #[serde(serialize_with = "count")]
     lines: VecDeque<Entry>,
+    #[serde(skip)]
+    hidden: BTreeSet<String>,
     #[serde(skip)]
     bytes: usize,
     #[serde(skip)]
@@ -62,6 +65,60 @@ fn count<S: serde::Serializer>(lines: &VecDeque<Entry>, s: S) -> Result<S::Ok, S
 impl Workspace {
     pub fn lines(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
         self.lines.iter().map(|line| line.code.as_str())
+    }
+
+    fn visible(&self) -> impl Iterator<Item = &str> {
+        self.lines
+            .iter()
+            .filter(|line| !self.hidden.contains(&line.kind))
+            .map(|line| line.code.as_str())
+    }
+
+    fn filter(&mut self, ui: &mut Ui) {
+        let button = glyph(
+            ui,
+            Icon::Filter,
+            "Filter commands · Hidden actions stay in the log",
+            !self.hidden.is_empty(),
+            28.,
+        );
+        egui::Popup::menu(&button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(166.);
+                ui.horizontal(|ui| {
+                    ui.strong("Show commands");
+                    if glyph(ui, Icon::Visibility(true), "Show all commands", false, 26.).clicked()
+                    {
+                        self.hidden.clear();
+                    }
+                });
+                ui.separator();
+                let mut kinds = self
+                    .lines
+                    .iter()
+                    .map(|line| line.kind.clone())
+                    .chain(self.hidden.iter().cloned())
+                    .collect::<BTreeSet<_>>();
+                kinds.remove("select");
+                egui::ScrollArea::vertical()
+                    .max_height(240.)
+                    .show(ui, |ui| {
+                        for kind in std::iter::once("select".to_owned()).chain(kinds) {
+                            let mut show = !self.hidden.contains(&kind);
+                            if ui
+                                .checkbox(&mut show, RichText::new(format!("{kind}()")).monospace())
+                                .changed()
+                            {
+                                if show {
+                                    self.hidden.remove(&kind);
+                                } else {
+                                    self.hidden.insert(kind);
+                                }
+                            }
+                        }
+                    });
+            });
     }
 
     pub fn shape_source(&self, id: ElementId) -> Option<ShapeSource> {
@@ -114,7 +171,31 @@ impl Workspace {
         };
         self.last = key;
         self.bytes += line.len();
-        let entry = Entry { code: line, shape };
+        // Selection prefixes belong to the operation they make replayable.
+        let call = line
+            .rsplit_once('\n')
+            .map_or(line.as_str(), |(_, call)| call);
+        let kind = if let Some(raw) = call
+            .strip_prefix("command(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            match serde_json::from_str::<serde_json::Value>(raw) {
+                Ok(value) => value["op"].as_str().unwrap_or("command").to_owned(),
+                Err(error) => {
+                    self.error = Some(format!("Cannot classify action: {error}"));
+                    "command".to_owned()
+                }
+            }
+        } else {
+            call.split_once('(')
+                .map_or(call, |(name, _)| name)
+                .to_owned()
+        };
+        let entry = Entry {
+            kind,
+            code: line,
+            shape,
+        };
         if let Some(index) = replace {
             self.bytes -= self.lines[index].code.len();
             self.lines[index] = entry;
@@ -187,7 +268,7 @@ impl Workspace {
                     ui.spacing_mut().item_spacing.x = 3.;
                     let width = (ui.available_width()
                         - if self.page == Page::Actions {
-                            102.
+                            133.
                         } else {
                             72.
                         })
@@ -223,6 +304,7 @@ impl Workspace {
                             }
                         });
                     if self.page == Page::Actions {
+                        self.filter(ui);
                         let (icon, label) = if self.paused {
                             (Icon::Play, "Resume logging")
                         } else {
@@ -238,9 +320,10 @@ impl Workspace {
                             self.bytes = 0;
                             self.error = None;
                         }
-                        if glyph(ui, Icon::Duplicate, "Copy actions", false, 28.).clicked() {
+                        if glyph(ui, Icon::Duplicate, "Copy visible actions", false, 28.).clicked()
+                        {
                             ui.ctx()
-                                .copy_text(self.lines().collect::<Vec<_>>().join("\n"));
+                                .copy_text(self.visible().collect::<Vec<_>>().join("\n"));
                         }
                     } else if let Some((source, edit)) = self.source(view.elements) {
                         if glyph(ui, Icon::Duplicate, "Copy source", false, 28.).clicked() {
@@ -260,11 +343,20 @@ impl Workspace {
                     }
                 });
                 if self.page == Page::Actions {
-                    ui.weak(if self.paused {
-                        "Logging paused"
+                    if self.hidden.is_empty() {
+                        ui.weak(if self.paused {
+                            "Logging paused"
+                        } else {
+                            "Read only · Copy an action and paste it into a REPL"
+                        });
                     } else {
-                        "Read only · Copy an action and paste it into a REPL"
-                    });
+                        ui.weak(format!(
+                            "{} · Showing {} of {} actions",
+                            if self.paused { "Paused" } else { "Filtered" },
+                            self.visible().count(),
+                            self.lines.len()
+                        ));
+                    }
                 }
                 egui::Frame::new()
                     .fill(Color32::from_rgb(31, 34, 52))
@@ -365,19 +457,23 @@ impl Workspace {
     }
 
     fn actions(&self, ui: &mut Ui) {
-        if self.lines.is_empty() {
-            ui.label("Draw, move or style a shape to see its code here.");
+        let visible = self.visible().collect::<Vec<_>>();
+        if visible.is_empty() {
+            ui.label(if self.lines.is_empty() {
+                "Draw, move or style a shape to see its code here."
+            } else {
+                "All actions hidden. Use the filter to show commands."
+            });
         }
         egui::ScrollArea::both()
             .id_salt("actions log")
             .stick_to_bottom(true)
-            .show_rows(ui, 26., self.lines.len(), |ui, range| {
-                for i in range {
-                    let line = &self.lines[i].code;
+            .show_rows(ui, 26., visible.len(), |ui, range| {
+                for &line in &visible[range] {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.;
                         if glyph(ui, Icon::Duplicate, "Copy action", false, 26.).clicked() {
-                            ui.ctx().copy_text(line.clone());
+                            ui.ctx().copy_text(line.to_owned());
                         }
                         ui.label(
                             RichText::new(">")
@@ -444,5 +540,31 @@ impl Workspace {
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_keep_existing_and_future_entries_and_shape_updates() -> Result<(), String> {
+        let mut log = Workspace::default();
+        let id = ElementId::from_raw(1);
+        log.update_shape(id, ShapeSource::Drawing, "rect(0,0,10,10)".into());
+        log.push("select(1)".into(), None);
+        log.hidden.extend(["select".into(), "rect".into()]);
+        log.push(r#"command({"op":"select","ids":[]})"#.into(), None);
+        log.update_shape(id, ShapeSource::Drawing, "rect(2,2,10,10)".into());
+        log.push("select(1)\nrotate(15)".into(), None);
+        assert_eq!(log.visible().collect::<Vec<_>>(), ["select(1)\nrotate(15)"]);
+        assert_eq!(log.lines().len(), 4);
+        log.hidden.clear();
+        assert_eq!(
+            log.visible().next().ok_or("Missing creation")?,
+            "rect(2,2,10,10)"
+        );
+        assert!(log.lines().eq(log.visible()));
+        Ok(())
     }
 }

@@ -5003,6 +5003,12 @@ impl BoardApi {
                 egui::StrokeKind::Middle,
             );
         }
+        if let Some(point) = self.gesture.snap_point {
+            let at = project(point);
+            painter.circle_stroke(at, 7., egui::Stroke::new(4., egui::Color32::WHITE));
+            painter.circle_stroke(at, 7., egui::Stroke::new(2., accent));
+            painter.circle_filled(at, 2., accent);
+        }
         let guide = egui::Stroke::new(1.0, accent.gamma_multiply(0.55));
         for &x in &self.gesture.guides_x {
             let x = project(Point::new(x, 0.0)).x;

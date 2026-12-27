@@ -77,7 +77,7 @@ impl Default for Setup {
 }
 
 pub(crate) fn button(ui: &mut Ui) -> egui::Response {
-    chrome::glyph(ui, Icon::Agent, "AI", true, 32.)
+    chrome::glyph(ui, Icon::Agent, "AI setup", true, 32.)
         .on_hover_text("Download CLI and MCP tools and connect an agent")
 }
 

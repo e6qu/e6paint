@@ -847,3 +847,41 @@ test("edit both Bézier tangents and endpoints after drawing and reselecting", a
   await send(page, { op: "toolbar", command: "Redo" });
   expect(await curve()).toEqual(after);
 });
+
+test("Actions filter hides selections and restores the retained transcript", async ({ page }) => {
+  await page.evaluate(() => { Clipboard.prototype.writeText = async s => { window.code = s; }; });
+  const click = workspaceClick(page);
+  const copied = () => page.evaluate(() => window.code);
+  await click(222, 805);
+  await click(487, 195);
+  const { id } = await send(page, {
+    op: "create", kind: "Rect", bounds: { min: { x: 650, y: 300 }, max: { x: 800, y: 400 } },
+  });
+  await send(page, { op: "select", ids: [id] });
+  await click(423, 195);
+  await click(425, 278);
+  await click(130, 222);
+  await send(page, { op: "select", ids: [] });
+  await click(518, 195);
+  await expect.poll(copied).toMatch(/^rect\([^\n]+\)$/);
+  const visible = await copied();
+  expect((await read(page)).workspace.code.lines).toBe(3);
+  await click(423, 195);
+  await click(544, 232);
+  await click(130, 222);
+  await click(518, 195);
+  await expect.poll(copied).toBe(visible + "\nselect(" + id + ")\nselect()");
+  expect((await read(page)).workspace.console_open).toBe(false);
+});
+
+test("Bézier endpoints snap to another path or move freely with Control", async ({ page }) => {
+  const source = 'bezier(300,450,300,170,700,170,700,450,"#336699",6)\nbezier(820,500,885,350,930,350,1000,500,"#4466ff",6)';
+  await send(page, { op: "macro", action: { kind: "eval", source } });
+  const endpoint = async () => (await read(page)).elements[1].points[0];
+  await quickDrag(page, 820, 500, 703, 453);
+  await expect.poll(endpoint).toEqual({ x: 700, y: 450 });
+  await quickDrag(page, 700, 450, 503, 243, { ctrlKey: true });
+  await expect.poll(endpoint).toEqual({ x: 503, y: 243 });
+  await quickDrag(page, 503, 243, 500, 236);
+  await expect.poll(endpoint).toEqual({ x: 500, y: 240 });
+});

@@ -324,6 +324,22 @@ impl FillCache {
         }
     }
 
+    /// SVG and Vello can clip ordinary gradients and hatching to vector paths.
+    /// Only procedural paint needs a texture for these backends.
+    pub fn export_layers<'a>(
+        &mut self,
+        elements: &'a [Element],
+        ms: u32,
+        edge: u32,
+    ) -> Result<Cow<'a, [Element]>, String> {
+        let (display, errors) = self.expand(elements, ms, ms, edge, &|_| true, false);
+        if errors.is_empty() {
+            Ok(display)
+        } else {
+            Err(errors.join("\n"))
+        }
+    }
+
     pub fn display<'a>(
         &mut self,
         elements: &'a [Element],
@@ -351,6 +367,18 @@ impl FillCache {
         ink_ms: u32,
         edge: u32,
         visible: impl Fn(&Element) -> bool,
+    ) -> (Cow<'a, [Element]>, Vec<String>) {
+        self.expand(elements, ms, ink_ms, edge, &visible, true)
+    }
+
+    fn expand<'a>(
+        &mut self,
+        elements: &'a [Element],
+        ms: u32,
+        ink_ms: u32,
+        edge: u32,
+        visible: &dyn Fn(&Element) -> bool,
+        sample_contour_styles: bool,
     ) -> (Cow<'a, [Element]>, Vec<String>) {
         self.generation = self.generation.saturating_add(1);
         let mut output = None;
@@ -407,7 +435,8 @@ impl FillCache {
             };
             let wants_fill = element.appearance.as_deref().is_some_and(|appearance| {
                 appearance.needs_sampling(ms)
-                    || (appearance.contours.is_some()
+                    || (sample_contour_styles
+                        && appearance.contours.is_some()
                         && element.diagram.fill_style != FillStyle::Solid)
             });
             let wants_outline = element.is_sampled_shape()

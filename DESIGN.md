@@ -405,6 +405,12 @@ from the final angle. Sampled tracks have an optional independent height
 scale. The existing frame script takes precedence over attaching a new clip.
 Frame creation leaves unrelated objects inside its bounds unparented.
 
+Flat Boolean operations clip in world coordinates and retain normalized
+vector contours with holes and disconnected components. Strokes expand in
+local coordinates before reflection and rotation. Text uses bundled glyph
+outlines. Only image operands require an alpha trace. Export clips hatching
+by pairing crossings across rings and preserves ordinary gradient fills.
+
 Editable Boolean geometry and saved fill and outline shader stacks live in an optional
 shape appearance record. In layered mode a binary tree stores each operand's affine transform,
 form and paint in its parent's coordinates. Union, intersection, subtraction
@@ -432,13 +438,17 @@ reloads and animation sampling. Expanding the sampling bounds preserves the
 authored label size.
 
 Stroke geometry retains freehand samples or the four controls of a cubic.
-Rendering and picking consume the same sampled path. Bézier handle drags
+Rendering, picking and contact snapping consume the same sampled path.
+The gesture reducer projects onto local segments, then translates the whole
+object or its edited endpoint in world coordinates. Bézier handle drags
 preview the original object before effect sampling. On release the document
 writes all four points and their bounds together. Brush erasure subtracts
 the swept disk from the visible geometry, expanding strokes into contours.
 It preflights the affected objects together and keeps their identities.
 The Actions log updates retained geometry by ID. A cut seals the earlier
-declaration so later moves apply to the cut result.
+declaration so later moves apply to the cut result. Session-local filters
+affect display and clipboard output only. Hidden entries still participate
+in coalescing, retention and replay dependencies.
 
 Path shaders and shape halos use a distance field around the local centerline
 or contour. The padded image exists only in the display list. It occupies the

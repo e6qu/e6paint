@@ -21,12 +21,19 @@ fn coverage(e: &Element) -> Result<Coverage, String> {
         )
     };
     match e.kind {
-        ElementKind::Sticky => return Ok(normalized(&e6_render::sticky::outline(e))),
-        ElementKind::Sector => return Ok(normalized(&e.points)),
-        ElementKind::Comment => return Ok(normalized(&e.diagram.form.polygon(e.bounds))),
-        _ => {}
+        ElementKind::Sticky => Ok(normalized(&e6_render::sticky::outline(e))),
+        ElementKind::Sector => Ok(normalized(&e.points)),
+        ElementKind::Comment => Ok(normalized(&e.diagram.form.polygon(e.bounds))),
+        ElementKind::Stroke | ElementKind::Connector | ElementKind::Text => {
+            Ok(contours::ink_coverage(
+                e,
+                e6_render::markers(e, &e.path()),
+                e6_render::label_paths(e)?,
+            ))
+        }
+        ElementKind::Image => Ok(Coverage::Stamp(e6_render::sample_operand(e, 128)?)),
+        _ => Err("Expected vector artwork or an image".into()),
     }
-    Ok(Coverage::Stamp(e6_render::sample_operand(e, 128)?))
 }
 
 fn flat_shape(base: &Element, bounds: Aabb, parts: contours::Components) -> ElementSpec {
@@ -42,8 +49,13 @@ fn flat_shape(base: &Element, bounds: Aabb, parts: contours::Components) -> Elem
         spec.color = first.color;
         child = first.appearance.compound;
     }
-    if base.is_line() || base.kind == ElementKind::Stroke {
+    if base.is_ink_path() {
         spec.color = base.stroke_color;
+        if paint.halo.is_none() {
+            paint.layers = std::mem::take(&mut paint.line_layers);
+        }
+    } else if base.kind == ElementKind::Text {
+        spec.color = base.label_ink();
     } else {
         spec.stroke_color = base.stroke_color;
         spec.stroke_width = base.stroke_width;
@@ -287,17 +299,29 @@ impl BoardApi {
                 if e.stroke_width == 0. {
                     e.stroke_width = 2.;
                 }
-                let path = e.path();
-                let mut b = Aabb::from_points(&path).ok_or("Empty path")?;
                 let pad = e.stroke_width
                     * if e.kind == ElementKind::Connector {
                         5.
                     } else {
                         0.5
                     };
-                b.min = Point::new(b.min.x - pad, b.min.y - pad);
-                b.max = Point::new(b.max.x + pad, b.max.y + pad);
-                e.bounds = b;
+                // Preserve the pivot for reflected and rotated paths. The actual
+                // outline is fitted after clipping and can extend outside this box.
+                if layered {
+                    let mut b = Aabb::from_points(&e.path()).ok_or("Empty path")?;
+                    b.min = Point::new(b.min.x - pad, b.min.y - pad);
+                    b.max = Point::new(b.max.x + pad, b.max.y + pad);
+                    e.bounds = b;
+                } else {
+                    if e.bounds.size().width == 0. {
+                        e.bounds.min.x -= pad;
+                        e.bounds.max.x += pad;
+                    }
+                    if e.bounds.size().height == 0. {
+                        e.bounds.min.y -= pad;
+                        e.bounds.max.y += pad;
+                    }
+                }
             }
             api::check_bounds(e.bounds)?;
         }

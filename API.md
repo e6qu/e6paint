@@ -314,6 +314,11 @@ subtracts a round brush along 1–65,536 world points. The diameter range is
 0.5–1,024. Cut strokes and layered operands become flat vector contours.
 The operation keeps object IDs and commits all cuts as one edit.
 
+For `pointer` events, pen and cubic endpoints snap to nearby path endpoints,
+segments or shape outlines within six screen pixels. Pass `"free":true` for
+exact placement. Direct geometry commands such as `set_bezier` use the
+coordinates supplied without snapping.
+
 For pointer gestures, click an already selected ungrouped shape to switch
 between resize and rotation handles. The `read.rotation_owner` field identifies
 the shape in rotation mode. Drag a handle with `shift:true` to snap in 15°
@@ -369,6 +374,10 @@ MCP or macro recorder.
 `intersect`, `exclude` and `subtract` (bottom minus all cutters). Select
 at least two visible, unlocked, ungrouped objects in one frame. Resolve
 links and action dependencies first. The backmost shape supplies the paint.
+Strokes expand along their sampled centerlines with round joins and ends.
+Arrowheads and text use vector outlines. Only raster inputs require an
+alpha trace for a flat merge. Ordinary gradients and hatching remain vector
+in SVG exports. Procedural shader paint can still embed textures.
 An empty result replaces the inputs with one selected shape. It stores
 `"contours":[]` and keeps the combined bounds for editing. Omitting
 `contours` still uses the primitive form or layered geometry.
