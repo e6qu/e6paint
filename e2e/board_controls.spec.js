@@ -753,3 +753,38 @@ test("account refresh finds another client's first save without replacing local 
   await expect(page.locator("#account-status")).toContainText("available");
   expect((await send({op:"read"})).elements).toEqual(local);
 });
+
+test("sign out cancels the account menu refresh before it can request a board", async ({ page }) => {
+  const log = collector(page);
+  await page.route("**/deployment.js", route => route.fulfill({
+    contentType: "text/javascript", body: "window.e6paintDeployment = {account:true};",
+  }));
+  await page.route("**/auth/session", route => route.fulfill({ json: { subject:"alice", username:"Alice" } }));
+  await page.route("**/api/account/board", route => route.fulfill({ status:204 }));
+  await page.goto("/?demo=1");
+  await waitPainted(page, log);
+  await page.evaluate(async () => {
+    await window.e6paintAccountReady();
+    const fetch = window.fetch.bind(window);
+    window.fetch = (url, options) => {
+      if (url === "/auth/session") {
+        window.refreshSignal = options.signal;
+        return new Promise(resolve => {
+          window.finishSession = () => resolve(Response.json({ subject:"alice", username:"Alice" }));
+        });
+      }
+      if (url === "/api/account/board") window.lateBoardRequest = true;
+      return fetch(url, options);
+    };
+    document.querySelector("#account-menu form").addEventListener("submit", event => event.preventDefault());
+  });
+  await page.locator("#account-user").click();
+  await page.waitForFunction(() => window.finishSession !== undefined);
+  await page.locator("[data-shauth-sign-out]").click();
+  const outcome = await page.evaluate(async () => {
+    window.finishSession();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return { cancelled: window.refreshSignal.aborted, late: !!window.lateBoardRequest };
+  });
+  expect(outcome).toEqual({cancelled:true, late:false});
+});

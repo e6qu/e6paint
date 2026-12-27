@@ -9,6 +9,7 @@
     let busy = false;
     let message = "";
     let refreshPromise;
+    let sessionChecks = new AbortController();
     // A response from a check that predates a save or download must not
     // change the subject or the revision approved for that operation.
     let generation = 0;
@@ -41,7 +42,9 @@
     }
 
     function request(path, options = {}) {
-        return fetch(path, { ...options, credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(options.method === "PUT" ? 20000 : 4000) });
+        const timeout = AbortSignal.timeout(options.method === "PUT" ? 20000 : 4000);
+        const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+        return fetch(path, { ...options, credentials: "same-origin", cache: "no-store", redirect: "error", signal });
     }
 
     function responseRevision(response) {
@@ -54,8 +57,9 @@
 
     async function readSession() {
         const check = generation;
+        const { signal } = sessionChecks;
         try {
-            const response = await request("/auth/session");
+            const response = await request("/auth/session", { signal });
             if (generation !== check) return;
             if (response.status === 401) {
                 if (user) message = "Your session ended. Sign in to use your account board.";
@@ -83,7 +87,7 @@
             render();
         }
         try {
-            const response = await request(boardPath, { method: "HEAD", headers: { [subjectHeader]: user.subject } });
+            const response = await request(boardPath, { method: "HEAD", signal, headers: { [subjectHeader]: user.subject } });
             if (generation !== check) return;
             if (!response.ok) throw new Error("Could not check your saved board.");
             const next = response.status === 204 ? 0 : responseRevision(response);
@@ -102,7 +106,7 @@
     }
 
     function refresh() {
-        if (busy) return;
+        if (busy || sessionChecks.signal.aborted) return;
         refreshPromise ??= readSession().finally(() => { refreshPromise = undefined; });
         return refreshPromise;
     }
@@ -180,6 +184,18 @@
         });
         document.getElementById("account-menu").addEventListener("toggle", event => {
             if (event.target.open) refresh();
+        });
+        // The menu starts a session check just before the user can submit
+        // Sign out. Discard its result even if the response was already queued.
+        document.querySelector("#account-menu form").addEventListener("submit", () => {
+            generation++;
+            sessionChecks.abort();
+        });
+        window.addEventListener("pageshow", event => {
+            if (event.persisted && sessionChecks.signal.aborted) {
+                sessionChecks = new AbortController();
+                refresh();
+            }
         });
         window.addEventListener("focus", refresh);
         setInterval(refresh, 15000);

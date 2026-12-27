@@ -42,6 +42,7 @@ server URL or choose a client for exact setup instructions. Follow the
 client’s sign-in link to authorize access to your saved board. The account
 menu checks for new saved revisions when opened, on focus and every 15 seconds.
 Download a saved board and open it explicitly to replace your canvas.
+Signing out cancels pending account checks.
 [Connect an agent](docs/releases.md#connect-an-agent)
 
 ## Use a touchscreen
