@@ -1,4 +1,5 @@
 //! The board document: a Loro-backed CRDT scene store.
+//! Cubic edits store all four points and their bounds together.
 //! Brush cuts replace affected geometry in one undo step while preserving each object ID.
 //! The workspace inspector uses the portable JSON representation and refreshes it
 //! after local or remote commits without taking a snapshot of an unfinished gesture.
@@ -1358,7 +1359,7 @@ impl BoardDoc {
         match edits {
             [] => return Ok(()),
             [(id, edit)] if !matches!(edit, GeometryEdit::Transform { .. }) => {
-                return self.update_geometry(*id, |slot| edit.geometry(slot));
+                return self.update_geometry(*id, |slot| Ok(edit.geometry(slot)));
             }
             _ => {}
         }
@@ -1402,7 +1403,7 @@ impl BoardDoc {
     fn update_geometry(
         &self,
         id: ElementId,
-        update: impl FnOnce(&Element) -> (Aabb, Vec<Point>, Option<ResizeOrigin>),
+        update: impl FnOnce(&Element) -> Result<(Aabb, Vec<Point>, Option<ResizeOrigin>), DocError>,
     ) -> Result<(), DocError> {
         let map = self.element_container(&id_key(id))?;
         let mut state = self
@@ -1414,7 +1415,7 @@ impl BoardDoc {
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or(DocError::NoSuchElement(id))?;
-        let (bounds, points, origin) = update(slot);
+        let (bounds, points, origin) = update(slot)?;
         GeometryWrite::prepare(map, slot, bounds, points, origin, None)?.apply(slot)?;
         let changed = slot.is_node().then_some(id);
         state.lanes_dirty = true;
@@ -1686,6 +1687,21 @@ impl BoardDoc {
         })
     }
 
+    /// Store the cubic and its control bounds in the same geometry edit.
+    pub fn set_bezier(&self, id: ElementId, points: [Point; 4]) -> Result<(), DocError> {
+        self.update_geometry(id, |slot| {
+            if slot.bezier_points().is_none() || slot.locked || !slot.visible_on_canvas() {
+                return Err(DocError::Corrupt("Select an unlocked Bézier curve".into()));
+            }
+            if points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+                return Err(DocError::Corrupt("Invalid Bézier point".into()));
+            }
+            let bounds = Aabb::from_points(&points)
+                .ok_or_else(|| DocError::Corrupt("Missing Bézier points".into()))?;
+            Ok((bounds, points.to_vec(), None))
+        })
+    }
+
     pub fn set_line(
         &self,
         id: ElementId,
@@ -1696,7 +1712,7 @@ impl BoardDoc {
         check_geometry(bounds, 0., false)?;
         self.set_diagram(id, diagram)?;
         self.update_geometry(id, |slot| {
-            (bounds, points.to_vec(), Some(ResizeOrigin::from(slot)))
+            Ok((bounds, points.to_vec(), Some(ResizeOrigin::from(slot))))
         })
     }
 

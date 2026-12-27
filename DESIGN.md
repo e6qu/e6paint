@@ -426,7 +426,9 @@ reloads and animation sampling. Expanding the sampling bounds preserves the
 authored label size.
 
 Stroke geometry retains freehand samples or the four controls of a cubic.
-Rendering and picking consume the same sampled path. Brush erasure subtracts
+Rendering and picking consume the same sampled path. Bézier handle drags
+preview the original object before effect sampling. On release the document
+writes all four points and their bounds together. Brush erasure subtracts
 the swept disk from the visible geometry, expanding strokes into contours.
 It preflights the affected objects together and keeps their identities.
 The Actions log updates retained geometry by ID. A cut seals the earlier

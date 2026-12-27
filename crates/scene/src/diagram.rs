@@ -503,6 +503,13 @@ impl Element {
     pub fn can_label(&self) -> bool {
         self.is_node() || self.is_line() || self.kind == ElementKind::Frame
     }
+    pub fn bezier_points(&self) -> Option<[Point; 4]> {
+        if self.kind != ElementKind::Stroke || self.diagram.stroke_curve != StrokeCurve::Bezier {
+            return None;
+        }
+        self.points.as_slice().try_into().ok()
+    }
+
     pub fn path(&self) -> Cow<'_, [Point]> {
         if self.kind == ElementKind::Stroke && self.diagram.stroke_curve != StrokeCurve::Polyline {
             self.diagram.stroke_curve.path(&self.points)

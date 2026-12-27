@@ -4250,6 +4250,11 @@ impl BoardApi {
     /// this only performs the mutation and surfaces errors.
     fn apply_command(&mut self, command: e6_editor::gesture::Command) {
         match command {
+            gesture::Command::SetBezier { id, points } => {
+                if let Err(message) = self.edit_bezier(id, points) {
+                    self.fail(message);
+                }
+            }
             gesture::Command::SetPivot { id, pivot } => {
                 if let Err(message) = self.set_pivot(id, Some(pivot)) {
                     self.fail(message);
@@ -4557,6 +4562,18 @@ impl BoardApi {
         hover: Option<egui::Pos2>,
     ) {
         let mut elements = Cow::Borrowed(elements);
+        // Preview in place so the edited stroke keeps its shader and stacking order.
+        if let Some(drag) = self.gesture.bezier
+            && self.present.is_none()
+            && self.selection.contains(drag.id)
+            && let Some(index) = elements.iter().position(|e| e.id == drag.id)
+            && let Some(points) = drag.preview(&elements[index])
+            && let Some(bounds) = Aabb::from_points(&points)
+        {
+            let curve = &mut elements.to_mut()[index];
+            curve.bounds = bounds;
+            curve.points.copy_from_slice(&points);
+        }
         if let Some(draft) = self.gesture.draft.as_ref()
             && self.present.is_none()
         {
@@ -4699,7 +4716,7 @@ impl BoardApi {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
         let (painted, errors) = self.sample_viewport_layers(&elements, size);
-        self.paint_layers(renderer, ui, viewport, (&painted, errors), hover);
+        self.paint_layers(renderer, ui, viewport, (&painted, &elements, errors), hover);
     }
 
     fn paint_layers(
@@ -4707,7 +4724,7 @@ impl BoardApi {
         renderer: &Renderer,
         ui: &mut egui::Ui,
         viewport: CanvasViewport,
-        (elements, errors): (&[Element], Vec<String>),
+        (elements, originals, errors): (&[Element], &[Element], Vec<String>),
         hover: Option<egui::Pos2>,
     ) {
         let size = viewport.size();
@@ -4805,6 +4822,9 @@ impl BoardApi {
             return;
         }
 
+        // Effects may replace a path with a padded image in the display list.
+        // Selection overlays must use the same geometry as pointer hit tests.
+        let elements = originals;
         // Remote presence cursors (collab sessions, web only).
         #[cfg(target_arch = "wasm32")]
         if let Some(session) = self.collab.as_ref() {
@@ -4903,7 +4923,33 @@ impl BoardApi {
         let frame = resize::ResizeFrame::from_members(selected.clone());
         let accent = e6_ui::ACCENT;
         let selection_stroke = egui::Stroke::new(1.5, accent);
-        if let Some(resizing) = &self.gesture.resize {
+        let handles = if self.selection.len() == 1
+            && self.gesture.tool == Tool::Select
+            && !rotating
+            && self.gesture.resize.is_none()
+            && self.gesture.drag.is_none()
+            && self.gesture.marquee.is_none()
+            && self.editing.is_none()
+        {
+            selected.clone().next().and_then(gesture::bezier_handles)
+        } else {
+            None
+        };
+        let zoom = self.camera.zoom / viewport.pixels_per_point;
+        let shift = ui.input(|i| i.modifiers.shift);
+        let hovered_point = handles.and_then(|points| {
+            let pos = hover?;
+            gesture::bezier_handle_at(
+                points,
+                self.camera.screen_to_world(viewport.local_pixels(pos)),
+                zoom,
+            )
+        });
+        if self.gesture.bezier.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if hovered_point.is_some() && !shift && !self.space_held(ui.ctx()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        } else if let Some(resizing) = &self.gesture.resize {
             ui.ctx().set_cursor_icon(if rotating {
                 egui::CursorIcon::Grabbing
             } else {
@@ -5113,6 +5159,11 @@ impl BoardApi {
                 );
             }
             for point in frame.handle_points() {
+                if handles.is_some_and(|points| {
+                    !shift && gesture::bezier_handle_at(points, point, zoom).is_some()
+                }) {
+                    continue;
+                }
                 let pos = project(point);
                 let active = hover.is_some_and(|p| p.distance(pos) < gesture::GRAB_PX);
                 if active && self.gesture.resize.is_none() && self.gesture.pivot_drag.is_none() {
@@ -5142,6 +5193,41 @@ impl BoardApi {
                     if active { accent } else { egui::Color32::WHITE },
                 );
                 painter.rect_stroke(handle, 2.0, selection_stroke, egui::StrokeKind::Middle);
+            }
+        }
+        if let Some(points) = handles {
+            let screen = points.map(project);
+            let white = egui::Color32::WHITE;
+            let active = self.gesture.bezier.map(|drag| drag.index).or(hovered_point);
+            for [start, end] in [[0, 1], [3, 2]] {
+                let arm = [screen[start], screen[end]];
+                painter.line_segment(arm, (3., white));
+                painter.line_segment(arm, (1.25, accent));
+            }
+            for index in [0, 3, 1, 2] {
+                let pos = screen[index];
+                let control = matches!(index, 1 | 2);
+                let hot = active == Some(index) && !shift;
+                let radius = if hot { 7. } else { 5. };
+                if control {
+                    painter.circle(pos, radius + 1., accent, (1.5, white));
+                } else {
+                    let diamond = [egui::Vec2::X, egui::Vec2::Y, -egui::Vec2::X, -egui::Vec2::Y]
+                        .map(|dir| pos + dir * (radius + 2.));
+                    painter.add(egui::Shape::convex_polygon(
+                        diamond.to_vec(),
+                        white,
+                        (2., accent),
+                    ));
+                }
+                if hot && self.gesture.bezier.is_none() {
+                    let hint = if control {
+                        "Drag control point"
+                    } else {
+                        "Drag endpoint"
+                    };
+                    e6_ui::size_badge(&painter, viewport.rect, pos, hint);
+                }
             }
         }
         for (id, point) in self.gesture.rotation_pivots(elements, &self.selection) {
@@ -5483,7 +5569,7 @@ impl BoardApi {
                 }
                 let (painted, errors) = self.sample_viewport_layers(&display, viewport.size());
                 let error = (!errors.is_empty()).then(|| errors.join("\n"));
-                self.paint_layers(renderer, ui, viewport, (&painted, errors), None);
+                self.paint_layers(renderer, ui, viewport, (&painted, &display, errors), None);
                 let preview = error.as_deref().map_or_else(|| Ok(painted.as_ref()), Err);
                 self.draw_playback_code(ui.ctx(), source, preview);
                 return;

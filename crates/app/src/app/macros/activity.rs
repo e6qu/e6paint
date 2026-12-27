@@ -21,7 +21,9 @@ impl Gesture {
     pub(in crate::app) fn observe(&mut self, commands: &[Edit], doc: &BoardDoc) {
         for cmd in commands {
             match *cmd {
-                Edit::Translate { id, .. } | Edit::SetGeometry { id, .. } => {
+                Edit::Translate { id, .. }
+                | Edit::SetGeometry { id, .. }
+                | Edit::SetBezier { id, .. } => {
                     self.geometry.insert(id);
                 }
                 Edit::RotateSelection { delta } => self.rotated += delta,
@@ -113,6 +115,12 @@ fn select(ids: &[ElementId]) -> String {
 fn shape_code(e: &Element, source: ShapeSource) -> Result<String, String> {
     let b = e.bounds;
     if source == ShapeSource::Existing {
+        if let Some(points) = e.bezier_points() {
+            return command(&C::SetBezier {
+                id: e.id.into(),
+                points,
+            });
+        }
         if !b.size().is_positive() {
             let id = json!(e.id);
             return Ok(format!(
@@ -283,7 +291,7 @@ impl BoardApi {
             } => {
                 return self.update_shape_lines(&self.selection.iter().collect());
             }
-            C::Geometry { id, .. } => {
+            C::Geometry { id, .. } | C::SetBezier { id, .. } => {
                 return self.update_shape_lines(&BTreeSet::from([id.clone().resolve(self)?]));
             }
             C::Place { .. } if self.last_inserted.is_some() => {
@@ -700,6 +708,60 @@ command({"op":"toolbar","command":"ToggleLock"})"##,
         assert_eq!(before, b.doc.elements());
         eval(&mut b, "redo()")?;
         assert_eq!(after, b.doc.elements());
+        Ok(())
+    }
+
+    #[test]
+    fn bezier_edits_preserve_identity_history_and_executable_geometry() -> Result<(), String> {
+        let mut b = BoardApi::empty();
+        eval(
+            &mut b,
+            r##"bezier(10,110,10,10,110,10,110,110,"#4466ff",6)"##,
+        )?;
+        let id = ElementId::from_raw(1);
+        let before = b.element(id)?;
+        let pointer = |events| C::Pointer {
+            events,
+            screen: false,
+            shift: false,
+            free: false,
+            centered: false,
+        };
+        b.execute(pointer(vec![
+            Press {
+                at: Point::new(13., 12.),
+            },
+            Move {
+                at: Point::new(33., 40.),
+            },
+        ]))?;
+        assert_eq!(b.element(id)?, before);
+        b.execute(pointer(vec![Release {
+            at: Point::new(58., -30.),
+        }]))?;
+        let edited = b.element(id)?;
+        assert_eq!(edited.points[1], Point::new(55., -32.));
+        assert_eq!(edited.bounds.min, Point::new(10., -32.));
+        assert_eq!(b.chrome.workspace.lines().len(), 1);
+        let mut copy = BoardApi::empty();
+        eval(&mut copy, &trace(&b))?;
+        assert_eq!(copy.element(id)?, edited);
+        let restored =
+            BoardDoc::from_snapshot(&b.doc.snapshot().map_err(api::error)?).map_err(api::error)?;
+        assert_eq!(restored.elements(), b.doc.elements());
+        eval(&mut b, "undo()")?;
+        assert_eq!(b.element(id)?, before);
+        eval(&mut b, "redo()")?;
+        assert_eq!(b.element(id)?, edited);
+        b.chrome.workspace = Default::default();
+        for x in [125., 140.] {
+            let mut points = edited.bezier_points().ok_or("Missing cubic")?;
+            points[2].x = x;
+            send(&mut b, json!({"op":"set_bezier","id":1,"points":points}))?;
+        }
+        assert_eq!(b.chrome.workspace.lines().len(), 1);
+        eval(&mut copy, &trace(&b))?;
+        assert_eq!(copy.element(id)?, b.element(id)?);
         Ok(())
     }
 

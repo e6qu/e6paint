@@ -322,6 +322,8 @@ pub enum BoardCommand {
     },
     /// Set an object’s world bounds and scale its text with the object.
     Geometry { id: Target, bounds: Aabb },
+    /// Edit a cubic stroke in place. Points are start, outgoing control, incoming control, end.
+    SetBezier { id: Target, points: [Point; 4] },
     /// Select visible elements by ID. An empty list clears the selection.
     Select { ids: Vec<Target> },
     /// Extend a diagram from a port with a new node and attached arrow.
@@ -1319,6 +1321,12 @@ impl BoardApi {
                         gesture::step(&mut self.gesture, es, &self.selection, view, event)
                     });
                     self.apply_gesture_commands(commands);
+                    if tool == Tool::Bezier
+                        && matches!(event, Release { .. })
+                        && self.last_inserted.is_some()
+                    {
+                        self.apply_tool(Tool::Select);
+                    }
                     if self.chrome.repeat
                         && matches!(event, Release { .. })
                         && self.last_inserted.is_some()
@@ -1435,6 +1443,10 @@ impl BoardApi {
                 }
                 self.commit_edit();
                 self.remember_style(&e, style, fill, stroke, font_size, typography);
+            }
+            SetBezier { id, points } => {
+                self.edit_bezier(id.resolve(self)?, points)?;
+                self.commit_edit();
             }
             Geometry { id, bounds } => {
                 let id = id.resolve(self)?;
@@ -1741,6 +1753,14 @@ impl BoardApi {
         self.selection.set([id]);
         self.commit_edit();
         Ok(json!({"id":id,"reference":self.element(id)?.reference(),"selection":[id]}))
+    }
+    pub(super) fn edit_bezier(&mut self, id: ElementId, points: [Point; 4]) -> Result<(), String> {
+        for p in points {
+            check_point(p)?;
+        }
+        self.doc.set_bezier(id, points).map_err(error)?;
+        self.doc.reattach_to_frame(id).map_err(error)?;
+        Ok(())
     }
     fn commit_edit(&mut self) {
         self.doc.commit();

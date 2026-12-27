@@ -286,7 +286,11 @@ width and pattern. Set a positive stroke width first on a borderless shape.
 ### Curves, erasing and stroke effects
 
 Create a `Stroke` with `diagram.stroke_curve` set to `Bezier` for exactly four
-points in start, first control, second control, end order. For freehand paths
+points in start, first control, second control, end order. To update those
+four points on an existing cubic, send
+`{"op":"set_bezier","id":1,"points":[{"x":0,"y":100},{"x":30,"y":0},{"x":70,"y":0},{"x":100,"y":100}]}`.
+The coordinates use the same space as the stored stroke points. The edit
+recomputes bounds and retains the object's identity, appearance and layer. For freehand paths
 use `Smooth` or `Polyline` (default). The `style` command accepts `stroke_curve`
 without replacing the samples. In the Scene REPL, use `smooth(id)` and
 `unsmooth(id)` on freehand strokes with at least three points.

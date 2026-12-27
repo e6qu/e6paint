@@ -67,6 +67,7 @@ pub struct GestureState {
     pub tool: Tool,
     pub drag: Option<Drag>,
     pub resize: Option<ResizeGesture>,
+    pub bezier: Option<BezierDrag>,
     pub rotate: Option<ElementId>,
     pub multi_rotation: Option<SelectionRotation>,
     pub pivot_drag: Option<(ElementId, Point)>,
@@ -233,6 +234,10 @@ pub enum Draft {
 /// A pure mutation the shell applies to the document or selection.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    SetBezier {
+        id: ElementId,
+        points: [Point; 4],
+    },
     SetPivot {
         id: ElementId,
         pivot: Point,
@@ -352,7 +357,11 @@ pub fn cancel(state: &mut GestureState) -> Vec<Command> {
         vec![Command::Commit]
     } else if state.drag.take().is_some() || state.resize.take().is_some() {
         vec![Command::ReattachSelectionToFrames, Command::Commit]
-    } else if state.draft.take().is_some() || state.marquee.take().is_some() || rotating {
+    } else if state.bezier.take().is_some()
+        || state.draft.take().is_some()
+        || state.marquee.take().is_some()
+        || rotating
+    {
         Vec::new()
     } else {
         vec![Command::ClearSelection]
@@ -455,6 +464,7 @@ fn bezier_step(state: &mut GestureState, view: View, event: PointerEvent) -> Vec
                                         color: view.pen_color,
                                         width: view.pen_width,
                                     },
+                                    Command::SelectInserted,
                                     Command::Commit,
                                 ];
                             }
@@ -631,6 +641,62 @@ fn angle(center: Point, at: Point) -> f32 {
     (at.y - center.y).atan2(at.x - center.x)
 }
 
+/// Control points take priority when a zero-length tangent coincides with its endpoint.
+pub fn bezier_handles(e: &Element) -> Option<[Point; 4]> {
+    if e.locked || !e.visible_on_canvas() || e.group.is_some() {
+        return None;
+    }
+    Some(
+        e.bezier_points()?.map(|p| {
+            e6_scene::geom::rotate_about(e.reflect_local(p), e.bounds.center(), e.rotation)
+        }),
+    )
+}
+
+pub fn bezier_handle_at(handles: [Point; 4], at: Point, zoom: f32) -> Option<usize> {
+    let distance = |i: usize| (handles[i].x - at.x).hypot(handles[i].y - at.y) * zoom;
+    [1, 2, 0, 3]
+        .into_iter()
+        .filter(|&i| distance(i) <= GRAB_PX)
+        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BezierDrag {
+    pub id: ElementId,
+    pub index: usize,
+    offset: Point,
+    at: Point,
+}
+
+impl BezierDrag {
+    /// Recenter the local frame after a bounds change so transformed curves
+    /// retain the other three handles at their original world positions.
+    pub fn preview(self, e: &Element) -> Option<[Point; 4]> {
+        if e.id != self.id || e.locked || !e.visible_on_canvas() || e.group.is_some() {
+            return None;
+        }
+        let mut points = e.bezier_points()?;
+        points[self.index] = e.to_local(Point::new(
+            self.at.x - self.offset.x,
+            self.at.y - self.offset.y,
+        ));
+        if e.rotation != 0. || e.diagram.flip_x || e.diagram.flip_y {
+            let center = Aabb::from_points(&points)?.center();
+            let world = e6_scene::geom::rotate_about(
+                e.reflect_local(center),
+                e.bounds.center(),
+                e.rotation,
+            );
+            for p in &mut points {
+                p.x += world.x - center.x;
+                p.y += world.y - center.y;
+            }
+        }
+        Some(points)
+    }
+}
+
 fn select_step(
     state: &mut GestureState,
     elements: &[Element],
@@ -638,6 +704,57 @@ fn select_step(
     view: View,
     event: PointerEvent,
 ) -> Vec<Command> {
+    if let Some(mut drag) = state.bezier.take() {
+        match event {
+            PointerEvent::Move { at } => {
+                drag.at = at;
+                state.bezier = Some(drag);
+                return Vec::new();
+            }
+            PointerEvent::Release { at } => {
+                drag.at = at;
+                if selection.len() == 1
+                    && selection.contains(drag.id)
+                    && let Some(e) = elements.iter().find(|e| e.id == drag.id)
+                    && let Some(points) = drag.preview(e)
+                    && points.as_slice() != e.points
+                {
+                    return vec![
+                        Command::SetBezier {
+                            id: drag.id,
+                            points,
+                        },
+                        Command::Commit,
+                    ];
+                }
+                return Vec::new();
+            }
+            _ => {}
+        }
+    }
+    if !view.shift
+        && selection.len() == 1
+        && state.rotate.is_none()
+        && state.drag.is_none()
+        && state.resize.is_none()
+        && state.marquee.is_none()
+        && let PointerEvent::Press { at }
+        | PointerEvent::Release { at }
+        | PointerEvent::DoubleClick { at } = event
+        && let Some(e) = elements.iter().find(|e| selection.contains(e.id))
+        && let Some(handles) = bezier_handles(e)
+        && let Some(index) = bezier_handle_at(handles, at, view.zoom)
+    {
+        if matches!(event, PointerEvent::Press { .. }) {
+            state.bezier = Some(BezierDrag {
+                id: e.id,
+                index,
+                at,
+                offset: Point::new(at.x - handles[index].x, at.y - handles[index].y),
+            });
+        }
+        return Vec::new();
+    }
     if let Some((id, offset)) = state.pivot_drag {
         if let PointerEvent::Move { at } | PointerEvent::Release { at } = event {
             let mut edits = Vec::new();
@@ -1350,6 +1467,71 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    #[test]
+    fn cubic_tangents_use_screen_slop_and_cancel_without_writing() -> Result<(), String> {
+        let mut e = rect(1, 0., 0., 100., 100.).with_points(vec![
+            at(0., 100.),
+            at(0., 100.),
+            at(100., 0.),
+            at(100., 100.),
+        ]);
+        e.kind = ElementKind::Stroke;
+        e.diagram.stroke_curve = e6_scene::StrokeCurve::Bezier;
+        let points = bezier_handles(&e).ok_or("Missing handles")?;
+        assert_eq!(bezier_handle_at(points, at(4., 100.), 2.), Some(1));
+        assert_eq!(bezier_handle_at(points, at(6., 100.), 2.), None);
+        let mut h = Harness::new(Tool::Select, vec![e.clone()]);
+        h.selection.set([e.id]);
+        h.feed(press(0., 100.));
+        h.feed(move_to(55., 40.));
+        let preview = h
+            .state
+            .bezier
+            .ok_or("Missing drag")?
+            .preview(&e)
+            .ok_or("Missing preview")?;
+        assert_eq!(preview[1], at(55., 40.));
+        assert!(h.commands.is_empty());
+        assert!(cancel(&mut h.state).is_empty());
+        assert!(h.state.bezier.is_none());
+        e.locked = true;
+        assert!(bezier_handles(&e).is_none());
+        e.locked = false;
+        e.group = Some("group".into());
+        assert!(bezier_handles(&e).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn cubic_drag_keeps_other_world_handles_fixed_after_reflection_and_rotation()
+    -> Result<(), String> {
+        let mut e = rect(1, 0., 0., 100., 100.).with_points(vec![
+            at(0., 100.),
+            at(0., 0.),
+            at(100., 0.),
+            at(100., 100.),
+        ]);
+        e.kind = ElementKind::Stroke;
+        e.diagram.stroke_curve = e6_scene::StrokeCurve::Bezier;
+        e.diagram.flip_x = true;
+        e.rotation = 0.6;
+        let mut expected = bezier_handles(&e).ok_or("Missing handles")?;
+        expected[2] = at(-40., -35.);
+        let drag = BezierDrag {
+            id: e.id,
+            index: 2,
+            offset: Point::ZERO,
+            at: expected[2],
+        };
+        e.points = drag.preview(&e).ok_or("Missing preview")?.to_vec();
+        e.bounds = Aabb::from_points(&e.points).ok_or("Missing bounds")?;
+        let actual = bezier_handles(&e).ok_or("Missing handles")?;
+        for (a, b) in actual.into_iter().zip(expected) {
+            assert!((a.x - b.x).hypot(a.y - b.y) < 0.001);
+        }
+        Ok(())
     }
 
     #[test]
