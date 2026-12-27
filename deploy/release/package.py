@@ -249,6 +249,7 @@ def package(version: str, target: str, platform: str, product: str) -> Path:
         entries = [
             (scratch / executable, executable),
             (Path("LICENSE"), "LICENSE"),
+            (Path("crates/render/fonts/OFL.txt"), "Emoji-OFL.txt"),
             (Path("docs/releases.md"), "README.md"),
         ]
         if windows:

@@ -144,7 +144,7 @@ impl WebRenderer {
                     }
                     painter.rect_filled(rect, radius, fill);
                 }
-                ElementKind::Rect if !e.contours().is_empty() => {
+                ElementKind::Rect | ElementKind::Ellipse if !e.contours().is_empty() => {
                     if e.color >> 24 != 0 {
                         painter.add(crate::gallery::contour_mesh(e, project, fill));
                     }

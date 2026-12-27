@@ -154,6 +154,9 @@ opt-level = "z"
 [profile.release.package.e6-editor]
 opt-level = "z"
 
+[profile.release.package.e6-render]
+opt-level = "z"
+
 [profile.release.package.egui]
 opt-level = "z"
 
@@ -188,4 +191,25 @@ opt-level = "z"
 opt-level = "z"
 
 [profile.release.package.oxmaid]
+opt-level = "z"
+
+[profile.release.package.ttf-parser]
+opt-level = "z"
+
+[profile.release.package.i_overlay]
+opt-level = "z"
+
+[profile.release.package.e6-layout]
+opt-level = "z"
+
+[profile.release.package.usvg]
+opt-level = "z"
+
+[profile.release.package.resvg]
+opt-level = "z"
+
+[profile.release.package.loro]
+opt-level = "z"
+
+[profile.release.package.kurbo]
 opt-level = "z"

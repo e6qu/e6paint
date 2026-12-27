@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 web-time.workspace = true
 egui.workspace = true
 e6-editor.workspace = true

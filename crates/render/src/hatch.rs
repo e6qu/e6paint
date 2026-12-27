@@ -1,4 +1,4 @@
-//! Diagonal ruling clipped against each convex shape in world coordinates.
+//! Diagonal ruling clipped against even-odd contours in world coordinates.
 //! SVG and Vello consume the same endpoints, including for rotated shapes.
 use e6_scene::{Element, ElementKind, FillStyle, Point};
 
@@ -12,7 +12,16 @@ pub fn segments(e: &Element) -> Vec<[Point; 2]> {
     {
         return result;
     }
-    let poly = e.diagram.form.polygon(e.bounds);
+    let rings = if e.contours().is_empty() {
+        vec![e.diagram.form.polygon(e.bounds)]
+    } else {
+        e.contours()
+            .iter()
+            .flatten()
+            .map(|ring| ring.iter().map(|p| e.contour_point(*p)).collect())
+            .collect()
+    };
+    let mut crossings = Vec::new();
     let s = e.bounds.size();
     let span = s.width + s.height;
     // Bound the cost of very large world-space objects.
@@ -31,20 +40,21 @@ pub fn segments(e: &Element) -> Vec<[Point; 2]> {
         };
         for n in 1..count {
             let d = n as f32 / count as f32 * span;
-            let mut first = None;
-            for (&a, &b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
-                let (u, v) = (project(a), project(b));
-                if (u <= d) == (v <= d) {
-                    continue;
+            crossings.clear();
+            for poly in &rings {
+                for (&a, &b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+                    let (u, v) = (project(a), project(b));
+                    if (u <= d) == (v <= d) {
+                        continue;
+                    }
+                    let t = (d - u) / (v - u);
+                    let p = Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                    crossings.push(p);
                 }
-                let t = (d - u) / (v - u);
-                let p = Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-                if let Some(q) = first {
-                    result.push([q, p]);
-                    break;
-                }
-                first = Some(p);
             }
+            // Pair crossings across all rings so holes and gaps stay clear.
+            crossings.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
+            result.extend_from_slice(crossings.as_chunks::<2>().0);
         }
     }
     result

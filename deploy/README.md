@@ -109,6 +109,49 @@ cookie-based gateway. The API listens on `127.0.0.1:7456` by default. Set
 
 [Configure an E6Paint CLI instance](../docs/releases.md#choose-a-cli-instance)
 
+## Account MCP over OAuth
+
+The stdio adapter uses the existing account command API after
+`e6paint-mcp --public login`. For another server use a named profile with
+the CLI's `oauth` or `shauth` table. The issuer must support OpenID Connect
+discovery, same-origin endpoints, a native client with S256 PKCE, the
+`e6paint.cli` scope and a token audience matching the server origin.
+The issuer can have a tenant path. Device authorization is optional.
+
+To use another identity provider, configure the same account settings above
+with the `E6PAINT_OAUTH_` prefix in place of `E6PAINT_SHAUTH_`. Use one
+issuer for the gateway and account API. Account keys are subjects within
+that issuer. Migrate account identities before changing an existing issuer.
+The provider must support RFC 7662 introspection with active status, issuer,
+client ID, subject, expiry, scope and a single audience. Shauth identifies
+access tokens with `token_use=access_token`. Generic providers may use
+`token_type=Bearer` when `token_use` is absent.
+
+For direct HTTP clients, register the public client `e6paint-mcp` with
+authorization code and S256 PKCE. Register exact redirect URLs.
+The public guide uses `http://127.0.0.1:17653/callback` for Pi,
+`http://127.0.0.1:17653/callback/8mRwdURdYUX9` for Codex on the public URL,
+`http://localhost:17654/callback` for Claude Code and
+`http://127.0.0.1:17655/callback` for OpenCode. Other server URLs can
+change the Codex callback path. Use the callback reported by the client.
+
+Set `E6PAINT_MCP_OAUTH_CLIENT_ID=e6paint-mcp`. For Shauth, inject
+`E6PAINT_MCP_INTROSPECTION_PASSWORD` separately from the CLI secret.
+Generic providers can use the configured resource server credentials for
+both endpoints or a dedicated MCP password with the MCP client ID.
+Expose the following paths through the HTTPS reverse proxy to the account API.
+
+* `POST /api/v1/account/mcp` runs the same MCP protocol against the signed-in
+  account. The issuer must issue access tokens for the full endpoint URL
+  as the audience with scope `e6paint.mcp`.
+* `GET /.well-known/oauth-protected-resource/api/v1/account/mcp` publishes
+  the resource URL, issuer and scope for OAuth discovery.
+
+These routes are disabled until a client is configured. The account endpoint
+requires native clients without an Origin header. It rejects CLI tokens
+and local API tokens. Do not proxy the private automation endpoint as an
+account endpoint. See the [MCP authorization specification](https://modelcontextprotocol.io/specification/latest/basic/authorization).
+
 ## Relay topology and storage
 
 ```mermaid

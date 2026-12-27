@@ -847,3 +847,80 @@ test("edit both Bézier tangents and endpoints after drawing and reselecting", a
   await send(page, { op: "toolbar", command: "Redo" });
   expect(await curve()).toEqual(after);
 });
+
+test("Actions filter hides selections and restores the retained transcript", async ({ page }) => {
+  await page.evaluate(() => { Clipboard.prototype.writeText = async s => { window.code = s; }; });
+  const click = workspaceClick(page);
+  const copied = () => page.evaluate(() => window.code);
+  await click(222, 805);
+  await click(487, 195);
+  const { id } = await send(page, {
+    op: "create", kind: "Rect", bounds: { min: { x: 650, y: 300 }, max: { x: 800, y: 400 } },
+  });
+  await send(page, { op: "select", ids: [id] });
+  await click(423, 195);
+  await click(425, 278);
+  await click(130, 222);
+  await send(page, { op: "select", ids: [] });
+  await click(518, 195);
+  await expect.poll(copied).toMatch(/^rect\([^\n]+\)$/);
+  const visible = await copied();
+  expect((await read(page)).workspace.code.lines).toBe(3);
+  await click(423, 195);
+  await click(544, 232);
+  await click(130, 222);
+  await click(518, 195);
+  await expect.poll(copied).toBe(visible + "\nselect(" + id + ")\nselect()");
+  expect((await read(page)).workspace.console_open).toBe(false);
+});
+
+test("Bézier endpoints snap to another path or move freely with Control", async ({ page }) => {
+  const source = 'bezier(300,450,300,170,700,170,700,450,"#336699",6)\nbezier(820,500,885,350,930,350,1000,500,"#4466ff",6)';
+  await send(page, { op: "macro", action: { kind: "eval", source } });
+  const endpoint = async () => (await read(page)).elements[1].points[0];
+  await quickDrag(page, 820, 500, 703, 453);
+  await expect.poll(endpoint).toEqual({ x: 700, y: 450 });
+  await quickDrag(page, 700, 450, 503, 243, { ctrlKey: true });
+  await expect.poll(endpoint).toEqual({ x: 503, y: 243 });
+  await quickDrag(page, 503, 243, 500, 236);
+  await expect.poll(endpoint).toEqual({ x: 500, y: 240 });
+});
+
+test("emoji picker inserts tightly fitted vector artwork", async ({ page }) => {
+  await page.mouse.click(37, 473);
+  await expect.poll(async () => (await read(page)).panel).toBe("Stickers");
+  await waitForFrame(page);
+  await page.mouse.click(107, 171);
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  const { elements: [face], selection } = await read(page);
+  expect(selection).toEqual([face.id]);
+  expect(face.kind).toBe("Rect");
+  const points = face.appearance.contours.flat(2);
+  for (const axis of ["x", "y"]) {
+    expect(Math.min(...points.map(p => p[axis]))).toBe(0);
+    expect(Math.max(...points.map(p => p[axis]))).toBe(1);
+  }
+  expect(face.bounds.max.x - face.bounds.min.x).toBeCloseTo(80);
+  expect(face.bounds.max.y - face.bounds.min.y).toBeLessThan(80);
+  await send(page, {op:"toolbar",command:"Undo"});
+  expect((await read(page)).elements).toHaveLength(0);
+});
+
+test("robot setup copies the hosted OAuth URL and client instructions", async ({ page }) => {
+  await page.evaluate(() => { Clipboard.prototype.writeText = async s => { window.setupCommands = s; }; });
+  const click = workspaceClick(page);
+  const copied = () => page.evaluate(() => window.setupCommands);
+  await click(446, 35);
+  await click(883, 253);
+  await expect.poll(copied).toBe("https://paint.dev.e6qu.dev/api/v1/account/mcp");
+  await click(541, 361);
+  await click(883, 253);
+  await expect.poll(copied).toBe("codex -c mcp_oauth_callback_port=17653 mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp");
+  await click(699, 361);
+  await click(883, 253);
+  await expect.poll(copied).toBe("pi mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp --oauth-callback-port 17653\npi mcp login e6paint-cloud");
+  await click(770, 361);
+  await click(883, 253);
+  await expect.poll(copied).toContain('"client_id":"e6paint-mcp"');
+  expect(JSON.parse(await copied()).mcp.servers["e6paint-cloud"].url).toBe("https://paint.dev.e6qu.dev/api/v1/account/mcp");
+});

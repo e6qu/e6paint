@@ -56,6 +56,14 @@ fn main() {
         ..Default::default()
     };
     wasm_bindgen_futures::spawn_local(async move {
+        wasm_bindgen_futures::spawn_local(async {
+            let font = load_emoji()
+                .await
+                .map_err(|e| format!("Could not load emoji: {e:?}"));
+            if let Err(message) = e6_ui::emoji::install(font) {
+                log::error!("{message}");
+            }
+        });
         if let Err(error) = wasm_bindgen_futures::JsFuture::from(account_ready()).await {
             log::error!("Could not check the signed-in account: {error:?}");
         }
@@ -88,4 +96,19 @@ fn main() {
             started(None);
         }
     });
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn load_emoji() -> Result<Vec<u8>, wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+    let window = web_sys::window().ok_or("Missing window")?;
+    let response = JsFuture::from(window.fetch_with_str("fonts/Emoji.ttf"))
+        .await?
+        .dyn_into::<web_sys::Response>()?;
+    if !response.ok() {
+        return Err(response.status().into());
+    }
+    let bytes = JsFuture::from(response.array_buffer()?).await?;
+    Ok(js_sys::Uint8Array::new(&bytes).to_vec())
 }

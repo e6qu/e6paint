@@ -59,7 +59,7 @@ fn live_tour_navigates_and_can_return_to_tutorial() -> Result<(), Box<dyn std::e
 #[test]
 fn ai_and_trash_have_distinct_entry_points() -> Result<(), Box<dyn std::error::Error>> {
     let mut harness = board(Board::default());
-    harness.get_by_label("AI").click();
+    harness.get_by_label("AI setup").click();
     harness.run();
     assert_eq!(harness.state().command, HudCommand::Ai);
 
@@ -68,12 +68,13 @@ fn ai_and_trash_have_distinct_entry_points() -> Result<(), Box<dyn std::error::E
     let mut setup = board(state);
     setup.run();
     for label in [
-        "Download CLI and MCP",
+        "Server URL",
         "Codex",
         "Claude Code",
         "Pi",
         "OpenCode 2",
-        "Copy commands",
+        "Copy setup",
+        "Connection help",
     ] {
         assert!(setup.query_by_label(label).is_some(), "{label}");
     }

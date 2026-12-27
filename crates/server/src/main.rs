@@ -24,7 +24,7 @@ const NAME: &str = "e6paint-server";
 const HELP: &str = "\
 e6paint-server [serve [--browser-board | --account-api]]
 e6paint-server cli COMMAND [ARGUMENTS]
-e6paint-server mcp [--connect]
+e6paint-server mcp [--connect | --public | --instance NAME]
 e6paint-server backup NEW_FILE
 e6paint-server restore BACKUP_FILE
 e6paint-server update [--check]

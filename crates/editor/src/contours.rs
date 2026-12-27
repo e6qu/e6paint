@@ -144,6 +144,32 @@ pub fn merge<'a>(
     fit_in(parts, Some(area))
 }
 
+/// Normalize font winding into separate components before measuring ink.
+pub fn glyph(outlines: Vec<Vec<Point>>) -> Result<(Aabb, Components), String> {
+    let rings: Rings = outlines
+        .into_iter()
+        .map(|r| {
+            r.into_iter()
+                .map(|p| [f64::from(p.x), f64::from(p.y)])
+                .collect()
+        })
+        .collect();
+    let parts = rings
+        .simplify_shape(FillRule::NonZero)
+        .into_iter()
+        .map(|part| {
+            part.into_iter()
+                .map(|ring| {
+                    ring.into_iter()
+                        .map(|[x, y]| Point::new(x as f32, y as f32))
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+    fit(parts)
+}
+
 pub fn fit(parts: Components) -> Result<(Aabb, Components), String> {
     fit_in(parts, None)
 }
@@ -180,6 +206,54 @@ fn ribbon(points: &[[f64; 2]], width: f32, closed: bool) -> Rings {
         .end_cap(LineCap::Round(0.2))
         .line_join(LineJoin::Round(0.2));
     points.stroke(style, closed).into_iter().flatten().collect()
+}
+
+/// Expand centerlines and arrowheads in local units before the Boolean
+/// operation. The intermediate rings are independent of zoom and pixel grids.
+pub fn ink_coverage(
+    e: &Element,
+    markers: Vec<(e6_scene::Tip, Vec<Point>)>,
+    labels: Vec<Vec<Point>>,
+) -> Coverage {
+    let vertices = |path: &[Point]| {
+        path.iter()
+            .map(|p| [f64::from(p.x), f64::from(p.y)])
+            .collect::<Vec<_>>()
+    };
+    let mut paths = Vec::new();
+    if e.is_ink_path() {
+        paths = ribbon(&vertices(&e.path()), e.stroke_width, false);
+        for (tip, polygon) in markers {
+            let points = vertices(&polygon);
+            let ink = if tip == e6_scene::Tip::Open {
+                ribbon(&points, e.stroke_width, false)
+            } else {
+                vec![points]
+            };
+            paths = overlay(paths, ink, BooleanOp::Union);
+        }
+    }
+    if !labels.is_empty() {
+        let glyphs = labels
+            .iter()
+            .map(|r| vertices(r))
+            .collect::<Vec<_>>()
+            .simplify_shape(FillRule::NonZero);
+        paths = overlay(
+            paths,
+            glyphs.into_iter().flatten().collect(),
+            BooleanOp::Union,
+        );
+    }
+    let rings = paths
+        .into_iter()
+        .map(|r| {
+            r.into_iter()
+                .map(|[x, y]| unit_point(e.bounds, Point::new(x as f32, y as f32)))
+                .collect()
+        })
+        .collect();
+    Coverage::Contours(vec![rings])
 }
 
 fn padded(mut bounds: Aabb, amount: f32) -> Aabb {

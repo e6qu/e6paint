@@ -1,8 +1,9 @@
 //! egui chrome (DESIGN D10): tool bar, HUD, and canvas overlays.
+//! Emoji previews share tightly fitted vector outlines with canvas objects.
 //! Pen controls offer cubic and smooth paths. The stroke editor previews layered alpha effects.
 //! Web and preview contours bevel acute joins after projection.
 //! Canvas tabs track scene identity across edits. Console tabs own separate transcripts.
-//! The read-only Actions log has its own window, separate from all REPL tabs.
+//! The read-only Actions log filters display and copying separately from recording and REPL tabs.
 //! Source inspection opens the existing scene and shader editors.
 //! The alignment palette separates center spacing from equal edge gaps.
 //! Arrange opens rotation controls. Closing the dial preserves selection.
@@ -30,6 +31,7 @@ mod chrome;
 mod contour;
 mod decks;
 mod diagram;
+pub mod emoji;
 mod gallery;
 mod grid;
 pub mod macros;
@@ -81,6 +83,7 @@ pub enum LibraryEntry {
     FlowTrio,
     Diagram(e6_editor::templates::Template),
     Stamp(char, u32),
+    Emoji(char),
 }
 
 /// Kind display names for the layers list.

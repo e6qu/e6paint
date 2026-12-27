@@ -59,6 +59,7 @@ flowchart LR
     Browser -->|WebSocket room sync| Relay["Room relay"]
     Relay --> DB[("SQLite journal and checkpoints")]
     CLI["CLI or MCP client"] -->|Loopback HTTP| Host["Desktop API, headless host or browser bridge"]
+    CLI -->|Streamable HTTP with OAuth| Account["Saved account board"]
     CLI -->|MCP stdio| Private["Private board host"]
     Host --> Core
     Private --> Core
@@ -219,7 +220,14 @@ own version and capabilities. The stdio adapter also understands a legacy
 handshake for the life of its process. HTTP uses the negotiated version
 header and holds no session. A private stdio host advances its headless
 controller while waiting on a bounded input queue. Connected stdio delegates
-to an existing loopback host using the CLI client. Only the owner resolves
+to a loopback host or a named remote profile using the CLI client. The
+public profile selects the account server explicitly and reuses the CLI
+credential store. Account commands load and save by authenticated subject
+and revision. An optional HTTP MCP account endpoint advertises the configured
+issuer and requires its own client, endpoint URL audience and scope.
+The MCP client owns the authorization link, PKCE exchange and token storage.
+The browser checks the saved revision without replacing the open canvas. The local automation
+bearer and the account access token are separate. Only the owner resolves
 top-level `@name` references against live elements, after checking write permissions.
 See [API.md](API.md) for wire examples.
 
@@ -405,6 +413,17 @@ from the final angle. Sampled tracks have an optional independent height
 scale. The existing frame script takes precedence over attaching a new clip.
 Frame creation leaves unrelated objects inside its bounds unparented.
 
+The emoji picker measures bundled font contours after winding normalization.
+Both preview and insertion use this fitted geometry. Native applications embed
+the subset. The web shell loads it as a separate same-origin font asset.
+The document stores only the resulting vector paths.
+
+Flat Boolean operations clip in world coordinates and retain normalized
+vector contours with holes and disconnected components. Strokes expand in
+local coordinates before reflection and rotation. Text uses bundled glyph
+outlines. Only image operands require an alpha trace. Export clips hatching
+by pairing crossings across rings and preserves ordinary gradient fills.
+
 Editable Boolean geometry and saved fill and outline shader stacks live in an optional
 shape appearance record. In layered mode a binary tree stores each operand's affine transform,
 form and paint in its parent's coordinates. Union, intersection, subtraction
@@ -432,13 +451,17 @@ reloads and animation sampling. Expanding the sampling bounds preserves the
 authored label size.
 
 Stroke geometry retains freehand samples or the four controls of a cubic.
-Rendering and picking consume the same sampled path. Bézier handle drags
+Rendering, picking and contact snapping consume the same sampled path.
+The gesture reducer projects onto local segments, then translates the whole
+object or its edited endpoint in world coordinates. Bézier handle drags
 preview the original object before effect sampling. On release the document
 writes all four points and their bounds together. Brush erasure subtracts
 the swept disk from the visible geometry, expanding strokes into contours.
 It preflights the affected objects together and keeps their identities.
 The Actions log updates retained geometry by ID. A cut seals the earlier
-declaration so later moves apply to the cut result.
+declaration so later moves apply to the cut result. Session-local filters
+affect display and clipboard output only. Hidden entries still participate
+in coalescing, retention and replay dependencies.
 
 Path shaders and shape halos use a distance field around the local centerline
 or contour. The padded image exists only in the display list. It occupies the

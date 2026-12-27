@@ -61,11 +61,16 @@ fn read(tx: mpsc::SyncSender<Result<Message, String>>) -> Result<(), String> {
     }
 }
 
-pub(super) fn serve(connect: bool) -> Result<(), String> {
-    let mut board = if connect {
-        None
-    } else {
-        Some(BoardApi::headless()?)
+pub(super) fn serve(target: Option<client_config::Target>) -> Result<(), String> {
+    // Only private sessions may own a local board. A failed remote request
+    // must never start mutating an unrelated private document.
+    enum Backend {
+        Local(Box<BoardApi>),
+        Remote(Box<client_config::Target>),
+    }
+    let mut board = match target {
+        Some(t) => Backend::Remote(Box::new(t)),
+        None => Backend::Local(Box::new(BoardApi::headless()?)),
     };
     let tools = tools::catalog(&schema())?;
     let (tx, rx) = mpsc::sync_channel(8);
@@ -76,7 +81,7 @@ pub(super) fn serve(connect: bool) -> Result<(), String> {
     let mut legacy = false;
     let mut output = std::io::stdout().lock();
     loop {
-        if let Some(api) = &mut board {
+        if let Backend::Local(api) = &mut board {
             api.tick();
         }
         let reply = match rx.recv_timeout(Duration::from_millis(32)) {
@@ -93,13 +98,14 @@ pub(super) fn serve(connect: bool) -> Result<(), String> {
                     rpc::Action::Reply(reply) => reply,
                     rpc::Action::Call(input) => {
                         let image = rpc::image(&input);
-                        let result = if let Some(api) = &mut board {
-                            let data = serde_json::from_value(input)
-                                .map_err(|e| e.to_string())
-                                .and_then(|cmd| api.execute(cmd));
-                            api.persist_headless().and(data)
-                        } else {
-                            call(input)
+                        let result = match &mut board {
+                            Backend::Local(api) => {
+                                let data = serde_json::from_value(input)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|cmd| api.execute(cmd));
+                                api.persist_headless().and(data)
+                            }
+                            Backend::Remote(target) => client_http::call(target, input),
                         };
                         rpc::completed(&request["id"], result, image, legacy)
                     }

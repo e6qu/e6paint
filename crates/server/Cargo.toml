@@ -24,3 +24,6 @@ env_logger.workspace = true
 log.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["signal", "sync"] }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,4 +1,4 @@
-//! Merge samples local paint directly, without linking the SVG parser and
+//! Layered combinations sample local paint directly, without linking the SVG parser and
 //! export worker into the interactive web client.
 use ab_glyph_rasterizer::{Point as Pixel, Rasterizer, point};
 use e6_scene::{Element, ElementKind, Point, TextAlign, appearance::Stamp};
@@ -61,47 +61,72 @@ impl Canvas {
 }
 
 struct Glyph<'a> {
-    canvas: &'a mut Canvas,
+    rings: &'a mut Vec<Vec<Point>>,
+    ring: Vec<Point>,
     base: Point,
     scale: f32,
-    start: Pixel,
-    last: Pixel,
 }
+
 impl Glyph<'_> {
-    fn at(&self, x: f32, y: f32) -> Pixel {
-        self.canvas
-            .project(self.base.x + x * self.scale, self.base.y - y * self.scale)
+    fn at(&self, x: f32, y: f32) -> Point {
+        Point::new(self.base.x + x * self.scale, self.base.y - y * self.scale)
     }
 }
 impl ttf_parser::OutlineBuilder for Glyph<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.start = self.at(x, y);
-        self.last = self.start;
+        self.close();
+        self.line_to(x, y);
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        let p = self.at(x, y);
-        self.canvas.raster.draw_line(self.last, p);
-        self.last = p;
+        self.ring.push(self.at(x, y));
     }
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let p = self.at(x, y);
-        self.canvas.raster.draw_quad(self.last, self.at(x1, y1), p);
-        self.last = p;
+        let q = self.at(x1, y1);
+        let b = self.at(x, y);
+        if let Some(&a) = self.ring.last() {
+            // Elevate the quadratic to a cubic without changing its locus.
+            let handle = |p: Point| Point::new((p.x + 2. * q.x) / 3., (p.y + 2. * q.y) / 3.);
+            e6_scene::diagram::cubic(&mut self.ring, a, handle(a), handle(b), b, 8);
+        }
     }
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        let p = self.at(x, y);
-        self.canvas
-            .raster
-            .draw_cubic(self.last, self.at(x1, y1), self.at(x2, y2), p);
-        self.last = p;
+        let (p, q, b) = (self.at(x1, y1), self.at(x2, y2), self.at(x, y));
+        if let Some(&a) = self.ring.last() {
+            e6_scene::diagram::cubic(&mut self.ring, a, p, q, b, 16);
+        }
     }
     fn close(&mut self) {
-        self.canvas.raster.draw_line(self.last, self.start);
-        self.last = self.start;
+        if self.ring.len() >= 3 {
+            self.rings.push(std::mem::take(&mut self.ring));
+        }
+        self.ring.clear();
     }
 }
 
-fn label(canvas: &mut Canvas, e: &Element) -> Result<(), String> {
+/// Return actual glyph ink, excluding advance width and line spacing.
+pub fn emoji_paths(font: &[u8], symbol: char) -> Result<Vec<Vec<Point>>, String> {
+    let face = ttf_parser::Face::parse(font, 0).map_err(|e| e.to_string())?;
+    let id = face
+        .glyph_index(symbol)
+        .ok_or_else(|| format!("Unsupported emoji {symbol}"))?;
+    let mut rings = Vec::new();
+    let mut glyph = Glyph {
+        rings: &mut rings,
+        ring: Vec::new(),
+        base: Point::ZERO,
+        scale: 1.,
+    };
+    face.outline_glyph(id, &mut glyph)
+        .ok_or("Missing emoji outline")?;
+    Ok(rings)
+}
+
+/// Trace the bundled font in the label's own coordinates. Merge consumes
+/// these outlines directly, before any optional layered paint is sampled.
+pub fn label_paths(e: &Element) -> Result<Vec<Vec<Point>>, String> {
+    if e.text.is_empty() || e.label_ink() >> 24 == 0 {
+        return Ok(Vec::new());
+    }
     let layout = crate::label::layout(e)?;
     let c = e.label_center();
     // Library stamps are independent of platform emoji font coverage.
@@ -144,15 +169,14 @@ fn label(canvas: &mut Canvas, e: &Element) -> Result<(), String> {
     };
     if !symbol.is_empty() {
         let radius = layout.size * 0.46;
-        canvas.polygon(
-            &symbol
+        return Ok(vec![
+            symbol
                 .iter()
                 .map(|(x, y)| Point::new(c.x + x * radius, c.y + y * radius))
-                .collect::<Vec<_>>(),
-        );
-        canvas.paint(e.label_ink());
-        return Ok(());
+                .collect(),
+        ]);
     }
+    let mut rings = Vec::new();
     let face = crate::label::face(e.diagram.typography.family)?;
     let scale = layout.size / f32::from(face.units_per_em());
     let advance = |g| f32::from(face.glyph_hor_advance(g).unwrap_or(face.units_per_em())) * scale;
@@ -179,18 +203,16 @@ fn label(canvas: &mut Canvas, e: &Element) -> Result<(), String> {
         };
         for g in ids {
             let mut glyph = Glyph {
-                canvas,
+                rings: &mut rings,
+                ring: Vec::new(),
                 base: Point::new(x, y),
                 scale,
-                start: point(0., 0.),
-                last: point(0., 0.),
             };
             face.outline_glyph(g, &mut glyph);
             x += advance(g);
         }
     }
-    canvas.paint(e.label_ink());
-    Ok(())
+    Ok(rings)
 }
 
 fn draw(canvas: &mut Canvas, e: &Element) -> Result<(), String> {
@@ -239,7 +261,10 @@ fn draw(canvas: &mut Canvas, e: &Element) -> Result<(), String> {
         _ => return Err("Use vector operands for ordinary shapes".into()),
     }
     if !e.text.is_empty() {
-        label(canvas, e)?;
+        for ring in label_paths(e)? {
+            canvas.polygon(&ring);
+        }
+        canvas.paint(e.label_ink());
     }
     Ok(())
 }

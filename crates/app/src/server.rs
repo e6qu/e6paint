@@ -355,6 +355,21 @@ async fn api(State(h): State<Host>, Json(input): Json<Value>) -> Response {
 }
 
 async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response {
+    mcp_request(headers, body, &h.tools, |input| h.run(input)).await
+}
+
+pub fn mcp_catalog() -> Result<Vec<Value>, String> {
+    tools::catalog(&schema())
+}
+
+/// Both the local host and the OAuth account endpoint share the same
+/// protocol checks. The authenticated caller supplies the board operation.
+pub async fn mcp_request<F: std::future::Future<Output = Result<Value, String>>>(
+    headers: HeaderMap,
+    body: Bytes,
+    tools: &[Value],
+    run: impl FnOnce(Value) -> F,
+) -> Response {
     if !header(&headers, "content-type").is_some_and(|v| {
         v.split(';')
             .next()
@@ -376,18 +391,14 @@ async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response
         && request["params"]["_meta"]
             .get("io.modelcontextprotocol/protocolVersion")
             .is_none();
-    let reply = match rpc::prepare(&request, Some(&headers), legacy, &h.tools) {
+    let reply = match rpc::prepare(&request, Some(&headers), legacy, tools) {
         rpc::Action::Call(input) => {
             let image = rpc::image(&input);
-            rpc::completed(&request["id"], h.run(input).await, image, legacy)
+            rpc::completed(&request["id"], run(input).await, image, legacy)
         }
         rpc::Action::Reply(reply) => reply,
     };
     reply.http()
-}
-
-fn call(input: Value) -> Result<Value, String> {
-    client_http::call(&client_config::Target::local()?, input)
 }
 
 fn arguments(input: &str) -> Result<Value, String> {
@@ -461,6 +472,17 @@ fn update_command(executable: &str, args: &[String]) -> Result<(), String> {
     }
 }
 
+fn remote_mcp(target: client_config::Target, args: &[String]) -> Result<(), String> {
+    match args {
+        [] => stdio::serve(Some(target)),
+        [cmd] if cmd == "login" => client_auth::login(&target, false),
+        [cmd, flag] if cmd == "login" && flag == "--device-code" => {
+            client_auth::login(&target, true)
+        }
+        _ => Err("Use login [--device-code] or omit the subcommand to start MCP".into()),
+    }
+}
+
 pub fn mcp_stdio(executable: &str, args: &[String]) -> Result<(), String> {
     if let [command, rest @ ..] = args
         && command == "update"
@@ -468,11 +490,19 @@ pub fn mcp_stdio(executable: &str, args: &[String]) -> Result<(), String> {
         return update_command(executable, rest);
     }
     match args {
-        [] => stdio::serve(false),
-        [flag] if flag == "--connect" => stdio::serve(true),
+        [] => stdio::serve(None),
+        [flag] if flag == "--connect" => stdio::serve(Some(client_config::Target::local()?)),
+        [flag, rest @ ..] if flag == "--public" => {
+            remote_mcp(client_config::Target::public()?, rest)
+        }
+        [flag, name, rest @ ..] if flag == "--instance" => {
+            remote_mcp(client_config::Target::resolve(Some(name))?, rest)
+        }
         [flag] if matches!(flag.as_str(), "--help" | "-h") => {
             println!(
                 "{executable}              Private board over MCP stdio. Set E6PAINT_BOARD_DIR to persist it.
+{executable} --public [login [--device-code]]    Sign in or use the saved board on https://paint.dev.e6qu.dev.
+{executable} --instance NAME [login [--device-code]]    Use a configured CLI instance.
 {executable} --connect    Use a running desktop API, serve or bridge host via E6PAINT_PORT and E6PAINT_API_TOKEN.
 {executable} update [--check]    install or check for the latest release
 For Streamable HTTP, use http://127.0.0.1:7456/mcp on the running host.

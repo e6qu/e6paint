@@ -24,9 +24,9 @@ On Windows each executable has an `.exe` extension.
 
 On macOS, check **Apple menu → About This Mac**. On Windows, check
 **Settings → System → About → System type**. On Linux, run `uname -m`.
-The commands below use `v1.2.3` as an example. Substitute the version and
-architecture you downloaded. For the server, CLI or MCP, use the matching archive
-prefix and executable shown above.
+For MCP, go directly to [Connect an agent](#connect-an-agent). The desktop
+commands below expect exactly one matching desktop archive in the current
+folder alongside the downloaded checksum file.
 
 ## macOS
 
@@ -35,11 +35,16 @@ Compare the command output with the matching line in `SHA256SUMS` before
 extracting.
 
 ```sh
-shasum -a 256 e6paint-desktop-v1.2.3-macos-arm64.tar.gz
-mkdir e6paint-desktop-v1.2.3
-tar -xzf e6paint-desktop-v1.2.3-macos-arm64.tar.gz -C e6paint-desktop-v1.2.3
-cd e6paint-desktop-v1.2.3
-./e6paint-desktop
+(
+  set -e
+  set -- e6paint-desktop-v*-macos-*.tar.gz
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  awk -v file="$1" '$2 == file { print }' SHA256SUMS | shasum -a 256 -c -
+  mkdir e6paint-desktop-app
+  tar -xzf "$1" -C e6paint-desktop-app
+  cd e6paint-desktop-app
+  ./e6paint-desktop
+)
 ```
 
 The executable has no Developer ID signature or Apple notarization. If
@@ -57,9 +62,12 @@ Compare the reported hash with the matching line in `SHA256SUMS`
 (case is irrelevant).
 
 ```powershell
-Get-FileHash .\e6paint-desktop-v1.2.3-windows-amd64.zip -Algorithm SHA256
-Expand-Archive .\e6paint-desktop-v1.2.3-windows-amd64.zip .\e6paint-desktop-v1.2.3
-Set-Location .\e6paint-desktop-v1.2.3
+$archive = @(Get-ChildItem -File e6paint-desktop-v*-windows-*.zip)
+if ($archive.Count -ne 1) { throw "Choose one desktop archive" }
+$expected = (Get-Content SHA256SUMS | Where-Object { ($_ -split '\s+')[1] -eq $archive[0].Name })
+if (!$expected -or (Get-FileHash $archive[0].FullName).Hash -ne ($expected -split '\s+')[0]) { throw "Checksum mismatch" }
+Expand-Archive $archive[0].FullName .\e6paint-desktop-app -ErrorAction Stop
+Set-Location .\e6paint-desktop-app
 .\e6paint-desktop.exe
 ```
 
@@ -81,11 +89,16 @@ Compare the first command's output with the matching
 line in `SHA256SUMS` before extracting.
 
 ```sh
-sha256sum e6paint-desktop-v1.2.3-linux-amd64.tar.gz
-mkdir e6paint-desktop-v1.2.3
-tar -xzf e6paint-desktop-v1.2.3-linux-amd64.tar.gz -C e6paint-desktop-v1.2.3
-cd e6paint-desktop-v1.2.3
-./e6paint-desktop
+(
+  set -e
+  set -- e6paint-desktop-v*-linux-*.tar.gz
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  awk -v file="$1" '$2 == file { print }' SHA256SUMS | sha256sum -c -
+  mkdir e6paint-desktop-app
+  tar -xzf "$1" -C e6paint-desktop-app
+  cd e6paint-desktop-app
+  ./e6paint-desktop
+)
 ```
 
 ## Check the build
@@ -210,48 +223,56 @@ for registering another E6Paint server.
 
 ### Connect an agent
 
-Extract the `e6paint-mcp` archive. From the extracted directory, set the
-absolute path and check that the binary launches.
+Use your existing MCP client with the saved board on [E6Paint](https://paint.dev.e6qu.dev).
+No local E6Paint installation, adapter, API key or client secret is needed.
+
+1. Choose one setup below. The client provides a sign-in link.
+2. Open that link on the same computer, sign in with Shauth and approve
+   access to read and change your saved board. Never paste tokens into chat.
+3. Return to your agent and ask it to call `board_read` on `e6paint-cloud`.
+   In the editor, use **Account → Download saved board**, then **Open board**
+   to load the result. Save local edits first. The live canvas stays separate.
+
+If discovery returns 404, the host has not enabled account MCP. Installing
+a local executable will not enable the hosted endpoint.
+
+#### Server URL
+
+Choose Streamable HTTP and OAuth in your client. If asked, use client ID e6paint-mcp and scope e6paint.mcp.
+
+```text
+https://paint.dev.e6qu.dev/api/v1/account/mcp
+```
+
+#### Codex
+
+Paste into your terminal. Codex prints the authorization link. To sign in again, run `codex -c mcp_oauth_callback_port=17653 mcp login e6paint-cloud`.
 
 ```sh
-server="$PWD/e6paint-mcp"
-"$server" --version
+codex -c mcp_oauth_callback_port=17653 mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp
 ```
 
-In Windows PowerShell, use the `.exe` path.
+#### Claude Code
 
-```powershell
-$server = (Resolve-Path .\e6paint-mcp.exe).Path
-& $server --version
+Paste into your terminal. In Claude Code, open /mcp, select e6paint-cloud and choose Authenticate.
+
+```sh
+claude mcp add --scope user --transport http --client-id e6paint-mcp --callback-port 17654 e6paint-cloud https://paint.dev.e6qu.dev/api/v1/account/mcp
 ```
 
-Run the pair of commands for your client in the same shell.
+#### Pi
 
-| Client | Register the server | Check the registration |
-| --- | --- | --- |
-| [Codex](https://developers.openai.com/codex/mcp) | `codex mcp add e6paint -- "$server"` | `codex mcp get e6paint` |
-| [Claude Code](https://code.claude.com/docs/en/mcp) | `claude mcp add --scope user --transport stdio e6paint -- "$server"` | `claude mcp list` |
-| [OpenCode 2](https://opencode.ai/docs/mcp-servers/#local) | `opencode mcp add --global e6paint -- "$server"` | `opencode debug config` shows `e6paint` under `mcp.servers` |
-| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md) | `pi mcp add e6paint -- "$server"` | `pi mcp list` |
+Paste both lines into your terminal. Pi prints the authorization link.
 
-Open a new agent session and ask it to call `board_read` on E6Paint. The
-client starts a private board over standard input and output. For a saved
-board or edits shared with the desktop, browser, or CLI, see the
-[MCP guide and agent skill](../MCP.md#protocol-and-documentation).
+```sh
+pi mcp add e6paint-cloud --url https://paint.dev.e6qu.dev/api/v1/account/mcp --oauth-client-id e6paint-mcp --oauth-callback-port 17653
+pi mcp login e6paint-cloud
+```
 
-## Containers
+#### OpenCode 2
 
-The images use Linux `amd64` and `arm64` manifests. Use the plain version
-tag to let the container runtime pick the platform, or append the architecture
-to select a single image.
+Create opencode.jsonc with this block or merge the server entry into your existing config. Then run `opencode mcp auth --standalone e6paint-cloud`.
 
-| Component | Multiarch | AMD64 | ARM64 |
-| --- | --- | --- | --- |
-| Web | `ghcr.io/e6qu/e6paint-web:v1.2.3` | `ghcr.io/e6qu/e6paint-web:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-web:v1.2.3-arm64` |
-| Relay | `ghcr.io/e6qu/e6paint-relay:v1.2.3` | `ghcr.io/e6qu/e6paint-relay:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-relay:v1.2.3-arm64` |
-| Server | `ghcr.io/e6qu/e6paint-server:v1.2.3` | `ghcr.io/e6qu/e6paint-server:v1.2.3-amd64` | `ghcr.io/e6qu/e6paint-server:v1.2.3-arm64` |
-
-The [deployment guide](../deploy/README.md) covers
-volumes, environment variables, and how the images work together.
-
-[Quickstart](quickstart.md) · [All guides](../README.md#pick-a-guide)
+```json
+{"mcp":{"servers":{"e6paint-cloud":{"type":"remote","url":"https://paint.dev.e6qu.dev/api/v1/account/mcp","oauth":{"client_id":"e6paint-mcp","scope":"e6paint.mcp","redirect_uri":"http://127.0.0.1:17655/callback"}}}}}
+```

@@ -1,4 +1,4 @@
-//! Shauth login for the native public OAuth client.
+//! Browser and device authorization for native CLI and MCP clients.
 
 use std::{
     fs::{self, File},
@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use url::Url;
 
-use super::client_config::{Shauth, Target, parse_origin};
+use super::client_config::{OAuth, Target, parse_issuer};
 
 const CALLBACK_PATH: &str = "/oauth/callback";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -44,29 +44,32 @@ struct Provider {
 }
 
 impl Provider {
-    fn discover(config: &Shauth) -> Result<Self, String> {
-        let origin = parse_origin(&config.issuer)?;
+    fn discover(config: &OAuth) -> Result<Self, String> {
+        let origin = parse_issuer(&config.issuer)?;
         let http = super::client_http::transport(&origin)?;
         let url = origin
-            .join("/.well-known/openid-configuration")
+            .join(&format!(
+                "{}/.well-known/openid-configuration",
+                origin.path().trim_end_matches('/')
+            ))
             .map_err(|error| error.to_string())?;
         let response = http
             .get(url)
             .send()
             .and_then(reqwest::blocking::Response::error_for_status)
-            .map_err(|error| format!("Shauth discovery failed: {}", error.without_url()))?;
+            .map_err(|error| format!("OAuth discovery failed: {}", error.without_url()))?;
         let mut bytes = Vec::new();
         response
             .take(MAX_CREDENTIAL_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
         if bytes.len() as u64 > MAX_CREDENTIAL_BYTES {
-            return Err("Shauth discovery document exceeded its size limit".into());
+            return Err("OAuth discovery document exceeded its size limit".into());
         }
         let discovery: Discovery = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("Invalid Shauth discovery document: {error}"))?;
+            .map_err(|error| format!("Invalid OAuth discovery document: {error}"))?;
         if discovery.issuer != config.issuer {
-            return Err("Shauth discovery issuer does not match the configured issuer".into());
+            return Err("OAuth discovery issuer does not match the configured issuer".into());
         }
         let auth = endpoint(&origin, &discovery.authorization_endpoint)?;
         let token = endpoint(&origin, &discovery.token_endpoint)?;
@@ -91,13 +94,13 @@ impl Provider {
 }
 
 fn endpoint(issuer: &Url, value: &str) -> Result<Url, String> {
-    let url = Url::parse(value).map_err(|error| format!("Invalid Shauth endpoint: {error}"))?;
+    let url = Url::parse(value).map_err(|error| format!("Invalid OAuth endpoint: {error}"))?;
     if url.origin() != issuer.origin()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
     {
-        return Err("Shauth endpoint is outside the configured issuer origin".into());
+        return Err("OAuth endpoint is outside the configured issuer origin".into());
     }
     Ok(url)
 }
@@ -106,7 +109,7 @@ pub(super) fn login(target: &Target, device_code: bool) -> Result<(), String> {
     let config = target
         .shauth
         .as_ref()
-        .ok_or("This instance has no Shauth configuration")?;
+        .ok_or("This instance has no OAuth configuration")?;
     let provider = Provider::discover(config)?;
     let audience = target.origin.origin().ascii_serialization();
     let response = if device_code {
@@ -129,7 +132,7 @@ fn browser(
     port: Option<u16>,
 ) -> Result<BasicTokenResponse, String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port.unwrap_or(0)))
-        .map_err(|error| format!("Could not bind the Shauth browser callback: {error}"))?;
+        .map_err(|error| format!("Could not bind the OAuth browser callback: {error}"))?;
     listener
         .set_nonblocking(true)
         .map_err(|error| error.to_string())?;
@@ -150,19 +153,19 @@ fn browser(
         .add_extra_param("audience", audience)
         .set_pkce_challenge(challenge)
         .url();
-    eprintln!("Open this URL in your browser to sign in with Shauth:\n{authorization}");
+    eprintln!("Open this URL in your browser to sign in with OAuth:\n{authorization}");
     let code = await_callback(&listener, &host, &redirect, state.secret())?;
     client
         .exchange_code(AuthorizationCode::new(code))
         .set_pkce_verifier(verifier)
         .request(&provider.http)
-        .map_err(|_| "Shauth rejected the authorization code exchange".into())
+        .map_err(|_| "OAuth rejected the authorization code exchange".into())
 }
 
 fn device(provider: Provider, audience: String) -> Result<BasicTokenResponse, String> {
     let url = provider
         .device
-        .ok_or("This Shauth issuer does not advertise device authorization")?;
+        .ok_or("This OAuth issuer does not advertise device authorization")?;
     let client = provider.client.set_device_authorization_url(url);
     let response: StandardDeviceAuthorizationResponse = client
         .exchange_device_code()
@@ -171,7 +174,7 @@ fn device(provider: Provider, audience: String) -> Result<BasicTokenResponse, St
         .add_scope(Scope::new(SCOPE.into()))
         .add_extra_param("audience", audience)
         .request(&provider.http)
-        .map_err(|_| "Shauth could not start device authorization")?;
+        .map_err(|_| "OAuth could not start device authorization")?;
     let verification = endpoint(&provider.origin, response.verification_uri().as_str())?;
     let lifetime = response.expires_in().min(LOGIN_TIMEOUT);
     let interval = response.interval();
@@ -180,7 +183,7 @@ fn device(provider: Provider, audience: String) -> Result<BasicTokenResponse, St
         || interval >= lifetime
         || !code.bytes().all(|byte| byte.is_ascii_graphic())
     {
-        return Err("Shauth returned invalid device authorization settings".into());
+        return Err("OAuth returned invalid device authorization settings".into());
     }
     eprintln!("Open {verification} and enter code {code}");
     let deadline = Instant::now() + lifetime;
@@ -194,7 +197,7 @@ fn device(provider: Provider, audience: String) -> Result<BasicTokenResponse, St
             },
             Some(deadline.saturating_duration_since(Instant::now())),
         )
-        .map_err(|_| "Shauth device authorization expired or was declined".into())
+        .map_err(|_| "OAuth device authorization expired or was declined".into())
 }
 
 fn await_callback(
@@ -235,7 +238,7 @@ fn await_callback(
                         respond(
                             &mut stream,
                             "400 Bad Request",
-                            "Shauth sign-in did not complete.",
+                            "OAuth sign-in did not complete.",
                         )?;
                         return Err(error);
                     }
@@ -244,10 +247,10 @@ fn await_callback(
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            Err(error) => return Err(format!("Could not receive the Shauth callback: {error}")),
+            Err(error) => return Err(format!("Could not receive the OAuth callback: {error}")),
         }
     }
-    Err("Timed out waiting for the Shauth browser callback".into())
+    Err("Timed out waiting for the OAuth browser callback".into())
 }
 
 fn read_callback(
@@ -308,7 +311,7 @@ fn read_callback(
         return Ok(None);
     }
     if denied {
-        return Err("Shauth sign-in was declined".into());
+        return Err("OAuth sign-in was declined".into());
     }
     match codes.as_slice() {
         [code] if !code.is_empty() => Ok(Some(code.to_string())),
@@ -338,14 +341,14 @@ impl Credentials {
             || access.is_empty()
             || !access.bytes().all(|byte| byte.is_ascii_graphic())
         {
-            return Err("Shauth did not return a valid bearer token".into());
+            return Err("OAuth did not return a valid bearer token".into());
         }
         let lifetime = response
             .expires_in()
-            .ok_or("Shauth token expiry is missing")?;
+            .ok_or("OAuth token expiry is missing")?;
         let expires_at = now()?
             .checked_add(lifetime.as_secs())
-            .ok_or("Invalid Shauth token expiry")?;
+            .ok_or("Invalid OAuth token expiry")?;
         let refresh = response
             .refresh_token()
             .map(|token| token.secret().clone())
@@ -358,7 +361,7 @@ impl Credentials {
     }
 }
 
-pub(super) fn access_token(target: &Target, config: &Shauth) -> Result<String, String> {
+pub(super) fn access_token(target: &Target, config: &OAuth) -> Result<String, String> {
     let file = CredentialFile::new(target, config)?;
     let _lock = file.lock()?;
     let credentials = file.load()?;
@@ -367,13 +370,13 @@ pub(super) fn access_token(target: &Target, config: &Shauth) -> Result<String, S
     }
     let refresh = credentials
         .refresh
-        .ok_or("Shauth login has expired. Run e6paint-cli login.")?;
+        .ok_or("OAuth login has expired. Run e6paint-cli login.")?;
     let provider = Provider::discover(config)?;
     let response = provider
         .client
         .exchange_refresh_token(&RefreshToken::new(refresh.clone()))
         .request(&provider.http)
-        .map_err(|_| "Could not refresh the Shauth login. Run e6paint-cli login again.")?;
+        .map_err(|_| "Could not refresh the OAuth login. Run e6paint-cli login again.")?;
     let credentials = Credentials::from_response(&response, Some(refresh))?;
     file.save(&credentials)?;
     Ok(credentials.access)
@@ -391,7 +394,7 @@ struct CredentialFile {
 }
 
 impl CredentialFile {
-    fn new(target: &Target, config: &Shauth) -> Result<Self, String> {
+    fn new(target: &Target, config: &OAuth) -> Result<Self, String> {
         let directory = match std::env::var_os("E6PAINT_CREDENTIALS_DIR") {
             Some(path) => {
                 let path = PathBuf::from(path);
@@ -445,7 +448,7 @@ impl CredentialFile {
             .open(self.path.with_extension("lock"))
             .map_err(|error| error.to_string())?;
         lock.try_lock()
-            .map_err(|error| format!("Could not lock the Shauth credentials: {error}"))?;
+            .map_err(|error| format!("Could not lock the OAuth credentials: {error}"))?;
         Ok(lock)
     }
 
@@ -453,24 +456,24 @@ impl CredentialFile {
         let file = match fs::File::open(&self.path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err("Sign in to this instance with e6paint-cli login".into());
+                return Err("Sign in to this instance first. For the public board run e6paint-mcp --public login.".into());
             }
-            Err(error) => return Err(format!("Could not read the Shauth credentials: {error}")),
+            Err(error) => return Err(format!("Could not read the OAuth credentials: {error}")),
         };
         let mut bytes = Vec::new();
         file.take(MAX_CREDENTIAL_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
         if bytes.len() as u64 > MAX_CREDENTIAL_BYTES {
-            return Err("The Shauth credentials exceed the size limit".into());
+            return Err("The OAuth credentials exceed the size limit".into());
         }
         serde_json::from_slice(&bytes)
-            .map_err(|_| "The Shauth credentials are invalid. Sign in again.".into())
+            .map_err(|_| "The OAuth credentials are invalid. Sign in again.".into())
     }
 
     fn save(&self, credentials: &Credentials) -> Result<(), String> {
         let bytes = serde_json::to_vec(credentials).map_err(|error| error.to_string())?;
         crate::storage::native::save(&self.path, &bytes)
-            .map_err(|error| format!("Could not store the Shauth credentials: {error}"))
+            .map_err(|error| format!("Could not store the OAuth credentials: {error}"))
     }
 }

@@ -37,9 +37,12 @@ Hover over an icon to see its name. Narrow screens move some controls into menus
 | Bottom center | Switch canvas tabs, add a view, open Scenes or inspect the current selection. |
 | Bottom right | Pan, open the minimap or layers, or fit the board. Click the zoom percentage for grid and motion settings. |
 
-Open **AI** for CLI and MCP downloads and copyable setup commands for Codex,
-Claude Code, Pi and OpenCode. On narrow screens, **Main menu → AI setup** is
-also available. [Install CLI and MCP](docs/releases.md#cli-and-mcp)
+Open **AI setup** from the robot face or the main menu. Copy the hosted
+server URL or choose a client for exact setup instructions. Follow the
+client’s sign-in link to authorize access to your saved board. The account
+menu checks for new saved revisions when opened, on focus and every 15 seconds.
+Download a saved board and open it explicitly to replace your canvas.
+[Connect an agent](docs/releases.md#connect-an-agent)
 
 ## Use a touchscreen
 
@@ -177,6 +180,12 @@ approximations. They do not predict how a particular plant will grow.
   curve with Select to bring the handles back later. Drag the stroke
   between handles to move it. Shift-drag a corner to scale proportionally
   when a point covers the resize handle. Escape cancels a point drag.
+- Bring a pen or Bézier endpoint within six screen pixels of a visible path
+  or shape outline to snap it into place. A ring marks contact. Nearby
+  endpoints take priority over the middle of a curve. The round tangent
+  handles stay free. A single moving shape can also snap to a curve by
+  its side ports or rectangle corners. Hold Ctrl/Cmd to move freely.
+  Snapping places the object once. Use a connector port for a lasting link.
 - Press **E**, choose a diameter and drag across the artwork. A single click
   cuts a disk. One Undo restores the whole gesture. Cut strokes become filled
   outlines. Use Split to separate disconnected pieces. The brush skips locked
@@ -205,8 +214,13 @@ are visual. Copying a line gives you just the executable code.
 3. Open the terminal, paste and press Enter. This undoes the next edit on
    the same board. Enter `redo()` to restore it. Each REPL keeps its
    own input, history, variables and functions. The log never sends it code.
-4. Use the top copy icon for all retained lines. Pause to stop capturing
-   actions or use the trash icon to forget them. The log holds the latest
+4. Click the funnel and uncheck `select()` to hide standalone selections,
+   including future ones. Check any command to bring it back or click the
+   eye to show everything. The counter shows how many actions are visible.
+   A selection bundled with another command stays with it for replay.
+5. The top copy icon copies visible actions. Restore hidden commands first
+   if later commands depend on them. Pause to stop capturing actions or
+   use the trash icon to forget them. The log holds the latest
    200 entries within 64 KiB, including edits to text you later deleted.
    Opening another board clears the log. Calls use the current board IDs,
    selection and history. Use a macro for portable recordings that rebind IDs.
@@ -334,6 +348,15 @@ Group a selection to give it one bounding box. For a table, select objects
 and choose **Arrange → Grid**. Set rows, columns and gap, then apply the
 preview. Each group uses one cell.
 
+### Emoji and paper stickers
+
+Click the smiling face on the drawing toolbar. Scroll through 131 symbols in
+Faces, Reactions, Nature, Food & play and Objects. Hover over one to read
+its name, then click to place it at the center of the view. Each emoji is
+one recolorable vector shape. Its selection box fits the visible outline.
+Use Fill to recolor it, or drag the corners to resize it. The five paper
+stickers follow the emoji in the same picker.
+
 ### Combine shapes and paint the result
 
 Select two or more separate objects on one board or slide. Look for the
@@ -347,6 +370,11 @@ to cut every upper object from the back one, or **Exclude (XOR)** to keep
 areas covered an odd number of times. The result uses the back object's
 paint. Overlapping edges disappear inside a union. Click any disconnected
 part to select the entire shape, then move, rotate, group or merge it again.
+
+Ordinary Merge makes a vector outline from the actual stroke width, arrowheads
+and letter outlines. Curves become connected straight segments. Use Undo
+to recover the individual control points. Uploaded image silhouettes still
+come from their alpha channel.
 
 When an operation removes all visible area, the result stays selected as one
 empty shape. Its handles keep the combined bounds. You can move it, merge it
