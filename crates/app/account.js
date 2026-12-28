@@ -3,6 +3,7 @@
     const boardPath = "/api/account/board";
     const revisionHeader = "e6paint-board-revision";
     const subjectHeader = "e6paint-account-subject";
+    const sessionEnded = "Your session ended. Sign in to use your account board.";
     let user = null;
     let revision = null;
     let pending = false;
@@ -13,6 +14,7 @@
     // A response from a check that predates a save or download must not
     // change the subject or the revision approved for that operation.
     let generation = 0;
+    let profile = false;
     let ready = false;
     let sessionKnown = !enabled;
 
@@ -29,13 +31,31 @@
         if (!ready || !panel) return;
         panel.hidden = !enabled || !sessionKnown;
         document.getElementById("account-login").hidden = user !== null;
-        const name = document.getElementById("account-user");
-        name.textContent = user?.username ?? "";
-        if (user) name.setAttribute("data-shauth-user", user.username);
-        else name.removeAttribute("data-shauth-user");
-        document.getElementById("account-menu").hidden = user === null;
-        document.getElementById("account-save").disabled = busy || revision === null;
-        document.getElementById("account-download").disabled = busy || revision === null || revision === 0;
+        const identity = document.getElementById("account-user");
+        const menu = document.getElementById("account-menu");
+        if (user) identity.setAttribute("data-shauth-user", user.username);
+        else identity.removeAttribute("data-shauth-user");
+        menu.hidden = user === null;
+        if (profile) {
+            document.getElementById("account-loading").hidden = sessionKnown;
+            identity.textContent = user?.username ?? "";
+            document.getElementById("account-email").textContent = user?.email ?? "";
+            document.getElementById("account-role").textContent = user?.role ? `Shauth · ${user.role}` : "Shauth";
+            document.getElementById("account-revision").textContent = revision === null
+                ? (message ? "Board status unavailable." : "Checking for a saved board…")
+                : revision === 0 ? "Save a board from the account menu in the editor."
+                : `Revision ${revision} · Open the downloaded .e6p file in the editor.`;
+        } else {
+            if (!user) menu.open = false;
+            identity.title = user ? `Account · ${user.username}` : "";
+            identity.setAttribute("aria-label", identity.title);
+            document.getElementById("account-name").textContent = user?.username ?? "";
+            document.getElementById("account-save").disabled = busy || revision === null;
+            const notice = document.getElementById("login-status");
+            notice.textContent = user ? "" : message;
+            notice.hidden = !notice.textContent;
+        }
+        document.getElementById("account-download").disabled = busy || !revision;
         const status = document.getElementById("account-status");
         status.textContent = message;
         status.hidden = !message;
@@ -62,7 +82,7 @@
             const response = await request("/auth/session", { signal });
             if (generation !== check) return;
             if (response.status === 401) {
-                if (user) message = "Your session ended. Sign in to use your account board.";
+                message = user || message === sessionEnded ? sessionEnded : "";
                 user = null;
                 revision = null;
                 return;
@@ -92,8 +112,8 @@
             if (!response.ok) throw new Error("Could not check your saved board.");
             const next = response.status === 204 ? 0 : responseRevision(response);
             if (next !== revision) {
-                message = next > 0
-                    ? "A saved board is available. Download it from your account menu. Your canvas is unchanged."
+                message = next > 0 && !profile
+                    ? "A saved board is available. Your canvas is unchanged."
                     : "";
                 revision = next;
             }
@@ -143,14 +163,22 @@
     };
 
     document.addEventListener("DOMContentLoaded", () => {
-        if (!enabled) return;
+        profile = document.body.id === "profile";
+        if (!enabled) {
+            if (profile) document.getElementById("account-loading").textContent =
+                "This editor saves boards locally. Shauth accounts are unavailable here.";
+            return;
+        }
         ready = true;
         const login = document.getElementById("account-login");
-        login.addEventListener("click", () => {
-            const current = (location.pathname === "/auth/signed-out" ? "/" : location.pathname) + location.search + location.hash;
+        function updateLogin() {
+            const path = location.pathname === "/auth/signed-out" ? "/" : location.pathname;
+            const current = profile ? "/me" : path + location.search + location.hash;
             login.href = `/auth/login?return_to=${encodeURIComponent(current)}`;
-        });
-        document.getElementById("account-save").addEventListener("click", () => {
+        }
+        updateLogin();
+        login.addEventListener("click", updateLogin);
+        document.getElementById("account-save")?.addEventListener("click", () => {
             if (revision > 0 && !window.confirm("Replace the board saved to your account?")) return;
             generation++;
             pending = true;
@@ -182,9 +210,25 @@
                 render();
             }
         });
-        document.getElementById("account-menu").addEventListener("toggle", event => {
-            if (event.target.open) refresh();
-        });
+        if (!profile) {
+            const menu = document.getElementById("account-menu");
+            menu.addEventListener("toggle", () => {
+                if (menu.open) refresh();
+            });
+            document.addEventListener("pointerdown", event => {
+                if (!menu.contains(event.target)) menu.open = false;
+            }, true);
+            document.addEventListener("focusin", event => {
+                if (!menu.contains(event.target)) menu.open = false;
+            });
+            document.addEventListener("keydown", event => {
+                if (event.key !== "Escape" || !menu.open) return;
+                event.preventDefault();
+                event.stopPropagation();
+                menu.open = false;
+                document.getElementById("account-user").focus();
+            }, true);
+        }
         // The menu starts a session check just before the user can submit
         // Sign out. Discard its result even if the response was already queued.
         document.querySelector("#account-menu form").addEventListener("submit", () => {
@@ -192,10 +236,9 @@
             sessionChecks.abort();
         });
         window.addEventListener("pageshow", event => {
-            if (event.persisted && sessionChecks.signal.aborted) {
-                sessionChecks = new AbortController();
-                refresh();
-            }
+            if (!event.persisted) return;
+            if (sessionChecks.signal.aborted) sessionChecks = new AbortController();
+            refresh();
         });
         window.addEventListener("focus", refresh);
         setInterval(refresh, 15000);

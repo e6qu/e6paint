@@ -5883,6 +5883,10 @@ impl BoardApi {
                 multiplayer: account::can_use_multiplayer(),
                 #[cfg(not(target_arch = "wasm32"))]
                 multiplayer: true,
+                #[cfg(target_arch = "wasm32")]
+                hosted_account: account::hosted(),
+                #[cfg(not(target_arch = "wasm32"))]
+                hosted_account: false,
                 temporary_demo: self.demo,
                 demo_save_failed,
             },

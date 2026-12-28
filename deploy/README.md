@@ -212,8 +212,10 @@ on persistent storage. The gateway must close proxied WebSockets when their
 sessions end. [Shauth gateway configuration](https://github.com/e6qu/shauth/blob/main/docs/gateway.md)
 
 Use the gateway's `/auth/login` as the Shauth catalog launch URL. The public
-editor itself opens at `/`. Signed-in users can save one board per account,
-download it as an `.e6p` file, and use room invitations. The account snapshot
+editor itself opens at `/`. Serve `/me` and `/me/*` from the web image or
+packaged server. The profile page reads identity from `/auth/session` and
+the saved revision from `/api/account/board`. Signed-in users can save one
+board per account, download it as an `.e6p` file, and use room invitations. The account snapshot
 shares the relay database and is covered by its backup and restore commands.
 
 The monitoring listener serves the `e6qu.monitoring/v2` observation contract.

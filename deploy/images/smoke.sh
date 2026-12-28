@@ -75,6 +75,7 @@ wait_http() {
 
 wait_http "$base"
 wait_http "$external_base"
+curl -fsS "$base/me" | grep -q 'id="profile"'
 curl -fsS "$base/" | grep -q 'deployment.js'
 curl -fsS "$base/deployment.js" | grep -q 'relay: "self"'
 curl -fsSI "$base/deployment.js" | tr -d '\r' | grep -Eiq '^cache-control: no-store$'

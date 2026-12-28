@@ -505,6 +505,7 @@ pub struct BoardView<'a> {
     pub read_only: bool,
     pub in_room: bool,
     pub multiplayer: bool,
+    pub hosted_account: bool,
     pub temporary_demo: bool,
     pub demo_save_failed: bool,
 }
@@ -620,8 +621,11 @@ impl Chrome {
         crate::diagram::begin_tool_frame(ctx);
         let mut cmd = HudCommand::None;
         let size = ctx.content_rect().size();
-        let compact = size.x < 740. || compact_landscape(size);
-        let show_decks = size.x >= 460.;
+        // The hosted account control is a DOM link or disclosure beside this bar.
+        let account_space = if view.hosted_account { 52. } else { 0. };
+        let toolbar_width = size.x - account_space;
+        let compact = toolbar_width < 740. || compact_landscape(size);
+        let show_decks = toolbar_width >= 460.;
         let hud = view.hud;
         let a = view.available;
         if self.confirm_reset.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -645,9 +649,10 @@ impl Chrome {
                     ui.separator();
                 }
                 let width = if compact {
-                    (size.x - if show_decks { 384. } else { 346. }).clamp(32., 135.)
+                    (toolbar_width - if show_decks { 384. } else { 346. }).clamp(32., 135.)
                 } else {
-                    (size.x - 650.).clamp(64., 228.)
+                    let controls = if view.hosted_account { 678. } else { 650. };
+                    (toolbar_width - controls).clamp(64., 228.)
                 };
                 if self.renaming {
                     let response = ui.add(
@@ -816,7 +821,7 @@ impl Chrome {
                         self.panel = Some(DrawerTab::Help);
                     }
                 });
-                if !view.read_only && size.x >= 380. {
+                if !view.read_only && toolbar_width >= 380. {
                     ui.separator();
                     let diagrams = glyph(ui, Icon::Diagram, "Diagrams", false, 34.);
                     egui::Popup::menu(&diagrams)
@@ -839,7 +844,7 @@ impl Chrome {
                             }
                         });
                 }
-                if size.x >= 670. {
+                if toolbar_width >= 670. {
                     self.learning_buttons(ui, view, &mut cmd);
                 }
             });
@@ -848,12 +853,16 @@ impl Chrome {
             ctx,
             "collaboration",
             Align2::RIGHT_TOP,
-            vec2(-12., 12.),
+            vec2(-12. - account_space, 12.),
             |ui| {
                 ui.horizontal(|ui| {
                     let side = if compact { 28. } else { 34. };
-                    self.help_button(ui);
-                    if cfg!(target_arch = "wasm32") && size.x >= 1040. {
+                    if !view.hosted_account || toolbar_width >= 335. {
+                        self.help_button(ui);
+                    }
+                    let project_shortcut =
+                        cfg!(target_arch = "wasm32") && view.multiplayer && toolbar_width >= 1040.;
+                    if project_shortcut {
                         project_button(ui, self.projecting, &mut cmd);
                     }
                     if show_decks {
@@ -951,63 +960,59 @@ impl Chrome {
                             cmd = HudCommand::Present;
                         }
                     });
-                    let share = if self.projecting && size.x < 1040. {
-                        glyph(ui, Icon::Project, "Share and manage projection", true, 34.)
-                    } else if cfg!(target_arch = "wasm32") && !view.multiplayer {
-                        glyph(ui, Icon::Project, "Project to a display", false, 34.)
-                    } else {
-                        glyph(ui, Icon::Share, "Share", true, 34.)
-                    };
+                    if !view.multiplayer {
+                        let project = project_button(ui, self.projecting, &mut cmd);
+                        self.tour_mark(view, TourTarget::Share, project);
+                        return;
+                    }
+                    let share = glyph(ui, Icon::Share, "Share", true, 34.);
                     self.tour_mark(view, TourTarget::Share, share.rect);
                     egui::Popup::menu(&share).show(|ui| {
                         ui.set_min_width(164.);
                         if cfg!(target_arch = "wasm32") {
-                            if view.multiplayer {
-                                if (!view.in_room || view.can_share_edit)
-                                    && !view.read_only
-                                    && ui
-                                        .button("Share edit link")
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
-                                {
-                                    cmd = HudCommand::ShareEdit;
-                                }
-                                if ui
-                                    .add_enabled(
-                                        a.can_share_view,
-                                        egui::Button::new("Share view link"),
-                                    )
+                            if (!view.in_room || view.can_share_edit)
+                                && !view.read_only
+                                && ui
+                                    .button("Share edit link")
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .clicked()
-                                {
-                                    cmd = HudCommand::ShareView;
-                                }
-                                if view.can_share_admin && ui.button("Share admin link").clicked() {
-                                    cmd = HudCommand::ShareAdmin;
-                                }
-                                if view.in_room {
-                                    ui.label(format!("Your access · {}", view.role));
-                                    if let Some(name) = view.owner_name {
-                                        ui.label(format!("Owned by {name}"));
-                                    }
-                                    if ui.button("People on this board").clicked() {
-                                        self.people_open = true;
-                                        self.profile_name = view.local_name.to_owned();
-                                        ui.close();
-                                    }
-                                }
-                                ui.separator();
+                            {
+                                cmd = HudCommand::ShareEdit;
                             }
                             if ui
-                                .button(if self.projecting {
-                                    "Manage projection…"
-                                } else {
-                                    "Project to a display…"
-                                })
+                                .add_enabled(a.can_share_view, egui::Button::new("Share view link"))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                cmd = HudCommand::Project;
-                                ui.close();
+                                cmd = HudCommand::ShareView;
+                            }
+                            if view.can_share_admin && ui.button("Share admin link").clicked() {
+                                cmd = HudCommand::ShareAdmin;
+                            }
+                            if view.in_room {
+                                ui.label(format!("Your access · {}", view.role));
+                                if let Some(name) = view.owner_name {
+                                    ui.label(format!("Owned by {name}"));
+                                }
+                                if ui.button("People on this board").clicked() {
+                                    self.people_open = true;
+                                    self.profile_name = view.local_name.to_owned();
+                                    ui.close();
+                                }
+                            }
+                            if !project_shortcut {
+                                ui.separator();
+                                if ui
+                                    .button(if self.projecting {
+                                        "Manage projection…"
+                                    } else {
+                                        "Project to a display…"
+                                    })
+                                    .clicked()
+                                {
+                                    cmd = HudCommand::Project;
+                                    ui.close();
+                                }
                             }
                         } else {
                             ui.label("Live links are available in the web app.");
@@ -1019,7 +1024,7 @@ impl Chrome {
                 });
             },
         );
-        if size.x < 670.
+        if toolbar_width < 670.
             && (self.tour.is_some()
                 || self.panel.is_none()
                     && view.selection_rect.is_none()
@@ -1068,7 +1073,7 @@ impl Chrome {
             self.rail(ctx, view, &mut cmd, navigation_width);
         }
         if self.panel == Some(DrawerTab::Library) {
-            self.gallery(ctx, &mut cmd);
+            self.gallery(ctx, &mut cmd, account_space);
         } else if self.panel.is_some() {
             self.inspector(ctx, view, &mut cmd);
         } else if !view.read_only && size.y >= 260. {
@@ -1122,18 +1127,21 @@ impl Chrome {
                 );
             }
         }
-        if size.x >= 1170.
+        if toolbar_width >= 1170.
             && self.panel.is_none()
             && view.selection_rect.is_none()
             && !view.read_only
             && view.active == Tool::Select
         {
-            let compact_previews = size.x < 1260. || self.timer.is_some();
+            let compact_previews = toolbar_width < 1260. || self.timer.is_some();
             bar(
                 ctx,
                 "gallery previews",
                 Align2::CENTER_TOP,
-                vec2(if compact_previews { 0. } else { 40. }, 12.),
+                vec2(
+                    (if compact_previews { 0. } else { 40. }) - account_space / 2.,
+                    12.,
+                ),
                 |ui| self.showcase(ui, compact_previews),
             );
         }
@@ -2814,15 +2822,17 @@ fn freehand(
         });
 }
 
-fn project_button(ui: &mut Ui, active: bool, cmd: &mut HudCommand) {
+fn project_button(ui: &mut Ui, active: bool, cmd: &mut HudCommand) -> egui::Rect {
     let label = if active {
         "Manage projection"
     } else {
         "Project to a TV or display"
     };
-    if glyph(ui, Icon::Project, label, active, 32.).clicked() {
+    let button = glyph(ui, Icon::Project, label, active, 32.);
+    if button.clicked() {
         *cmd = HudCommand::Project;
     }
+    button.rect
 }
 
 pub struct PlaybackControls {

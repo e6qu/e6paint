@@ -788,3 +788,87 @@ test("sign out cancels the account menu refresh before it can request a board", 
   });
   expect(outcome).toEqual({cancelled:true, late:false});
 });
+
+test("the hosted face signs in directly and Project opens the picker in one click", async ({ page }) => {
+  const log = collector(page);
+  await page.route("**/deployment.js", route => route.fulfill({
+    contentType: "text/javascript", body: "window.e6paintDeployment = {account:true};",
+  }));
+  await page.route("**/auth/session", route => route.fulfill({ status:401 }));
+  await page.goto("/?demo=1");
+  await waitPainted(page, log);
+  const login = page.getByRole("link", { name: "Sign in with Shauth", exact: true });
+  await expect(login).toBeVisible();
+  await expect(login).toHaveAttribute("title", "Sign in with Shauth");
+  await expect(login.locator("img")).toBeVisible();
+  await expect(page.locator("#account-user")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.evaluate(async () => (await window.e6paint.command({op:"read"})).panel)).toBeNull();
+  // Project sits immediately to the left of the account slot.
+  await page.mouse.click(1274, 36, {delay:80});
+  await expect(page.getByRole("dialog", { name: "Project to a display" })).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.route("**/auth/login?*", route => route.fulfill({ body: "Shauth" }));
+  await login.click();
+  expect(new URL(page.url()).searchParams.get("return_to")).toMatch(/^\/\?demo=1/);
+});
+
+test("the face menu opens a separate account page and clears expired identity", async ({ page, context }) => {
+  let active = true;
+  await context.route("**/deployment.js", route => route.fulfill({
+    contentType: "text/javascript", body: "window.e6paintDeployment = {account:true};",
+  }));
+  await context.route("**/auth/session", route => route.fulfill(active
+    ? {json:{subject:"alice", username:"Alice", email:"alice@example.org", role:"developer"}}
+    : {status:401}));
+  await context.route("**/api/account/board", route => {
+    expect(route.request().headers()["e6paint-account-subject"]).toBe("alice");
+    return route.fulfill({status:200, headers:{"e6paint-board-revision":"3"}, body:"test snapshot"});
+  });
+  const log = collector(page);
+  await page.goto("/?demo=1");
+  await waitPainted(page, log);
+  await expect(page.locator("#account-login")).toBeHidden();
+  const face = page.locator('[data-shauth-user="Alice"]');
+  const profile = page.getByRole("link", {name:/My account/});
+  await face.click();
+  await expect(profile).toHaveAttribute("href", "/me");
+  await page.keyboard.press("Escape");
+  await expect(profile).toBeHidden();
+  await expect(face).toBeFocused();
+  await face.click();
+  await page.mouse.click(500, 300);
+  await expect(profile).toBeHidden();
+  await face.click();
+  const [me] = await Promise.all([context.waitForEvent("page"), profile.click()]);
+  await expect(me).toHaveURL(/\/me\/?$/);
+  await expect(me.getByRole("heading", {name:"Alice"})).toBeVisible();
+  await expect(me.locator("#account-email")).toHaveText("alice@example.org");
+  await expect(me.locator("#account-role")).toContainText("developer");
+  await expect(me.locator("#account-revision")).toContainText("Revision 3");
+  await expect(me.locator("#account-save, canvas")).toHaveCount(0);
+  const [download] = await Promise.all([
+    me.waitForEvent("download"), me.getByRole("button", {name:"Download saved board"}).click(),
+  ]);
+  expect(require("node:fs").readFileSync(await download.path(), "utf8")).toBe("test snapshot");
+  active = false;
+  for (const tab of [me, page]) {
+    await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(tab.getByRole("link", {name:"Sign in with Shauth"})).toBeVisible();
+    await expect(tab.locator("[data-shauth-user]")).toHaveCount(0);
+    await expect(tab.locator("#account")).not.toContainText("Alice");
+  }
+  await expect(me.locator("#account-login")).toHaveAttribute("href", "/auth/login?return_to=%2Fme");
+});
+
+test("the account page stays local when Shauth is disabled", async ({ page }) => {
+  const calls = [];
+  page.on("request", r => {
+    if (/^\/(auth|api)\//.test(new URL(r.url()).pathname)) calls.push(r.url());
+  });
+  await page.goto("/me");
+  await expect(page.getByRole("status")).toContainText("Shauth accounts are unavailable");
+  await expect(page.locator("#account")).toBeHidden();
+  await expect(page.getByRole("link", {name:"Back to editor"})).toBeVisible();
+  expect(calls).toEqual([]);
+});

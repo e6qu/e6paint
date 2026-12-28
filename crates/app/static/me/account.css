@@ -1,0 +1,105 @@
+#account, #profile {
+    color-scheme: light dark;
+    --paper: light-dark(#fff, #232335);
+    --ink: light-dark(#202138, #f6f7ff);
+    --detail: light-dark(#5a5c72, #bbbed5);
+    --edge: light-dark(#dedfeb, #44445c);
+    --accent: light-dark(#5346d7, #c8c0ff);
+    --hover: light-dark(#efedff, #393554);
+    color: var(--ink);
+    font: 15px/1.45 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+#account [hidden] { display: none !important; }
+#account button, #account a, #account summary, #profile a {
+    cursor: pointer;
+    font: inherit;
+    text-decoration: none;
+    color: inherit;
+}
+#account button { border: 0; background: none; }
+#account button:disabled { cursor: default; opacity: .55; }
+#account :focus-visible, #profile a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+aside#account {
+    position: fixed;
+    top: 14px;
+    right: 12px;
+    z-index: 1;
+    font-size: 14px;
+}
+#account .face, .account-sheet, #login-status {
+    border: 1px solid var(--edge);
+    background: var(--paper);
+    border-radius: 12px;
+    box-shadow: 0 3px 14px #0803201e;
+}
+#account .face {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    list-style: none;
+}
+#account summary::-webkit-details-marker { display: none; }
+#account .face:hover, #account [open] .face { border-color: var(--accent); }
+#account [open] .face { background: var(--hover); }
+.account-sheet, #login-status {
+    position: absolute;
+    top: 52px;
+    right: 0;
+    box-sizing: border-box;
+    width: min(272px, 100vw - 24px);
+    padding: 6px;
+    max-height: calc(100dvh - 78px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+}
+#account .account-sheet :is(a, button) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    padding: 11px 12px;
+    border-radius: 7px;
+}
+#account .account-sheet :is(a, button:enabled):hover { background: var(--hover); }
+.account-sheet svg {
+    width: 18px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+#account #account-profile { justify-content: space-between; color: var(--accent); }
+#account-name { font-size: 16px; display: block; color: var(--ink); }
+.account-sheet form { border-top: 1px solid var(--edge); padding-top: 4px; margin-top: 4px; }
+#account-status, #login-status { margin: 0; color: var(--detail); padding: 10px 12px; }
+
+#profile {
+    background: light-dark(#f7f8fb, #191925);
+    margin: 0;
+    padding: 0 5vw 36px;
+}
+#profile header, #profile .brand, .identity { display: flex; align-items: center; gap: 10px; }
+#profile header { max-width: 960px; margin: auto; padding: 22px 0; justify-content: space-between; }
+#profile .brand { font: 750 22px ui-rounded, system-ui, sans-serif; letter-spacing: -.05em; }
+#profile a:not(.brand), #profile [data-shauth-sign-out] { color: var(--accent); font-weight: 600; }
+#profile a:hover, #profile [data-shauth-sign-out]:hover { text-decoration: underline; }
+#profile main { max-width: 560px; margin: 7vh auto; }
+#profile h1, #profile h2 { font-family: ui-rounded, system-ui, sans-serif; letter-spacing: -.035em; margin: 0; }
+#profile h1 { font-size: clamp(32px, 6vw, 44px); margin-bottom: 20px; }
+#profile #account { background: var(--paper); border: 1px solid var(--edge); border-radius: 18px; padding: clamp(18px, 5vw, 32px); }
+.identity { gap: 18px; color: var(--detail); }
+.identity h2 { color: var(--ink); }
+#profile section { border-block: 1px solid var(--edge); margin: 24px 0 14px; padding: 24px 0; }
+#profile section h2 { font-size: 18px; }
+#account-revision { color: var(--detail); margin: 4px 0 16px; }
+#profile button { padding: 10px 0; }
+#profile #account-download { padding: 11px 18px; border-radius: 9px; color: var(--paper); background: var(--accent); font-weight: 600; }
+#profile #account-download:enabled:hover { filter: brightness(1.12); }
+#profile #account-status { padding: 10px 0 0; }
