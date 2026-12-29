@@ -705,8 +705,18 @@ test("top Help toggles without interrupting the drawing tool", async ({ page }) 
   for (const panel of ["Help", null]) {
     await page.mouse.click(947, 36);
     await expect.poll(async () => (await state()).panel).toBe(panel);
+    await expect(page).toHaveURL(panel ? /#help$/ : /\/$/);
     expect((await state()).tool).toBe("Rect");
   }
+  await page.goBack();
+  await expect.poll(async () => (await state()).panel).toBe("Help");
+  await page.goForward();
+  await expect.poll(async () => (await state()).panel).toBeNull();
+  await page.goto("/#help");
+  const reload = collector(page);
+  await page.reload();
+  await waitPainted(page, reload);
+  await expect.poll(async () => (await state()).panel).toBe("Help");
 });
 
 test("account refresh finds another client's first save without replacing local edits", async ({ page }) => {

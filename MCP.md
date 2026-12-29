@@ -3,6 +3,12 @@
 Use your existing MCP client with the saved board on [E6Paint](https://paint.dev.e6qu.dev).
 No local E6Paint installation, adapter, API key or client secret is needed.
 
+Open [AI setup](https://paint.dev.e6qu.dev/#ai) or jump straight to
+[Codex](https://paint.dev.e6qu.dev/#ai/codex),
+[Claude Code](https://paint.dev.e6qu.dev/#ai/claude),
+[Pi](https://paint.dev.e6qu.dev/#ai/pi) or
+[OpenCode 2](https://paint.dev.e6qu.dev/#ai/opencode) to copy the instructions.
+
 1. Choose one setup below. The client provides a sign-in link.
 2. Open that link on the same computer, sign in with Shauth and approve
    access to read and change your saved board. Never paste tokens into chat.

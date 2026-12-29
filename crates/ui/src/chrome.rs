@@ -523,9 +523,45 @@ impl Chrome {
         self.ai.get_or_insert_with(crate::ai::Setup::default);
     }
 
-    fn tour_mark(&mut self, view: &BoardView<'_>, target: TourTarget, rect: Rect) {
+    /// Stable guide destinations are independent of labels and the steps
+    /// available on a read-only or temporary board.
+    pub fn guide_path(&self) -> Option<&'static str> {
+        if let Some(setup) = &self.ai {
+            return Some(setup.path());
+        }
+        if let Some(tour) = &self.tour {
+            return Some(tour.path());
+        }
+        (self.panel == Some(DrawerTab::Help)).then_some("help")
+    }
+
+    pub fn close_guide(&mut self) {
+        self.ai = None;
+        self.tour = None;
+        if self.panel == Some(DrawerTab::Help) {
+            self.panel = None;
+        }
+    }
+
+    pub fn open_guide(&mut self, path: &str) -> Result<(), String> {
+        self.close_guide();
+        if path == "help" {
+            self.panel = Some(DrawerTab::Help);
+        } else if let Some(setup) = crate::ai::Setup::from_path(path) {
+            self.panel = None;
+            self.ai = Some(setup);
+        } else if let Some(tour) = Tour::from_path(path) {
+            self.panel = None;
+            self.tour = Some(tour);
+        } else {
+            return Err("Unknown guide page".into());
+        }
+        Ok(())
+    }
+
+    fn tour_mark(&mut self, target: TourTarget, rect: Rect) {
         if let Some(tour) = &mut self.tour {
-            tour.mark(view, target, rect);
+            tour.mark(target, rect);
         }
     }
 
@@ -693,7 +729,7 @@ impl Chrome {
                     self.renaming = true;
                 }
                 let menu = glyph(ui, Icon::Menu, "Main menu", false, 32.);
-                self.tour_mark(view, TourTarget::Menu, menu.rect);
+                self.tour_mark(TourTarget::Menu, menu.rect);
                 egui::Popup::menu(&menu).show(|ui| {
                     ui.set_min_width(196.);
                     let file_button = |label| {
@@ -845,7 +881,7 @@ impl Chrome {
                         });
                 }
                 if toolbar_width >= 670. {
-                    self.learning_buttons(ui, view, &mut cmd);
+                    self.learning_buttons(ui, &mut cmd);
                 }
             });
         });
@@ -881,7 +917,7 @@ impl Chrome {
                     }
                     if !view.in_room && !view.temporary_demo && !view.read_only {
                         let trash = trash_button(ui, side);
-                        self.tour_mark(view, TourTarget::Trash, trash.rect);
+                        self.tour_mark(TourTarget::Trash, trash.rect);
                         if trash.clicked() {
                             self.confirm_reset = Some(HudCommand::ClearLocal);
                         }
@@ -952,7 +988,7 @@ impl Chrome {
                     }
                     ui.add_enabled_ui(a.can_present, |ui| {
                         let present = glyph(ui, Icon::Play, "Present", false, 34.);
-                        self.tour_mark(view, TourTarget::Present, present.rect);
+                        self.tour_mark(TourTarget::Present, present.rect);
                         if present
                             .on_disabled_hover_text("Create a frame to present")
                             .clicked()
@@ -962,11 +998,11 @@ impl Chrome {
                     });
                     if !view.multiplayer {
                         let project = project_button(ui, self.projecting, &mut cmd);
-                        self.tour_mark(view, TourTarget::Share, project);
+                        self.tour_mark(TourTarget::Share, project);
                         return;
                     }
                     let share = glyph(ui, Icon::Share, "Share", true, 34.);
-                    self.tour_mark(view, TourTarget::Share, share.rect);
+                    self.tour_mark(TourTarget::Share, share.rect);
                     egui::Popup::menu(&share).show(|ui| {
                         ui.set_min_width(164.);
                         if cfg!(target_arch = "wasm32") {
@@ -1036,7 +1072,7 @@ impl Chrome {
                 Align2::LEFT_TOP,
                 vec2(12., 65.),
                 |ui| {
-                    ui.horizontal(|ui| self.learning_buttons(ui, view, &mut cmd));
+                    ui.horizontal(|ui| self.learning_buttons(ui, &mut cmd));
                 },
             );
         }
@@ -1218,13 +1254,13 @@ impl Chrome {
         cmd
     }
 
-    fn learning_buttons(&mut self, ui: &mut Ui, view: &BoardView<'_>, cmd: &mut HudCommand) {
+    fn learning_buttons(&mut self, ui: &mut Ui, cmd: &mut HudCommand) {
         if super::tutorial::button(ui) {
             self.panel = None;
             *cmd = HudCommand::Tutorial;
         }
         let ai = crate::ai::button(ui);
-        self.tour_mark(view, TourTarget::Ai, ai.rect);
+        self.tour_mark(TourTarget::Ai, ai.rect);
         if ai.clicked() {
             *cmd = HudCommand::Ai;
         }
@@ -1433,9 +1469,9 @@ impl Chrome {
                                 };
                                 let button = glyph_with_sense(ui, icon, label, on, side, sense);
                                 if icon == Icon::Shapes {
-                                    self.tour_mark(view, TourTarget::Drawing, button.rect);
+                                    self.tour_mark(TourTarget::Drawing, button.rect);
                                 } else if icon == Icon::Templates {
-                                    self.tour_mark(view, TourTarget::Templates, button.rect);
+                                    self.tour_mark(TourTarget::Templates, button.rect);
                                 }
                                 // The rail doubles as a preview of the next mark.
                                 let sample = match tool {
@@ -1602,7 +1638,7 @@ impl Chrome {
                             .frame(false),
                     );
                     let zoom = zoom.on_hover_text("Zoom and view options");
-                    self.tour_mark(view, TourTarget::Navigation, zoom.rect);
+                    self.tour_mark(TourTarget::Navigation, zoom.rect);
                     egui::Popup::menu(&zoom).show(|ui| {
                         if fold_zoom {
                             ui.horizontal(|ui| {

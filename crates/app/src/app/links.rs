@@ -1,4 +1,4 @@
-//! Only lesson numbers, catalog coordinates and document handles go into URLs. A browser history
+//! Only guide names, lesson numbers, catalog coordinates and document handles go into URLs. A history
 //! entry also remembers the exact local copy, which is not part of a shared URL.
 use super::*;
 use e6_editor::catalog::{CATEGORIES, Preset, Scheme};
@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
+    Guide(&'static str),
     Lesson(usize),
     Tutorial(Option<e6_ui::TutorialCategory>),
     Gallery(&'static str, Scheme),
@@ -140,6 +141,7 @@ impl Route {
             Source::Template(t, palette) => {
                 format!("#demo/{}/{}", t.slug(), palette.name().to_ascii_lowercase())
             }
+            Source::Guide(path) => format!("#{path}"),
             Source::Lesson(n) => format!("#demo/lesson/{n}"),
             Source::Tutorial(category) => category.map_or_else(
                 || "#demo/tutorial".into(),
@@ -434,18 +436,22 @@ impl BoardApi {
     }
 
     fn location_route(&self) -> Option<(Route, Option<ElementId>)> {
-        if let Some(course) = self
-            .tutorial
-            .as_ref()
-            .filter(|c| c.open && !self.room_first && self.collab.is_none())
-        {
+        let page = if let Some(course) = self.tutorial.as_ref().filter(|c| c.open) {
+            Some(match course.page {
+                tutorial::Page::Home => Source::Tutorial(None),
+                tutorial::Page::Guide(category) => Source::Tutorial(Some(category)),
+                tutorial::Page::Workshop if course.gallery => {
+                    Source::Tutorial(Some(e6_ui::TutorialCategory::Shaders))
+                }
+                tutorial::Page::Workshop => Source::Lesson(course.current + 1),
+            })
+        } else {
+            self.chrome.guide_path().map(Source::Guide)
+        };
+        if let Some(source) = page {
             return Some((
                 Route {
-                    source: match course.page {
-                        tutorial::Page::Home => Source::Tutorial(None),
-                        tutorial::Page::Guide(category) => Source::Tutorial(Some(category)),
-                        tutorial::Page::Workshop => Source::Lesson(course.current + 1),
-                    },
+                    source,
                     target: Target::Canvas,
                     pose: None,
                     time: None,
@@ -599,7 +605,12 @@ impl BoardApi {
         let Some(hash) = readAddress() else {
             return;
         };
-        let owned = hash == "#board" || hash.starts_with("#board/") || hash.starts_with("#demo/");
+        let guide = hash == "#help"
+            || hash == "#ai"
+            || hash.starts_with("#ai/")
+            || hash.starts_with("#tour/");
+        let owned =
+            guide || hash == "#board" || hash.starts_with("#board/") || hash.starts_with("#demo/");
         self.links.disabled = !hash.is_empty() && !owned;
         if self.links.disabled {
             return;
@@ -614,28 +625,42 @@ impl BoardApi {
             return;
         }
         self.last_viewport = viewport;
-        let result = if let Some(n) = hash.strip_prefix("#demo/lesson/") {
+        let leaving_guide =
+            self.chrome.guide_path().is_some() || self.tutorial.as_ref().is_some_and(|c| c.open);
+        self.chrome.close_guide();
+        if let Some(course) = self.tutorial.as_mut().filter(|t| t.open) {
+            course.close();
+        }
+        let result = if guide {
+            self.end_editing();
+            self.exit_present();
+            self.chrome.open_guide(&hash[1..])
+        } else if let Some(n) = hash.strip_prefix("#demo/lesson/") {
             n.parse::<usize>()
                 .map_err(|_| "Invalid lesson number".to_owned())
                 .and_then(|lesson| {
-                    self.tutorial(e6_ui::LessonAction::Select { lesson })
-                        .map(|_| ())
+                    self.apply_lesson(e6_ui::LessonAction::Select { lesson })?;
+                    // A lesson link opens the example or resumes the local draft,
+                    // even when returning from the shader gallery via history.
+                    if self.tutorial.as_ref().is_some_and(|course| {
+                        course.workshop_category() == e6_ui::TutorialCategory::Shaders
+                    }) {
+                        self.apply_lesson(e6_ui::LessonAction::StartShader { lesson })?;
+                    }
+                    Ok(())
                 })
         } else if hash == "#demo/tutorial" {
-            self.tutorial(e6_ui::LessonAction::Home).map(|_| ())
+            self.apply_lesson(e6_ui::LessonAction::Home)
         } else if let Some(slug) = hash.strip_prefix("#demo/tutorial/") {
             e6_ui::TutorialCategory::ALL
                 .into_iter()
                 .find(|c| c.slug() == slug)
                 .ok_or_else(|| "Unknown tutorial category".to_owned())
-                .and_then(|category| {
-                    self.tutorial(e6_ui::LessonAction::Category { category })
-                        .map(|_| ())
-                })
+                .and_then(|category| self.apply_lesson(e6_ui::LessonAction::Category { category }))
+        } else if hash.is_empty() && leaving_guide {
+            // An unaddressed local selection belongs to the underlying board.
+            Ok(())
         } else {
-            if let Some(course) = self.tutorial.as_mut().filter(|t| t.open) {
-                course.close();
-            }
             let reduced = self.chrome.reduced_motion;
             self.chrome.reduced_motion = true;
             let result = self.restore_route(&hash);

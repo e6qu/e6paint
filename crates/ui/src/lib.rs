@@ -17,6 +17,7 @@
 //! source views share one syntax highlighter and egui's scale-aware font cache.
 //! The work area opens the deck, motion and paint editors from a board-wide list.
 //! Shader lessons present rendered examples, a code walkthrough and live pixel values.
+//! AI clients, Help and board tour steps expose stable guide paths for browser navigation.
 //! The selection toolbar exposes Boolean operations and a preview of row and column layout.
 
 pub use e6_editor::Tool;
