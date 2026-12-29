@@ -132,6 +132,17 @@ pub mod web {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
+    #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
+export function guest() { return Boolean(window.e6GuestScope); }
+export function loadGuest() { return window.e6GuestLoad(); }
+export function saveGuest(bytes) { return window.e6GuestSave(bytes.slice()); }
+")]
+    extern "C" {
+        pub(crate) fn guest() -> bool;
+        fn loadGuest() -> js_sys::Promise;
+        fn saveGuest(bytes: &[u8]) -> js_sys::Promise;
+    }
+
     const BOARD_FILE: &str = "board.e6p";
 
     pub(crate) fn describe_js_error(what: &str, value: wasm_bindgen::JsValue) -> String {
@@ -177,6 +188,12 @@ pub mod web {
 
     /// Autosave the CRDT snapshot into the origin-private filesystem.
     pub async fn save_snapshot(copy: Option<&str>, bytes: &[u8]) -> Result<(), String> {
+        if guest() {
+            return JsFuture::from(saveGuest(bytes))
+                .await
+                .map(|_| ())
+                .map_err(|e| describe_js_error("Guest save", e));
+        }
         let handle = board_file_handle(copy, true)
             .await?
             .ok_or("The browser did not create the snapshot file")?;
@@ -200,6 +217,24 @@ pub mod web {
 
     /// Load the autosaved snapshot; `Ok(None)` when none exists yet (first run).
     pub async fn load_snapshot(copy: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+        if guest() {
+            let value = JsFuture::from(loadGuest())
+                .await
+                .map_err(|e| describe_js_error("Guest restore", e))?;
+            let bytes = value
+                .dyn_into::<js_sys::Uint8Array>()
+                .map_err(|_| "Invalid guest snapshot")?
+                .to_vec();
+            // A newly allocated local guest starts blank, never from the primary board.
+            return if bytes.is_empty() {
+                e6_doc::BoardDoc::new()
+                    .snapshot()
+                    .map(Some)
+                    .map_err(|e| e.to_string())
+            } else {
+                Ok(Some(bytes))
+            };
+        }
         let Some(handle) = board_file_handle(copy, false).await? else {
             return Ok(None);
         };

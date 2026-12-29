@@ -1,0 +1,17 @@
+#guest-options, #guest-control {
+    font: 14px/1.5 system-ui, sans-serif;
+    color: #242244;
+    background: white;
+    border: 1px solid #dcdcea;
+    box-shadow: 0 6px 24px #15144524;
+    border-radius: 16px;
+}
+#guest-control { position: fixed; bottom: 42px; right: 12px; z-index: 4; cursor: pointer; padding: 6px 12px; }
+#guest-options { padding: 24px; width: min(390px, calc(100vw - 72px)); }
+#guest-options::backdrop { background: #10143355; }
+#guest-options h2 { margin: 0; font-size: 21px; }
+#guest-options button { background: #efedff; color: #3829a1; font: inherit; font-weight: 600; cursor: pointer; padding: 9px 12px; margin: 4px 2px; border: 0; border-radius: 8px; }
+#guest-options #guest-start, #guest-options #guest-close { color: white; background: #5346d7; }
+#guest-options #guest-delete { color: #922724; background: #ffefee; }
+#guest-options a { color: #4838bf; margin: 6px; }
+#guest-status { font-weight: 600; }

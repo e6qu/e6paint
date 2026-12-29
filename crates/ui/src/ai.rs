@@ -142,7 +142,10 @@ impl Setup {
                     ui.label(self.agent.instructions());
                     ui.strong("2. Approve access in your browser");
                     ui.label("Open the sign-in link from your client. Sign in with Shauth and approve access. Return to your agent and ask it to call board_read.");
-                    ui.hyperlink_to("Connection help", "https://github.com/e6qu/e6paint/blob/main/MCP.md#troubleshooting");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.hyperlink_to("Connection help", "https://github.com/e6qu/e6paint/blob/main/MCP.md#troubleshooting");
+                        ui.hyperlink_to("Guest board", if cfg!(target_arch="wasm32") { "./#guest" } else { "https://paint.dev.e6qu.dev/#guest" });
+                    });
                 });
             });
         close || modal.should_close()

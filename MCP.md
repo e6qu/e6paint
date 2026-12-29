@@ -1,5 +1,24 @@
 # Connect an agent to e6paint
 
+## Guest board without sign-in
+
+Open [Guest mode](https://paint.dev.e6qu.dev/#guest) and select **Create guest board**.
+Open **Guest** on the canvas. Use **Copy MCP URL** with a Streamable HTTP client
+without OAuth, or run the command from **Copy Codex command**. Ask your agent
+to call `board_read`. Reload the editor to see changes made by the agent.
+Use **Copy board link** to return on another device.
+
+Keep both links private. Anyone with either link can change or delete the board.
+After 15 minutes without a request the board releases its active slot. Reopen
+the link to resume. Ten boards can be active and 100 can be saved. If all
+100 are saved, a guest must explicitly delete a board to make space.
+
+[GitHub Pages guests](https://e6qu.github.io/e6paint/#guest) stay in the current
+browser's IndexedDB. Export a file before switching browsers or clearing site
+data. Pages has no remote guest MCP server.
+
+## Saved account board with OAuth
+
 Use your existing MCP client with the saved board on [E6Paint](https://paint.dev.e6qu.dev).
 No local E6Paint installation, adapter, API key or client secret is needed.
 

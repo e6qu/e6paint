@@ -914,3 +914,36 @@ test("starting the editor preserves an open Shauth menu and its focused action",
   ]);
   expect(logout.method()).toBe("POST");
 });
+
+test("guest links on static sites reopen only this browser's IndexedDB board", async ({page, browser}) => {
+  const calls = [];
+  page.on("request", req => {
+    if (new URL(req.url()).pathname.startsWith("/api/v1/guest")) calls.push(req.method());
+  });
+  const ready = p => p.waitForFunction(() => window.e6paint?.command && document.getElementById("startup").hidden);
+  const title = p => p.evaluate(async () => (await window.e6paint.command({op:"read"})).title);
+  await page.goto("/#guest");
+  await page.locator("#guest-start").click();
+  await page.waitForFunction(() => window.e6GuestScope?.length === 43);
+  await ready(page);
+  await page.evaluate(() => window.e6paint.command({op:"rename",title:"Pine wood"}));
+  await expect(page.locator("#guest-status")).toContainText("Saved");
+  const link = page.url();
+  await page.reload();
+  await ready(page);
+  await expect.poll(() => title(page)).toBe("Pine wood");
+  await page.locator("#guest-control").click();
+  await expect(page.locator("#guest-mcp")).toBeHidden();
+  const other = await browser.newContext();
+  try {
+    const device = await other.newPage();
+    await device.goto(link);
+    await expect(device.locator("#guest-status")).toContainText("unavailable in this browser", {timeout: 45000});
+  } finally { await other.close(); }
+  page.once("dialog", dialog => dialog.accept());
+  await page.locator("#guest-delete").click();
+  await expect(page).toHaveURL("/");
+  await ready(page);
+  expect(await title(page)).not.toBe("Pine wood");
+  expect(calls).toEqual([]);
+});

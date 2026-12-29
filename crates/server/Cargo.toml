@@ -12,6 +12,9 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+uuid.workspace = true
+sha2.workspace = true
+e6-doc.workspace = true
 e6-app = { path = "../app" }
 e6-relay = { path = "../relay" }
 e6-release-info = { workspace = true, features = ["update"] }
