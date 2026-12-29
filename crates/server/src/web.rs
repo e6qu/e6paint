@@ -27,6 +27,9 @@ pub fn router(account: bool, browser_automation: bool) -> Result<Router, String>
     for name in [
         "index.html",
         "account.js",
+        "me/index.html",
+        "me/account.css",
+        "me/face.svg",
         "fonts/Emoji.ttf",
         "display/controller.js",
         "worker/render_worker_entry.js",
@@ -45,6 +48,7 @@ pub fn router(account: bool, browser_automation: bool) -> Result<Router, String>
     Ok(Router::new()
         .route("/", get(index))
         .route("/auth/signed-out", get(index))
+        .route("/me", get(profile))
         .fallback(asset)
         .with_state(Arc::new(files)))
 }
@@ -53,6 +57,10 @@ type Files = Arc<HashMap<String, Bytes>>;
 
 async fn index(State(files): State<Files>) -> Response {
     response(&files, "index.html")
+}
+
+async fn profile(State(files): State<Files>) -> Response {
+    response(&files, "me/index.html")
 }
 
 async fn asset(State(files): State<Files>, uri: axum::http::Uri) -> Response {

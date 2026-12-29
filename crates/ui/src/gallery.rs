@@ -730,7 +730,7 @@ impl Chrome {
         enter
     }
 
-    pub(super) fn gallery(&mut self, ctx: &Context, cmd: &mut HudCommand) {
+    pub(super) fn gallery(&mut self, ctx: &Context, cmd: &mut HudCommand, account_space: f32) {
         let size = ctx.content_rect().size();
         let width = (size.x - 64.).clamp(210., 992.);
         let cols = ((width + 12.) / 202.).floor().clamp(1., 4.) as usize;
@@ -768,9 +768,14 @@ impl Chrome {
                         *cmd = HudCommand::Ai;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Keep Close clear of the hosted face when the gallery fills the viewport.
+                        let inset = if top < 58. && size.x - width < 140. { account_space } else { 0. };
+                        if inset > 0. {
+                            ui.add_space(inset);
+                        }
                         close = glyph(ui, Icon::Close, "Close templates", false, 30.).clicked();
                         if !compact || short {
-                            submit = self.template_field(ui, (width - 271.).min(260.));
+                            submit = self.template_field(ui, (width - 271. - inset).min(260.));
                         }
                     });
                 });

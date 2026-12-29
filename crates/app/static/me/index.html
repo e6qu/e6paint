@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>My account · e6paint</title>
+    <link rel="stylesheet" href="../me/account.css">
+    <script src="../deployment.js"></script>
+    <script src="../account.js"></script>
+</head>
+<body id="profile">
+    <header>
+        <a href="../" class="brand">
+            <svg width="30" height="30" aria-hidden="true" viewBox="0 0 24 24">
+                <path fill="#aba3ff" d="M1 15 12 9 23 15 12 21Z"/>
+                <path fill="#5346d7" d="M1 9 12 3 23 9 12 15Z"/>
+            </svg>e6paint
+        </a>
+        <a href="../">Back to editor</a>
+    </header>
+    <main>
+        <h1>My account</h1>
+        <p id="account-loading" role="status">Checking your Shauth session…</p>
+        <div id="account" hidden>
+            <a id="account-login" href="/auth/login?return_to=%2Fme" hidden>Sign in with Shauth</a>
+            <div id="account-menu" hidden>
+                <div class="identity">
+                    <img src="../me/face.svg" width="84" height="84" alt="">
+                    <div>
+                        <h2 id="account-user"></h2>
+                        <div id="account-email"></div>
+                        <div id="account-role"></div>
+                    </div>
+                </div>
+                <section>
+                    <h2>Saved board</h2>
+                    <p id="account-revision"></p>
+                    <button type="button" id="account-download" disabled>Download saved board</button>
+                </section>
+                <form method="post" action="/auth/logout">
+                    <button type="submit" data-shauth-sign-out>Sign out</button>
+                </form>
+            </div>
+            <p id="account-status" role="status" hidden></p>
+        </div>
+    </main>
+</body>
+</html>

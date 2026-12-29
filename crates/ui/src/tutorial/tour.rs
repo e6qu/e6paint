@@ -49,7 +49,7 @@ impl Target {
             ),
             Self::Share => (
                 "Share your work",
-                "The Share menu offers board links and projection in the web editor.",
+                "Open Share to copy a board link. On smaller screens, you can also project from this menu.",
             ),
             Self::Trash => (
                 "Trash",
@@ -100,7 +100,14 @@ impl Tour {
             return true;
         };
         let count = Self::steps(view).count();
-        let (heading, instruction) = target.copy();
+        let (heading, instruction) = if target == Target::Share && !view.multiplayer {
+            (
+                "Project to a display",
+                "Use the cast icon to project your board. To share board links, sign in with the face button.",
+            )
+        } else {
+            target.copy()
+        };
         let window = ctx.content_rect();
         let width = (window.width() - 52.).clamp(112., 306.);
         let hole = self.target.map(|rect| rect.expand(5.).intersect(window));

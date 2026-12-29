@@ -598,8 +598,8 @@ Enable **Reduce motion** in the zoom menu for instant transitions.
 
 ## Project to a TV or second display
 
-On the website, choose the **cast icon** at the top right or **Share → Project
-to a display**. During a presentation, use the cast icon beside Overview. On very
+On the website, choose the **cast icon** at the top right. On smaller screens
+with sharing enabled, choose **Share → Project to a display**. During a presentation, use the cast icon beside Overview. On very
 narrow screens it lives in **Playback settings**.
 
 - **TV or projector** opens the browser’s [device picker](https://developer.chrome.com/blog/present-web-pages-to-secondary-attached-displays/).
@@ -665,9 +665,11 @@ a collaboration room and copy the view link at the destination. A local
 ## Save and export
 
 On a Shauth-enabled site, open the editor directly to draw, autosave on this
-device, or download a board file. Choose **Sign in with Shauth** to share a
-board or join a room. After signing in, use the account menu to save the
-current board or download the board saved to your account. Choose **Open
+device, or download a board file. Choose the **face** at the top right to
+sign in with Shauth and share a board or join a room. After signing in, the
+face opens your account menu. Save the current board, download your saved
+board or sign out there. **My account** opens `/me` in a separate tab with
+your Shauth profile, saved revision and download control. Choose **Open
 board** to open that `.e6p` file on another device. Each account holds one saved
 board. The editor asks before replacing it and rejects a save if another
 device changed the account board in the meantime.

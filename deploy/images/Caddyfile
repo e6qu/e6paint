@@ -20,7 +20,8 @@
 	handle {
 		root * /srv/e6paint
 		encode gzip
-		@entry path / /index.html
+		rewrite /me /me/index.html
+		@entry path / /index.html /me/index.html
 		header @entry Cache-Control "no-cache"
 		file_server
 	}

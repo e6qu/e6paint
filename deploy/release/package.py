@@ -230,6 +230,8 @@ def smoke_server(binary: Path) -> None:
         host = {"Host": "paint.example.org"}
         if b"account: true" not in http("/deployment.js", headers=host)[1]:
             raise RuntimeError("Public mode did not enable the Shauth account UI")
+        if b'id="profile"' not in http("/me", headers=host)[1]:
+            raise RuntimeError("The account page is missing")
         http("/rooms", 401, headers={**host, "Origin": env["E6PAINT_PUBLIC_ORIGIN"]}, payload={})
         http("/api/account/board", 401, headers=host)
 
