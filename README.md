@@ -40,7 +40,7 @@ docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/e6qu/e6paint-web:v1.2.1
 | Learn the editor | [Tutorial and board tour](https://e6qu.github.io/e6paint/#demo/tutorial) · [Six hands-on shader lessons](https://e6qu.github.io/e6paint/#demo/tutorial/shaders) · [Workshop guide](TUTORIAL.md) |
 | Install the editor or automate a board | [Release downloads](docs/releases.md) · [CLI and API](API.md) · [MCP guide](MCP.md) · [Agent skill](.agents/skills/e6paint/SKILL.md) |
 | Self-host or understand multiplayer | [Single-binary server](deploy/README.md#single-binary-server) · [Deployment](deploy/README.md) · [Netcode](DESIGN.md#9-collaboration) · [Security](SECURITY.md) |
-| Contribute | [Developer setup](CONTRIBUTING.md) · [Architecture](DESIGN.md) · [Lean and TLA+ checks](CONTRIBUTING.md#formal-verification-for-recovery-and-data-integrity) |
+| Contribute | [Developer setup](CONTRIBUTING.md) · [Architecture](DESIGN.md) · [Formal verification, mutation checks and property tests](docs/formal-verification.md) |
 
 ## Explore the demos
 
