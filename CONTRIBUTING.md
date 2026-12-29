@@ -142,6 +142,10 @@ on macOS and Windows for both architectures.
 
 ### Formal verification for recovery and data integrity
 
+Start with the [illustrated verification guide](docs/formal-verification.md)
+for the behaviors each model covers, deliberate faults the checks must catch
+and the inputs the Rust property tests generate.
+
 **Lean** proves properties of pure recovery and synchronization policies.
 **TLA+** describes concurrent event sequences, which TLC explores within
 explicit model bounds. [The runner](formal/check.py) compares audited Lean
