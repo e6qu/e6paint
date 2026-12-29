@@ -411,3 +411,19 @@ docker run --rm \
 
 The image smoke test checks the original share link after a relay restart and
 again on a separate relay recovered from a live backup. [Deployment checks](../.github/workflows/deployment.yml)
+
+### Guest MCP boards
+
+Guest storage is opt-in. Set `E6PAINT_GUEST_DB` to a separate durable SQLite
+file writable by the server process. When serving the web image separately,
+set `E6PAINT_GUEST_ENABLED=true` on that image. Route only `/api/v1/guest` and
+its children to the same API server under HTTPS. Disable access logging on
+these routes. The UUID in each private URL grants full access to one board.
+Keep the account OAuth routes and their authentication unchanged.
+
+The browser creates a board with a JSON POST to `/api/v1/guest` and receives
+its UUID. The board endpoint supports GET, revision-checked PUT with
+`E6Paint-Board-Revision`, and permanent DELETE. The MCP client posts to the
+board endpoint's `/mcp` child. The editor generates both links. Guest sessions
+release their active slot after 900 seconds without a request. HTTP 429 means
+the active or saved capacity has been reached. There is no automatic eviction.

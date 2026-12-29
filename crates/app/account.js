@@ -1,5 +1,5 @@
 (() => {
-    const enabled = window.e6paintDeployment?.account === true;
+    const enabled = !window.e6GuestScope && window.e6paintDeployment?.account === true;
     const boardPath = "/api/account/board";
     const revisionHeader = "e6paint-board-revision";
     const subjectHeader = "e6paint-account-subject";
@@ -19,7 +19,7 @@
     let sessionKnown = !enabled;
 
     window.e6paintHostedAccount = () => enabled;
-    window.e6paintCanUseMultiplayer = () => !enabled || user !== null;
+    window.e6paintCanUseMultiplayer = () => !window.e6GuestScope && (!enabled || user !== null);
     window.e6paintTakeAccountSave = () => {
         const requested = pending;
         pending = false;

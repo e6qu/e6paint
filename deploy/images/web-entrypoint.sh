@@ -45,6 +45,8 @@ elif [ -n "$upstream" ]; then
         printf 'handle @relay {\n  reverse_proxy %s\n}\n' "$upstream"
     } > /run/e6paint/relay.caddy
 fi
-printf 'window.e6paintDeployment = {relay: "%s", account: %s};\n' "$relay" "$account" > /run/e6paint/deployment.js
+guest=${E6PAINT_GUEST_ENABLED:-false}
+case "$guest" in true|false) ;; *) echo "Invalid E6PAINT_GUEST_ENABLED" >&2; exit 1 ;; esac
+printf 'window.e6paintDeployment = {relay: "%s", account: %s, guest: %s};\n' "$relay" "$account" "$guest" > /run/e6paint/deployment.js
 
 exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

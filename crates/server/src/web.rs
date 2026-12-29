@@ -27,6 +27,8 @@ pub fn router(account: bool, browser_automation: bool) -> Result<Router, String>
     for name in [
         "index.html",
         "account.js",
+        "guest.js",
+        "guest.css",
         "me/index.html",
         "me/account.css",
         "me/face.svg",
@@ -39,10 +41,11 @@ pub fn router(account: bool, browser_automation: bool) -> Result<Router, String>
             return Err(format!("Web build is missing {name}"));
         }
     }
+    let guest = std::env::var_os("E6PAINT_GUEST_DB").is_some();
     files.insert(
         "deployment.js".into(),
         Bytes::from(format!(
-            "window.e6paintDeployment = {{relay: \"self\", account: {account}, browserAutomation: {browser_automation}}};\n"
+            "window.e6paintDeployment = {{relay: \"self\", account: {account}, guest: {guest}, browserAutomation: {browser_automation}}};\n"
         )),
     );
     Ok(Router::new()

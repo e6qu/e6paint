@@ -231,6 +231,16 @@ bearer and the account access token are separate. Only the owner resolves
 top-level `@name` references against live elements, after checking write permissions.
 See [API.md](API.md) for wire examples.
 
+Guest mode uses a separate database and no account credentials. A random
+version 4 UUID identifies one board. The browser keeps it in the URL fragment
+and the MCP client uses a dedicated URL for that board. The guest endpoint
+stores only a digest of the UUID alongside the snapshot, revision and last
+activity. SQLite serializes admission for new and returning guests. Up to
+100 boards persist until deleted. At most ten are active in a rolling
+15-minute window. Each request releases its editor on completion. Browser
+and MCP saves compare revisions to prevent lost updates. A static deployment
+uses IndexedDB transactions in that browser and exposes no remote guest API.
+
 Camera actions are bounded lists of declarative poses on scene elements.
 Slide arrivals target the frame itself. Node actions can visit several frames.
 The editor keeps its draft outside the document. Preview and playback use

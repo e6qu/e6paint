@@ -286,7 +286,9 @@ addEventListener("hashchange", () => { changed = true; });
 export function readAddress() {
     if (!changed) return;
     changed = false;
-    return location.hash;
+    if (!window.e6GuestScope) return location.hash;
+    if (!location.hash.startsWith(window.e6GuestScope + "/")) return "";
+    return '#' + location.hash.slice(window.e6GuestScope.length + 1);
 }
 export function copyInAddress() {
     return new URL(location.href).searchParams.get("draft") ?? undefined;
@@ -312,7 +314,9 @@ export function localMapping() {
 }
 export function writeAddress(hash,id,local,push,mapping) {
     const url = new URL(location.href);
-    url.hash = hash;
+    url.hash = window.e6GuestScope
+        ? window.e6GuestScope + (hash ? "/" + hash.slice(1) : "")
+        : hash;
     const state = {...history.state,e6paint:{id,local,mapping}};
     if (push) history.pushState(state,"",url);
     else history.replaceState(state,"",url);

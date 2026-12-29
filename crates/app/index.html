@@ -17,6 +17,10 @@
     <base data-trunk-public-url />
     <link rel="stylesheet" href="me/account.css" />
     <script src="deployment.js"></script>
+    <link data-trunk rel="copy-file" href="guest.js" />
+    <link data-trunk rel="copy-file" href="guest.css" />
+    <link rel="stylesheet" href="guest.css" />
+    <script src="guest.js"></script>
     <script src="account.js"></script>
     <link rel="stylesheet" href="display/picker.css" />
 
@@ -72,6 +76,26 @@
     <script src="display/controller.js"></script>
     <!-- The WASM code resizes the canvas dynamically; the id is hardcoded in main.rs. -->
     <canvas id="e6paint_canvas"></canvas>
+    <button id="guest-control" hidden title="Guest board and private links">Guest</button>
+    <dialog id="guest-options" aria-labelledby="guest-heading">
+        <h2 id="guest-heading">Guest board</h2>
+        <p id="guest-info"></p>
+        <p>After 15 minutes without activity your session pauses. The board stays saved.
+            Up to 10 boards can be active and 100 saved.</p>
+        <section id="guest-open" hidden>
+            <button id="guest-link">Copy board link</button>
+            <div id="guest-agent" hidden>
+                <p>Use Streamable HTTP without sign-in. Reload the board after your agent edits it.</p>
+                <button id="guest-mcp">Copy MCP URL</button>
+                <button id="guest-codex">Copy Codex command</button>
+            </div>
+            <p><button id="guest-close">Return to board</button>
+            <button id="guest-delete">Delete board</button></p>
+        </section>
+        <p id="guest-status" role="status"></p>
+        <button id="guest-start">Create guest board</button>
+        <a id="guest-exit">Exit guest mode</a>
+    </dialog>
     <aside id="account" aria-label="E6Paint account" hidden>
         <a id="account-login" class="face" href="/auth/login" aria-label="Sign in with Shauth" title="Sign in with Shauth" hidden>
             <img src="me/face.svg" alt="" width="34" height="34">

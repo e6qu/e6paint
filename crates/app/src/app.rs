@@ -563,6 +563,9 @@ impl BoardApi {
     /// before, and must not leak into other people's rooms).
     #[cfg(target_arch = "wasm32")]
     fn join_from_query_if_present(&mut self) -> bool {
+        if storage::web::guest() {
+            return false;
+        }
         let Some(search) =
             web_sys::window().map(|window| window.location().search().unwrap_or_default())
         else {
@@ -769,7 +772,15 @@ impl BoardApi {
         let (gate, effect) = recovery::transition(self.recovery, event);
         self.recovery = gate;
         match (effect, outcome) {
-            (recovery::Effect::Install, RestoreOutcome::Restored(doc)) => self.replace_doc(doc),
+            (recovery::Effect::Install, RestoreOutcome::Restored(doc)) => {
+                self.replace_doc(doc);
+                // Opening a guest link must not advance the revision or race
+                // the first edit with a redundant write of the loaded board.
+                #[cfg(target_arch = "wasm32")]
+                if storage::web::guest() {
+                    self.dirty = false;
+                }
+            }
             (recovery::Effect::Seed, RestoreOutcome::Missing { copy: false }) => {
                 self.load_demo_board_if_unseeded()
             }
@@ -843,7 +854,7 @@ impl BoardApi {
             wasm_bindgen_futures::spawn_local(async move {
                 let result = storage::web::save_snapshot(copy.as_deref(), &snapshot).await;
                 if let Err(message) = &result {
-                    log::error!("OPFS autosave failed: {message}");
+                    log::error!("Board autosave failed: {message}");
                 }
                 match completed.lock() {
                     Ok(mut slot) => *slot = Some(result),

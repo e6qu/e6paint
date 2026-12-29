@@ -1444,6 +1444,7 @@ version = "1.2.1"
 dependencies = [
  "axum",
  "e6-app",
+ "e6-doc",
  "e6-relay",
  "e6-release-info",
  "env_logger",
@@ -1452,9 +1453,11 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "url",
+ "uuid",
 ]
 
 [[package]]

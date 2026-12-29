@@ -11,7 +11,8 @@
 //! This shell crate owns every impure boundary: GPU, window, DOM, and storage. Core logic
 //! stays in the core crates.
 //! The scene renderer and egui overlays share one viewport for board rendering and input.
-//! Remote MCP instances share CLI OAuth sessions and use per-account board commands.
+//! Account MCP uses OAuth. Guest boards have private UUID links and separate storage.
+//! Static guest boards stay in IndexedDB. Hosted guests use revision-checked snapshots.
 //! HTTP, MCP, CLI and browser requests use the board controller. Live hosts schedule
 //! editor screenshots on the next settled frame. Headless views use the SVG rasterizer.
 //! The work area and creation commands share document IDs across all clients.
