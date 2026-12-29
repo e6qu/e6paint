@@ -25,6 +25,19 @@ impl Target {
         Self::Ai,
     ];
 
+    fn path(self) -> &'static str {
+        match self {
+            Self::Drawing => "tour/drawing",
+            Self::Templates => "tour/templates",
+            Self::Navigation => "tour/navigation",
+            Self::Menu => "tour/menu",
+            Self::Present => "tour/present",
+            Self::Share => "tour/share",
+            Self::Trash => "tour/trash",
+            Self::Ai => "tour/ai",
+        }
+    }
+
     fn copy(self) -> (&'static str, &'static str) {
         match self {
             Self::Drawing => (
@@ -73,13 +86,27 @@ impl Target {
 
 #[derive(Default)]
 pub(crate) struct Tour {
-    index: usize,
+    step: Option<Target>,
     target: Option<Rect>,
 }
 
 impl Tour {
+    pub(crate) fn path(&self) -> &'static str {
+        self.step.unwrap_or(Target::Drawing).path()
+    }
+
+    pub(crate) fn from_path(path: &str) -> Option<Self> {
+        let step = Target::ALL.into_iter().find(|step| step.path() == path)?;
+        Some(Self {
+            step: Some(step),
+            target: None,
+        })
+    }
+
     pub(crate) fn begin_frame(&mut self, view: &crate::BoardView<'_>) {
-        self.index = self.index.min(Self::steps(view).count() - 1);
+        if self.step.is_none_or(|step| !step.available(view)) {
+            self.step = Self::steps(view).next();
+        }
         self.target = None;
     }
 
@@ -89,14 +116,17 @@ impl Tour {
             .filter(|target| target.available(view))
     }
 
-    pub(crate) fn mark(&mut self, view: &crate::BoardView<'_>, target: Target, rect: Rect) {
-        if Self::steps(view).nth(self.index) == Some(target) {
+    pub(crate) fn mark(&mut self, target: Target, rect: Rect) {
+        if self.step == Some(target) {
             self.target = Some(rect);
         }
     }
 
     pub(crate) fn show(&mut self, ctx: &Context, view: &crate::BoardView<'_>) -> bool {
-        let Some(target) = Self::steps(view).nth(self.index) else {
+        let Some((index, target)) = Self::steps(view)
+            .enumerate()
+            .find(|(_, step)| self.step == Some(*step))
+        else {
             return true;
         };
         let count = Self::steps(view).count();
@@ -156,7 +186,7 @@ impl Tour {
                 ui.set_width(width);
                 ui.horizontal(|ui| {
                     ui.heading(heading);
-                    ui.weak(format!("{} / {count}", self.index + 1));
+                    ui.weak(format!("{} / {count}", index + 1));
                 });
                 ui.add(egui::Label::new(instruction).wrap());
                 ui.add_space(6.);
@@ -165,7 +195,7 @@ impl Tour {
                         .add_sized(vec2(48., 34.), egui::Button::new("Skip"))
                         .clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let last = self.index + 1 == count;
+                        let last = index + 1 == count;
                         let next = egui::Button::new(
                             egui::RichText::new(if last { "Done" } else { "Next" })
                                 .color(Color32::WHITE),
@@ -175,17 +205,17 @@ impl Tour {
                             if last {
                                 finished = true;
                             } else {
-                                self.index += 1;
+                                self.step = Self::steps(view).nth(index + 1);
                             }
                         }
                         if ui
                             .add_enabled(
-                                self.index > 0,
+                                index > 0,
                                 egui::Button::new("Back").min_size(vec2(48., 34.)),
                             )
                             .clicked()
                         {
-                            self.index -= 1;
+                            self.step = Self::steps(view).nth(index - 1);
                         }
                     });
                 });

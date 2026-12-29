@@ -705,8 +705,18 @@ test("top Help toggles without interrupting the drawing tool", async ({ page }) 
   for (const panel of ["Help", null]) {
     await page.mouse.click(947, 36);
     await expect.poll(async () => (await state()).panel).toBe(panel);
+    await expect(page).toHaveURL(panel ? /#help$/ : /\/$/);
     expect((await state()).tool).toBe("Rect");
   }
+  await page.goBack();
+  await expect.poll(async () => (await state()).panel).toBe("Help");
+  await page.goForward();
+  await expect.poll(async () => (await state()).panel).toBeNull();
+  await page.goto("/#help");
+  const reload = collector(page);
+  await page.reload();
+  await waitPainted(page, reload);
+  await expect.poll(async () => (await state()).panel).toBe("Help");
 });
 
 test("account refresh finds another client's first save without replacing local edits", async ({ page }) => {
@@ -871,4 +881,36 @@ test("the account page stays local when Shauth is disabled", async ({ page }) =>
   await expect(page.locator("#account")).toBeHidden();
   await expect(page.getByRole("link", {name:"Back to editor"})).toBeVisible();
   expect(calls).toEqual([]);
+});
+
+test("starting the editor preserves an open Shauth menu and its focused action", async ({page}) => {
+  const log = collector(page);
+  await page.route("**/deployment.js", route => route.fulfill({
+    contentType:"text/javascript", body:"window.e6paintDeployment = {account:true};",
+  }));
+  await page.route("**/auth/session", route => route.fulfill({ json:{subject:"alice", username:"Alice"} }));
+  await page.route("**/api/account/board", route => route.fulfill({status:204}));
+  let resume;
+  const paused = new Promise(resolve => { resume = resolve; });
+  await page.route("**/*_bg.wasm", async route => {
+    await paused;
+    await route.continue();
+  });
+  const signOut = page.locator("[data-shauth-sign-out]");
+  try {
+    await page.goto("/", {waitUntil:"commit"});
+    await page.locator("#account-user").click();
+    await expect(signOut).toBeVisible();
+    await signOut.focus();
+    await expect(page.locator("#startup")).toBeVisible();
+  } finally {
+    resume();
+  }
+  await waitPainted(page, log);
+  await expect(signOut).toBeFocused();
+  await page.route("**/auth/logout", route => route.fulfill({contentType:"text/html", body:"Signed out"}));
+  const [logout] = await Promise.all([
+    page.waitForRequest("**/auth/logout", {timeout:8000}), signOut.press("Enter", {timeout:8000}),
+  ]);
+  expect(logout.method()).toBe("POST");
 });

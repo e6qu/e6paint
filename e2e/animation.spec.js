@@ -769,6 +769,39 @@ test("seek by flight cue and reopen the same paused scene", async ({ page }) => 
 const practice = (page, kind, options = {}) =>
   send(page, {op: "tutorial", action: {kind, ...options}});
 
+test("tutorial links restore a lesson, its gallery and individual guide pages", async ({page}) => {
+  await open(page, "/#demo/lesson/23");
+  const state = () => practice(page, "read");
+  await expect.poll(state).toMatchObject({ open: true, lesson: 23, gallery: false });
+  const lesson = await state();
+  expect(lesson.elements).toHaveLength(2);
+  expect(lesson.source).toBe(lesson.example);
+  await practice(page, "category", { category: "shaders" });
+  await expect(page).toHaveURL(/#demo\/tutorial\/shaders$/);
+  await page.goBack();
+  await expect.poll(state).toMatchObject({ gallery: false, lesson: 23, source: lesson.source });
+  await page.goForward();
+  await expect.poll(state).toMatchObject({ gallery: true });
+  await practice(page, "home");
+  await expect(page).toHaveURL(/#demo\/tutorial$/);
+  for (const category of ["shapes", "agile"]) {
+    await practice(page, "category", { category });
+    await expect(page).toHaveURL(new RegExp("#demo/tutorial/" + category + "$"));
+    await page.goBack();
+    await expect.poll(state).toMatchObject({ open: true, category: null });
+    await page.goForward();
+    await expect.poll(state).toMatchObject({ open: true, category });
+    await page.goBack();
+    await expect.poll(state).toMatchObject({ open: true, category: null });
+  }
+  await practice(page, "tour");
+  await expect(page).toHaveURL(/#tour\/drawing$/);
+  await page.evaluate(() => { location.hash = "tour/ai"; });
+  await waitForFrame(page);
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/#tour\//);
+});
+
 test("animation tutorial starts blank, draws and moves a shape and checks a handwritten script", async ({page}) => {
   await open(page);
   await page.keyboard.press("Escape");
@@ -841,6 +874,7 @@ test("shader tutorial gallery lets a beginner preview, edit and resume a lesson"
   expect((await state()).lessons.map(l => l.lesson)).toEqual([19, 20, 21, 22, 23, 24]);
   await click(page, 330, 300); // Animate a color
   await expect.poll(state).toMatchObject({ gallery: false, solved: false });
+  await expect(page).toHaveURL(/#demo\/lesson\/19$/);
   // Wait for the workshop's dark practice frame to replace the gallery.
   await expect.poll(() => pixel(page, 40, 220)).toEqual([37, 38, 83, 255]);
   const start = await state();
@@ -861,6 +895,7 @@ test("shader tutorial gallery lets a beginner preview, edit and resume a lesson"
   expect((await state()).completed[18]).toBe(true);
   await click(page, 1112, 85); // All shaders
   await expect.poll(async () => (await state()).gallery).toBe(true);
+  await expect(page).toHaveURL(/#demo\/tutorial\/shaders$/);
   await click(page, 982, 512); // Paint clouds
   await expect(page).toHaveURL(/#demo\/lesson\/24$/);
   expect((await state()).elements).toHaveLength(2);
@@ -882,8 +917,9 @@ test("phone shader tutorial keeps Run visible with reduced motion", async ({page
 
 test("shader tutorial runs the editable source on a shape drawn from scratch", async ({page}) => {
   await open(page, "/#demo/tutorial/shaders");
-  await expect(page).toHaveURL(/#demo\/lesson\/19$/);
+  await expect(page).toHaveURL(/#demo\/tutorial\/shaders$/);
   await practice(page, "frame", {fill: 0xff252653});
+  await expect(page).toHaveURL(/#demo\/lesson\/19$/);
   const built = await practice(page, "draw", {shape: "rect", fill: 0xffecba42, x: 200, y: 120, width: 560, height: 300});
   const original = built.example;
   expect(original).toContain("shader id=");

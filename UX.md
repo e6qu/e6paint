@@ -662,6 +662,14 @@ Demo links show the built-in content. To share your own slides or edits, use
 a collaboration room and copy the view link at the destination. A local
 `#board/…` address alone only points into your own saved board.
 
+**Share a guide** by opening [Help](https://e6qu.github.io/e6paint/#help),
+[AI setup](https://e6qu.github.io/e6paint/#ai) or
+[Tutorials](https://e6qu.github.io/e6paint/#demo/tutorial). Choosing a client,
+tour step, guide or lesson updates the browser address. If you're in a shared
+room, share only the editor address and the part starting with `#`, such as
+[the Share tour step](https://e6qu.github.io/e6paint/#tour/share).
+The query string can contain your room invitation.
+
 ## Save and export
 
 On a Shauth-enabled site, open the editor directly to draw, autosave on this

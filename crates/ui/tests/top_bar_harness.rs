@@ -5,6 +5,36 @@ use e6_ui::{DrawerTab, HudCommand, LibraryEntry, PanelAction};
 use egui_kittest::kittest::Queryable;
 
 #[test]
+fn guide_links_round_trip_and_close_independently() -> Result<(), String> {
+    let mut chrome = e6_ui::Chrome::default();
+    for path in [
+        "help",
+        "ai",
+        "ai/codex",
+        "ai/claude",
+        "ai/pi",
+        "ai/opencode",
+        "tour/drawing",
+        "tour/templates",
+        "tour/navigation",
+        "tour/menu",
+        "tour/present",
+        "tour/share",
+        "tour/trash",
+        "tour/ai",
+    ] {
+        chrome.open_guide(path)?;
+        assert_eq!(chrome.guide_path(), Some(path));
+        chrome.close_guide();
+        assert_eq!(chrome.guide_path(), None);
+    }
+    assert!(chrome.open_guide("ai/unknown").is_err());
+    assert!(chrome.open_guide("tour/unknown").is_err());
+    assert_eq!(chrome.guide_path(), None);
+    Ok(())
+}
+
+#[test]
 fn board_actions_dispatch() -> Result<(), Box<dyn std::error::Error>> {
     for (path, expected) in [
         (vec!["Undo"], HudCommand::Undo),

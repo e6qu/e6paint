@@ -1831,6 +1831,8 @@ let wake;
 let canvasSizeObserver;
 export function installWake(callback) {
     wake = callback;
+    addEventListener("hashchange", callback);
+    addEventListener("popstate", callback);
     const canvas = document.getElementById("e6paint_canvas");
     canvasSizeObserver?.disconnect();
     canvasSizeObserver = new MutationObserver(() => {

@@ -1,6 +1,12 @@
 # Animation and shader workshops
 
-[All tutorials](https://e6qu.github.io/e6paint/#demo/tutorial) · [First animation lesson](https://e6qu.github.io/e6paint/#demo/lesson/1) · [Shader workshop](https://e6qu.github.io/e6paint/#demo/lesson/19) · [Animation reference](ANIMATION.md#reference)
+[All tutorials](https://e6qu.github.io/e6paint/#demo/tutorial) · [Shapes and Drawing](https://e6qu.github.io/e6paint/#demo/tutorial/shapes) · [Agile Boards](https://e6qu.github.io/e6paint/#demo/tutorial/agile) · [Animations](https://e6qu.github.io/e6paint/#demo/tutorial/animations) · [Shader gallery](https://e6qu.github.io/e6paint/#demo/tutorial/shaders) · [Animation reference](ANIMATION.md#reference)
+
+Bookmark any lesson or [board tour](https://e6qu.github.io/e6paint/#tour/drawing)
+step from the address bar. Back and Forward revisit the pages you opened.
+For example, [Move a wave](https://e6qu.github.io/e6paint/#demo/lesson/23)
+opens the shader on practice artwork. A new visitor gets the example.
+Your edits stay in your session.
 
 Choose **Tutorial**, then **Animations** or **Shaders**.
 For shaders, choose a picture to run a lesson on a practice rectangle, or

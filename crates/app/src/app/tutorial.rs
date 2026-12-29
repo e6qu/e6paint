@@ -20,7 +20,7 @@ pub(super) struct Course {
     pub(super) open: bool,
     pub(super) page: Page,
     building: bool,
-    gallery: bool,
+    pub(super) gallery: bool,
     tools: Workshop,
     last_run: String,
     example_target: Option<ElementId>,
@@ -68,7 +68,7 @@ impl Course {
             .partition_point(|lesson| !lesson.goal.is_shader())
     }
 
-    fn workshop_category(&self) -> TutorialCategory {
+    pub(super) fn workshop_category(&self) -> TutorialCategory {
         if self.lessons[self.current].goal.is_shader() {
             TutorialCategory::Shaders
         } else {

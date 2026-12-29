@@ -20,6 +20,16 @@ impl Agent {
         Self::OpenCode,
     ];
 
+    fn path(self) -> &'static str {
+        match self {
+            Self::Url => "ai",
+            Self::Codex => "ai/codex",
+            Self::Claude => "ai/claude",
+            Self::Pi => "ai/pi",
+            Self::OpenCode => "ai/opencode",
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Url => "Server URL",
@@ -78,6 +88,18 @@ pub(crate) fn button(ui: &mut Ui) -> egui::Response {
 }
 
 impl Setup {
+    pub(crate) fn path(&self) -> &'static str {
+        self.agent.path()
+    }
+
+    pub(crate) fn from_path(path: &str) -> Option<Self> {
+        let agent = Agent::ALL.into_iter().find(|agent| agent.path() == path)?;
+        Some(Self {
+            agent,
+            copied: false,
+        })
+    }
+
     pub(crate) fn show(&mut self, ctx: &Context) -> bool {
         let size = ctx.content_rect().size();
         let mut close = false;

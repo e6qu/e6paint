@@ -219,7 +219,15 @@
                 if (!menu.contains(event.target)) menu.open = false;
             }, true);
             document.addEventListener("focusin", event => {
-                if (!menu.contains(event.target)) menu.open = false;
+                if (!menu.open || menu.contains(event.target)) return;
+                // eframe inserts and focuses its text input beside the canvas
+                // during startup, even if an account action already has focus.
+                if (!document.getElementById("startup").hidden && event.target.matches("#e6paint_canvas + input")) {
+                    const previous = menu.contains(event.relatedTarget) ? event.relatedTarget : document.getElementById("account-user");
+                    previous.focus({ preventScroll: true });
+                    return;
+                }
+                menu.open = false;
             });
             document.addEventListener("keydown", event => {
                 if (event.key !== "Escape" || !menu.open) return;
