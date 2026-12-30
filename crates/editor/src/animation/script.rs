@@ -370,16 +370,23 @@ pub fn parse(source: &str) -> Result<Timeline, String> {
                     loop {
                         let line = lines.get(pc).ok_or("Close shader with end")?;
                         pc += 1;
-                        let code = line.split_once('#').map_or(*line, |(s, _)| s).trim();
+                        let raw = line.split_once('#').map_or(*line, |(s, _)| s);
+                        let code = raw.trim();
                         if code == "end" {
                             break;
                         }
                         if !code.is_empty() {
-                            source.push_str(code);
+                            source.push_str(raw.trim_end());
                             source.push('\n');
                         }
                     }
-                    let program = Shader::compile(source.trim())?;
+                    // Upgrade only the original shipped demo. No function names are reserved.
+                    let body = if source.trim() == super::mandelbrot::LEGACY {
+                        super::mandelbrot::SOURCE.trim()
+                    } else {
+                        source.trim()
+                    };
+                    let program = Shader::compile(body)?;
                     events.push((
                         start,
                         Action::Shader {

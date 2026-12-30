@@ -2,6 +2,7 @@
 //! Compile expressions once into a straight-line register program. Evaluate
 //! across a strip of pixels per instruction to amortize interpreter dispatch.
 mod fluid;
+mod program;
 
 use e6_scene::{
     Element, ElementId, ElementKind, Form, ImageAsset, Point, Size,
@@ -9,6 +10,7 @@ use e6_scene::{
 };
 use std::sync::Arc;
 
+pub const STANDARD_LIBRARY: &str = include_str!("shader/library.wgsl");
 const LIMIT: usize = 96;
 const LANES: usize = 64;
 type Reg = usize;
@@ -64,7 +66,6 @@ enum Binary {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Ternary {
-    Mandelbrot,
     Mix,
     Clamp,
     Smooth,
@@ -86,6 +87,7 @@ pub struct Shader {
     pub(super) source: String,
     code: Vec<Op>,
     channels: [Reg; 4],
+    program: Option<program::Program>,
 }
 
 #[derive(Default)]
@@ -237,7 +239,6 @@ impl<'a> Expr<'a, '_> {
                     [a, b, c] => Op::Ternary(
                         match name {
                             "clamp" => Ternary::Clamp,
-                            "mandelbrot" => Ternary::Mandelbrot,
                             "mix" => Ternary::Mix,
                             "smoothstep" => Ternary::Smooth,
                             _ => return Err(format!("Unknown three-argument function {name}")),
@@ -278,9 +279,23 @@ impl<'a> Expr<'a, '_> {
 }
 
 impl Shader {
-    pub(super) fn compile(source: &str) -> Result<Self, String> {
+    pub fn body(&self) -> &str {
+        &self.source
+    }
+    pub fn gpu_source(&self) -> Option<&str> {
+        self.program.as_ref().map(|p| p.wgsl.as_str())
+    }
+    pub fn compile(source: &str) -> Result<Self, String> {
         if source.len() > 4096 || !source.is_ascii() {
             return Err("Use at most 4096 ASCII bytes in a shader".into());
+        }
+        if source.contains('{') {
+            return Ok(Self {
+                source: source.to_owned(),
+                program: Some(program::Program::compile(source)?),
+                channels: [0; 4],
+                code: vec![],
+            });
         }
         let mut compiler = Compiler::default();
         let normalized = source.replace(['\n', '\r', '\t'], " ");
@@ -327,7 +342,6 @@ impl Shader {
             .code
             .iter()
             .map(|op| match op {
-                Op::Ternary(Ternary::Mandelbrot, ..) => 16,
                 Op::Binary(Binary::Fbm, ..) => 4,
                 Op::Binary(Binary::Noise, ..) | Op::Fluid(..) => 1,
                 _ => 0,
@@ -339,6 +353,7 @@ impl Shader {
         Ok(Self {
             source: source.into(),
             code: compiler.code,
+            program: None,
             channels,
         })
     }
@@ -383,6 +398,9 @@ impl Shader {
     }
 
     pub fn uses_playhead(&self) -> bool {
+        if let Some(p) = &self.program {
+            return p.timed;
+        }
         let timed = self.clock();
         self.channels.iter().any(|&reg| timed[reg])
     }
@@ -555,6 +573,7 @@ impl Sample {
         let base = [r, g, b, a].map(|n| n as f32 / 255.);
         let mut pixels = vec![0; 4 * w * h];
         let mut rows: Vec<Row> = vec![[0.; LANES]; self.program.code.len()];
+        let mut scratch = self.program.program.as_ref().map(program::Program::scratch);
         for y in 0..h {
             let v = 1. - (y as f32 + 0.5) / h as f32;
             for x in (0..w).step_by(LANES) {
@@ -580,6 +599,28 @@ impl Sample {
                     }
                 };
                 if !(0..n).any(active) {
+                    continue;
+                }
+                if let (Some(program), Some(r)) = (&self.program.program, &mut scratch) {
+                    for i in (0..n).filter(|i| active(*i)) {
+                        let (u, v) = point(i);
+                        let offset = (at + i) * 4;
+                        let previous = input.map_or(base, |img| {
+                            std::array::from_fn(|c| img.pixels[offset + c] as f32 / 255.)
+                        });
+                        let rgba = program.run(
+                            r,
+                            [(2. * u - 1.) * aspect, 2. * v - 1., u, v],
+                            [
+                                self.elapsed as f32 / 1000.,
+                                self.elapsed as f32 / self.duration as f32,
+                            ],
+                            base,
+                            previous,
+                        )?;
+                        pixels[offset..offset + 4]
+                            .copy_from_slice(&rgba.map(|v| (v.clamp(0., 1.) * 255.).round() as u8));
+                    }
                     continue;
                 }
                 for (j, &op) in self.program.code.iter().enumerate() {
@@ -648,7 +689,6 @@ impl Sample {
                         Op::Ternary(op, a, b, c) => std::array::from_fn(|i| {
                             let (a, b, c) = (rows[a][i], rows[b][i], rows[c][i]);
                             match op {
-                                Ternary::Mandelbrot => super::mandelbrot::zoom(a, b, c),
                                 Ternary::Mix => a * (1. - c) + b * c,
                                 Ternary::Clamp => a.max(b).min(c),
                                 Ternary::Smooth => {

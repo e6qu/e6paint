@@ -46,7 +46,8 @@ mod motion;
 mod nature;
 mod playback_code;
 mod source;
-pub use source::SourceView;
+mod syntax;
+pub use source::{Attachment, SourceView};
 mod scenes;
 mod tabs;
 pub use tabs::{Change as TabChange, MotionDraft, Tabs};
@@ -253,6 +254,7 @@ pub enum HudCommand {
     Ai,
     ShowSlideCode,
     ViewSource(Option<ElementId>),
+    WorkspaceSource,
     EditSlide,
     EditSlideCode,
     KeepDemoCopy,

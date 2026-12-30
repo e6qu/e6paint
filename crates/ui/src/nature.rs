@@ -193,12 +193,12 @@ impl Studio {
     fn controls(&mut self, ui: &mut Ui) {
         if self.fractal {
             ui.heading("Seahorse Valley");
-            ui.label("Follow the boundary at 262,144×. Each pass dissolves into a wider view to keep moving inward.");
+            ui.label("Follow the boundary at 16,384×. Each pass dissolves into a wider view to keep moving inward.");
             ui.separator();
             ui.label("Each pixel starts at zero and repeats z² + c. The color follows how quickly the orbit escapes.");
             ui.add_space(8.);
             ui.monospace(mandelbrot::SOURCE);
-            ui.label("Insert the scene and open its script to edit the palette or zoom timing.");
+            ui.label("Insert the scene and open its script to edit the orbit, depth, palette or zoom timing.");
             return;
         }
         egui::ComboBox::from_id_salt("species")

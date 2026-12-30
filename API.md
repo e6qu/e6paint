@@ -513,7 +513,7 @@ if (box.width > 100) { box.resize(100, 80) }
 | --- | --- |
 | `rect(x,y,w,h,fill,label)`, `ellipse(x,y,w,h,fill,label)` | Create a shape. The last two arguments are optional. |
 | `text(x,y,w,h,label,fill)`, `sticky(...)`, `frame(...)` | Create text, paper or a scene. Label and fill are optional. |
-| `plant("Sunflower")`, `plant("English oak","wind")`, `mandelbrot()` | Insert a procedural scene and return its frame ID. |
+| `plant("Sunflower")`, `plant("English oak","wind")`, `command({"op":"create_mandelbrot"})` | Insert a procedural scene and return its frame ID. |
 | `line(x1,y1,x2,y2,color,width)` | Draw a segment. |
 | `get(id)`, `selected()`, `select(a,b,c)` | Resolve a reference, get the first selected ID or replace the selection. `select()` clears it. |
 | `a.x`, `a.y`, `a.width`, `a.height`, `a.angle`, `a.id`, `a.text`, `a.fill` | Read live properties. Bounds use the unrotated rectangle. |
@@ -856,11 +856,20 @@ milliseconds. Use birth and duration zero for mature geometry. A common
 12-second wind field bends connected stems at shared points. Use a single
 growth instruction per part.
 
-`mandelbrot(p.x,p.y,progress)` returns a normalized escape value. Each call
-uses the full 16 field samples available to a fragment. The built-in 28-second
-loop computes at most 192 iterations per orbit with a zoom up to 2¹⁸.
-The final eight percent overlaps the next pass.
+Use `{"op":"get_workspace_source"}` to enumerate the whole workspace, including
+hidden frames, triggers and timeline, fill and line shaders. Each entry has
+`name`, `source` and an `attachment` with the owner and target element IDs,
+kind, visibility, description, optional play index and optional compiled
+WGSL fragment module (`gpu`). Choose `{"op":"toolbar","command":"WorkspaceSource"}`
+to open the interactive navigator. `get_source` stays scoped to the current
+presentation or requested object.
 
+The Mandelbrot demo defines the orbit, zoom and palette in
+[editable WGSL](crates/editor/src/animation/mandelbrot.wgsl).
+Use `{"op":"create_mandelbrot"}` to insert it. The original shipped fragment
+is upgraded on compilation. Custom formulas using the retired intrinsic
+need a function definition. Replace old REPL calls with
+`command({"op":"create_mandelbrot"})`.
 
 To inspect an animated shader, send
 `{"op":"insert_template","template":"ShaderLab","present":true}`.

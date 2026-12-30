@@ -1473,7 +1473,7 @@ pub(super) fn script_editor(
         .text_color(Color32::WHITE)
         .char_limit(32768);
     use egui::text_edit::{CompletionPopup, Suggestion};
-    let popup =
+    let mut popup =
         CompletionPopup::new(id.unwrap_or_else(|| ui.make_persistent_id("animation source")))
             .word_boundary(|c| c.is_whitespace() || matches!(c, '=' | ','))
             .accept_keys(vec![egui::Key::Tab])
@@ -1493,39 +1493,13 @@ pub(super) fn script_editor(
                 }
                 matches
             });
+    crate::source::editor_links(ui, &mut popup.text_edit, source);
     popup.text_edit.response.response
 }
 
 fn code_layout(ui: &Ui, buf: &dyn egui::TextBuffer, width: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::default();
+    let mut job = crate::syntax::layout(buf.as_str(), CODE_SIZE, true);
     job.wrap.max_width = width;
-    for line in buf.as_str().split_inclusive('\n') {
-        let mut comment = false;
-        for token in line.split_inclusive(|c: char| c.is_whitespace() || matches!(c, '=' | ',')) {
-            comment |= token.contains('#');
-            let color = if comment {
-                Color32::from_rgb(170, 178, 205)
-            } else {
-                match token.trim() {
-                    "frame" | "camera" | "object" | "group" | "next" | "shader" | "float"
-                    | "return" | "survey" | "flight" => Color32::from_rgb(174, 242, 231),
-                    "at" | "after" | "position" | "cue" | "locator" | "caption" | "wait"
-                    | "timer" | "show" | "hide" | "text" | "color" | "let" | "loop" | "repeat"
-                    | "end" => Color32::from_rgb(198, 180, 255),
-                    "shear" | "in" | "out" | "smooth" | "linear" | "hold" | "once" | "pingpong"
-                    | "dive" => Color32::from_rgb(255, 215, 129),
-                    s if s.ends_with('=') => Color32::from_rgb(255, 215, 129),
-                    s if s.starts_with('@') => Color32::from_rgb(128, 202, 255),
-                    _ => Color32::WHITE,
-                }
-            };
-            job.append(
-                token,
-                0.,
-                egui::TextFormat::simple(FontId::monospace(CODE_SIZE), color),
-            );
-        }
-    }
     // Only egui knows when its font atlas is rebuilt. A cached Galley would
     // retain stale texture coordinates even when the script is unchanged.
     ui.painter().layout_job(job)

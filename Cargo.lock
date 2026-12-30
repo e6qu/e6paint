@@ -1343,6 +1343,7 @@ dependencies = [
  "e6-scene",
  "hex",
  "i_overlay",
+ "naga",
  "schemars",
  "serde",
 ]

@@ -355,11 +355,28 @@ test("Mandelbrot demo opens the complete source and returns to playback", async 
   await open(page, "/#demo/mandelbrot/iris/slide/1");
   const source = await send(page, {op:"get_source"});
   expect(source.slides).toHaveLength(1);
-  expect(source.slides[0].source).toContain("mandelbrot(p.x,p.y,progress)");
+  expect(source.slides[0].source).toContain("fn mandelbrot(c: vec2f)");
   await send(page, {op:"toolbar", command:{ViewSource:null}});
   await expect.poll(async () => (await read(page)).authoring.source_sections).toBe(1);
   await waitForFrame(page);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await read(page)).authoring.source_sections).toBeNull();
   expect((await read(page)).presentation.index).toBe(0);
+});
+
+test("code navigator shows workspace scenes and the shader's separate target", async ({page}) => {
+  await open(page);
+  const a = await send(page,{op:"insert_template", template:"LinkedAnimation"});
+  const b = await send(page,{op:"insert_template", template:"Mandelbrot"});
+  const {entries} = await send(page,{op:"get_workspace_source"});
+  const scenes = entries.filter(e => e.attachment.kind === "Scene");
+  expect(scenes.map(e => e.attachment.owner)).toEqual(expect.arrayContaining([...a.frames, ...b.frames]));
+  const shader = entries.find(e => e.attachment.owner === b.frames[0] && e.attachment.kind === "Shader");
+  expect(shader.source).toContain("fn mandelbrot(");
+  expect(shader.attachment.target).not.toBe(shader.attachment.owner);
+  await send(page, {op:"toolbar",command:"WorkspaceSource"});
+  await expect.poll(async () => (await read(page)).authoring.source_sections).toBe(entries.length);
+  await waitForFrame(page);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).authoring.source_sections).toBeNull();
 });

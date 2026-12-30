@@ -628,7 +628,7 @@ test("plant studio creates editable growth, wind and fractal scenes", async ({pa
   const create = async source => (await send(page,{op:"macro",action:{kind:"eval",source}})).selection[0];
   const growth = await create('plant("Sunflower")');
   const wind = await create('plant("English oak", "wind")');
-  const zoom = await create('mandelbrot()');
+  const zoom = await create('command({"op":"create_mandelbrot"})');
   const script = async id => (await send(page,{op:"get_script",id})).script;
   expect(await script(growth)).toContain("grow ");
   expect(await script(wind)).toContain("loop repeat");

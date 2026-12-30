@@ -386,10 +386,21 @@ impl Chrome {
                         egui::TextEdit::singleline(&mut self.scenes.query)
                             .id(id)
                             .hint_text("Find a scene or action")
-                            .desired_width(width - 40.),
+                            .desired_width(width - 74.),
                     );
                     if submit {
                         field.surrender_focus();
+                    }
+                    if glyph(
+                        ui,
+                        Icon::Code,
+                        "Code navigator · All workspace scenes and attachments",
+                        false,
+                        25.,
+                    )
+                    .clicked()
+                    {
+                        *cmd = HudCommand::WorkspaceSource;
                     }
                     if glyph(ui, Icon::Close, "Clear search and filters", false, 25.).clicked() {
                         self.scenes = ScenePanel::default();

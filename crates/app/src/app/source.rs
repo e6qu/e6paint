@@ -156,7 +156,145 @@ impl BoardApi {
         }
         Ok(e6_ui::SourceView {
             slides,
-            selected: None,
+            ..Default::default()
         })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(module = "/src/shader_preview.js")]
+extern "C" {
+    pub(super) fn preview_shader(code: &str);
+}
+
+impl BoardApi {
+    pub(super) fn workspace_source(&self) -> Result<e6_ui::SourceView, String> {
+        use e6_editor::{
+            animation::{Action, Shader, compile},
+            scenes::{ShaderKind, work_area},
+        };
+        use e6_ui::{Attachment, SourceView};
+        let all = self.doc.elements();
+        let objects: std::collections::BTreeMap<_, _> = all.iter().map(|e| (e.id, e)).collect();
+        let reference = |id: &ElementId| {
+            objects
+                .get(id)
+                .map_or_else(|| format!("#{}", id.raw()), |e| e.reference())
+        };
+        let (page, shaders) = work_area(&all);
+        let mut view = SourceView {
+            workspace: true,
+            ..Default::default()
+        };
+        for row in &page.entries {
+            let e = objects.get(&row.id).ok_or("Missing scene owner")?;
+            let scene = e.kind == ElementKind::Frame;
+            let name = row.deck.as_ref().map_or_else(
+                || row.name.clone(),
+                |key| format!("{} / {}", self.doc.deck_name(key), row.name),
+            );
+            let mut detail = format!("{} · {} ms", e.reference(), row.duration_ms);
+            if let Some(issue) = &row.issue {
+                detail.push_str(&format!(" · {issue}"))
+            }
+            let targets = row
+                .targets
+                .iter()
+                .chain(row.objects.iter())
+                .filter(|id| **id != e.id)
+                .copied()
+                .collect::<Vec<_>>();
+            if !targets.is_empty() {
+                detail.push_str(&format!(
+                    " → {}",
+                    targets.iter().map(reference).collect::<Vec<_>>().join(", ")
+                ))
+            }
+            let body = if !e.script.is_empty() {
+                e.script.clone()
+            } else if !e.button.is_empty() {
+                serde_json::to_string_pretty(&e.button).map_err(|e| e.to_string())?
+            } else {
+                BoardDoc::element_source(e).map_err(api::error)?
+            };
+            view.slides.push((name, body));
+            view.attachments.push(Attachment {
+                kind: if scene { "Scene" } else { "Trigger" },
+                owner: e.id,
+                target: targets.first().copied().unwrap_or(e.id),
+                hidden: e.hidden,
+                play: row.index,
+                gpu: None,
+                detail,
+            });
+        }
+        let mut scripts = std::collections::BTreeMap::new();
+        for row in shaders {
+            let e = objects.get(&row.id).ok_or("Missing shader owner")?;
+            let (body, gpu) = if row.kind == ShaderKind::Timeline {
+                let clip = match scripts.entry(e.id) {
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(compile(&e.script)?)
+                    }
+                    std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+                };
+                let Some((_, Action::Shader { program, .. })) = clip.events.get(row.index) else {
+                    return Err("Missing timeline shader".into());
+                };
+                (
+                    program.body().to_owned(),
+                    program.gpu_source().map(str::to_owned),
+                )
+            } else {
+                let mut paint = e.appearance.as_ref().ok_or("Missing appearance")?.as_ref();
+                for &index in &row.operand {
+                    paint = &paint
+                        .compound
+                        .as_ref()
+                        .and_then(|c| c.operands.get(index))
+                        .ok_or("Missing shader operand")?
+                        .appearance;
+                }
+                let layers = if row.kind == ShaderKind::Fill {
+                    &paint.layers
+                } else {
+                    &paint.line_layers
+                };
+                let body = layers.get(row.index).ok_or("Missing layer")?.source.clone();
+                let gpu = if body.contains('{') {
+                    Shader::compile(&body)?.gpu_source().map(str::to_owned)
+                } else {
+                    None
+                };
+                (body, gpu)
+            };
+            let path = row
+                .operand
+                .iter()
+                .map(|n| format!(" · part {}", n + 1))
+                .collect::<String>();
+            let detail = format!(
+                "{}{} → {} · {}–{} ms{}",
+                row.reference,
+                path,
+                reference(&row.target),
+                row.start_ms,
+                row.end_ms,
+                if row.enabled { "" } else { " · Disabled" }
+            );
+            view.slides
+                .push((format!("{:?} · {}", row.kind, row.name), body));
+            view.attachments.push(Attachment {
+                kind: "Shader",
+                owner: e.id,
+                target: row.target,
+                detail,
+                hidden: e.hidden,
+                play: None,
+                gpu,
+            });
+        }
+        view.selected = (!view.slides.is_empty()).then_some(0);
+        Ok(view)
     }
 }

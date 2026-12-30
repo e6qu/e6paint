@@ -1475,16 +1475,22 @@ impl BoardApi {
                 }
             }
             HudCommand::Ai => self.chrome.open_ai(),
-            HudCommand::ViewSource(id) => match self.source_view(id, true) {
-                Ok(source) => {
-                    if let Some(a) = &mut self.animation {
-                        a.pause();
+            HudCommand::WorkspaceSource | HudCommand::ViewSource(_) => {
+                match if let HudCommand::ViewSource(id) = command {
+                    self.source_view(id, true)
+                } else {
+                    self.workspace_source()
+                } {
+                    Ok(source) => {
+                        if let Some(a) = &mut self.animation {
+                            a.pause();
+                        }
+                        self.auto_play = None;
+                        self.chrome.source_view = Some(source);
                     }
-                    self.auto_play = None;
-                    self.chrome.source_view = Some(source);
+                    Err(message) => self.fail(message),
                 }
-                Err(message) => self.fail(message),
-            },
+            }
             HudCommand::ShowSlideCode => {
                 if let Some(a) = &mut self.animation
                     && let Some(source) = &a.source
@@ -5534,8 +5540,25 @@ impl BoardApi {
         #[cfg(target_arch = "wasm32")]
         self.follow_address(viewport.size());
         if let Some(view) = &mut self.chrome.source_view {
-            if view.show(ui.ctx()) {
+            let closed = view.show(ui.ctx());
+            let action = view.action.take();
+            #[cfg(target_arch = "wasm32")]
+            if let Some(code) = view.preview.take() {
+                source::preview_shader(&code);
+            }
+            if closed {
                 self.chrome.source_view = None;
+                if let Some(action) = action {
+                    if self.present.is_some()
+                        && matches!(
+                            action,
+                            HudCommand::Focus(_) | HudCommand::BeginPresentation(_)
+                        )
+                    {
+                        self.exit_present();
+                    }
+                    self.perform_toolbar(action);
+                }
                 ui.ctx().request_repaint();
             }
             return;

@@ -52,6 +52,7 @@ eframe = { version = "=0.38.0", default-features = false }
 egui = { version = "=0.38.0", features = ["default_fonts"] }
 vello = "0.11"
 wgpu = "30"
+naga = { version = "=30.0.1", features = ["wgsl-in"] }
 
 axum = { version = "0.8", features = ["ws", "macros"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
