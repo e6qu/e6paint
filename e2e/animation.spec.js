@@ -1045,6 +1045,12 @@ test("convert a gradient from Fill style and save its editable shader", async ({
   const { id } = await send(page, { op: "create_shader", name: "Horizon", gradient });
   const layer = async () => (await send(page, { op: "work_area" })).shaders[0];
   await expect.poll(layer).toMatchObject({ id, gradient });
+  // The model can be ready while the first shader frame still blocks pointer
+  // release. Wait for the blue-to-cyan ramp to reach the compositor.
+  await expect.poll(async () => {
+    const [r, g, b, a] = await pixel(page, 680, 420);
+    return r < 50 && g > 100 && g < 210 && b === 255 && a === 255;
+  }, { message: "Horizon gradient visible at the center of the canvas" }).toBe(true);
   await click(page, 421, 90); // Fill style
   await click(page, 491, 270); // Gradients & shaders
   await expect.poll(async () => (await read(page)).authoring.fill_editor).toBe(id);
