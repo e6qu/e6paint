@@ -5737,10 +5737,11 @@ impl BoardApi {
                     },
                 );
                 self.run_hud_command(c);
-                if self.can_author() && !self.overview {
+                if !self.overview {
                     self.run_hud_command(e6_ui::edit_slide_control(
                         ui.ctx(),
                         self.animation.is_some(),
+                        self.can_author(),
                         frames.get(index).is_some_and(|frame| !frame.locked),
                     ));
                 }

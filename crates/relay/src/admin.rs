@@ -78,39 +78,67 @@ impl RelayState {
             .as_ref()
             .filter(|(at, _)| at.elapsed() < Duration::from_secs(90))
             .map(|(_, rows)| rows.clone());
-        self.db.read(move |db|{
-            let now:i64=db.query_row("SELECT unixepoch()",[],|r|r.get(0)).map_err(|e|e.to_string())?;
-            let active=|t:Option<i64>|t.is_some_and(|t|t>now-ACTIVE_SECONDS);
-            let mut workspaces=Vec::new();
-            let mut users=Vec::new();
-            let mut query=db.prepare("SELECT subject,username,seen,board_seen,revision
-                FROM (SELECT subject FROM account_boards UNION SELECT subject FROM account_activity)
-                LEFT JOIN account_activity USING(subject) LEFT JOIN account_boards USING(subject)
-                ORDER BY seen DESC,subject").map_err(|e|e.to_string())?;
-            let rows=query.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
-                r.get::<_,Option<i64>>(2)?,r.get::<_,Option<i64>>(3)?,r.get::<_,Option<i64>>(4)?))).map_err(|e|e.to_string())?;
-            for row in rows {
-                let (subject,name,seen,board_seen,revision)=row.map_err(|e|e.to_string())?;
-                users.push(json!({"subject":subject,"name":name,"last_seen":seen,"active":active(seen)}));
-                if let Some(revision)=revision {
-                    workspaces.push(json!({"kind":"account","name":name.as_deref().unwrap_or(&subject),"subject":subject,"last_seen":board_seen,"revision":revision,"active":active(board_seen)}));
-                }
-            }
-            let mut query=db.prepare("SELECT id, owner_name, updated_at FROM rooms ORDER BY updated_at DESC,id").map_err(|e|e.to_string())?;
-            let rows=query.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?))).map_err(|e|e.to_string())?;
-            for row in rows {
-                let (id,owner,updated)=row.map_err(|e|e.to_string())?;
-                let count=people.get(&id).copied().unwrap_or(0);
-                workspaces.push(json!({"kind":"room","name":id,"owner":owner,"connections":count,"active":count>0,"last_seen":updated}));
-            }
-            let reported=guests.is_some();
-            for row in guests.into_iter().flatten() {
-                workspaces.push(json!({"kind":"guest","name":format!("Guest {:08X}",row.label),"last_seen":row.touched,
-                    "revision":row.revision,"active":active(Some(row.touched))}));
-            }
-            Ok(json!({"observed_at":now,"active_seconds":ACTIVE_SECONDS,"guests_reported":reported,"users":users,"workspaces":workspaces}))
-        }).await
+        self.db
+            .read(move |db| activity_rows(db, &people, guests).map_err(|error| error.to_string()))
+            .await
     }
+}
+
+fn activity_rows(
+    db: &rusqlite::Connection,
+    people: &std::collections::HashMap<String, usize>,
+    guests: Option<Vec<GuestActivity>>,
+) -> rusqlite::Result<Value> {
+    let now: i64 = db.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
+    let active = |t: Option<i64>| t.is_some_and(|t| t > now - ACTIVE_SECONDS);
+    let mut workspaces = Vec::new();
+    let mut users = Vec::new();
+    // Existing accounts may own a board without any observations yet.
+    let mut query = db.prepare(
+        "SELECT subject, username, seen, board_seen, revision
+         FROM (SELECT subject FROM account_boards UNION SELECT subject FROM account_activity)
+         LEFT JOIN account_activity USING(subject) LEFT JOIN account_boards USING(subject)
+         ORDER BY seen DESC, subject",
+    )?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let subject: String = row.get(0)?;
+        let name: Option<String> = row.get(1)?;
+        let seen: Option<i64> = row.get(2)?;
+        users.push(json!({
+            "subject": subject, "name": name, "last_seen": seen, "active": active(seen)
+        }));
+        if let Some(revision) = row.get::<_, Option<i64>>(4)? {
+            let board_seen: Option<i64> = row.get(3)?;
+            workspaces.push(json!({
+                "kind": "account", "name": name.as_deref().unwrap_or(&subject), "subject": subject,
+                "last_seen": board_seen, "revision": revision, "active": active(board_seen)
+            }));
+        }
+    }
+
+    let mut rooms =
+        db.prepare("SELECT id, owner_name, updated_at FROM rooms ORDER BY updated_at DESC,id")?;
+    let mut rows = rooms.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let count = people.get(&id).copied().unwrap_or(0);
+        workspaces.push(json!({
+            "kind": "room", "name": id, "owner": row.get::<_,Option<String>>(1)?,
+            "connections": count, "active": count > 0, "last_seen": row.get::<_,i64>(2)?
+        }));
+    }
+    let reported = guests.is_some();
+    for row in guests.into_iter().flatten() {
+        workspaces.push(json!({
+            "kind": "guest", "name": format!("Guest {:08X}",row.label), "last_seen": row.touched,
+            "revision": row.revision, "active": active(Some(row.touched))
+        }));
+    }
+    Ok(json!({
+        "observed_at": now, "active_seconds": ACTIVE_SECONDS, "guests_reported": reported,
+        "users": users, "workspaces": workspaces
+    }))
 }
 
 pub(crate) async fn overview(State(state): State<Arc<RelayState>>, headers: HeaderMap) -> Response {

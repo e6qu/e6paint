@@ -137,6 +137,18 @@ impl BoardApi {
                     ));
                 }
                 for e in objects {
+                    if e.id == frame.id && e.script.is_empty() && e.button.is_empty() {
+                        let scope = if id.is_none() {
+                            self.deck.as_deref()
+                        } else {
+                            path.as_deref()
+                        };
+                        let camera = self.camera_step_for_path(scope, i, frame);
+                        section.push_str(&format!(
+                            "# Default camera\n{}\n",
+                            serde_json::to_string(&camera).map_err(|e| e.to_string())?
+                        ));
+                    }
                     describe(&mut section, e)?;
                 }
                 slides.push((title, section));

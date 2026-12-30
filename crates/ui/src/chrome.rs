@@ -2880,7 +2880,12 @@ pub struct PlaybackControls {
     pub projecting: bool,
 }
 
-pub fn edit_slide_control(ctx: &Context, animated: bool, code_editable: bool) -> HudCommand {
+pub fn edit_slide_control(
+    ctx: &Context,
+    animated: bool,
+    can_author: bool,
+    code_editable: bool,
+) -> HudCommand {
     let mut command = HudCommand::None;
     let offset = if animated && ctx.content_rect().width() < 940. {
         62.
@@ -2904,6 +2909,9 @@ pub fn edit_slide_control(ctx: &Context, animated: bool, code_editable: bool) ->
                 .clicked()
                 {
                     command = HudCommand::ViewSource(None);
+                }
+                if !can_author {
+                    return;
                 }
                 if ui
                     .add_enabled(
