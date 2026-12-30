@@ -617,7 +617,8 @@ fn shade(p: vec2f, time: f32) -> vec4f {
   defines rotate2d, pulse and cosinePalette.
 - Keep each fragment within 4096 ASCII bytes, 16 nested calls and 2048
   expanded instructions. CPU playback and exports stop with an error after
-  16384 instructions per pixel. The standalone WebGPU preview shares a
+  16384 instructions per pixel. The editor samples function-shader clips at
+  a 144-pixel long edge during playback and 384 pixels on pause. The standalone WebGPU preview shares a
   512-iteration guard across loops. It uses a white input, a 28-second
   preview clock and a 3:2 canvas. Choose the motion icon on a shader
   entry in a WebGPU browser or copy its generated WGSL with the code icon.

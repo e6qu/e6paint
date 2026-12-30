@@ -109,7 +109,7 @@ impl SourceView {
         let query = self.query.to_lowercase();
         let kind = ["All", "Scene", "Trigger", "Shader"][self.filter];
         egui::ScrollArea::vertical()
-            .id_salt("attachments")
+            .id_salt(("attachments", self.filter))
             .max_height(height)
             .show(ui, |ui| {
                 let mut shown = 0;
@@ -134,15 +134,56 @@ impl SourceView {
                             if node.hidden { " · Hidden" } else { "" },
                             node.detail
                         );
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 48.],
-                                egui::Button::selectable(
-                                    self.selected == Some(i),
-                                    caption.as_str(),
-                                )
-                                .truncate(),
-                            )
+                        let (r, hit) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 54.),
+                            egui::Sense::click(),
+                        );
+                        let chosen = self.selected == Some(i);
+                        let colors = ui.style().interact_selectable(&hit, chosen);
+                        if chosen || hit.hovered() {
+                            ui.painter().rect_filled(r, 6., colors.weak_bg_fill);
+                        }
+                        let painter = ui
+                            .painter()
+                            .with_clip_rect(r.shrink(4.).intersect(ui.clip_rect()));
+                        let ink = if chosen {
+                            ui.visuals().selection.stroke.color
+                        } else {
+                            ui.visuals().text_color()
+                        };
+                        let at = r.left_top() + egui::vec2(8., 8.);
+                        let icon = match node.kind {
+                            "Scene" => Icon::Scenes,
+                            "Trigger" => Icon::Bolt,
+                            _ => Icon::Code,
+                        };
+                        crate::icons::paint(
+                            &painter,
+                            egui::Rect::from_min_size(at, egui::vec2(22., 22.)),
+                            icon,
+                            ink,
+                        );
+                        painter.text(
+                            at + egui::vec2(28., 1.),
+                            egui::Align2::LEFT_TOP,
+                            title,
+                            egui::FontId::proportional(15.),
+                            ink,
+                        );
+                        painter.text(
+                            at + egui::vec2(28., 23.),
+                            egui::Align2::LEFT_TOP,
+                            format!(
+                                "{} · {}{}",
+                                node.kind,
+                                if node.hidden { "Hidden · " } else { "" },
+                                node.detail
+                            ),
+                            egui::FontId::proportional(12.),
+                            ui.visuals().text_color(),
+                        );
+                        if hit
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text(&caption)
                             .clicked()
                         {
@@ -234,10 +275,14 @@ impl SourceView {
                     } else {
                         ui.horizontal_top(|ui| {
                             let side = (width * 0.30).clamp(218., 330.);
-                            ui.allocate_ui(egui::vec2(side, height), |ui| {
-                                ui.set_width(side);
-                                self.navigator(ui, height);
-                            });
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(side, height),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(side);
+                                    self.navigator(ui, height);
+                                },
+                            );
                             ui.separator();
                             ui.vertical(|ui| self.listing(ui, height - 50.));
                         });
@@ -309,7 +354,8 @@ impl SourceView {
                 let mut area = egui::ScrollArea::both()
                     .id_salt(("source lines", self.selected))
                     .auto_shrink([false, false])
-                    .max_height(height);
+                    .max_height(height)
+                    .min_scrolled_height(height);
                 if let Some(i) = jump {
                     area = area.scroll_offset(egui::vec2(
                         0.,
@@ -318,8 +364,7 @@ impl SourceView {
                 }
                 area.show_rows(ui, 18., lines.len(), |ui, range| {
                     for i in range {
-                        let line = lines[i];
-                        let text = line;
+                        let text = lines[i];
                         let mut job = syntax::layout(text, 14., true);
                         job.wrap.max_width = f32::INFINITY;
                         let g = ui.painter().layout_job(job);

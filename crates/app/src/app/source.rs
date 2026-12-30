@@ -191,7 +191,14 @@ impl BoardApi {
             let scene = e.kind == ElementKind::Frame;
             let name = row.deck.as_ref().map_or_else(
                 || row.name.clone(),
-                |key| format!("{} / {}", self.doc.deck_name(key), row.name),
+                |key| {
+                    let deck = self.doc.deck_name(key);
+                    if deck.is_empty() {
+                        row.name.clone()
+                    } else {
+                        format!("{deck} / {}", row.name)
+                    }
+                },
             );
             let mut detail = format!("{} · {} ms", e.reference(), row.duration_ms);
             if let Some(issue) = &row.issue {
