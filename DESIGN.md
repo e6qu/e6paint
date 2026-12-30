@@ -259,7 +259,12 @@ Live screenshots are asynchronous requests on the board host. It waits for the
 camera and editor layout, submits an egui viewport capture, then encodes the
 application surface as PNG. Clean screenshots use the SVG rasterizer with the
 camera’s world bounds and physical output dimensions. Both paths use the same
-slide filter. Theme colors apply to display copies only. Reset replaces local
+slide filter. Theme colors apply to display copies only. On bare paper the
+renderer recognizes the two opaque default ink values. Painted frames and
+filled artwork retain their colors, including compound outlines. A board-wide
+presentation has an active frame index and no deck key. Navigation preserves
+that scope through slide scripts and camera steps so the counter, jump list
+and Back command agree. Reset replaces local
 board and preference state while retaining host connections and storage queues.
 
 When the sender tab is hidden, a dedicated worker requests one tick at a time

@@ -2,10 +2,7 @@
 //! scenes advance on a later tick, never recursively inside navigation.
 //! The player keeps the authored source with the clip for in-place rehearsal.
 use super::*;
-use e6_editor::{
-    animation::{Mode, Timeline, compile},
-    catalog::story_key,
-};
+use e6_editor::animation::{Mode, Timeline, compile};
 use e6_scene::CameraStep;
 use serde_json::{Value, json};
 
@@ -63,7 +60,7 @@ impl BoardApi {
         frame: &Element,
         draft: Option<(ElementId, &e6_scene::appearance::Appearance)>,
     ) -> u32 {
-        let frames = self.frames_in_deck(story_key(frame).as_deref());
+        let frames = self.frames_in_deck(self.playback_deck(frame).as_deref());
         let scope = story::SlideScope::new(frame, &frames);
         self.doc.with_elements(|elements| {
             elements
@@ -183,7 +180,7 @@ impl BoardApi {
         at: Option<u32>,
     ) -> Result<(), String> {
         let frame = self.element(clip.frame)?;
-        let key = story_key(&frame);
+        let key = self.playback_deck(&frame);
         let index = self
             .frames_in_deck(key.as_deref())
             .iter()
@@ -484,7 +481,7 @@ impl BoardApi {
         self.sample_pose();
         if let Some(id) = next {
             let frame = self.element(id)?;
-            let deck = story_key(&frame);
+            let deck = self.playback_deck(&frame);
             let frames = self.frames_in_deck(deck.as_deref());
             let i = frames
                 .iter()

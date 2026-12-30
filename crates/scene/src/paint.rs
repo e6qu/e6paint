@@ -1,5 +1,8 @@
-//! Shared object-space fill ramps and hatch parameters.
+//! Shared drawing defaults, object-space fill ramps and hatch parameters.
 use crate::{FillStyle, Size};
+
+pub const DEFAULT_INK: u32 = 0xFF1D_1D2B;
+pub const DEFAULT_PEN: u32 = 0xFF1A_1A2E;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Axis {

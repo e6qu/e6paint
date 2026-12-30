@@ -715,7 +715,11 @@ Insertion returns frame IDs in path order and selects the first. Scheme defaults
 to `Iris`. Add `present:true` to launch a presentation. Each inserted pitch,
 topic map, ultrazoom or art path is independent. Select ordinary frame IDs and
 send toolbar `CreatePresentation` or `ReleasePresentation` to group or detach
-custom frames. Toolbar `Present` uses the selected frame. In a presentation,
+custom frames. Toolbar `Present` uses the selected frame. Starting on an
+independent frame opens the whole board's visible frame list. Starting on
+a deck slide opens just that deck. Next, Previous, jumps and slide scripts
+keep the whole-board path even while visiting a slide that belongs to a deck.
+Exit playback and start on that slide to present its deck separately.
 `read.presentation.path` and its zero-based `index` refer to the current path.
 `parent` is the enclosing frame index, or null. `laps` counts zoom wraps.
 `rotation` is in degrees. `steps_remaining` counts queued moves after the
@@ -1034,6 +1038,10 @@ The six `settings.widths` presets are 1, 2, 3, 4, 6 and 10 px. The third is
 the initial pen width. Explicit widths, including custom values, persist.
 Use `{"op":"settings","dark":true}` to set the theme, or `ToggleTheme` on
 the toolbar to switch. `{"op":"reset_defaults"}` keeps the theme and pins.
+Dark mode changes the editor and paper. It preserves painted frame backgrounds,
+filled shape outlines, custom line colors and alpha. Default ink on bare dark
+paper adapts for contrast. This display adjustment leaves saved colors and
+artwork exports unchanged.
 
 **Clearing local data is irreversible.** Only `{"op":"reset_local","confirm":true}`
 performs the top-right trash action. This replaces the local board with a

@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { collector, waitPainted, waitForFrame } = require("./helpers");
+const { collector, pixel, waitPainted, waitForFrame } = require("./helpers");
 
 test.use({
   viewport: { width: 1360, height: 840 },
@@ -109,6 +109,63 @@ test("turn an existing object into a button and undo without closing the list", 
   await send(page, { op: "toolbar", command: "Undo" });
   expect((await scenes(page)).triggers).toBe(3);
   expect((await read(page)).panel).toBe("Scenes");
+});
+
+test("the frame counter and Back stay on the path opened by the presenter", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).panel).toBeNull();
+  const { id } = await send(page, {
+    op: "create", kind: "Frame", bounds: { min: { x: 0, y: 0 }, max: { x: 600, y: 400 } },
+  });
+  const deck = action => send(page, { op: "deck", action });
+  const { slide } = await deck({ kind: "create", origin: { x: 900, y: 0 } });
+  const second = await deck({ kind: "add", slide, placement: "right" });
+  const start = index => send(page, { op: "toolbar", command: { BeginPresentation: index } });
+  const check = (index, path) => expect.poll(async () => (await read(page)).presentation)
+    .toMatchObject({ index, path });
+  const board = [id, slide, second.slide];
+  await start(0);
+  await check(0, board);
+  await page.keyboard.press("ArrowRight");
+  await check(1, board);
+  await page.keyboard.press("ArrowLeft");
+  await check(0, board);
+  await start(2);
+  await check(2, board);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).presentation.index).toBeNull();
+  await start(1);
+  await check(0, [slide, second.slide]);
+});
+
+test("a translucent outline on a colored slide survives theme changes", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).panel).toBeNull();
+  await send(page, { op: "settings", dark: false });
+  await send(page, {
+    op: "create", kind: "Frame", fill: 0xff87ceeb,
+    bounds: { min: { x: 0, y: 0 }, max: { x: 600, y: 400 } },
+  });
+  const stroke = { color: 0x401b1e36, width: 12 };
+  const { id } = await send(page, {
+    op: "create", kind: "Rect", fill: 0xffffd700, stroke,
+    bounds: { min: { x: 300, y: 100 }, max: { x: 500, y: 300 } },
+  });
+  await send(page, { op: "toolbar", command: { BeginPresentation: 0 } });
+  // The left edge spans the viewport center. Sample its outer half over the sky.
+  await expect.poll(() => pixel(page, 600, 420)).toEqual([135, 206, 235, 255]);
+  const edge = await pixel(page, 676, 420);
+  expect(edge[0]).toBeLessThan(130);
+  expect(edge[2]).toBeGreaterThan(150);
+  for (const dark of [true, false]) {
+    await send(page, { op: "settings", dark });
+    await expect.poll(() => pixel(page, 20, 420))
+      .toEqual(dark ? [24, 26, 37, 255] : [247, 248, 251, 255]);
+    expect(await pixel(page, 676, 420)).toEqual(edge);
+    expect((await read(page)).elements.find(e => e.id === id).stroke).toEqual(stroke);
+  }
 });
 
 test("build a spatial deck from scratch, rename, drag, loop and rehearse", async ({ page }) => {

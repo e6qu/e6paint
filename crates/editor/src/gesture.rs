@@ -22,7 +22,7 @@ pub const SNAP_THRESHOLD_PX: f32 = 6.0;
 /// Screen-pixel radius of a resize handle's grab zone.
 pub const GRAB_PX: f32 = 10.0;
 /// Ink color for strokes, shape outlines, and placed text.
-pub const INK: u32 = 0xFF1D_1D2B;
+pub use e6_scene::paint::DEFAULT_INK as INK;
 /// Sticky note fill.
 pub const STICKY_FILL: u32 = 0xFFF7_E97B;
 /// Default world-unit sizes for placed text and sticky notes.

@@ -20,6 +20,7 @@ use e6_doc::{BoardDoc, ElementSpec};
 use e6_editor::{Selection, Tool, gesture, resize};
 #[cfg(not(target_arch = "wasm32"))]
 use e6_render::build_display_list_themed;
+use e6_scene::paint::DEFAULT_INK as INK;
 use e6_scene::{
     Aabb, Camera, Element, ElementId, ElementKind, MAX_ZOOM, MIN_ZOOM, Point, Size, welcome_board,
 };
@@ -68,8 +69,6 @@ use crate::storage::{self, recovery};
 /// Exponential-moving-average weight for the frame-time readout.
 const FRAME_EMA_WEIGHT: f32 = 0.1;
 
-/// Default ink color for drawn content, `0xAARRGGBB`.
-const INK: u32 = 0xFF1D_1D2B;
 /// Camera tween duration for present-mode transitions.
 const PRESENT_TWEEN: Duration = Duration::from_millis(760);
 

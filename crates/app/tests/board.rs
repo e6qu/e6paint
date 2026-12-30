@@ -639,6 +639,53 @@ fn navigate_and_search_match_the_presentation_path() -> TestResult<()> {
 }
 
 #[test]
+fn whole_board_navigation_keeps_deck_scripts_and_camera_moves_on_the_same_path() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    run(&mut api, json!({"op":"settings","reduced_motion":true}))?;
+    let solo = make(&mut api, "Frame", 0)?;
+    let a = make(&mut api, "Frame", 500)?;
+    let b = make(&mut api, "Frame", 1000)?;
+    run(&mut api, json!({"op":"select","ids":[a,b]}))?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"CreatePresentation"}),
+    )?;
+    let source = format!("frame {a}\ncamera\nat ms=0 scale=1\nat ms=2000 scale=1");
+    run(&mut api, json!({"op":"set_script","id":a,"source":source}))?;
+    let step = e6_scene::CameraStep::fit(serde_json::from_value(b.clone())?);
+    run(&mut api, json!({"op":"set_button","id":b,"steps":[step]}))?;
+    let path = json!([solo, a, b]);
+    let read = json!({"op":"read"});
+    for (command, index) in [
+        (json!({"BeginPresentation":0}), 0),
+        (json!("NextSlide"), 1),
+        // The first Back rewinds the authored clip to its first key.
+        (json!("PreviousSlide"), 1),
+        (json!("PreviousSlide"), 0),
+        (json!({"BeginPresentation":2}), 2),
+        (json!("PreviousSlide"), 0),
+    ] {
+        run(&mut api, json!({"op":"toolbar","command":command}))?;
+        let state = run(&mut api, read.clone())?;
+        assert_eq!(state["presentation"]["path"], path);
+        assert_eq!(state["presentation"]["index"], index);
+        assert!(state["presentation"]["deck"].is_null());
+    }
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":"ExitPresentation"}),
+    )?;
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"BeginPresentation":1}}),
+    )?;
+    let state = run(&mut api, read)?;
+    assert_eq!(state["presentation"]["path"], json!([a, b]));
+    assert_eq!(state["presentation"]["index"], 0);
+    Ok(())
+}
+
+#[test]
 fn catalog_inserts_editable_objects_as_one_undo_unit() -> TestResult<()> {
     let list = run(&mut BoardApi::empty(), json!({"op":"templates"}))?;
     let templates = list["templates"].as_array().ok_or("missing catalog")?;
