@@ -75,7 +75,7 @@ pub(crate) fn layout(text: &str, size: f32, dark: bool) -> LayoutJob {
                 "fn" | "function" | "var" | "let" | "const" | "override" | "for" | "while"
                 | "if" | "else" | "break" | "continue" | "return" | "true" | "false" | "end"
                 | "f32" | "i32" | "bool" | "float" | "once" | "hold" | "smooth" | "linear"
-                | "repeat" => 4,
+                | "repeat" | "at" | "after" | "wait" | "position" => 4,
                 _ if s.starts_with('@') => 5,
                 _ if builtin(s).is_some() => 6,
                 _ if text[offset + s.len()..].starts_with('(') => 5,
