@@ -1,0 +1,6 @@
+# Trunk runs in crates/app. Optimize across the WGSL parser, editor and UI
+# without changing the optimization policy of desktop and server builds.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = "z"
