@@ -206,6 +206,7 @@ impl BoardApi {
     pub(super) fn run_work_action(&mut self, action: e6_ui::WorkAction) -> Result<(), String> {
         use e6_ui::WorkAction::*;
         match action {
+            Source(id) => self.perform_toolbar(HudCommand::ViewSource(Some(id))),
             Plant(recipe) => {
                 self.execute(BoardCommand::CreatePlant { recipe })?;
             }

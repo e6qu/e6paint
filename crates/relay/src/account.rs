@@ -19,13 +19,15 @@ const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 type Error = (StatusCode, Json<Value>);
 
 pub(crate) fn routes() -> Router<Arc<RelayState>> {
-    Router::new().route(
-        "/api/account/board",
-        get(load)
-            .head(revision)
-            .put(save)
-            .layer(DefaultBodyLimit::max(MAX_SNAPSHOT_BYTES)),
-    )
+    Router::new()
+        .route("/api/account/admin", get(crate::admin::overview))
+        .route(
+            "/api/account/board",
+            get(load)
+                .head(revision)
+                .put(save)
+                .layer(DefaultBodyLimit::max(MAX_SNAPSHOT_BYTES)),
+        )
 }
 
 pub(crate) fn public_origin(value: &str) -> Result<HeaderValue, String> {
@@ -99,6 +101,19 @@ async fn revision(
     headers: HeaderMap,
 ) -> Result<Response, Error> {
     let subject = account_subject(&state, &headers, false)?;
+    let user = headers
+        .get("x-forwarded-user")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from);
+    if headers
+        .get("e6paint-presence")
+        .is_none_or(|value| value != "idle")
+    {
+        state
+            .observe(&subject, user, false)
+            .await
+            .map_err(database_error)?;
+    }
     let version: Option<i64> = state
         .db
         .read(move |db| {
@@ -173,6 +188,7 @@ impl RelayState {
         &self,
         subject: String,
     ) -> Result<Option<(i64, Vec<u8>)>, String> {
+        self.observe(&subject, None, true).await?;
         self.db
             .read(move |db| {
                 db.query_row(
@@ -196,6 +212,7 @@ impl RelayState {
         if !(0..i64::MAX).contains(&version) || snapshot.len() > MAX_SNAPSHOT_BYTES {
             return Ok(AccountSave::Invalid);
         }
+        self.observe(&subject, None, true).await?;
         self.db.run(move |db| {
             if loro::LoroDoc::new().import(&snapshot).is_err() {
                 return Ok(AccountSave::Invalid);
@@ -217,7 +234,7 @@ fn no_board() -> Error {
     )
 }
 
-fn account_subject(
+pub(crate) fn account_subject(
     state: &RelayState,
     headers: &HeaderMap,
     check_origin: bool,
@@ -236,7 +253,7 @@ fn account_subject(
     Ok(subject)
 }
 
-fn database_error(message: String) -> Error {
+pub(crate) fn database_error(message: String) -> Error {
     log::error!("Account board storage failed: {message}");
     error(
         StatusCode::SERVICE_UNAVAILABLE,

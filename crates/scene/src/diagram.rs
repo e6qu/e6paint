@@ -72,13 +72,23 @@ impl Form {
                 (0., 0.72),
                 (0., 0.28),
             ],
-            Self::Rounded | Self::Ellipse => {
+            Self::Ellipse => {
+                // A closed path connects its last vertex to the first. Repeating
+                // quadrant endpoints creates near-zero edges and unstable joins
+                // when the same ring is projected at different zoom levels.
+                let center = bounds.center();
+                return (0..48)
+                    .map(|i| {
+                        let (sin, cos) = (i as f32 * std::f32::consts::TAU / 48.).sin_cos();
+                        Point::new(
+                            center.x + s.width * 0.5 * cos,
+                            center.y + s.height * 0.5 * sin,
+                        )
+                    })
+                    .collect();
+            }
+            Self::Rounded => {
                 let r = s.width.min(s.height) * 0.18;
-                let (rx, ry) = if self == Self::Rounded {
-                    (r, r)
-                } else {
-                    (s.width / 2., s.height / 2.)
-                };
                 let mut points = Vec::with_capacity(52);
                 for (i, (x, y)) in [(1., 1.), (0., 1.), (0., 0.), (1., 0.)]
                     .into_iter()
@@ -88,8 +98,8 @@ impl Form {
                     for j in 0..=12 {
                         let angle = (i * 12 + j) as f32 * std::f32::consts::TAU / 48.;
                         points.push(Point::new(
-                            corner.x + rx * (angle.cos() + 1. - 2. * x),
-                            corner.y + ry * (angle.sin() + 1. - 2. * y),
+                            corner.x + r * (angle.cos() + 1. - 2. * x),
+                            corner.y + r * (angle.sin() + 1. - 2. * y),
                         ));
                     }
                 }

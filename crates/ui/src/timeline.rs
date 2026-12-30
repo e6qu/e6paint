@@ -146,6 +146,17 @@ impl Studio {
                 if ui.selectable_label(self.code, "Code").clicked() {
                     self.code = true
                 }
+                if glyph(
+                    ui,
+                    Icon::Code,
+                    "View full scene and presentation source",
+                    false,
+                    28.,
+                )
+                .clicked()
+                {
+                    *cmd = HudCommand::ViewSource(Some(id));
+                }
                 if super::tutorial::button(ui) {
                     *cmd = HudCommand::Tutorial;
                 }

@@ -183,14 +183,68 @@ fn save(db: &Connection, id: Key, revision: i64, bytes: &[u8]) -> Result<(), Fai
     Ok(())
 }
 
-pub(super) fn router(origin: Option<&str>) -> Result<Router, String> {
+pub(super) enum Reporter {
+    Local(Arc<e6_relay::RelayState>),
+    Split(reqwest::Client, url::Url),
+}
+
+impl Reporter {
+    async fn publish(&self, guests: &Guests) -> Result<(), String> {
+        let rows = guests
+            .db(|db, _| {
+                let mut query =
+                    db.prepare("SELECT id,touched,revision FROM guests ORDER BY touched DESC")?;
+                let rows = query.query_map([], |r| {
+                    let key: Key = r.get(0)?;
+                    Ok(e6_relay::GuestActivity {
+                        label: u32::from_be_bytes([key[0], key[1], key[2], key[3]]),
+                        touched: r.get(1)?,
+                        revision: r.get(2)?,
+                    })
+                })?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .map_err(|e| e.message().to_owned())?;
+        match self {
+            Self::Local(state) => state.report_guests(rows),
+            Self::Split(client, url) => {
+                let status = client
+                    .put(url.clone())
+                    .json(&rows)
+                    .send()
+                    .await
+                    .map_err(|e| e.without_url().to_string())?
+                    .status();
+                if status != StatusCode::NO_CONTENT {
+                    return Err(format!("Relay returned {status}"));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+pub(super) fn router(origin: Option<&str>, reporter: Reporter) -> Result<Router, String> {
     let Some(path) = std::env::var_os("E6PAINT_GUEST_DB") else {
         return Ok(Router::new());
     };
     if path.is_empty() {
         return Err("E6PAINT_GUEST_DB needs a persistent file".into());
     }
-    Ok(routes(Guests::new(path.into())?, origin.map(String::from)))
+    let guests = Guests::new(path.into())?;
+    if origin.is_some() {
+        let source = guests.clone();
+        tokio::spawn(async move {
+            loop {
+                if let Err(message) = reporter.publish(&source).await {
+                    log::error!("Guest activity reporting failed: {message}");
+                }
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+    }
+    Ok(routes(guests, origin.map(String::from)))
 }
 fn routes(guests: Guests, origin: Option<String>) -> Router {
     let capacity = Arc::new(tokio::sync::Semaphore::new(10));

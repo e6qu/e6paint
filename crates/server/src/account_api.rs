@@ -457,6 +457,15 @@ pub(super) fn relay_router(public_origin: &str, relay: &str) -> Result<Router, S
         .timeout(Duration::from_secs(12))
         .build()
         .map_err(|error| error.without_url().to_string())?;
+    let guests = crate::guest::router(
+        Some(public_origin),
+        crate::guest::Reporter::Split(
+            http.clone(),
+            relay
+                .join("/internal/guest-activity")
+                .map_err(|e| e.to_string())?,
+        ),
+    )?;
     Ok(routes(Api {
         auth,
         tools: Arc::new(e6_app::server::mcp_catalog()?),
@@ -466,6 +475,7 @@ pub(super) fn relay_router(public_origin: &str, relay: &str) -> Result<Router, S
             public_origin: public_origin.into(),
         },
     })
+    .merge(guests)
     .route("/healthz", get(|| async { "ok" })))
 }
 

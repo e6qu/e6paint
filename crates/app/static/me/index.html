@@ -37,6 +37,17 @@
                     <p id="account-revision"></p>
                     <button type="button" id="account-download" disabled>Download saved board</button>
                 </section>
+                <details id="admin-view" hidden>
+                    <summary>Administration</summary>
+                    <p>Accounts and boards are active for 15 minutes after use. A shared room is active while someone is connected.</p>
+                    <div class="admin-tools">
+                        <input type="search" id="admin-query" aria-label="Find a user or workspace" placeholder="Find a user or workspace">
+                        <label><input id="admin-active" type="checkbox"> Active only</label>
+                        <button id="admin-refresh" type="button" aria-label="Refresh activity" title="Refresh activity">↻</button>
+                    </div>
+                    <p id="admin-status" role="status"></p>
+                    <div id="admin-results"></div>
+                </details>
                 <form method="post" action="/auth/logout">
                     <button type="submit" data-shauth-sign-out>Sign out</button>
                 </form>

@@ -103,3 +103,15 @@ aside#account {
 #profile #account-download { padding: 11px 18px; border-radius: 9px; color: var(--paper); background: var(--accent); font-weight: 600; }
 #profile #account-download:enabled:hover { filter: brightness(1.12); }
 #profile #account-status { padding: 10px 0 0; }
+#profile main:has(#admin-view[open]) { max-width: 860px; }
+#admin-view { border-bottom: 1px solid var(--edge); padding: 8px 0 20px; margin-bottom: 12px; }
+#admin-view summary { cursor: pointer; font-size: 18px; font-weight: 650; }
+#admin-view p, .admin-row small { color: var(--detail); }
+.admin-tools, .admin-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#admin-query { flex: 1; min-width: 150px; border: 1px solid var(--edge); background: var(--paper); color: inherit; border-radius: 8px; padding: 9px; font: inherit; }
+#profile #admin-refresh { color: var(--accent); background: var(--hover); border-radius: 8px; width: 40px; font-size: 21px; padding: 4px; }
+#admin-results h3 { margin: 24px 0 6px; font-size: 16px; }
+.admin-row { padding: 10px 0; border-top: 1px solid var(--edge); gap: 4px; }
+.admin-row span { margin-left: auto; font-size: 13px; color: var(--detail); }
+.admin-row .active { color: light-dark(#08704b, #70e7ba); font-weight: 600; }
+.admin-row small { width: 100%; }

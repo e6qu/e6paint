@@ -432,6 +432,7 @@ pub struct Chrome {
     pub scene_window: crate::floating::Floating,
     pub macros: crate::macros::Editor,
     pub workspace: crate::workspace::Workspace,
+    pub source_view: Option<crate::SourceView>,
     pub project: Option<crate::projects::Editor>,
     pub projecting: bool,
     pub system_reduced_motion: bool,
@@ -2893,6 +2894,17 @@ pub fn edit_slide_control(ctx: &Context, animated: bool, code_editable: bool) ->
         vec2(-12., offset),
         |ui| {
             ui.horizontal(|ui| {
+                if glyph(
+                    ui,
+                    Icon::Code,
+                    "View full presentation source by slide",
+                    false,
+                    30.,
+                )
+                .clicked()
+                {
+                    command = HudCommand::ViewSource(None);
+                }
                 if ui
                     .add_enabled(
                         code_editable,

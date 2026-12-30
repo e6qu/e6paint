@@ -689,7 +689,8 @@ fn whole_board_navigation_keeps_deck_scripts_and_camera_moves_on_the_same_path()
 fn catalog_inserts_editable_objects_as_one_undo_unit() -> TestResult<()> {
     let list = run(&mut BoardApi::empty(), json!({"op":"templates"}))?;
     let templates = list["templates"].as_array().ok_or("missing catalog")?;
-    assert_eq!(templates.len(), 22);
+    assert_eq!(templates.len(), 23);
+    assert!(templates.iter().any(|t| t["template"] == "Mandelbrot"));
     assert_eq!(
         list["schemes"].as_array().ok_or("missing schemes")?.len(),
         4
@@ -3493,5 +3494,46 @@ fn emoji_ink_fits_selection_and_survives_merge_and_snapshot() -> TestResult<()> 
     let svg = run(&mut api, json!({"op":"export","format":"svg"}))?;
     let text = svg["svg"].as_str().ok_or("missing svg")?;
     assert!(text.contains("evenodd") && !text.contains("<image"));
+    Ok(())
+}
+
+#[test]
+fn full_source_keeps_slide_order_and_excludes_other_presentations() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = run(
+        &mut api,
+        json!({"op":"insert_template","template":"LinkedAnimation"}),
+    )?;
+    let b = run(
+        &mut api,
+        json!({"op":"insert_template","template":"Mandelbrot","present":true}),
+    )?;
+    let route = run(&mut api, json!({"op":"get_source"}))?;
+    let listing = route["slides"].as_array().ok_or("Missing fractal slide")?;
+    assert_eq!(listing.len(), 1);
+    assert!(
+        listing[0]["source"]
+            .as_str()
+            .ok_or("No shader")?
+            .contains("mandelbrot(")
+    );
+    let deck = run(&mut api, json!({"op":"get_source","id":a["frames"][1]}))?;
+    let slides = deck["slides"].as_array().ok_or("Missing slides")?;
+    assert_eq!(slides.len(), 3);
+    for (i, s) in slides.iter().enumerate() {
+        let saved = run(&mut api, json!({"op":"get_script","id":a["frames"][i]}))?;
+        let source = s["source"].as_str().ok_or("No source")?;
+        assert!(source.contains(saved["script"].as_str().ok_or("No script")?));
+        assert!(source.contains("\"kind\": \"rect\""));
+        assert!(!source.contains("mandelbrot("));
+    }
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"ViewSource":b["frames"][0]}}),
+    )?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["authoring"]["source_sections"],
+        1
+    );
     Ok(())
 }

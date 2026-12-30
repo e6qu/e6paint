@@ -26,6 +26,7 @@ pub struct PlaybackCodeView<'a> {
 #[derive(Default)]
 pub struct PlaybackCodeAction {
     pub close: bool,
+    pub full: bool,
     pub run: bool,
     pub edit_on_board: bool,
     pub seek: Option<u32>,
@@ -56,6 +57,14 @@ impl PlaybackCode {
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         action.close = ui.button("Done").clicked();
+                        action.full = crate::chrome::glyph(
+                            ui,
+                            crate::icons::Icon::Code,
+                            "View full presentation source by slide",
+                            false,
+                            28.,
+                        )
+                        .clicked();
                     });
                 });
                 ui.label(if view.clip.has_shaders() {

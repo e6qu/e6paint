@@ -43,6 +43,7 @@ impl BoardApi {
         let (copy_saving, copy_save_error) = (false, None::<&str>);
 
         json!({
+            "source_sections": self.chrome.source_view.as_ref().map(|view|view.slides.len()),
             "temporary_demo": temporary,
             "local_copy": copy,
             "copy_saving": copy_saving,

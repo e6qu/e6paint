@@ -83,7 +83,11 @@ async fn serve(db_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("Set both E6PAINT_MONITORING_ADDR and E6PAINT_MONITORING_TOKEN".into()),
     };
     eprintln!("e6paint relay listening on {addr} (checkpointing every {compact_every} batches)");
-    let router = e6_relay::router(state);
+    let router = if addr.ip().is_loopback() && std::env::var_os("E6PAINT_PUBLIC_ORIGIN").is_some() {
+        e6_relay::router(state.clone()).merge(e6_relay::activity_receiver(state))
+    } else {
+        e6_relay::router(state)
+    };
     let (stopping, stopped) = watch::channel(false);
     let services = async {
         let relay = axum::serve(listener, router)

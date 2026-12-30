@@ -585,6 +585,66 @@ impl Layout {
                 p.fills[2],
             );
         }
-        self.elements[0].script="frame 1\nloop dive\n\ncamera\nat 0 1 0 0 0\nat 3200 2.2 -24 0.045 -0.05 linear\nat 6600 5 0 0 0 linear\n".into();
+        // The camera interpolates log scale. Keep that speed constant through
+        // the wrap and ease the sideways motion and turn to rest at both ends.
+        let mut script = String::from("frame 1\nloop dive\n\ncamera\nat 0 1 0 0 0\n");
+        for i in 1..40 {
+            let t = i as f32 / 40.;
+            let wave = (std::f32::consts::PI * t).sin().powi(2);
+            script.push_str(&format!(
+                "at {} {:.6} {:.5} {:.6} {:.6} linear\n",
+                i * 165,
+                5_f32.powf(t),
+                -24. * wave,
+                0.045 * wave,
+                -0.05 * wave
+            ));
+        }
+        script.push_str("at 6600 5 0 0 0 linear\n");
+        self.elements[0].script = script;
+    }
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::*;
+
+    #[test]
+    fn tunnel_speed_and_projection_match_across_the_wrap() -> Result<(), String> {
+        let layout = Preset::InfiniteZoom.build(Scheme::Iris);
+        let stage = &layout.elements[0];
+        let clip = crate::animation::compile(&stage.script)?;
+        let end = clip.duration();
+        let portal = clip.portal(stage.bounds).ok_or("Missing zoom inset")?;
+        assert_eq!(portal.center(), stage.bounds.center());
+        assert_eq!(
+            portal.size().width * clip.camera(end).scale,
+            stage.bounds.size().width
+        );
+        for t in (0..end).step_by(33) {
+            let scale = clip.camera(t).scale;
+            let after = clip.camera(t + 33).scale;
+            assert!((after / scale - 5_f32.powf(33. / end as f32)).abs() < 0.00001);
+        }
+        for t in [16, end - 16] {
+            let k = clip.camera(t);
+            assert!(k.turn.abs() < 0.02 && k.offset.x.hypot(k.offset.y) < 0.0001);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gallery_fractal_is_a_playable_editable_story() -> Result<(), String> {
+        let preset = Preset::ALL
+            .into_iter()
+            .find(|t| t.slug() == "mandelbrot")
+            .ok_or("Missing Mandelbrot")?;
+        assert!(preset.matches("fractal zoom"));
+        let layout = preset.build(Scheme::Iris);
+        let stage = &layout.elements[0];
+        assert!(story_key(stage).is_some());
+        let clip = crate::animation::compile(&stage.script)?;
+        assert!(clip.has_shaders());
+        clip.check(Some(stage.id), &layout.elements)
     }
 }

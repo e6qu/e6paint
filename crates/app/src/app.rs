@@ -51,6 +51,7 @@ mod multiplayer;
 mod preferences;
 mod projection;
 mod projects;
+mod source;
 mod story;
 mod tabs;
 mod templates;
@@ -870,6 +871,7 @@ impl BoardApi {
         self.code_gesture = Default::default();
         self.chrome.macros.console = Default::default();
         self.chrome.workspace = Default::default();
+        self.chrome.source_view = None;
         self.chrome.reset_tabs();
         self.places = Default::default();
         self.chrome.macros.animation.clear();
@@ -1473,6 +1475,16 @@ impl BoardApi {
                 }
             }
             HudCommand::Ai => self.chrome.open_ai(),
+            HudCommand::ViewSource(id) => match self.source_view(id, true) {
+                Ok(source) => {
+                    if let Some(a) = &mut self.animation {
+                        a.pause();
+                    }
+                    self.auto_play = None;
+                    self.chrome.source_view = Some(source);
+                }
+                Err(message) => self.fail(message),
+            },
             HudCommand::ShowSlideCode => {
                 if let Some(a) = &mut self.animation
                     && let Some(source) = &a.source
@@ -5521,6 +5533,13 @@ impl BoardApi {
         }
         #[cfg(target_arch = "wasm32")]
         self.follow_address(viewport.size());
+        if let Some(view) = &mut self.chrome.source_view {
+            if view.show(ui.ctx()) {
+                self.chrome.source_view = None;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         if let Some(course) = self.tutorial.as_mut().filter(|t| t.open) {
             if let Some(action) = course.show(ui, renderer)
                 && let Err(message) = self.apply_lesson(action)

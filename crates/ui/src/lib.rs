@@ -45,6 +45,8 @@ mod icons;
 mod motion;
 mod nature;
 mod playback_code;
+mod source;
+pub use source::SourceView;
 mod scenes;
 mod tabs;
 pub use tabs::{Change as TabChange, MotionDraft, Tabs};
@@ -250,6 +252,7 @@ pub enum HudCommand {
     Tutorial,
     Ai,
     ShowSlideCode,
+    ViewSource(Option<ElementId>),
     EditSlide,
     EditSlideCode,
     KeepDemoCopy,

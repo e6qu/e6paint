@@ -356,6 +356,17 @@ impl Chrome {
                                 if glyph(ui, Icon::Fit, "Fit presentation", false, 28.).clicked() {
                                     self.deck_action = Some(Action::Fit { slide });
                                 }
+                                if glyph(
+                                    ui,
+                                    Icon::Code,
+                                    "View full presentation source by slide",
+                                    false,
+                                    28.,
+                                )
+                                .clicked()
+                                {
+                                    *cmd = HudCommand::ViewSource(Some(slide));
+                                }
                                 if glyph(ui, Icon::Play, "Play from start", true, 28.).clicked()
                                     && let Some(f) = frames.iter().find(|e| !e.hidden)
                                 {

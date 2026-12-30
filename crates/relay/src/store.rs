@@ -43,6 +43,12 @@ pub fn open(path: &Path) -> Result<Connection, String> {
             batch BLOB NOT NULL
         );
         CREATE INDEX IF NOT EXISTS room_updates_by_room ON room_updates(room_id, sequence);
+        CREATE TABLE IF NOT EXISTS account_activity (
+            subject TEXT PRIMARY KEY NOT NULL,
+            username TEXT,
+            seen INTEGER NOT NULL,
+            board_seen INTEGER
+        );
         CREATE TABLE IF NOT EXISTS account_boards (
             subject TEXT PRIMARY KEY NOT NULL,
             snapshot BLOB NOT NULL,

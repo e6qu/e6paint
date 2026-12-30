@@ -424,6 +424,7 @@ pub(super) fn visible(cmd: &C) -> bool {
                         | H::EditSlide
                         | H::EditSlideCode
                         | H::ShowSlideCode
+                        | H::ViewSource(_)
                 }
         )
 }
@@ -445,6 +446,7 @@ pub(super) fn interactive(cmd: &C) -> bool {
         | C::Scenes {}
         | C::GetAppearance { .. }
         | C::GetScript { .. }
+        | C::GetSource { .. }
         | C::GetProject { .. }
         | C::WorkArea {}
         | C::PlantPresets {}

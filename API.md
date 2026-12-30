@@ -904,6 +904,7 @@ await send({op: "toolbar", command: {Animation: {time_ms: 900, playing: false}}}
 
 | Operation | Fields and behavior |
 | --- | --- |
+| `get_source` | Returns `slides` in presentation order. Each has a title and a complete source listing. Pass the `id` of a scene or one of its objects to scope to that presentation. Omit it for the current playback path or all visible frames on the canvas. |
 | `get_script` | Pass a numeric ID or `@name` in the `id` field. Returns the ID, reference, numeric `script`, `named_script` and simple `button` steps. |
 | `name_element` | `id`, `name`. Set a unique script name like `@sun`. The leading @ is optional here. Saved scripts keep their targets. |
 | `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks`, total `events`, ordered `cues` and expanded `source` and `named_source`. Keep the original text to retain expressions. |
@@ -1127,3 +1128,13 @@ curl --fail-with-body http://127.0.0.1:7456/mcp \
     }
   }'
 ```
+
+## Hosted administration
+
+The admin panel reads `GET /api/account/admin` through the same Shauth
+gateway as the account board. Send `E6Paint-Account-Subject` matching the
+current session. The response includes `users`, `workspaces`, `observed_at`,
+`active_seconds` and `guests_reported`. Each row includes an `active` flag
+and a Unix timestamp `last_seen` when known. A room's timestamp is its
+stored update time. Live connections determine its active flag.
+[Deployment and access rules](deploy/README.md#site-administration)

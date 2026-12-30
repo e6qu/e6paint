@@ -882,3 +882,17 @@ Check compatibility across [API hosts](API.md#choose-a-host) and supported
   alone does not reliably sever an established loopback WebSocket.
 - Measure import and layout latency on representative boards before moving
   work to another worker. Record platform and input size with measurements.
+
+## Source inspection and site activity
+
+The source viewer groups authored elements by frame membership and presentation
+order before playback creates display copies. A read-only listing includes
+each timeline, camera steps, declarative object data and the shader programs
+of nested operands. The current draft remains in its editor. API reads return
+saved source.
+
+The relay authorizes site administration with the trusted gateway session.
+Account activity is stored by subject. The room registry supplies participant
+counts. Guest storage supplies a short-lived metadata report over the private
+relay connection. The admin view has no snapshot, invitation or guest-link
+access. The static editor operates without this service.

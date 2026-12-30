@@ -78,6 +78,22 @@ impl WebRenderer {
             );
             match e.kind {
                 ElementKind::Text => continue,
+                ElementKind::Ellipse
+                    if style.shear == 0.
+                        && e.diagram.form == e6_scene::Form::Ellipse
+                        && e.diagram.fill_style == e6_scene::FillStyle::Solid
+                        && e.stroke_width == 0.
+                        && e.contours().is_empty()
+                        && (b.size().width - b.size().height).abs() * camera.zoom < 0.01 =>
+                {
+                    // A plain disc is invariant under rotation. Let egui choose
+                    // detail by pixel radius instead of building every ring.
+                    painter.circle_filled(
+                        view.project(camera, b.center()),
+                        b.size().width * scale * 0.5,
+                        fill,
+                    );
+                }
                 ElementKind::Image => {
                     if let Some(asset) = &e.image {
                         let corners = [
