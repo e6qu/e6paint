@@ -317,7 +317,7 @@ impl Chrome {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 3.;
                                 egui::ComboBox::from_id_salt("deck chooser")
-                                    .width(w - 100.)
+                                    .width(w - if author { 131. } else { 100. })
                                     .truncate()
                                     .selected_text(&deck.name)
                                     .show_ui(ui, |ui| {
@@ -341,6 +341,17 @@ impl Chrome {
                                             }
                                         }
                                     });
+                                if glyph(
+                                    ui,
+                                    Icon::Code,
+                                    "View full presentation source by slide",
+                                    false,
+                                    28.,
+                                )
+                                .clicked()
+                                {
+                                    *cmd = HudCommand::ViewSource(Some(slide));
+                                }
                                 if author
                                     && glyph(
                                         ui,
@@ -355,17 +366,6 @@ impl Chrome {
                                 }
                                 if glyph(ui, Icon::Fit, "Fit presentation", false, 28.).clicked() {
                                     self.deck_action = Some(Action::Fit { slide });
-                                }
-                                if glyph(
-                                    ui,
-                                    Icon::Code,
-                                    "View full presentation source by slide",
-                                    false,
-                                    28.,
-                                )
-                                .clicked()
-                                {
-                                    *cmd = HudCommand::ViewSource(Some(slide));
                                 }
                                 if glyph(ui, Icon::Play, "Play from start", true, 28.).clicked()
                                     && let Some(f) = frames.iter().find(|e| !e.hidden)

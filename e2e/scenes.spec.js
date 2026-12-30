@@ -183,6 +183,11 @@ test("build a spatial deck from scratch, rename, drag, loop and rehearse", async
   const [deck] = await list();
   expect(deck.slides).toHaveLength(3);
   const original = (await read(page)).elements;
+  await click(page, 1221, 169);
+  await expect.poll(async () => (await read(page)).authoring.source_sections).toBe(3);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).authoring.source_sections).toBeNull();
+  await waitForFrame(page);
   await click(page, 1254, 169);
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("My journey");
