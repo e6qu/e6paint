@@ -40,14 +40,26 @@ impl SlideScope {
 }
 
 impl BoardApi {
+    /// An active presentation with no deck is the whole-board path. A slide
+    /// on that path may itself belong to a deck or start an animation.
+    pub(super) fn playback_deck(&self, frame: &Element) -> Option<String> {
+        if self.present.is_some() && self.deck.is_none() {
+            None
+        } else {
+            story_key(frame)
+        }
+    }
+
     pub(super) fn begin_path(&mut self, index: usize) {
+        if self.present.is_some() {
+            self.present_at(index, self.last_viewport);
+            return;
+        }
         let frames = self.presentation_frames();
         let Some(start) = frames.get(index) else {
             return;
         };
-        if self.deck.is_none() {
-            self.deck = story_key(start);
-        }
+        self.deck = story_key(start);
         let Some(index) = self
             .presentation_frames()
             .iter()
@@ -403,7 +415,7 @@ impl BoardApi {
             let start = self.scripted_view(&frames);
             self.animation = None;
             let frame = self.element(step.target)?;
-            let key = story_key(&frame);
+            let key = self.playback_deck(&frame);
             let index = self
                 .frames_in_deck(key.as_deref())
                 .iter()

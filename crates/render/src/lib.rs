@@ -129,64 +129,57 @@ pub const fn paper(dark: bool) -> [u8; 3] {
     }
 }
 
-/// Adapt neutral ink on a display copy only. A light note still needs dark text.
+/// Adapt only default ink on bare dark paper. Frame backgrounds, compound
+/// operands and translucent paint belong to the artwork in both themes.
 pub fn dark_palette(elements: &mut [Element]) {
+    use e6_scene::paint::{DEFAULT_INK, DEFAULT_PEN};
+
     const LIGHT: u32 = 0xFFE9_EBF7;
-    let neutral = |color: u32| {
-        let [a, r, g, b] = color.to_be_bytes();
-        a > 0 && r.max(g).max(b) < 120 && r.max(g).max(b) - r.min(g).min(b) < 40
-    };
+    // Frame tags can be absent on imported artwork or a newly added backdrop.
+    let backgrounds: Vec<_> = elements
+        .iter()
+        .filter(|e| {
+            e.kind == ElementKind::Frame && !e.hidden && (e.color >> 24 != 0 || e.has_shape_fill())
+        })
+        .map(|e| (e.id, e.bounds, e.rotation))
+        .collect();
     for e in elements {
-        if e.story_frame()
+        if e.has_shape_fill()
+            || e.story_frame()
             || e.provenance
                 .as_deref()
                 .is_some_and(|p| p == "template" || p.starts_with("template:"))
         {
             continue;
         }
-        if e.kind == ElementKind::Frame && e.color == 0xFFFF_FFFF {
-            e.color = 0xFF28_2B3C;
+        let (bare_outline, bare_label) = match e.kind {
+            ElementKind::Connector | ElementKind::Stroke => (true, false),
+            ElementKind::Text => (false, e.color == DEFAULT_INK),
+            // Frame titles sit above the frame, on the surrounding surface.
+            ElementKind::Frame => (false, true),
+            _ => (e.color >> 24 == 0, e.color >> 24 == 0),
+        };
+        let outline = bare_outline && matches!(e.stroke_color, DEFAULT_INK | DEFAULT_PEN);
+        let label = bare_label && e.diagram.label_color.is_none() && !e.text.is_empty();
+        if !outline && !label {
+            continue;
         }
-        if neutral(e.stroke_color) {
+        let center = e.bounds.center();
+        if backgrounds.iter().any(|(id, bounds, rotation)| {
+            *id != e.id
+                && bounds.contains(e6_scene::geom::unrotate_about(
+                    center,
+                    bounds.center(),
+                    *rotation,
+                ))
+        }) {
+            continue;
+        }
+        if outline {
             e.stroke_color = LIGHT;
         }
-        if let Some(appearance) = &mut e.appearance
-            && has_operand_ink(appearance, &neutral)
-        {
-            recolor_operand_ink(std::sync::Arc::make_mut(appearance), &neutral, LIGHT);
-        }
-        if !e.is_line()
-            && (matches!(e.kind, ElementKind::Frame | ElementKind::Text) || e.color >> 24 < 128)
-            && neutral(e.label_ink())
-        {
+        if label {
             e.diagram.label_color = Some(LIGHT);
-        }
-    }
-}
-
-fn has_operand_ink(
-    appearance: &e6_scene::appearance::Appearance,
-    matches: &impl Fn(u32) -> bool,
-) -> bool {
-    appearance.compound.as_ref().is_some_and(|compound| {
-        compound.operands.iter().any(|operand| {
-            operand.outline.width > 0. && matches(operand.outline.color)
-                || has_operand_ink(&operand.appearance, matches)
-        })
-    })
-}
-
-fn recolor_operand_ink(
-    appearance: &mut e6_scene::appearance::Appearance,
-    matches: &impl Fn(u32) -> bool,
-    ink: u32,
-) {
-    if let Some(compound) = &mut appearance.compound {
-        for operand in &mut compound.operands {
-            if matches(operand.outline.color) {
-                operand.outline.color = ink;
-            }
-            recolor_operand_ink(&mut operand.appearance, matches, ink);
         }
     }
 }
@@ -1268,6 +1261,38 @@ mod svg_tests {
             Aabb::from_min_size(Point::new(10.0, 10.0), Size::new(50.0, 40.0)),
             0xFF22_4488,
         )
+    }
+
+    #[test]
+    fn dark_paper_preserves_artwork_and_only_adapts_default_ink() {
+        use e6_scene::paint::{DEFAULT_INK, DEFAULT_PEN};
+        let mut frame = element(1, ElementKind::Frame);
+        frame.color = 0xFFFF_FFFF;
+        let arrow = element(2, ElementKind::Connector)
+            .outlined(DEFAULT_PEN, 3.)
+            .with_points(vec![frame.bounds.min, frame.bounds.max]);
+        let mut label = element(3, ElementKind::Text).with_text("Plan".into(), 18.);
+        label.color = DEFAULT_INK;
+        let mut slide = [frame, arrow.clone(), label.clone()];
+        let original = slide.clone();
+        dark_palette(&mut slide);
+        assert_eq!(slide, original);
+
+        let mut paper = [arrow, label];
+        dark_palette(&mut paper);
+        assert_eq!(paper[0].stroke_color, 0xFFE9_EBF7);
+        assert_eq!(paper[1].label_ink(), 0xFFE9_EBF7);
+
+        let mut shape = element(4, ElementKind::Ellipse).outlined(DEFAULT_PEN, 3.);
+        shape.color = 0xFFFF_D700;
+        let mut translucent = element(5, ElementKind::Rect).outlined(0x401B_1E36, 3.);
+        translucent.color = 0;
+        translucent.diagram.label_color = Some(0x801B_1E36);
+        let line = element(6, ElementKind::Stroke).outlined(0xFF1B_1E36, 5.);
+        let mut artwork = [shape, translucent.with_text("Build".into(), 16.), line];
+        let original = artwork.clone();
+        dark_palette(&mut artwork);
+        assert_eq!(artwork, original);
     }
 
     #[test]

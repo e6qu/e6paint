@@ -399,7 +399,7 @@ impl Default for PenSettings {
     fn default() -> Self {
         Self {
             width: PEN_WIDTHS[2].1,
-            color: 0xFF1A_1A2E,
+            color: e6_scene::paint::DEFAULT_PEN,
         }
     }
 }
@@ -422,7 +422,7 @@ const STICKY_COLORS: [u32; 6] = [
     0xFFD9_CCFF, // lavender
 ];
 const PEN_COLORS: [u32; 6] = [
-    0xFF1A_1A2E, // ink (dark)
+    e6_scene::paint::DEFAULT_PEN,
     0xFFD6_4E2C, // orange-red
     0xFF2E_7D4E, // green
     0xFF2E_5E8E, // blue
