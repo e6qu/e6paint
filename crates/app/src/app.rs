@@ -1844,7 +1844,7 @@ impl BoardApi {
                     if members.clone().any(|e| e.hidden || e.locked) {
                         return self.fail("Unlock and show all shapes before changing pivots");
                     }
-                    for e in members.filter(|e| e.group.is_none() && e.points.is_empty()) {
+                    for e in members.filter(|e| e.group.is_none() && e.supports_local_pivot()) {
                         if let Err(message) = self.set_pivot(e.id, pivot) {
                             return self.fail(message);
                         }
@@ -3536,7 +3536,7 @@ impl BoardApi {
 
     fn set_pivot(&mut self, id: ElementId, pivot: Option<Point>) -> Result<(), String> {
         let e = self.editable(id)?;
-        if !e.points.is_empty() || e.group.is_some() {
+        if !e.supports_local_pivot() || e.group.is_some() {
             return Err("Select an ungrouped shape to set its rotation center".into());
         }
         let mut diagram = e.diagram;
@@ -4944,7 +4944,7 @@ impl BoardApi {
             .iter()
             .filter(|element| !element.hidden && self.selection.contains(element.id));
         let rotating = self.gesture.rotation_owner(&self.selection).is_some();
-        let frame = resize::ResizeFrame::from_members(selected.clone());
+        let frame = resize::ResizeFrame::for_selection(selected.clone(), rotating);
         let accent = e6_ui::ACCENT;
         let selection_stroke = egui::Stroke::new(1.5, accent);
         let handles = if self.selection.len() == 1
@@ -5169,7 +5169,10 @@ impl BoardApi {
                             paint_handle(handle, true);
                         }
                     }
-                } else if element.is_line() && element.rotation == 0. && element.visible_on_canvas()
+                } else if !rotating
+                    && element.is_line()
+                    && element.rotation == 0.
+                    && element.visible_on_canvas()
                 {
                     for &p in &element.points {
                         paint_handle(p, false);
@@ -5271,7 +5274,7 @@ impl BoardApi {
             {
                 let hint = if elements
                     .iter()
-                    .any(|e| e.id == id && e.group.is_none() && !e.points.is_empty())
+                    .any(|e| e.id == id && e.group.is_none() && !e.supports_local_pivot())
                 {
                     "Path center"
                 } else {

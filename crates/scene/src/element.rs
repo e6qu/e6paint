@@ -320,6 +320,35 @@ impl Element {
         }
     }
 
+    /// Free pen samples follow the local frame. Connected endpoints instead
+    /// belong to their anchors in world space.
+    pub fn is_free_stroke(&self) -> bool {
+        self.kind == ElementKind::Stroke
+            && self.points.len() >= 2
+            && self.diagram.anchors.iter().all(Option::is_none)
+    }
+
+    pub fn supports_local_pivot(&self) -> bool {
+        self.points.is_empty() || self.is_free_stroke()
+    }
+
+    /// A straight stroke still needs a finite axis for pivot fractions and
+    /// handles. Keep this padding out of the stored samples and their bounds.
+    pub fn rotation_bounds(&self) -> Aabb {
+        let mut b = self.bounds;
+        if self.is_free_stroke() {
+            if b.min.x == b.max.x {
+                b.min.x -= 4.;
+                b.max.x += 4.;
+            }
+            if b.min.y == b.max.y {
+                b.min.y -= 4.;
+                b.max.y += 4.;
+            }
+        }
+        b
+    }
+
     /// The stored bounds still describe center-based rendering. Orbit their
     /// center around this point to rotate without changing the renderer.
     pub fn rotation_center(&self) -> Point {
@@ -327,10 +356,10 @@ impl Element {
         let Some(p) = self.diagram.pivot else {
             return c;
         };
-        if !self.points.is_empty() {
+        if !self.supports_local_pivot() {
             return c;
         }
-        let size = self.bounds.size();
+        let size = self.rotation_bounds().size();
         let p = Point::new(
             if self.diagram.flip_x { 1. - p.x } else { p.x },
             if self.diagram.flip_y { 1. - p.y } else { p.y },

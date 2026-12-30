@@ -326,7 +326,10 @@ Insert a vector emoji with
 Its fitted contours are saved directly, so other viewers need no emoji font.
 
 For pointer gestures, click an already selected ungrouped shape to switch
-between resize and rotation handles. The `read.rotation_owner` field identifies
+between resize and rotation handles. For a pen drawing, use Select (V),
+click the ink once to select it and again to reveal the dial, handles and
+movable pivot. Click the ink again to leave rotation mode. On Bézier
+curves, click the path away from its control points. The `read.rotation_owner` field identifies
 the shape in rotation mode. Drag a handle with `shift:true` to snap in 15°
 steps. Element rotations and toolbar `Rotate` deltas are in radians.
 
@@ -349,8 +352,10 @@ command `{"Tool":"Select"}` returns to resize handles.
 Grouped members use their group's center. In multi-object rotation mode
 `Pivot` applies local fractions to each eligible shape and each group's
 world bounds. Drag a specific crosshair to move only that pivot. Shape
-pivots persist. Group pivots last until rotation mode ends. Absolute paths
-use their geometric center.
+pivots persist, including on freehand, smoothed and Bézier strokes. For
+straight strokes a zero-width or zero-height axis uses an eight-unit span
+centered on the path for pivot coordinates. Group pivots last until rotation
+mode ends. Connected endpoints remain attached to their anchors.
 
 Send `{"op":"toolbar","command":{"Align":"Left"}}` with at least two
 independent objects selected. Horizontal modes are `Left`, `CenterH`, `Right`.

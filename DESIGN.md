@@ -451,6 +451,11 @@ reflect in local coordinates before rotation. One rotation delta applies indepen
 object's saved local pivot or each group's world pivot. The gesture caches
 group pivots for the duration of rotation mode. Flips still use the selection
 frame. Both operations preflight one batch and resolve links once.
+Free pen strokes store the angle and reflection alongside their samples.
+An off-center turn translates the local bounds and samples together. Rendering
+applies the turn once and picking inverts it. Anchored endpoints retain their
+world-space connection rules. A collapsed pen axis gets a finite span for
+rotation handles and pivot fractions only.
 Each vector operand retains its fill style and outline on surviving regions. The
 compound may apply another stack to the combined paint and place its outline
 along the resulting boundary. Moving an operand past the sampling domain

@@ -2133,6 +2133,71 @@ fn second_click_rotates_and_third_click_restores_scaling() -> TestResult<()> {
 }
 
 #[test]
+fn pen_rotation_keeps_the_pivot_and_samples_through_drag_dial_and_undo() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let toolbar = |command: Value| json!({"op":"toolbar","command":command});
+    run(&mut api, toolbar(json!({"Tool":"Pen"})))?;
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[
+            {"Press":{"at":{"x":100,"y":100}}},
+            {"Move":{"at":{"x":200,"y":200}}},
+            {"Release":{"at":{"x":300,"y":100}}}
+        ]}),
+    )?;
+    run(&mut api, toolbar(json!({"Tool":"Select"})))?;
+    run(&mut api, json!({"op":"select","ids":[]}))?;
+    let click = json!({"op":"pointer","events":[{"Release":{"at":{"x":150,"y":150}}}]});
+    let id = run(&mut api, click.clone())?["selection"][0].clone();
+    assert!(!id.is_null());
+    run(&mut api, click)?;
+    let read = json!({"op":"read"});
+    assert_eq!(run(&mut api, read.clone())?["rotation_owner"], id);
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[
+            {"Press":{"at":{"x":200,"y":150}}},{"Release":{"at":{"x":100,"y":100}}}
+        ]}),
+    )?;
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[
+            {"Press":{"at":{"x":300,"y":100}}},{"Release":{"at":{"x":100,"y":300}}}
+        ]}),
+    )?;
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let check = |e: &e6_scene::Element, angle: f32, end: Point| {
+        let close =
+            |a: Point, b: Point| assert!((a.x - b.x).hypot(a.y - b.y) < 0.001, "{a:?} vs {b:?}");
+        assert!((e.rotation - angle).abs() < 0.001);
+        assert_eq!(e.points.len(), 3);
+        close(e.rotation_center(), Point::new(100., 100.));
+        close(e.to_local(Point::new(100., 100.)), e.points[0]);
+        close(e.to_local(end), e.points[2]);
+    };
+    check(
+        &snapshot(&mut api)?.elements()[0],
+        quarter,
+        Point::new(100., 300.),
+    );
+    run(&mut api, toolbar(json!({"Rotate":quarter})))?;
+    check(
+        &snapshot(&mut api)?.elements()[0],
+        2. * quarter,
+        Point::new(-100., 100.),
+    );
+    run(&mut api, toolbar(json!("Undo")))?;
+    check(
+        &snapshot(&mut api)?.elements()[0],
+        quarter,
+        Point::new(100., 300.),
+    );
+    run(&mut api, toolbar(json!("RotationHandles")))?;
+    assert_eq!(run(&mut api, read)?["rotation_owner"], id);
+    Ok(())
+}
+
+#[test]
 fn work_area_addresses_shaders_inside_combined_shapes() -> TestResult<()> {
     let mut api = BoardApi::empty();
     let a = make(&mut api, "Rect", 100)?;
