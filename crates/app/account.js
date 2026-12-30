@@ -26,6 +26,70 @@
         return requested;
     };
 
+    let presence = true;
+    let adminData;
+    let adminRequest = 0;
+    const field = id => document.getElementById(id);
+    function clearAdmin() {
+        adminRequest++;
+        adminData = null;
+        field("admin-results").replaceChildren();
+        field("admin-status").textContent = "";
+    }
+    function displayAdmin() {
+        if (!adminData) return;
+        const results = field("admin-results");
+        results.replaceChildren();
+        const query = field("admin-query").value.trim().toLowerCase();
+        const active = field("admin-active").checked;
+        for (const [heading, rows] of [["Users", adminData.users], ["Workspaces", adminData.workspaces]]) {
+            const hits = rows.filter(row => (!active || row.active) &&
+                [row.name, row.kind, row.owner, row.subject].some(value => value?.toLowerCase().includes(query)));
+            const title = document.createElement("h3");
+            title.textContent = heading + " · " + rows.filter(row => row.active).length + " active / " + rows.length;
+            results.append(title);
+            if (!hits.length) results.append("No matching " + heading.toLowerCase() + ".");
+            for (const row of hits) {
+                const item = document.createElement("div");
+                item.className = "admin-row";
+                const name = document.createElement("strong");
+                name.textContent = row.name || row.subject;
+                const badge = document.createElement("span");
+                badge.textContent = row.active ? "Active" : "Inactive";
+                badge.className = row.active ? "active" : "";
+                const detail = document.createElement("small");
+                const when = row.last_seen ? new Date(row.last_seen * 1000).toLocaleString() : "No recorded activity";
+                detail.textContent = [row.kind, row.owner, row.name && row.subject,
+                    row.kind === "room" && row.connections + " connected",
+                    row.revision != null && "Revision " + row.revision, when].filter(Boolean).join(" · ");
+                item.append(name, badge, detail);
+                results.append(item);
+            }
+        }
+        field("admin-status").textContent = "Updated " + new Date(adminData.observed_at * 1000).toLocaleTimeString() +
+            (adminData.guests_reported ? "" : " · Guest activity unavailable");
+    }
+    async function refreshAdmin() {
+        if (!profile || !field("admin-view").open || user?.role !== "admin") return;
+        const current = ++adminRequest;
+        const subject = user.subject;
+        if (!adminData) field("admin-status").textContent = "Loading activity…";
+        try {
+            const response = await request("/api/account/admin", {
+                signal: sessionChecks.signal, headers: { [subjectHeader]: subject },
+            });
+            if (!response.ok) throw new Error("Cannot read administration data. Check your Shauth session.");
+            const data = await response.json();
+            if (current !== adminRequest || subject !== user?.subject || user.role !== "admin") return;
+            adminData = data;
+            displayAdmin();
+        } catch (error) {
+            if (current !== adminRequest) return;
+            clearAdmin();
+            field("admin-status").textContent = error.message;
+        }
+    }
+
     function render() {
         const panel = document.getElementById("account");
         if (!ready || !panel) return;
@@ -38,6 +102,14 @@
         menu.hidden = user === null;
         if (profile) {
             document.getElementById("account-loading").hidden = sessionKnown;
+            const admin = field("admin-view");
+            admin.hidden = user?.role !== "admin";
+            if (admin.hidden || admin.dataset.subject !== user.subject) {
+                clearAdmin();
+                admin.open = false;
+                field("admin-query").value = "";
+            }
+            admin.dataset.subject = user?.subject ?? "";
             identity.textContent = user?.username ?? "";
             document.getElementById("account-email").textContent = user?.email ?? "";
             document.getElementById("account-role").textContent = user?.role ? `Shauth · ${user.role}` : "Shauth";
@@ -107,7 +179,11 @@
             render();
         }
         try {
-            const response = await request(boardPath, { method: "HEAD", signal, headers: { [subjectHeader]: user.subject } });
+            const active = presence;
+            presence = false;
+            const response = await request(boardPath, { method: "HEAD", signal, headers: {
+                [subjectHeader]: user.subject, "E6Paint-Presence": active ? "active" : "idle",
+            } });
             if (generation !== check) return;
             if (!response.ok) throw new Error("Could not check your saved board.");
             const next = response.status === 204 ? 0 : responseRevision(response);
@@ -123,6 +199,7 @@
             message = error.message || "Account storage is temporarily unavailable.";
         }
         render();
+        await refreshAdmin();
     }
 
     function refresh() {
@@ -170,6 +247,19 @@
             return;
         }
         ready = true;
+        for (const event of ["pointerdown", "keydown", "wheel"]) {
+            document.addEventListener(event, () => { presence = true; }, { passive: true });
+        }
+        if (profile) {
+            field("admin-view").addEventListener("toggle", () => {
+                if (field("admin-view").open) refreshAdmin();
+                else clearAdmin();
+            });
+            field("admin-active").addEventListener("change", displayAdmin);
+            field("admin-query").addEventListener("input", displayAdmin);
+            field("admin-refresh").addEventListener("click", refresh);
+            window.addEventListener("pagehide", clearAdmin);
+        }
         const login = document.getElementById("account-login");
         function updateLogin() {
             const path = location.pathname === "/auth/signed-out" ? "/" : location.pathname;
@@ -242,6 +332,7 @@
         document.querySelector("#account-menu form").addEventListener("submit", () => {
             generation++;
             sessionChecks.abort();
+            if (profile) clearAdmin();
         });
         window.addEventListener("pageshow", event => {
             if (!event.persisted) return;

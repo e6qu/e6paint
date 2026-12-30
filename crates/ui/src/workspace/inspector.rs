@@ -269,6 +269,8 @@ impl Workspace {
                     let width = (ui.available_width()
                         - if self.page == Page::Actions {
                             133.
+                        } else if matches!(self.page, Page::Script(_)) {
+                            103.
                         } else {
                             72.
                         })
@@ -326,6 +328,18 @@ impl Workspace {
                                 .copy_text(self.visible().collect::<Vec<_>>().join("\n"));
                         }
                     } else if let Some((source, edit)) = self.source(view.elements) {
+                        if let Page::Script(id) = self.page
+                            && glyph(
+                                ui,
+                                Icon::Code,
+                                "View full scene and presentation source",
+                                false,
+                                28.,
+                            )
+                            .clicked()
+                        {
+                            *action = Some(WorkAction::Source(id));
+                        }
                         if glyph(ui, Icon::Duplicate, "Copy source", false, 28.).clicked() {
                             ui.ctx().copy_text(source.to_owned());
                         }

@@ -69,6 +69,13 @@ struct BoardElement {
 }
 
 impl BoardDoc {
+    /// The source viewer displays scripts separately as editable, multiline text.
+    pub fn element_source(e: &Element) -> Result<String, DocError> {
+        let mut item = BoardElement::from(e);
+        item.script.clear();
+        serde_json::to_string_pretty(&item).map_err(json_error)
+    }
+
     /// Export the editable document in paint order, including encoded images.
     pub fn json_dump(&self) -> Result<String, DocError> {
         let mut state = self

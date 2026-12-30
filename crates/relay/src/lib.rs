@@ -9,6 +9,8 @@
 
 mod access;
 mod account;
+mod admin;
+pub use admin::{GuestActivity, activity_receiver};
 
 pub use account::AccountSave;
 mod delivery;
@@ -47,6 +49,7 @@ pub struct RelayState {
     db_path: PathBuf,
     db: store::Database,
     rooms: Arc<RoomRegistry>,
+    guests: Mutex<admin::GuestReport>,
     room_work: room_work::RoomWork,
     compact_every: usize,
     public_origin: Option<axum::http::HeaderValue>,
@@ -65,6 +68,7 @@ impl RelayState {
             room_work,
             compact_every,
             public_origin: None,
+            guests: Mutex::new(None),
         })
     }
 

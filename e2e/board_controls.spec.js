@@ -947,3 +947,40 @@ test("guest links on static sites reopen only this browser's IndexedDB board", a
   expect(await title(page)).not.toBe("Pine wood");
   expect(calls).toEqual([]);
 });
+
+test("site administrators can filter active workspaces and lose the view on role change", async ({page}) => {
+  let role = "admin";
+  let calls = 0;
+  await page.route("**/deployment.js", route => route.fulfill({
+    contentType:"text/javascript", body:"window.e6paintDeployment = {account:true};",
+  }));
+  await page.route("**/auth/session", route => route.fulfill({ json:{subject:"ada", username:"Ada", role} }));
+  await page.route("**/api/account/board", route => route.fulfill({status:204}));
+  await page.route("**/api/account/admin", route => {
+    calls++;
+    expect(route.request().headers()["e6paint-account-subject"]).toBe("ada");
+    return route.fulfill({json:{
+      observed_at: 1700000100, guests_reported:true,
+      users:[{name:"Ada", subject:"ada", active:true},{name:"Lin", subject:"lin", active:false}],
+      workspaces:[{kind:"guest", name:"Guest 1024", active:false},
+        {kind:"room",name:"shared",owner:"<em>Owner</em>",connections:2,active:true}],
+    }});
+  });
+  await page.goto("/me");
+  await page.getByText("Administration", {exact:true}).click();
+  const results = page.locator("#admin-results");
+  await expect(results).toContainText("Guest 1024");
+  await expect(results).toContainText("<em>Owner</em>");
+  await page.getByLabel("Active only").check();
+  await expect(results).not.toContainText("Guest 1024");
+  await expect(results).not.toContainText("Lin");
+  await expect(results).toContainText("2 connected");
+  await page.getByRole("searchbox").fill("Ada");
+  await expect(results).not.toContainText("shared");
+  role = "developer";
+  const before = calls;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator("#admin-view")).toBeHidden();
+  await expect(results).toBeEmpty();
+  expect(calls).toBe(before);
+});

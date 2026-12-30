@@ -427,3 +427,26 @@ its UUID. The board endpoint supports GET, revision-checked PUT with
 board endpoint's `/mcp` child. The editor generates both links. Guest sessions
 release their active slot after 900 seconds without a request. HTTP 429 means
 the active or saved capacity has been reached. There is no automatic eviction.
+
+## Site administration
+
+On an account-enabled installation, open **My account → Administration**.
+The gateway must strip incoming identity headers and set
+`X-Forwarded-Subject`, `X-Forwarded-User` and `X-Forwarded-Role` from its
+own session. Only a single role of `admin` grants this view. Room invitations
+grant no site privileges. Keep the relay on its private loopback listener.
+
+- Users include saved-board owners and accounts seen by e6paint since
+  activity collection began. The list excludes accounts that have never
+  used e6paint and local-only boards.
+- Account and guest activity expires after 15 minutes. A user interaction
+  marks the next account check as active. Idle session polls do not extend
+  presence. Accessing a saved account board marks that workspace active.
+  Shared rooms report their current participant count.
+- The guest service reports anonymous labels, last activity and revisions
+  every 30 seconds. In split deployments it uses the private loopback
+  `PUT /internal/guest-activity` endpoint. Never forward that path from the
+  public proxy. The page reports guest activity unavailable after 90 seconds
+  without an update. Guest links and snapshots stay in the guest service.
+- Deploy matching web, relay and account API versions. Static Pages has
+  no site administration or server-side user directory.

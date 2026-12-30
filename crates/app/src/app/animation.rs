@@ -340,6 +340,10 @@ impl BoardApi {
                 elements,
             },
         );
+        if action.full {
+            self.perform_toolbar(HudCommand::ViewSource(None));
+            return;
+        }
         let outcome = if action.edit_on_board {
             let draft = code.draft.clone();
             match owner {

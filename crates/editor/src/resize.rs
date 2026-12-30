@@ -22,6 +22,13 @@ pub struct ResizeFrame {
 
 impl ResizeFrame {
     pub fn from_members<'a>(members: impl IntoIterator<Item = &'a Element>) -> Option<Self> {
+        Self::for_selection(members, false)
+    }
+
+    pub fn for_selection<'a>(
+        members: impl IntoIterator<Item = &'a Element>,
+        rotating: bool,
+    ) -> Option<Self> {
         let mut members = members.into_iter().filter(|element| !element.hidden);
         let first = members.next()?;
         let mut bounds = first.bounds;
@@ -35,7 +42,9 @@ impl ResizeFrame {
             multiple = true;
             has_unlocked |= !element.locked;
         }
-        if !multiple && first.is_line() {
+        if !multiple && rotating && first.is_free_stroke() {
+            bounds = first.rotation_bounds();
+        } else if !multiple && first.is_line() {
             return None;
         }
         let size = bounds.size();

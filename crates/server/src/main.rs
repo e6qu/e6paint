@@ -101,7 +101,10 @@ async fn serve(db: PathBuf, browser_board: bool) -> Result<(), Box<dyn std::erro
     let app = web
         .merge(api)
         .merge(account_api)
-        .merge(guest::router(origin.as_deref())?)
+        .merge(guest::router(
+            origin.as_deref(),
+            guest::Reporter::Local(relay.clone()),
+        )?)
         .merge(e6_relay::router(relay))
         .layer(middleware::from_fn(move |request, next| {
             site_request(request, next, port, public.clone())
@@ -130,11 +133,9 @@ async fn serve_account_api() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(error) => return Err(error.into()),
     };
-    let app = account_api::relay_router(&public_origin, &relay)?
-        .merge(guest::router(Some(&public_origin))?)
-        .layer(middleware::from_fn(move |request, next| {
-            site_request(request, next, address.port(), Some(public.clone()))
-        }));
+    let app = account_api::relay_router(&public_origin, &relay)?.layer(middleware::from_fn(
+        move |request, next| site_request(request, next, address.port(), Some(public.clone())),
+    ));
     let listener = tokio::net::TcpListener::bind(address).await?;
     eprintln!("{NAME} account API listening on {address}");
     run(listener, app, None).await

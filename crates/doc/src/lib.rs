@@ -373,17 +373,33 @@ pub enum GeometryEdit {
     },
 }
 
+fn translated_points(slot: &Element, dx: f32, dy: f32) -> Vec<Point> {
+    slot.points
+        .iter()
+        .map(|p| Point::new(p.x + dx, p.y + dy))
+        .collect()
+}
+
 impl GeometryEdit {
     fn geometry(self, slot: &Element) -> (Aabb, Vec<Point>, Option<ResizeOrigin>) {
         match self {
             Self::Transform { center, kind } => {
+                let c = slot.bounds.center();
+                let next = kind.map(c, center);
+                // The renderer applies the stroke's angle and reflection once.
+                // Its absolute samples only follow the motion of the local frame.
+                if slot.is_free_stroke() {
+                    return Self::Translate {
+                        dx: next.x - c.x,
+                        dy: next.y - c.y,
+                    }
+                    .geometry(slot);
+                }
                 let points = slot
                     .points
                     .iter()
                     .map(|&p| kind.map(p, center))
                     .collect::<Vec<_>>();
-                let c = slot.bounds.center();
-                let next = kind.map(c, center);
                 let bounds = Aabb::from_points(&points).unwrap_or_else(|| {
                     Aabb::from_min_size(
                         Point::new(
@@ -400,11 +416,7 @@ impl GeometryEdit {
                     Point::new(slot.bounds.min.x + dx, slot.bounds.min.y + dy),
                     slot.bounds.size(),
                 );
-                let points = slot
-                    .points
-                    .iter()
-                    .map(|p| Point::new(p.x + dx, p.y + dy))
-                    .collect();
+                let points = translated_points(slot, dx, dy);
                 (bounds, points, None)
             }
             Self::Resize { bounds, origin } => {
@@ -461,7 +473,7 @@ impl GeometryWrite {
                     "Unlock and show all shapes before transforming".into(),
                 ));
             }
-            if slot.points.is_empty() {
+            if slot.supports_local_pivot() {
                 rotation = Element::normalize_rotation(match kind {
                     SelectionTransform::Rotate(delta) => rotation + delta,
                     SelectionTransform::FlipHorizontal => {
@@ -1329,6 +1341,15 @@ impl BoardDoc {
             )?;
             if bounds != slot.bounds {
                 write_bounds(&map, bounds)?;
+                if slot.is_free_stroke() {
+                    let points = translated_points(
+                        slot,
+                        bounds.min.x - slot.bounds.min.x,
+                        bounds.min.y - slot.bounds.min.y,
+                    );
+                    map.insert("points", flat_points(&points))?;
+                    slot.points = points;
+                }
             }
             map.insert("rot", f64::from(rotation))?;
         }

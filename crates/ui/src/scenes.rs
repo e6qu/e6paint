@@ -79,8 +79,10 @@ fn row(
     let selected = view.selection.contains(item.id);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.;
-        let (r, hit) =
-            ui.allocate_exact_size(vec2(ui.available_width() - 66., 48.), Sense::click());
+        let (r, hit) = ui.allocate_exact_size(
+            vec2((ui.available_width() - 98.).max(32.), 48.),
+            Sense::click(),
+        );
         if selected || hit.hovered() {
             ui.painter()
                 .rect_filled(r, 6., ui.visuals().widgets.hovered.weak_bg_fill);
@@ -147,6 +149,17 @@ fn row(
                 .clicked()
         {
             *cmd = HudCommand::Focus(item.id);
+        }
+        if glyph(
+            ui,
+            Icon::Code,
+            "View full scene and presentation source",
+            false,
+            30.,
+        )
+        .clicked()
+        {
+            *cmd = HudCommand::ViewSource(Some(item.id));
         }
         let editable = !view.read_only && !item.hidden && !item.locked && has_frame;
         ui.add_enabled_ui(editable, |ui| {

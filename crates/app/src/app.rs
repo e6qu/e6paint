@@ -51,6 +51,7 @@ mod multiplayer;
 mod preferences;
 mod projection;
 mod projects;
+mod source;
 mod story;
 mod tabs;
 mod templates;
@@ -870,6 +871,7 @@ impl BoardApi {
         self.code_gesture = Default::default();
         self.chrome.macros.console = Default::default();
         self.chrome.workspace = Default::default();
+        self.chrome.source_view = None;
         self.chrome.reset_tabs();
         self.places = Default::default();
         self.chrome.macros.animation.clear();
@@ -1473,6 +1475,16 @@ impl BoardApi {
                 }
             }
             HudCommand::Ai => self.chrome.open_ai(),
+            HudCommand::ViewSource(id) => match self.source_view(id, true) {
+                Ok(source) => {
+                    if let Some(a) = &mut self.animation {
+                        a.pause();
+                    }
+                    self.auto_play = None;
+                    self.chrome.source_view = Some(source);
+                }
+                Err(message) => self.fail(message),
+            },
             HudCommand::ShowSlideCode => {
                 if let Some(a) = &mut self.animation
                     && let Some(source) = &a.source
@@ -1844,7 +1856,7 @@ impl BoardApi {
                     if members.clone().any(|e| e.hidden || e.locked) {
                         return self.fail("Unlock and show all shapes before changing pivots");
                     }
-                    for e in members.filter(|e| e.group.is_none() && e.points.is_empty()) {
+                    for e in members.filter(|e| e.group.is_none() && e.supports_local_pivot()) {
                         if let Err(message) = self.set_pivot(e.id, pivot) {
                             return self.fail(message);
                         }
@@ -3536,7 +3548,7 @@ impl BoardApi {
 
     fn set_pivot(&mut self, id: ElementId, pivot: Option<Point>) -> Result<(), String> {
         let e = self.editable(id)?;
-        if !e.points.is_empty() || e.group.is_some() {
+        if !e.supports_local_pivot() || e.group.is_some() {
             return Err("Select an ungrouped shape to set its rotation center".into());
         }
         let mut diagram = e.diagram;
@@ -4944,7 +4956,7 @@ impl BoardApi {
             .iter()
             .filter(|element| !element.hidden && self.selection.contains(element.id));
         let rotating = self.gesture.rotation_owner(&self.selection).is_some();
-        let frame = resize::ResizeFrame::from_members(selected.clone());
+        let frame = resize::ResizeFrame::for_selection(selected.clone(), rotating);
         let accent = e6_ui::ACCENT;
         let selection_stroke = egui::Stroke::new(1.5, accent);
         let handles = if self.selection.len() == 1
@@ -5169,7 +5181,10 @@ impl BoardApi {
                             paint_handle(handle, true);
                         }
                     }
-                } else if element.is_line() && element.rotation == 0. && element.visible_on_canvas()
+                } else if !rotating
+                    && element.is_line()
+                    && element.rotation == 0.
+                    && element.visible_on_canvas()
                 {
                     for &p in &element.points {
                         paint_handle(p, false);
@@ -5271,7 +5286,7 @@ impl BoardApi {
             {
                 let hint = if elements
                     .iter()
-                    .any(|e| e.id == id && e.group.is_none() && !e.points.is_empty())
+                    .any(|e| e.id == id && e.group.is_none() && !e.supports_local_pivot())
                 {
                     "Path center"
                 } else {
@@ -5518,6 +5533,13 @@ impl BoardApi {
         }
         #[cfg(target_arch = "wasm32")]
         self.follow_address(viewport.size());
+        if let Some(view) = &mut self.chrome.source_view {
+            if view.show(ui.ctx()) {
+                self.chrome.source_view = None;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         if let Some(course) = self.tutorial.as_mut().filter(|t| t.open) {
             if let Some(action) = course.show(ui, renderer)
                 && let Err(message) = self.apply_lesson(action)
@@ -5715,10 +5737,11 @@ impl BoardApi {
                     },
                 );
                 self.run_hud_command(c);
-                if self.can_author() && !self.overview {
+                if !self.overview {
                     self.run_hud_command(e6_ui::edit_slide_control(
                         ui.ctx(),
                         self.animation.is_some(),
+                        self.can_author(),
                         frames.get(index).is_some_and(|frame| !frame.locked),
                     ));
                 }

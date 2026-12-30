@@ -28,6 +28,7 @@ pub enum Preset {
     Cutscene,
     LinkedAnimation,
     InfiniteZoom,
+    Mandelbrot,
     OceanExplorer,
     StageCues,
     LaunchSequence,
@@ -114,7 +115,7 @@ pub const CATEGORIES: [&str; 6] = [
 ];
 
 impl Preset {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::UltraZoom,
         Self::TopicMap,
         Self::Pitch,
@@ -127,6 +128,7 @@ impl Preset {
         Self::OceanExplorer,
         Self::StageCues,
         Self::LaunchSequence,
+        Self::Mandelbrot,
         Self::Storyboard,
         Self::Standup,
         Self::Retrospective,
@@ -150,6 +152,7 @@ impl Preset {
             Self::Cutscene => "cutscene",
             Self::LinkedAnimation => "linked-animation",
             Self::InfiniteZoom => "infinite-zoom",
+            Self::Mandelbrot => "mandelbrot",
             Self::Standup => "standup",
             Self::Retrospective => "retrospective",
             Self::SprintPlanning => "sprint-planning",
@@ -177,6 +180,7 @@ impl Preset {
             Self::Cutscene => "Cutscene",
             Self::LinkedAnimation => "Linked animation",
             Self::InfiniteZoom => "Infinite zoom",
+            Self::Mandelbrot => "Mandelbrot zoom",
             Self::Standup => "Daily standup",
             Self::Retrospective => "Retrospective",
             Self::SprintPlanning => "Sprint planning",
@@ -198,9 +202,11 @@ impl Preset {
             Self::OceanExplorer | Self::StageCues | Self::LaunchSequence | Self::Storyboard => {
                 "Scenes"
             }
-            Self::ShaderLab | Self::Cutscene | Self::LinkedAnimation | Self::InfiniteZoom => {
-                "Animation"
-            }
+            Self::ShaderLab
+            | Self::Cutscene
+            | Self::LinkedAnimation
+            | Self::InfiniteZoom
+            | Self::Mandelbrot => "Animation",
             Self::Planets | Self::InfiniteArt | Self::Pitch | Self::TopicMap | Self::UltraZoom => {
                 "Presentations"
             }
@@ -224,6 +230,9 @@ impl Preset {
             Self::Cutscene => "A sunrise title sequence with camera, type and sun tracks.",
             Self::LinkedAnimation => "Follow a signal across three automatically linked slides.",
             Self::InfiniteZoom => "Dive through a repeating geometric composition.",
+            Self::Mandelbrot => {
+                "Follow an endless dive into the Mandelbrot set and edit the shader."
+            }
             Self::Standup => "Share progress, choose today's priority and surface blockers.",
             Self::Retrospective => "Celebrate wins, name friction and agree on an experiment.",
             Self::SprintPlanning => "Set a goal, compare effort with capacity and assign work.",
@@ -244,6 +253,7 @@ impl Preset {
             return true;
         }
         let keywords = match self {
+            Self::Mandelbrot => "fractal infinite zoom math shader animation",
             Self::ShaderLab => {
                 "glsl fragment shader effects procedural animation script code presentation silk eclipse contours isobaths fire flame smoke fluid simulation ink dye fog terrain generation landscape noise height map aurora dissolve transition caustics water reflection chrome sphere metaballs kaleidoscope warp star flight radar sweep circuit truchet tiles halftone print rain night city arcs lightning electric tunnel"
             }
@@ -300,6 +310,11 @@ impl Preset {
             Self::Cutscene => l.cutscene(),
             Self::LinkedAnimation => l.relay(),
             Self::InfiniteZoom => l.tunnel(),
+            Self::Mandelbrot => {
+                l.size = crate::animation::mandelbrot::SIZE;
+                l.elements = crate::animation::mandelbrot::scene();
+                l.elements[0].provenance = Some("story:mandelbrot".into());
+            }
             Self::Pitch => l.pitch(),
             Self::InfiniteArt => l.garden(),
             Self::TopicMap => l.topics(),

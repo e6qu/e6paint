@@ -689,7 +689,8 @@ fn whole_board_navigation_keeps_deck_scripts_and_camera_moves_on_the_same_path()
 fn catalog_inserts_editable_objects_as_one_undo_unit() -> TestResult<()> {
     let list = run(&mut BoardApi::empty(), json!({"op":"templates"}))?;
     let templates = list["templates"].as_array().ok_or("missing catalog")?;
-    assert_eq!(templates.len(), 22);
+    assert_eq!(templates.len(), 23);
+    assert!(templates.iter().any(|t| t["template"] == "Mandelbrot"));
     assert_eq!(
         list["schemes"].as_array().ok_or("missing schemes")?.len(),
         4
@@ -2133,6 +2134,71 @@ fn second_click_rotates_and_third_click_restores_scaling() -> TestResult<()> {
 }
 
 #[test]
+fn pen_rotation_keeps_the_pivot_and_samples_through_drag_dial_and_undo() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let toolbar = |command: Value| json!({"op":"toolbar","command":command});
+    run(&mut api, toolbar(json!({"Tool":"Pen"})))?;
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[
+            {"Press":{"at":{"x":100,"y":100}}},
+            {"Move":{"at":{"x":200,"y":200}}},
+            {"Release":{"at":{"x":300,"y":100}}}
+        ]}),
+    )?;
+    run(&mut api, toolbar(json!({"Tool":"Select"})))?;
+    run(&mut api, json!({"op":"select","ids":[]}))?;
+    let click = json!({"op":"pointer","events":[{"Release":{"at":{"x":150,"y":150}}}]});
+    let id = run(&mut api, click.clone())?["selection"][0].clone();
+    assert!(!id.is_null());
+    run(&mut api, click)?;
+    let read = json!({"op":"read"});
+    assert_eq!(run(&mut api, read.clone())?["rotation_owner"], id);
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[
+            {"Press":{"at":{"x":200,"y":150}}},{"Release":{"at":{"x":100,"y":100}}}
+        ]}),
+    )?;
+    run(
+        &mut api,
+        json!({"op":"pointer","events":[
+            {"Press":{"at":{"x":300,"y":100}}},{"Release":{"at":{"x":100,"y":300}}}
+        ]}),
+    )?;
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let check = |e: &e6_scene::Element, angle: f32, end: Point| {
+        let close =
+            |a: Point, b: Point| assert!((a.x - b.x).hypot(a.y - b.y) < 0.001, "{a:?} vs {b:?}");
+        assert!((e.rotation - angle).abs() < 0.001);
+        assert_eq!(e.points.len(), 3);
+        close(e.rotation_center(), Point::new(100., 100.));
+        close(e.to_local(Point::new(100., 100.)), e.points[0]);
+        close(e.to_local(end), e.points[2]);
+    };
+    check(
+        &snapshot(&mut api)?.elements()[0],
+        quarter,
+        Point::new(100., 300.),
+    );
+    run(&mut api, toolbar(json!({"Rotate":quarter})))?;
+    check(
+        &snapshot(&mut api)?.elements()[0],
+        2. * quarter,
+        Point::new(-100., 100.),
+    );
+    run(&mut api, toolbar(json!("Undo")))?;
+    check(
+        &snapshot(&mut api)?.elements()[0],
+        quarter,
+        Point::new(100., 300.),
+    );
+    run(&mut api, toolbar(json!("RotationHandles")))?;
+    assert_eq!(run(&mut api, read)?["rotation_owner"], id);
+    Ok(())
+}
+
+#[test]
 fn work_area_addresses_shaders_inside_combined_shapes() -> TestResult<()> {
     let mut api = BoardApi::empty();
     let a = make(&mut api, "Rect", 100)?;
@@ -3428,5 +3494,46 @@ fn emoji_ink_fits_selection_and_survives_merge_and_snapshot() -> TestResult<()> 
     let svg = run(&mut api, json!({"op":"export","format":"svg"}))?;
     let text = svg["svg"].as_str().ok_or("missing svg")?;
     assert!(text.contains("evenodd") && !text.contains("<image"));
+    Ok(())
+}
+
+#[test]
+fn full_source_keeps_slide_order_and_excludes_other_presentations() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = run(
+        &mut api,
+        json!({"op":"insert_template","template":"LinkedAnimation"}),
+    )?;
+    let b = run(
+        &mut api,
+        json!({"op":"insert_template","template":"Mandelbrot","present":true}),
+    )?;
+    let route = run(&mut api, json!({"op":"get_source"}))?;
+    let listing = route["slides"].as_array().ok_or("Missing fractal slide")?;
+    assert_eq!(listing.len(), 1);
+    assert!(
+        listing[0]["source"]
+            .as_str()
+            .ok_or("No shader")?
+            .contains("mandelbrot(")
+    );
+    let deck = run(&mut api, json!({"op":"get_source","id":a["frames"][1]}))?;
+    let slides = deck["slides"].as_array().ok_or("Missing slides")?;
+    assert_eq!(slides.len(), 3);
+    for (i, s) in slides.iter().enumerate() {
+        let saved = run(&mut api, json!({"op":"get_script","id":a["frames"][i]}))?;
+        let source = s["source"].as_str().ok_or("No source")?;
+        assert!(source.contains(saved["script"].as_str().ok_or("No script")?));
+        assert!(source.contains("\"kind\": \"rect\""));
+        assert!(!source.contains("mandelbrot("));
+    }
+    run(
+        &mut api,
+        json!({"op":"toolbar","command":{"ViewSource":b["frames"][0]}}),
+    )?;
+    assert_eq!(
+        run(&mut api, json!({"op":"read"}))?["authoring"]["source_sections"],
+        1
+    );
     Ok(())
 }

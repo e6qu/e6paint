@@ -260,6 +260,36 @@ test("two separate border clicks, draggable pivot and a third click to resize", 
   await expect.poll(async () => (await read(page)).rotation_owner).toBeNull();
 });
 
+test("two pen clicks reveal the angle dial and draggable rotation center", async ({ page }) => {
+  await page.keyboard.press("p");
+  await expect.poll(async () => (await read(page)).tool).toBe("Pen");
+  await page.mouse.move(400, 300);
+  await waitForFrame(page);
+  await page.mouse.down();
+  await page.mouse.move(500, 400, { steps: 5 });
+  await page.mouse.move(600, 300, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await read(page)).elements.length).toBe(1);
+  const { id, points } = (await read(page)).elements[0];
+  expect(points.length).toBeGreaterThan(2);
+  await page.keyboard.press("v");
+  await expect.poll(async () => (await read(page)).tool).toBe("Select");
+  await page.mouse.click(450, 350);
+  await expect.poll(async () => (await read(page)).selection).toEqual([id]);
+  await page.waitForTimeout(700); // Outside the double-click interval.
+  await page.mouse.click(450, 350);
+  await expect.poll(async () => (await read(page)).rotation_owner).toBe(id);
+  await expect.poll(() => pixel(page, 560, 98)).toEqual([35, 37, 58, 255]);
+  await quickDrag(page, 500, 350, 400, 300);
+  const stroke = async () => (await read(page)).elements[0];
+  await expect.poll(async () => (await stroke()).diagram.pivot).toEqual({ x: 0, y: 0 });
+  await quickDrag(page, 600, 300, 400, 500);
+  await expect.poll(async () => (await stroke()).rotation).toBeCloseTo(Math.PI / 2);
+  await page.mouse.click(350, 350);
+  await expect.poll(async () => (await read(page)).rotation_owner).toBeNull();
+  expect((await read(page)).selection).toEqual([id]);
+});
+
 test("record a drawing with the macro buttons and replay it", async ({ page }) => {
   // The dialog recenters after measuring the editor. Wait for the accent
   // inside the left padding of each button before sending its only click.

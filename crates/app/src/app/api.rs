@@ -108,6 +108,8 @@ pub enum BoardCommand {
     Workspace { action: e6_ui::WorkspaceAction },
     /// Inspect a saved script, its named form and any simple camera steps by ID or @name.
     GetScript { id: Target },
+    /// Read all saved code grouped by slide for a scene, deck, or the current presentation path.
+    GetSource { id: Option<Target> },
     /// Open a slide or its code, motion, or shape fill editor. Defaults to the active slide or sole selection.
     EditPresentation {
         id: Option<Target>,
@@ -543,6 +545,7 @@ impl BoardApi {
             && !matches!(
                 command,
                 Read {}
+                    | GetSource { .. }
                     | GetScript { .. }
                     | GetAppearance { .. }
                     | RehearseScript { .. }
@@ -603,6 +606,7 @@ impl BoardApi {
                             | H::Ai
                             | H::EditFill(_)
                             | H::ShowSlideCode
+                            | H::ViewSource(_)
                             | H::Fit
                             | H::Present
                             | H::BeginPresentation(_)
@@ -761,6 +765,13 @@ impl BoardApi {
                 self.sync_tabs();
                 self.console_vars
                     .retain(|id, _| self.chrome.macros.console.tabs.contains(*id));
+            }
+            GetSource { id } => {
+                let id = id.map(|id| id.resolve(self)).transpose()?;
+                let source = self.source_view(id, false)?;
+                return Ok(
+                    json!({"slides":source.slides.into_iter().map(|(title,source)|json!({"title":title,"source":source})).collect::<Vec<_>>()}),
+                );
             }
             GetScript { id } => {
                 let e = self.element(id.resolve(self)?)?;

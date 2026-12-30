@@ -183,6 +183,11 @@ test("build a spatial deck from scratch, rename, drag, loop and rehearse", async
   const [deck] = await list();
   expect(deck.slides).toHaveLength(3);
   const original = (await read(page)).elements;
+  await click(page, 1221, 169);
+  await expect.poll(async () => (await read(page)).authoring.source_sections).toBe(3);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).authoring.source_sections).toBeNull();
+  await waitForFrame(page);
   await click(page, 1254, 169);
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("My journey");
@@ -317,4 +322,44 @@ test("drag a Mermaid edge and keep the bend through regeneration", async ({page}
   expect(edited.original).toEqual(original);
   const after = await send(page,{op:"project",id,spec});
   expect(after.current[edge].bend).toEqual(edited.current[edge].bend);
+});
+
+test("the infinite zoom keeps round dots across the loop boundary", async ({ page }) => {
+  await page.setViewportSize({width:980, height:660});
+  await open(page);
+  await send(page,{op:"panel",tab:null});
+  await send(page,{op:"insert_template", template:"InfiniteZoom", present:true});
+  const sample = async time_ms => {
+    await send(page,{op:"toolbar",command:{Animation:{time_ms,playing:false}}});
+    await waitForFrame(page);
+    // Compare the top disc and its surrounding ring, clear of the transport.
+    const image = await page.screenshot({clip:{x:470,y:107,width:40,height:40}});
+    return page.evaluate(async data => {
+      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + data)).blob());
+      const ctx = new OffscreenCanvas(40,40).getContext("2d");
+      ctx.drawImage(bitmap,0,0);
+      bitmap.close();
+      const p=ctx.getImageData(0,0,40,40).data;
+      const yellow=[];
+      for(let i=0;i<p.length;i+=4) yellow.push(p[i]>240 && p[i+1]>190 && p[i+2]<165);
+      return yellow;
+    },image.toString("base64"));
+  };
+  const start = await sample(0);
+  expect(start.filter(Boolean).length).toBeGreaterThan(650);
+  const end = await sample(6600);
+  expect(end.filter((value,i)=>value!==start[i]).length).toBeLessThan(12);
+});
+
+test("Mandelbrot demo opens the complete source and returns to playback", async ({ page }) => {
+  await open(page, "/#demo/mandelbrot/iris/slide/1");
+  const source = await send(page, {op:"get_source"});
+  expect(source.slides).toHaveLength(1);
+  expect(source.slides[0].source).toContain("mandelbrot(p.x,p.y,progress)");
+  await send(page, {op:"toolbar", command:{ViewSource:null}});
+  await expect.poll(async () => (await read(page)).authoring.source_sections).toBe(1);
+  await waitForFrame(page);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await read(page)).authoring.source_sections).toBeNull();
+  expect((await read(page)).presentation.index).toBe(0);
 });

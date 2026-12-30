@@ -107,10 +107,19 @@ impl BoardApi {
     }
 
     pub(super) fn default_camera_step(&self, index: usize, frame: &Element) -> CameraStep {
+        self.camera_step_for_path(self.deck.as_deref(), index, frame)
+    }
+
+    pub(super) fn camera_step_for_path(
+        &self,
+        deck: Option<&str>,
+        index: usize,
+        frame: &Element,
+    ) -> CameraStep {
         if let Some(step) = frame.button.last().filter(|s| s.target == frame.id) {
             return *step;
         }
-        if let Some(key) = self.deck.as_deref()
+        if let Some(key) = deck
             && self.stored_playback(key).is_none()
         {
             let style = legacy_playback(key).portal_scene;

@@ -326,7 +326,10 @@ Insert a vector emoji with
 Its fitted contours are saved directly, so other viewers need no emoji font.
 
 For pointer gestures, click an already selected ungrouped shape to switch
-between resize and rotation handles. The `read.rotation_owner` field identifies
+between resize and rotation handles. For a pen drawing, use Select (V),
+click the ink once to select it and again to reveal the dial, handles and
+movable pivot. Click the ink again to leave rotation mode. On Bézier
+curves, click the path away from its control points. The `read.rotation_owner` field identifies
 the shape in rotation mode. Drag a handle with `shift:true` to snap in 15°
 steps. Element rotations and toolbar `Rotate` deltas are in radians.
 
@@ -349,8 +352,10 @@ command `{"Tool":"Select"}` returns to resize handles.
 Grouped members use their group's center. In multi-object rotation mode
 `Pivot` applies local fractions to each eligible shape and each group's
 world bounds. Drag a specific crosshair to move only that pivot. Shape
-pivots persist. Group pivots last until rotation mode ends. Absolute paths
-use their geometric center.
+pivots persist, including on freehand, smoothed and Bézier strokes. For
+straight strokes a zero-width or zero-height axis uses an eight-unit span
+centered on the path for pivot coordinates. Group pivots last until rotation
+mode ends. Connected endpoints remain attached to their anchors.
 
 Send `{"op":"toolbar","command":{"Align":"Left"}}` with at least two
 independent objects selected. Horizontal modes are `Left`, `CenterH`, `Right`.
@@ -899,6 +904,7 @@ await send({op: "toolbar", command: {Animation: {time_ms: 900, playing: false}}}
 
 | Operation | Fields and behavior |
 | --- | --- |
+| `get_source` | Returns `slides` in presentation order. Each has a title and a complete source listing. Pass the `id` of a scene or one of its objects to scope to that presentation. Omit it for the current playback path or all visible frames on the canvas. |
 | `get_script` | Pass a numeric ID or `@name` in the `id` field. Returns the ID, reference, numeric `script`, `named_script` and simple `button` steps. |
 | `name_element` | `id`, `name`. Set a unique script name like `@sun`. The leading @ is optional here. Saved scripts keep their targets. |
 | `check_script` | `source`, optional owner `id`. Returns duration in `duration_ms`, number of `tracks`, total `events`, ordered `cues` and expanded `source` and `named_source`. Keep the original text to retain expressions. |
@@ -1122,3 +1128,13 @@ curl --fail-with-body http://127.0.0.1:7456/mcp \
     }
   }'
 ```
+
+## Hosted administration
+
+The admin panel reads `GET /api/account/admin` through the same Shauth
+gateway as the account board. Send `E6Paint-Account-Subject` matching the
+current session. The response includes `users`, `workspaces`, `observed_at`,
+`active_seconds` and `guests_reported`. Each row includes an `active` flag
+and a Unix timestamp `last_seen` when known. A room's timestamp is its
+stored update time. Live connections determine its active flag.
+[Deployment and access rules](deploy/README.md#site-administration)

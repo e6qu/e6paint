@@ -8,6 +8,7 @@ use e6_editor::scenes::{Entry, Inventory, ShaderEntry, ShaderKind, work_area};
 use egui::{Align2, Context, vec2};
 
 pub enum WorkAction {
+    Source(ElementId),
     Plant(e6_editor::botany::Recipe),
     Mandelbrot,
     Project(crate::projects::Kind),
@@ -415,14 +416,29 @@ impl Chrome {
                             found = true;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 3.;
-                                if item.pick(ui, width - 88., view.selection.contains(item.id))
-                                    || (submit && !item.hidden)
+                                if item.pick(
+                                    ui,
+                                    width - if i < 2 { 121. } else { 88. },
+                                    view.selection.contains(item.id),
+                                ) || (submit && !item.hidden)
                                 {
                                     *cmd = HudCommand::Focus(item.id);
                                     submit = false;
                                 }
                                 if item.hidden {
                                     return;
+                                }
+                                if i < 2
+                                    && glyph(
+                                        ui,
+                                        Icon::Code,
+                                        "View full source by slide",
+                                        false,
+                                        30.,
+                                    )
+                                    .clicked()
+                                {
+                                    *cmd = HudCommand::ViewSource(Some(item.id));
                                 }
                                 if i == 0 {
                                     if ui.button("Open").clicked() {

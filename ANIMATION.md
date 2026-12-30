@@ -486,6 +486,15 @@ shaders are unsupported.
 
 ## Infinite zoom and linked scenes
 
+[Play Mandelbrot zoom](https://e6qu.github.io/e6paint/#demo/mandelbrot/iris/slide/1)
+or search Templates for **Mandelbrot**. Open Shader code to change the color
+bands during the repeating 28-second dive.
+
+Use the code icon in Presentations, Work area, playback or the scene editor
+to see the whole presentation. The listing groups object definitions, camera
+moves, scripts and shaders by slide. Choose a slide to isolate it or copy
+all slides. Return to the script editor to run or save changes.
+
 Try **Infinite zoom**. The first pose fits the slide and the last pose frames
 a smaller copy. End at 2× or greater with a whole number of turns and keep
 the crop inside the slide. The player reuses the same coordinates on each

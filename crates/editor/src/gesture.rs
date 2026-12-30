@@ -596,14 +596,16 @@ pub fn can_show_rotation(elements: &[Element], selection: &Selection) -> bool {
     members
         .clone()
         .all(|e| !e.locked && !e.hidden && (selection.len() > 1 || rotatable(e)))
-        && resize::ResizeFrame::from_members(members).is_some()
+        && resize::ResizeFrame::for_selection(members, true).is_some()
 }
 
 fn rotatable(e: &Element) -> bool {
-    matches!(
-        e.kind,
-        ElementKind::Rect | ElementKind::Ellipse | ElementKind::Sticky | ElementKind::Image
-    ) && e.group.is_none()
+    (e.is_free_stroke()
+        || matches!(
+            e.kind,
+            ElementKind::Rect | ElementKind::Ellipse | ElementKind::Sticky | ElementKind::Image
+        ))
+        && e.group.is_none()
 }
 
 fn edge_distance(b: Aabb, p: Point) -> f32 {
@@ -633,10 +635,14 @@ fn click_target<'a>(
                 return false;
             }
             let p = e.to_local(at);
-            let b = e.bounds;
+            let b = e.rotation_bounds();
             let edge = edge_distance(b, p);
             if selection.len() == 1 && selection.contains(e.id) && edge.abs() <= slop {
                 return true;
+            }
+            // Unselected ink is hit by path distance above, never by its empty box.
+            if e.kind == ElementKind::Stroke {
+                return false;
             }
             let reach = slop + e.stroke_width * 0.5;
             if edge > reach {
@@ -806,10 +812,13 @@ fn select_step(
                     && let Some(m) = &mut state.multi_rotation
                 {
                     m.groups.insert(group.clone(), world);
-                } else if e.points.is_empty() && e.bounds.size().is_positive() {
+                } else if e.supports_local_pivot() && e.rotation_bounds().size().is_positive() {
                     edits.push(Command::SetPivot {
                         id,
-                        pivot: e6_scene::appearance::unit_point(e.bounds, e.to_local(world)),
+                        pivot: e6_scene::appearance::unit_point(
+                            e.rotation_bounds(),
+                            e.to_local(world),
+                        ),
                     });
                 }
             }
@@ -830,7 +839,7 @@ fn select_step(
             if offset.x.hypot(offset.y) * view.zoom <= 9.
                 && elements
                     .iter()
-                    .any(|e| e.id == id && (e.group.is_some() || e.points.is_empty()))
+                    .any(|e| e.id == id && (e.group.is_some() || e.supports_local_pivot()))
             {
                 state.pivot_drag = Some((id, offset));
                 return Vec::new();
@@ -1122,13 +1131,14 @@ fn select_press(
     let members = elements
         .iter()
         .filter(|e| selection.contains(e.id) && !e.hidden);
-    if let Some(frame) = resize::ResizeFrame::from_members(members.clone())
+    let rotating = state.rotation_owner(selection).is_some();
+    if let Some(frame) = resize::ResizeFrame::for_selection(members.clone(), rotating)
         && let Some(handle) = frame.handle_at(at, GRAB_PX / view.zoom)
     {
         let handle_point = frame.to_world(resize::handle_point(handle, frame.bounds));
         // A shared handle measures a delta about the selection frame.
         // Each separate object applies that delta about its own center.
-        let pivot = if state.rotation_owner(selection).is_some() {
+        let pivot = if rotating {
             match state.rotation_pivots(elements, selection).as_slice() {
                 [(_, point)] => Some(*point),
                 _ => Some(frame.bounds.center()),
@@ -1508,6 +1518,45 @@ mod tests {
                     _ => None,
                 })
                 .collect()
+        }
+    }
+
+    #[test]
+    fn pen_clicks_toggle_rotation_without_claiming_unpainted_edges() {
+        let mut stroke =
+            rect(1, 0., 0., 200., 100.).with_points(vec![at(0., 0.), at(100., 100.), at(200., 0.)]);
+        stroke.kind = ElementKind::Stroke;
+        let mut h = Harness::new(Tool::Select, vec![stroke]);
+        h.feed(release(100., 0.));
+        assert_eq!(h.selection.len(), 0);
+        h.feed(release(50., 50.));
+        assert_eq!(h.selection.len(), 1);
+        assert!(can_show_rotation(&h.elements, &h.selection));
+        h.feed(release(100., 0.));
+        assert_eq!(h.state.rotation_owner(&h.selection), Some(h.elements[0].id));
+        h.feed(release(50., 50.));
+        assert_eq!(h.state.rotation_owner(&h.selection), None);
+        h.elements[0].locked = true;
+        assert!(!can_show_rotation(&h.elements, &h.selection));
+    }
+
+    #[test]
+    fn axis_aligned_pen_handles_rotate_even_with_only_two_samples() {
+        for end in [at(200., 0.), at(0., 200.)] {
+            let mut stroke = rect(1, 0., 0., end.x, end.y).with_points(vec![Point::ZERO, end]);
+            stroke.kind = ElementKind::Stroke;
+            let mut h = Harness::new(Tool::Select, vec![stroke]);
+            h.feed(release(end.x * 0.5, end.y * 0.5));
+            h.feed(release(end.x * 0.5, end.y * 0.5));
+            assert!(can_show_rotation(&h.elements, &h.selection));
+            h.feed(press(end.x, end.y));
+            h.feed(release((end.x - end.y) * 0.5, (end.x + end.y) * 0.5));
+            assert!(
+                h.commands
+                    .iter()
+                    .any(|c| matches!(c, Command::SetRotation { angle, .. }
+                if (*angle - std::f32::consts::FRAC_PI_2).abs() < 0.001))
+            );
         }
     }
 
