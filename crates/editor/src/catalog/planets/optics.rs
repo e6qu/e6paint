@@ -10,6 +10,7 @@ use std::{f32::consts::TAU, sync::Arc};
 mod atmosphere;
 mod craft;
 mod hud;
+mod maps;
 mod sunset;
 mod terrain;
 mod vehicle;
@@ -38,6 +39,61 @@ fn hash(x: i32, y: i32) -> f32 {
     let n = (x as u32).wrapping_mul(1759711) ^ (y as u32).wrapping_mul(73856093);
     let n = (n ^ (n >> 15)).wrapping_mul(2246822519);
     (n ^ (n >> 13)) as f32 / u32::MAX as f32
+}
+
+// The observer looks along +Z in the equatorial plane. Rotate the axes
+// about the pole, intersect the near surface, and use its gradient for light.
+struct Globe {
+    width: f32,
+    polar: f32,
+    phase: f32,
+    axes: Option<[f32; 4]>,
+}
+
+impl Globe {
+    fn new(b: &Body, phi: f32) -> Self {
+        let equator = match b.name {
+            "Earth" => 6378.1366 / b.r,
+            "Mars" => 3396.19 / b.r,
+            _ => 1.,
+        } as f32;
+        let (a, c, polar) = if b.name == "Haumea" {
+            (1161. / 798., 852. / 798., 513. / 798.)
+        } else {
+            // Preserve the measured volume-equivalent radius.
+            (equator, equator, 1. / (equator * equator))
+        };
+        let (s, k) = phi.sin_cos();
+        let width = (a * k).hypot(c * s);
+        Self {
+            width,
+            polar,
+            phase: phi / TAU,
+            axes: (a != c).then_some([a, c, s, k]),
+        }
+    }
+    fn sample(&self, u: f32, v: f32, z: f32) -> (f32, [f32; 3]) {
+        let (lon, normal) = if let Some([a, c, s, k]) = self.axes {
+            let x = (a * k * u - c * s * z) / self.width;
+            let depth = (c * s * u + a * k * z) / self.width;
+            (
+                x.atan2(depth) / TAU,
+                [
+                    k * x / a + s * depth / c,
+                    v / self.polar,
+                    k * depth / c - s * x / a,
+                ],
+            )
+        } else {
+            (
+                u.atan2(z) / TAU - self.phase,
+                [u / self.width, v / self.polar, z / self.width],
+            )
+        };
+        let [x, y, z] = normal;
+        let inv = 1. / (x * x + y * y + z * z).sqrt();
+        (lon, normal.map(|q| q * inv))
+    }
 }
 
 #[derive(Clone)]
@@ -201,15 +257,16 @@ impl Plate {
             218. / orbit
         } * zoom;
         let phi = spin * b.spin_days.signum() as f32 * TAU;
-        // Orthographic silhouette of a spinning triaxial ellipsoid.
-        let (rx, ry) = if b.name == "Haumea" {
-            (
-                r * (1161. * phi.cos()).hypot(852. * phi.sin()) / 798.,
-                r * 513. / 798.,
-            )
-        } else {
-            (r, r)
-        };
+        let shape = Globe::new(b, phi);
+        let (rx, ry) = (r * shape.width, r * shape.polar);
+        let shell = match b.name {
+            "Earth" => Some(8.),
+            "Mars" => Some(80.),
+            "Venus" => Some(70.),
+            "Titan" => Some(150.),
+            _ => None,
+        }
+        .map(|height| b.r as f32 / (b.r as f32 + height));
         let rad = r * orbit;
         if rad < 370. && b.name == "Earth" {
             if rad < 245. {
@@ -251,11 +308,25 @@ impl Plate {
             for x in (C - edge).max(0.) as usize..((C + edge) as usize).min(N) {
                 let u = (x as f32 - C) / rx;
                 let z = (1. - u * u - v * v).max(0.).sqrt();
-                let lon = u.atan2(z) / TAU - phi / TAU;
-                let mut color = a.sky(b, lon, v, t, a.color(lon, v));
-                let diffuse = (-0.74 * u - 0.31 * v + 0.59 * z).max(0.);
+                let (lon, [nx, ny, nz]) = shape.sample(u, v, z);
+                let land = a.color(lon, v);
+                let mut color = if let Some(scale) = shell {
+                    // A distinct spherical cloud shell has a different limb
+                    // and longitude at the same projected position.
+                    let cz = (1. - scale * scale * (u * u + v * v)).max(0.).sqrt();
+                    a.sky(
+                        b,
+                        (u * scale).atan2(cz) / TAU - spin * b.spin_days.signum() as f32,
+                        v * scale,
+                        t,
+                        land,
+                    )
+                } else {
+                    land
+                };
+                let diffuse = (-0.74 * nx - 0.31 * ny + 0.59 * nz).max(0.);
                 color = light(color, 0.085 + 1.14 * diffuse.sqrt());
-                let optics = a.air.at(1. - z);
+                let optics = a.air.at(1. - nz);
                 color = light(color, optics.daylight);
                 color = blend(color, a.air.at(1.).sky, optics.limb * diffuse.sqrt());
                 if k > 0. {
@@ -421,7 +492,11 @@ impl Survey {
         };
         if !matches!(self.last, Some((last, _)) if last == key) {
             if !matches!(self.atlas, Some((i, _)) if i == world.0) {
-                self.atlas = Some((world.0, Atlas::new(world.0)?));
+                let mut atlas = Atlas::new(world.0)?;
+                if let Some(data) = maps::data(world.name()) {
+                    maps::project(world.body(), &decode(data)?, &mut atlas.texture)?;
+                }
+                self.atlas = Some((world.0, atlas));
             }
             let (_, atlas) = self.atlas.as_mut().ok_or("Missing survey terrain")?;
             let plate = render(world.0, atlas, frame as f32 / 25., view, settings);
@@ -494,6 +569,22 @@ fn render(i: usize, a: &mut Atlas, t: f32, view: SurveyView, settings: FlightSet
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_spin_closes_with_a_unit_surface_normal() {
+        for b in &BODIES {
+            let first = Globe::new(b, 0.);
+            let last = Globe::new(b, TAU * b.spin_days.signum() as f32);
+            for (u, v) in [(0_f32, 0_f32), (0.5, -0.5), (-0.88, 0.2)] {
+                let z = (1. - u * u - v * v).sqrt();
+                let (start, n) = first.sample(u, v, z);
+                let (end, m) = last.sample(u, v, z);
+                assert!(((start - end) * TAU).cos() > 0.99999);
+                assert!((n.iter().map(|x| x * x).sum::<f32>() - 1.).abs() < 1e-5);
+                assert!(n[2] > 0. && n.iter().zip(m).all(|(a, b)| (a - b).abs() < 1e-5));
+            }
+        }
+    }
+
     #[test]
     fn orbit_keeps_turning_after_the_journey_cut_and_replays() -> Result<(), String> {
         for i in [0, 1] {
