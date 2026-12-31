@@ -61,7 +61,7 @@ fn request(ctx: egui::Context, target: &Target, action: Action) -> Result<Reply,
         Action::Sync(bytes) => {
             let reply = client_http::call(
                 target,
-                json!({"op":"sync_board","confirm":true,"base64":STANDARD.encode(bytes)}),
+                json!({"op":"sync_board","protocol":1,"confirm":true,"base64":STANDARD.encode(bytes)}),
             )?;
             Ok(Reply::Synced(
                 STANDARD
@@ -276,7 +276,7 @@ impl Connections {
         ctx: &egui::Context,
         inbox: &mut Option<Inbox>,
         chrome: &mut e6_ui::Chrome,
-        doc: &e6_doc::BoardDoc,
+        doc: &mut e6_doc::BoardDoc,
         generation: u64,
         dirty: &mut bool,
     ) -> Result<(), String> {
@@ -352,7 +352,7 @@ impl Connections {
                                 self.status="Server updated. Board changed during sync, so the reply was discarded.".into();
                                 return Err(self.status.clone());
                             }
-                            doc.merge_snapshot(&bytes).map_err(|e| e.to_string())?;
+                            doc.sync_snapshot(&bytes).map_err(|e| e.to_string())?;
                             *dirty = true;
                             format!("Synced with {}", job.name)
                         }
@@ -425,6 +425,7 @@ mod tests {
         remote.set_title("Server title")?;
         let command = |confirm| -> Result<BoardCommand, e6_doc::DocError> {
             Ok(BoardCommand::SyncBoard {
+                protocol: 1,
                 base64: STANDARD.encode(local.snapshot()?),
                 confirm,
             })
@@ -437,6 +438,19 @@ mod tests {
             ),
             0,
         ))?;
+        let unrelated = BoardDoc::new();
+        unrelated.insert_element(&e6_doc::ElementSpec::simple(
+            e6_scene::ElementKind::Sticky,
+            e6_scene::Aabb::from_min_size(
+                e6_scene::Point::new(0., 0.),
+                e6_scene::Size::new(20., 20.),
+            ),
+            0,
+        ))?;
+        assert!(account_command(Some(&unrelated.snapshot()?), command(true)?).is_err());
+        let mut legacy = serde_json::to_value(command(true)?)?;
+        legacy.as_object_mut().ok_or("command")?.remove("protocol");
+        assert!(serde_json::from_value::<BoardCommand>(legacy).is_err());
         let saved = remote.snapshot()?;
         assert!(account_command(Some(&saved), command(false)?).is_err());
         let (reply, persisted) = account_command(Some(&saved), command(true)?)?;

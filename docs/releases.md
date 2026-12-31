@@ -28,6 +28,10 @@ For MCP, go directly to [Connect an agent](#connect-an-agent). The desktop
 commands below expect exactly one matching desktop archive in the current
 folder alongside the downloaded checksum file.
 
+## Board sync safety in v1.3.1
+
+Avoid syncing with v1.3.0. Independent boards can reuse element IDs and lose content during merge. Update both sides before syncing. Start with a fresh empty destination. Once paired, both copies can create shapes offline and sync them later.
+
 ## Highlights in v1.3.0
 
 - **Local server and MCP** — extract the `services` folder alongside the desktop executable. From **Servers and MCP**, start the bundled server or enable the canvas listener and register it with a detected Claude Code, Codex, OpenCode 2 or Pi installation.

@@ -849,7 +849,7 @@ checkpoint sequences.
 ### Animated exports and native server connections
 
 - GIF export samples an isolated snapshot using the scene clock and camera. The render crate flattens SVG frames, coalesces holds and LZW-encodes changed rectangles. Web builds run this encoding in the raster worker.
-- Native server profiles use the CLI origin and OAuth validation. Connect checks access without uploading the local document. Explicit sync sends a full CRDT snapshot and imports the resulting server history only if the local board is still open. Requests run off the UI thread.
+- Native server profiles use the CLI origin and OAuth validation. Connect checks access without uploading the local document. Explicit sync sends a full CRDT snapshot and imports the resulting server history only if the local board is still open. The receiver checks Loro container identity, allocation history and pairing before importing a staged merge. Both sides persist peer-based ID allocation. Protocol 1 fails closed with legacy sync clients. Network requests run off the UI thread.
 - Stateless MCP activity is tracked separately from sync. The desktop reports recent requests, with no inference about how many clients remain connected.
 
 ## 10. Performance targets

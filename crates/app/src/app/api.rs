@@ -384,7 +384,11 @@ pub enum BoardCommand {
     /// Replace the current local board with a base64-encoded .e6p or JSON board file after confirmation.
     OpenBoard { base64: String, confirm: bool },
     /// Merge a complete E6Paint CRDT snapshot and return the combined history.
-    SyncBoard { base64: String, confirm: bool },
+    SyncBoard {
+        base64: String,
+        confirm: bool,
+        protocol: u8,
+    },
 }
 
 pub(super) fn check_point(p: Point) -> Result<(), String> {
@@ -1157,7 +1161,14 @@ impl BoardApi {
             RoomLink { .. } | RoomInvite { .. } | RoomProfile { .. } | RoomLocate { .. } => {
                 return Err("Room controls require a browser".into());
             }
-            SyncBoard { base64, confirm } => {
+            SyncBoard {
+                base64,
+                confirm,
+                protocol,
+            } => {
+                if protocol != 1 {
+                    return Err("Update both sides before syncing".into());
+                }
                 if !confirm {
                     return Err("Confirm two-way board sync".into());
                 }
@@ -1166,9 +1177,9 @@ impl BoardApi {
                     return Err("Leave the shared room before syncing".into());
                 }
                 let bytes = STANDARD.decode(base64).map_err(|e| e.to_string())?;
-                self.doc.merge_snapshot(&bytes).map_err(error)?;
+                let merged = self.doc.sync_snapshot(&bytes).map_err(error)?;
                 self.dirty = true;
-                return Ok(json!({"base64":STANDARD.encode(self.doc.snapshot().map_err(error)?)}));
+                return Ok(json!({"base64":STANDARD.encode(merged)}));
             }
             OpenBoard { base64, confirm } => {
                 if !confirm {

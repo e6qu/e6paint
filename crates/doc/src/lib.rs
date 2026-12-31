@@ -867,6 +867,10 @@ impl BoardDoc {
             state: Mutex::new(BoardState::default()),
             shared_sequence: None,
         };
+        let mut built = built;
+        if !built.meta_str("sync_ids").is_empty() {
+            built.enable_sharing();
+        }
         built.refresh()?;
         Ok(built)
     }
@@ -887,6 +891,76 @@ impl BoardDoc {
     pub fn merge_snapshot(&self, bytes: &[u8]) -> Result<(), DocError> {
         Self::validate_snapshot(bytes)?;
         self.merge_remote(bytes, true)
+    }
+
+    /// Pair snapshot clients only after verifying that shared numeric keys
+    /// identify the same Loro containers. Room joins already share an origin.
+    pub fn sync_snapshot(&mut self, bytes: &[u8]) -> Result<Vec<u8>, DocError> {
+        use loro::{ContainerTrait, ValueOrContainer};
+        let incoming = Self::from_snapshot(bytes)?;
+        let local = self.doc.get_map("elements");
+        let remote = incoming.doc.get_map("elements");
+        for key in local.keys() {
+            if let Some(ValueOrContainer::Container(a)) = local.get(key.as_str())
+                && let Some(ValueOrContainer::Container(b)) = remote.get(key.as_str())
+                && a.id() != b.id()
+            {
+                return Err(DocError::Corrupt("Independent boards reuse an element ID. Sync with a fresh empty board instead.".into()));
+            }
+        }
+        let lineage = self.meta_str("sync_ids");
+        let other = incoming.meta_str("sync_ids");
+        if !lineage.is_empty() && !other.is_empty() && lineage != other {
+            return Err(DocError::Corrupt(
+                "Boards already sync with different histories. Choose a fresh server board.".into(),
+            ));
+        }
+        let allocated = |board: &Self| {
+            !matches!(
+                board
+                    .doc
+                    .get_map("meta")
+                    .get("next_id")
+                    .map(|slot| slot.get_deep_value()),
+                Some(LoroValue::I64(1))
+            ) || !board.elements().is_empty()
+        };
+        // Deleted slots can mask an unrelated live element too. Legacy
+        // branches with divergent allocation histories need explicit import.
+        if (lineage.is_empty() || other.is_empty())
+            && allocated(self)
+            && allocated(&incoming)
+            && self.doc.get_map("meta").get_last_editor("next_id")
+                != incoming.doc.get_map("meta").get_last_editor("next_id")
+            && self
+                .doc
+                .state_vv()
+                .partial_cmp(&incoming.doc.state_vv())
+                .is_none()
+        {
+            return Err(DocError::Corrupt(
+                "Incompatible board histories. Sync with a fresh empty board instead.".into(),
+            ));
+        }
+        // Validate the entire candidate before touching live state. Mark
+        // sharing in the staging peer so undo cannot turn it off.
+        let staged = Self::from_snapshot(&self.snapshot()?)?;
+        staged.merge_snapshot(bytes)?;
+        if staged.meta_str("sync_ids").is_empty() {
+            staged
+                .doc
+                .get_map("meta")
+                .insert("sync_ids", staged.doc.peer_id().to_string())?;
+        }
+        if !allocated(self) && allocated(&incoming) && self.title() == "Untitled board" {
+            staged.set_title(&incoming.title())?;
+        } else if allocated(self) && !allocated(&incoming) && incoming.title() == "Untitled board" {
+            staged.set_title(&self.title())?;
+        }
+        let candidate = staged.snapshot()?;
+        self.merge_snapshot(&candidate)?;
+        self.enable_sharing();
+        Ok(candidate)
     }
 
     /// Merge a batch from a relay that sends complete, causally ordered history.
@@ -3355,6 +3429,33 @@ mod tests {
         receiver.commit();
         assert_eq!(receiver.local_revision(), revision);
         assert!(!receiver.has_pending_local_edits());
+        Ok(())
+    }
+
+    #[test]
+    fn sync_rejects_reused_keys_and_preserves_concurrent_edits_after_restart()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut a = BoardDoc::new();
+        let b = BoardDoc::new();
+        let first = a.insert_element(&spec(1., 1., ElementKind::Rect))?;
+        let second = b.insert_element(&spec(2., 2., ElementKind::Sticky))?;
+        assert_eq!(first, second);
+        let before = a.elements();
+        assert!(a.sync_snapshot(&b.snapshot()?).is_err());
+        assert_eq!(a.elements(), before);
+        b.remove_element(second)?;
+        assert!(a.sync_snapshot(&b.snapshot()?).is_err());
+        let mut empty = BoardDoc::new();
+        let response = empty.sync_snapshot(&a.snapshot()?)?;
+        a.sync_snapshot(&response)?;
+        let mut restored = BoardDoc::from_snapshot(&empty.snapshot()?)?;
+        let left = a.insert_element(&spec(3., 3., ElementKind::Rect))?;
+        let right = restored.insert_element(&spec(4., 4., ElementKind::Sticky))?;
+        assert_ne!(left, right);
+        let merged = restored.sync_snapshot(&a.snapshot()?)?;
+        a.sync_snapshot(&merged)?;
+        assert_eq!(a.elements(), restored.elements());
+        assert_eq!(a.elements().len(), 3);
         Ok(())
     }
 

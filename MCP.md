@@ -89,6 +89,8 @@ Create opencode.jsonc with this block or merge the server entry into your existi
 
 ## Desktop connections
 
+**Sync safety** — avoid board sync on v1.3.0. Independently allocated element IDs can collide. Update both sides before syncing. Pair with a fresh empty destination, then keep using those linked copies. A conflicting history is refused before import.
+
 - Extract the complete desktop archive. **Start local server** runs the bundled SQLite server on loopback, normally port 7457. Its independent board persists in `desktop-server.db` under the local application data directory. The desktop generates a fresh server credential per launch. **Stop local server** or exit to stop the child process.
 - **Install desktop MCP in coding agents** detects Claude Code, Codex, OpenCode 2 and Pi. Enable the desktop listener and choose an agent to register `e6paint-desktop` for the current user. Review the displayed executable path before installing. Restart the agent to read the new entry.
 - Agent registration targets the open canvas. Keep the desktop listener running. Token-protected listeners require manual credential configuration.

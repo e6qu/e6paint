@@ -209,8 +209,8 @@ Export a 3-second section of animated scene 7, starting one second in.
 ```
 
 - The response includes `mimeType` (`image/gif`) and `base64`. See [timing and limits](ANIMATION.md#export-an-animated-gif).
-- Send `sync_board` with `confirm` set to true and `base64` from a snapshot export to merge a complete board history. Apply the returned `base64` snapshot to the source with the same operation. Both peers must support sync.
-- Sync shares history, including deleted material. Use it only with trusted servers. It can combine unrelated boards and propagate deletions from shared history.
+- Send `sync_board` with `protocol` set to 1 and `confirm` set to true and `base64` from a snapshot export to merge a complete board history. Apply the returned `base64` snapshot to the source with the same operation. Both peers must support sync.
+- Sync shares history, including deleted material. Use it only with trusted servers. Use a fresh destination for first sync. Independent boards with colliding IDs are rejected. Shared history includes deletions. Both sides must support protocol 1.
 
 ### Board JSON
 
