@@ -846,6 +846,12 @@ checkpoint sequences.
 [Relay settings and deployment topology](deploy/README.md#relay-topology-and-storage) ·
 [Backup and restore](deploy/README.md#back-up-and-verify)
 
+### Animated exports and native server connections
+
+- GIF export samples an isolated snapshot using the scene clock and camera. The render crate flattens SVG frames, coalesces holds and LZW-encodes changed rectangles. Web builds run this encoding in the raster worker.
+- Native server profiles use the CLI origin and OAuth validation. Connect checks access without uploading the local document. Explicit sync sends a full CRDT snapshot and imports the resulting server history only if the local board is still open. Requests run off the UI thread.
+- Stateless MCP activity is tracked separately from sync. The desktop reports recent requests, with no inference about how many clients remain connected.
+
 ## 10. Performance targets
 
 Aim for 60 fps pan and zoom with 10,000 elements, gestures within 100 ms

@@ -28,6 +28,9 @@ pub(super) fn artwork_menu(ui: &mut Ui, label: &str, target: ArtworkTarget, cmd:
         ],
     };
     ui.menu_button(label, |ui| {
+        if let ArtworkTarget::Scene(id) = target {
+            gif_menu(ui, "Animated GIF", id, None, cmd);
+        }
         for &(name, format) in formats {
             if ui.button(name).clicked() {
                 *cmd = HudCommand::ExportArtwork(target, format);
@@ -35,6 +38,95 @@ pub(super) fn artwork_menu(ui: &mut Ui, label: &str, target: ArtworkTarget, cmd:
             }
         }
     });
+}
+
+pub(super) fn gif_menu(
+    ui: &mut Ui,
+    label: &str,
+    id: ElementId,
+    range: Option<(u32, u32)>,
+    cmd: &mut HudCommand,
+) {
+    ui.menu_button(label, |ui| {
+        ui.set_min_width(210.);
+        let key = ui.scope_id().with(("gif", id));
+        let end = range.map_or(u32::MAX, |(_, end)| end);
+        let mut settings = ui.data_mut(|d| {
+            *d.get_temp_mut_or_insert_with(key, || GifSettings {
+                width: 640,
+                start_ms: 0,
+                duration_ms: end.min(3000) / 10 * 10,
+                interval_ms: 100,
+                repeat: true,
+            })
+        });
+        ui.strong("Animated GIF");
+        ui.label("Height follows the scene aspect ratio.");
+        egui::Grid::new(key).show(ui, |ui| {
+            for (name, value, max) in [
+                ("Width (px)", &mut settings.width, 2048),
+                ("Start (ms)", &mut settings.start_ms, end),
+                ("Duration (ms)", &mut settings.duration_ms, 60000),
+                ("Interval (ms)", &mut settings.interval_ms, 60000),
+            ] {
+                ui.label(name);
+                ui.add(egui::DragValue::new(value).range(0..=max));
+                ui.end_row();
+            }
+        });
+        if let Some((ms, end)) = range {
+            if ui.button("Start at playhead").clicked() {
+                settings.start_ms = ms;
+            }
+            settings.duration_ms = settings
+                .duration_ms
+                .min(end.saturating_sub(settings.start_ms) / 10 * 10);
+        }
+        ui.checkbox(&mut settings.repeat, "Loop continuously");
+        let frames = settings.duration_ms.div_ceil(settings.interval_ms.max(1));
+        ui.label(format!("{frames} frames · optimized LZW"));
+        match settings.validate(end) {
+            Ok(()) => {
+                if ui.button("Export GIF").clicked() {
+                    *cmd = HudCommand::ExportArtwork(
+                        ArtworkTarget::Scene(id),
+                        ExportFormat::Gif(settings),
+                    );
+                    ui.close();
+                }
+            }
+            Err(reason) => {
+                ui.label(reason);
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(key, settings));
+    })
+    .response
+    .on_hover_text("Export animation as GIF");
+}
+
+impl GifSettings {
+    pub fn validate(self, end: u32) -> Result<(), String> {
+        if self.width == 0 || self.width > 2048 {
+            return Err("Use a width of 1–2048 pixels".into());
+        }
+        if !(20..=60000).contains(&self.duration_ms)
+            || !(20..=self.duration_ms).contains(&self.interval_ms)
+            || !self.duration_ms.is_multiple_of(10)
+            || !self.interval_ms.is_multiple_of(10)
+        {
+            return Err(
+                "Use 10 ms steps from 20 ms to 60 s. Interval cannot exceed duration.".into(),
+            );
+        }
+        if self.start_ms > end || self.duration_ms > end - self.start_ms {
+            return Err(format!("Choose a range ending by {end} ms"));
+        }
+        if self.duration_ms.div_ceil(self.interval_ms) > 600 {
+            return Err("Increase interval to stay within 600 frames".into());
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn rgb(c: u32) -> Color32 {
@@ -426,6 +518,10 @@ pub struct Controls {
 
 #[derive(Default)]
 pub struct Chrome {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub servers_open: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub mcp_recent: bool,
     pub(super) nature: Option<crate::nature::Studio>,
     pub tabs: crate::Tabs,
     pub(super) parked: std::collections::BTreeMap<u64, crate::MotionDraft>,
@@ -997,6 +1093,22 @@ impl Chrome {
                             cmd = HudCommand::Present;
                         }
                     });
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if glyph(
+                        ui,
+                        Icon::Share,
+                        if self.mcp_recent {
+                            "Recent MCP activity · Manage servers"
+                        } else {
+                            "Servers and MCP status"
+                        },
+                        self.mcp_recent || self.servers_open,
+                        34.,
+                    )
+                    .clicked()
+                    {
+                        self.servers_open = !self.servers_open;
+                    }
                     if !view.multiplayer {
                         let project = project_button(ui, self.projecting, &mut cmd);
                         self.tour_mark(TourTarget::Share, project);

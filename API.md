@@ -194,11 +194,23 @@ Set `scope` to choose what to export. The whole board is the default.
 | Current selection | `svg`, `png`, `pdf` | `{"kind":"selection"}` |
 | Shapes by ID or exact name | `svg`, `png`, `pdf` | `{"kind":"elements","ids":[7,"@diagram"]}` |
 | Group by a member's ID or exact name | `svg`, `png`, `pdf` | `{"kind":"group","member":7}` |
-| Scene frame | `svg`, `png`, `pdf`, `html` | `{"kind":"scene","id":7}` |
+| Scene frame | `svg`, `png`, `pdf`, `html`, animated `gif` options | `{"kind":"scene","id":7}` |
 | Presentation identified by a member slide | `pdf`, `png_zip` | `{"kind":"presentation","slide":7}` |
 
 Scene exports crop to the authored frame. Presentation exports keep deck order
 and skip hidden slides. See the [editor export guide](UX.md#save-and-export).
+
+### Animated scene and board sync
+
+Export a 3-second section of animated scene 7, starting one second in.
+
+```json
+{"op":"export","scope":{"kind":"scene","id":7},"format":{"gif":{"width":640,"start_ms":1000,"duration_ms":3000,"interval_ms":100,"repeat":true}}}
+```
+
+- The response includes `mimeType` (`image/gif`) and `base64`. See [timing and limits](ANIMATION.md#export-an-animated-gif).
+- Send `sync_board` with `confirm` set to true and `base64` from a snapshot export to merge a complete board history. Apply the returned `base64` snapshot to the source with the same operation. Both peers must support sync.
+- Sync shares history, including deleted material. Use it only with trusted servers. It can combine unrelated boards and propagate deletions from shared history.
 
 ### Board JSON
 

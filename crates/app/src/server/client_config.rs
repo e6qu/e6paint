@@ -44,6 +44,7 @@ struct Config {
     instances: std::collections::BTreeMap<String, Instance>,
 }
 
+#[derive(Clone)]
 pub(super) struct Target {
     pub name: String,
     pub origin: Url,
@@ -155,6 +156,63 @@ pub(super) fn init() -> Result<PathBuf, String> {
         .persist_noclobber(&path)
         .map_err(|error| format!("Could not create {}: {}", path.display(), error.error))?;
     Ok(path)
+}
+
+pub(super) fn servers() -> Result<Vec<Target>, String> {
+    let mut list = vec![Target::public()?];
+    if let Some(config) = load(&path()?)? {
+        for (name, instance) in config.instances {
+            if matches!(instance.kind, Kind::Server) {
+                list.push(Target::from_instance(&name, instance)?);
+            }
+        }
+    }
+    Ok(list)
+}
+
+pub(super) fn add_server(name: &str, url: &str, shauth: Option<OAuth>) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty()
+        || name == "public"
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    {
+        return Err("Choose a unique server name using letters, numbers, - or _".into());
+    }
+    let instance = Instance {
+        kind: Kind::Server,
+        url: url.trim().into(),
+        shauth,
+    };
+    let target = Target::from_instance(name, instance.clone())?;
+    if !loopback(&target.origin) && target.shauth.is_none() {
+        return Err("Remote sync requires OAuth".into());
+    }
+    let path = path()?;
+    let mut config = match load(&path)? {
+        Some(config) => config,
+        None => {
+            init()?;
+            load(&path)?.ok_or("Missing server configuration")?
+        }
+    };
+    if config.instances.contains_key(name) {
+        return Err("Server name already exists".into());
+    }
+    config.instances.insert(name.into(), instance);
+    let data = toml::to_string_pretty(&config).map_err(|e| e.to_string())?;
+    if data.len() as u64 > MAX_CONFIG_BYTES {
+        return Err("Server configuration exceeds size limit".into());
+    }
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing settings directory")?)
+            .map_err(|e| e.to_string())?;
+    file.write_all(data.as_bytes())
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    file.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
 }
 
 fn default_instance() -> Result<Instance, String> {

@@ -90,6 +90,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # PNG export: SVG rasterization (pure Rust, wasm-compatible).
+gif = "=0.14.2"
 resvg = "0.51"
 flate2 = "1.1.10"
 pdf-writer = "=0.15.0"

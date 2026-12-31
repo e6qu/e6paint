@@ -87,6 +87,14 @@ Create opencode.jsonc with this block or merge the server entry into your existi
 - Use IDs or names across calls. Keep selection-dependent steps in one macro. Undo history and selection are request-local.
 - Editor capture and interactive controls require a live host. [Operator configuration](deploy/README.md#account-mcp-over-oauth)
 
+## Desktop connections
+
+- Open **Servers and MCP** from the desktop share icon. Enable the loopback API or launch with `--api`. Local clients can edit the board. Set `E6PAINT_API_TOKEN` before launch to require a bearer token.
+- The toolbar highlights successful MCP traffic for a minute. The panel shows time since the last request. HTTP is stateless and cannot report a persistent client count.
+- Use **public** for the hosted service or **Add server** for another origin. Profiles share the CLI configuration. For OAuth, use the registered issuer and public client ID with the CLI callback port 17652.
+- For a local server listening on `http://127.0.0.1:7456`, leave the desktop listener off or choose a separate desktop port. Launch the desktop with the server’s `E6PAINT_API_TOKEN`.
+- **Sign in with OAuth** opens the browser. **Connect** checks read access. **Sync both ways now** exchanges the full edit history with the selected server’s automation board. Repeat after further changes. Disconnect clears the active selection’s connection status and keeps saved credentials.
+
 ## Optional local modes
 
 ### Private board

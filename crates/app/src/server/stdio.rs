@@ -105,7 +105,7 @@ pub(super) fn serve(target: Option<client_config::Target>) -> Result<(), String>
                                     .and_then(|cmd| api.execute(cmd));
                                 api.persist_headless().and(data)
                             }
-                            Backend::Remote(target) => client_http::call(target, input),
+                            Backend::Remote(target) => client_http::send(target, input, true),
                         };
                         rpc::completed(&request["id"], result, image, legacy)
                     }

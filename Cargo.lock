@@ -1405,6 +1405,7 @@ dependencies = [
  "e6-scene",
  "epaint_default_fonts",
  "flate2",
+ "gif",
  "pdf-writer",
  "proptest",
  "resvg",

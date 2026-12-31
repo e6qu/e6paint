@@ -1,6 +1,6 @@
 [package]
 name = "render-worker"
-description = "Wasm worker for rendering E6Paint PNG, PDF, and presentation ZIP exports"
+description = "Wasm worker for rendering E6Paint PNG, animated GIF, PDF, and presentation ZIP exports"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

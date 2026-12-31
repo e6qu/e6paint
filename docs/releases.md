@@ -30,6 +30,8 @@ folder alongside the downloaded checksum file.
 
 ## Highlights in v1.3.0
 
+- **Animated GIF** — choose a scene, trim the time range, set pixel width and frame interval, and export a looping or single-play animation.
+- **Desktop connections** — use the share icon to open Servers and MCP. Check local activity, sign in to a server and sync a board on demand.
 - **Vector editing** — merge and split contours, edit Bézier handles, erase with a brush and move rotation pivots.
 - **Workspace** — switch canvas tabs, replay commands from the Actions log and record editable scene macros.
 - **Shaders** — browse source across scenes, jump to definitions and edit the [Mandelbrot demo](https://e6qu.github.io/e6paint/#demo/mandelbrot/iris/slide/1) in WGSL.

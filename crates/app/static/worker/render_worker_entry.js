@@ -10,7 +10,9 @@ const handle = (job) => {
   try {
     if (job.artwork) {
       const {format, pages, scale} = job.artwork;
-      const bytes = wasm_bindgen.render_artwork(format, pages, scale);
+      const gif = job.artwork.options?.gif;
+      const bytes = wasm_bindgen.render_artwork(format, pages, gif?.width ?? scale,
+        gif?.duration_ms ?? 0, gif?.interval_ms ?? 0, gif?.repeat ?? false);
       self.postMessage({ bytes }, [bytes.buffer]);
       return;
     }
