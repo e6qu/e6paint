@@ -8,7 +8,7 @@ pub mod ink;
 pub mod mandelbrot;
 mod parameters;
 mod script;
-mod shader;
+pub(crate) mod shader;
 pub use fill::{FillCache, check_fill};
 pub use script::{compile, named, parse, remap, resolve, rewrite_refs};
 pub use shader::{STANDARD_LIBRARY, Shader, ShaderCache, ShaderSkill};

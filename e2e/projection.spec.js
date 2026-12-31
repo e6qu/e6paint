@@ -196,3 +196,68 @@ test("an unavailable TV leaves a usable window choice and Escape keeps the slide
   await expect.poll(() => status(page)).toBe("off");
   expect((await send(page, {op:"read"})).presentation.index).toBe(0);
 });
+
+test("background projection includes render time and skips missed deadlines", () => {
+  const vm = require("node:vm");
+  const source = require("node:fs").readFileSync(
+    require.resolve("../crates/app/static/display/clock.js"), "utf8");
+  let now = 0;
+  let ticks = 0;
+  const timers = [];
+  const self = { postMessage: () => ticks++ };
+  vm.runInNewContext(source, {
+    self, performance: { now: () => now },
+    setTimeout: (callback, delay) => timers.push({callback, delay}),
+  });
+  for (const [work, wait] of [[17, 33], [37, 13], [800, 0], [3, 47]]) {
+    now += work;
+    self.onmessage({data:50});
+    expect(timers).toHaveLength(1);
+    const timer = timers.shift();
+    expect(timer.delay).toBe(wait);
+    now += timer.delay;
+    timer.callback();
+  }
+  expect(ticks).toBe(5);
+});
+
+test("a slow audience window reduces resolution and recovers without stale frames", async ({page}) => {
+  await page.goto("/display/receiver.html");
+  await page.evaluate(() => {
+    const base = document.createElement("base");
+    base.href = location.origin + "/";
+    document.head.prepend(base);
+    const open = window.open.bind(window);
+    window.open = (...args) => {
+      window.testAudience = open(...args);
+      return window.testAudience;
+    };
+  });
+  await page.addScriptTag({url:"/display/controller.js"});
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(() => window.e6Projection.choose(false, false));
+  await page.getByRole("button", {name:/Audience window/}).click();
+  const tv = await popup;
+  await expect.poll(() => page.evaluate(() => window.e6Projection.state())).toBe("window");
+  const widths = await page.evaluate(async () => {
+    let now = 100;
+    const projector = window.e6Projection;
+    Object.defineProperty(performance, "now", {configurable:true, value:() => now});
+    const widths = [];
+    const output = window.testAudience.document.querySelector("canvas");
+    for (let i = 0; i < 49; i++) {
+      if (!projector.ready(false)) throw new Error("Frame unexpectedly blocked");
+      now += i < 3 ? 70 : 5;
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1000" viewBox="0 0 2000 1000"><rect width="100%" height="100%"/></svg>';
+      await projector.publish(svg, String(i));
+      widths.push(output.width);
+      now += 45;
+    }
+    delete performance.now;
+    return widths;
+  });
+  expect(widths.slice(0,4)).toEqual([2000,2000,2000,1600]);
+  expect(widths.at(-1)).toBe(2000);
+  await expect(tv.locator("figcaption")).toHaveText("48");
+  await page.evaluate(() => window.e6Projection.stop());
+});

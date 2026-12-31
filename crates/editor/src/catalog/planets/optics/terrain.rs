@@ -22,14 +22,17 @@ fn terrain(u: f32, v: f32, seed: i32) -> f32 {
 }
 
 pub(super) struct Atlas {
+    pub air: atmosphere::Atmosphere,
     texture: Vec<Ink>,
+    weather: Vec<u8>,
     relief: Vec<f32>,
     pub landscape: Option<Plate>,
 }
 impl Atlas {
-    pub fn new(i: usize) -> Self {
+    pub fn new(i: usize) -> Result<Self, String> {
         let body = &BODIES[i];
         let seed = 47 * i as i32 + 3;
+        let mut weather = Vec::new();
         let mut texture = Vec::with_capacity(N * N);
         let mut relief = Vec::with_capacity(N * N);
         for y in 0..N {
@@ -55,15 +58,11 @@ impl Atlas {
                             color = WHITE;
                         }
                         let clouds = terrain(u + lat.sin() * 0.13, v * 3., seed + 5);
-                        color = blend(color, WHITE, smooth((clouds + 0.02) * 4.5));
+                        weather.push((255. * smooth((clouds + 0.02) * 4.5)) as u8);
                     }
                     "Venus" | "Titan" => {
                         let w = terrain(u, v * 4. + h, seed + 7);
-                        color = blend(
-                            light(body.tint, 0.6 + w),
-                            [255, 225, 164],
-                            0.42 + 0.2 * ridges + h,
-                        );
+                        weather.push((255. * smooth(0.5 + w + 0.25 * ridges)) as u8);
                     }
                     "Mars" => {
                         if lat.abs() + 0.12 * h > 0.94 {
@@ -141,10 +140,39 @@ impl Atlas {
                 }
             }
         }
-        Self {
+        Ok(Self {
+            air: atmosphere::Atmosphere::new(body)?,
             texture,
+            weather,
             relief,
             landscape: None,
+        })
+    }
+    // Drift in body coordinates. Two currents shear the same seeded field
+    // at different rates, so a full turn restores the land but not the sky.
+    pub fn sky(&self, b: &Body, u: f32, v: f32, t: f32, land: Ink) -> Ink {
+        if self.weather.is_empty() {
+            return land;
+        }
+        let row = (((v + 1.) * C) as usize).min(N - 1) * N;
+        let sample = |longitude: f32| {
+            let x = longitude.rem_euclid(1.) * N as f32;
+            let left = self.weather[row + x as usize % N] as f32;
+            let right = self.weather[row + (x as usize + 1) % N] as f32;
+            (left + (right - left) * x.fract()) / 255.
+        };
+        let (speed, tint) = match b.name {
+            "Venus" => (-0.037, [255, 229, 174]),
+            "Titan" => (0.012, [255, 197, 118]),
+            _ => (0.004, WHITE),
+        };
+        let drift = t * speed * (1. - 2. * v * v);
+        let density = 0.72 * sample(u - drift) + 0.28 * sample(u + drift * 0.42 + 0.32);
+        let density = self.air.at(density).cloud;
+        if b.name == "Earth" {
+            blend(land, tint, density)
+        } else {
+            blend(light(b.tint, 0.63), tint, density)
         }
     }
     pub fn color(&self, u: f32, v: f32) -> Ink {
@@ -196,5 +224,30 @@ impl Atlas {
             p.line((0., y), (512., y), 1., GOLD);
         }
         p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weather_shears_over_fixed_longitudes_and_replays() -> Result<(), String> {
+        for i in [0, 1, 2, 10] {
+            let a = Atlas::new(i)?;
+            let strip = |t, shift| {
+                (0..128)
+                    .map(|x| {
+                        let u = x as f32 / 128. + shift;
+                        a.sky(&BODIES[i], u, 0.25, t, a.color(u, 0.25))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let first = strip(0., 0.);
+            assert_eq!(first, strip(0., 1.));
+            assert_eq!(first == strip(12., 0.), i == 1);
+            assert_eq!(first, strip(0., 0.));
+        }
+        Ok(())
     }
 }

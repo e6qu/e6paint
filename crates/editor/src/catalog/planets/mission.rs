@@ -435,6 +435,9 @@ pub struct Aerostat {
 impl Aerostat {
     pub fn new(venus: &Body) -> Self {
         let stack = super::flight::Stack::ascent(venus);
+        Self::from_stack(stack)
+    }
+    pub fn from_stack(stack: super::flight::Stack) -> Self {
         let propellant = stack.propellant;
         Self {
             dry: stack.wet - propellant,

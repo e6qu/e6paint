@@ -7,6 +7,7 @@ use super::{
 use crate::animation::{Action, Timeline, instrument_time};
 use e6_scene::{Aabb, Element, ElementKind, ImageAsset, Point, Size};
 use std::{f32::consts::TAU, sync::Arc};
+mod atmosphere;
 mod craft;
 mod hud;
 mod sunset;
@@ -217,7 +218,7 @@ impl Plate {
                         C,
                         C,
                         r + j as f32,
-                        blend(DARK, [71, 174, 255], (1. - j as f32 / 15.).powi(3)),
+                        blend(DARK, a.air.at(1.).sky, a.air.at(1. - j as f32 / 15.).limb),
                     );
                 }
             }
@@ -251,19 +252,12 @@ impl Plate {
                 let u = (x as f32 - C) / rx;
                 let z = (1. - u * u - v * v).max(0.).sqrt();
                 let lon = u.atan2(z) / TAU - phi / TAU;
-                let mut color = a.color(lon, v);
+                let mut color = a.sky(b, lon, v, t, a.color(lon, v));
                 let diffuse = (-0.74 * u - 0.31 * v + 0.59 * z).max(0.);
                 color = light(color, 0.085 + 1.14 * diffuse.sqrt());
-                let rim = if matches!(b.name, "Earth" | "Venus" | "Titan" | "Mars") {
-                    0.8
-                } else {
-                    0.21
-                };
-                color = blend(
-                    color,
-                    blend(b.tint, WHITE, 0.4),
-                    rim * (1. - z).powi(5) * diffuse.sqrt(),
-                );
+                let optics = a.air.at(1. - z);
+                color = light(color, optics.daylight);
+                color = blend(color, a.air.at(1.).sky, optics.limb * diffuse.sqrt());
                 if k > 0. {
                     let h = detail(x as f32 - C, y as f32 - C, 0.);
                     let slope = h - detail(x as f32 - C, y as f32 - C, 1.);
@@ -427,7 +421,7 @@ impl Survey {
         };
         if !matches!(self.last, Some((last, _)) if last == key) {
             if !matches!(self.atlas, Some((i, _)) if i == world.0) {
-                self.atlas = Some((world.0, Atlas::new(world.0)));
+                self.atlas = Some((world.0, Atlas::new(world.0)?));
             }
             let (_, atlas) = self.atlas.as_mut().ok_or("Missing survey terrain")?;
             let plate = render(world.0, atlas, frame as f32 / 25., view, settings);
@@ -484,13 +478,31 @@ fn render(i: usize, a: &mut Atlas, t: f32, view: SurveyView, settings: FlightSet
     };
     let zoom = (b.r as f32 * 1000. / 600. * N as f32 / radius).powf(progress);
     let spin = if i == 0 {
-        t.min(18.) * 900. / (b.spin_days as f32 * 86400.) - 0.07
-    } else {
+        (if journey { t.min(18.) } else { t }) * 900. / (b.spin_days as f32 * 86400.) - 0.07
+    } else if journey {
         ((t - 14.5) * (0.75 / 3.5)).clamp(0., 0.75)
+    } else {
+        t * (0.75 / 3.5)
     };
     p.globe(a, b, t, zoom, spin);
     if cover {
         craft::tug(&mut p, t);
     }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn orbit_keeps_turning_after_the_journey_cut_and_replays() -> Result<(), String> {
+        for i in [0, 1] {
+            let mut atlas = Atlas::new(i)?;
+            let mut shot = |t| render(i, &mut atlas, t, SurveyView::Orbit, FlightSettings::STOCK).0;
+            let before = shot(21.);
+            assert!(before != shot(22.));
+            assert!(before == shot(21.));
+        }
+        Ok(())
+    }
 }
