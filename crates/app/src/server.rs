@@ -75,7 +75,9 @@ pub fn account_command(
 type McpActivity = Arc<std::sync::Mutex<Option<std::time::Instant>>>;
 pub struct Inbox(mpsc::Receiver<Job>, McpActivity);
 mod connections;
+mod desktop;
 pub(crate) use connections::Connections;
+pub use desktop::release_notice;
 impl Inbox {
     pub(crate) fn drain(&self, api: &mut BoardApi, ctx: &egui::Context) {
         for job in self.0.try_iter().take(16) {

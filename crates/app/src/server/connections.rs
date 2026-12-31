@@ -28,6 +28,11 @@ struct Pending {
 #[derive(Default)]
 pub(crate) struct Connections {
     servers: Option<Vec<Target>>,
+    local: Option<super::desktop::Local>,
+    agents: Vec<super::desktop::Agent>,
+    notice_started: bool,
+    service: Option<mpsc::Receiver<Result<String, String>>>,
+    service_status: String,
     selected: usize,
     connected: bool,
     pending: Option<Pending>,
@@ -95,6 +100,78 @@ impl Connections {
         });
         self.status = "Waiting for server…".into();
         Ok(())
+    }
+
+    fn task(
+        &mut self,
+        ctx: &egui::Context,
+        work: impl FnOnce() -> Result<String, String> + Send + 'static,
+    ) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("e6paint-service".into())
+            .spawn(move || {
+                if tx.send(work()).is_err() {
+                    log::warn!("Desktop closed during service operation");
+                }
+                ctx.request_repaint();
+            })
+            .map_err(|e| e.to_string())?;
+        self.service = Some(rx);
+        self.service_status = "Working…".into();
+        Ok(())
+    }
+
+    fn services(&mut self, ui: &mut egui::Ui, listener: bool) -> Result<(), String> {
+        if self.local.is_some() {
+            if ui.button("Stop local server").clicked() {
+                self.local = None;
+                self.servers = None;
+                self.selected = 0;
+                self.connected = false;
+                self.status = "Local server stopped".into();
+            }
+        } else if ui.button("Start local server").clicked() {
+            self.local = Some(super::desktop::Local::start()?);
+            self.servers = None;
+            self.selected = 0;
+            self.connected = false;
+            self.status = "Starting local server. Choose Connect to check readiness.".into();
+        }
+        ui.collapsing("Install desktop MCP in coding agents",|ui|->Result<(),String>{
+            if !listener {ui.label("Enable desktop MCP first.");return Ok(());}
+            if super::token()?.is_some(){ui.label("This listener requires a token. Register it manually to keep credentials out of the agent config.");return Ok(());}
+            if ui.button("Scan again").clicked(){self.agents=super::desktop::detect();}
+            if self.agents.is_empty(){ui.label("No supported coding agent found.");}
+            for agent in self.agents.clone(){
+                ui.label(agent.path.display().to_string());
+                if ui.button(format!("Install in {}",agent.label)).clicked(){
+                    self.task(ui.ctx(),move||agent.install())?;
+                }
+            }
+            Ok(())
+        }).body_returned.transpose()?;
+        ui.horizontal(|ui| -> Result<(), String> {
+            ui.label(format!("v{}", e6_release_info::VERSION));
+            if ui.button("Check for updates").clicked() {
+                self.task(ui.ctx(), || {
+                    e6_release_info::update::update("e6paint-desktop", true)
+                })?;
+            }
+            if ui
+                .add_enabled(self.local.is_none(), egui::Button::new("Update desktop"))
+                .on_disabled_hover_text("Stop the local server before updating")
+                .clicked()
+            {
+                self.task(ui.ctx(), || {
+                    e6_release_info::update::update("e6paint-desktop", false)
+                        .map(|s| format!("{s}. Restart to use the installed version."))
+                })?;
+            }
+            Ok(())
+        })
+        .inner
     }
 
     fn server_menu(
@@ -176,7 +253,10 @@ impl Connections {
             match client_config::add_server(&self.name, &self.url, oauth)
                 .and_then(|()| client_config::servers())
             {
-                Ok(list) => {
+                Ok(mut list) => {
+                    if let Some(local) = &self.local {
+                        list.insert(0, local.target.clone());
+                    }
                     self.selected = list
                         .iter()
                         .position(|t| t.name == self.name.trim())
@@ -200,6 +280,42 @@ impl Connections {
         generation: u64,
         dirty: &mut bool,
     ) -> Result<(), String> {
+        if !self.notice_started {
+            self.notice_started = true;
+            self.task(ctx, || {
+                Ok(super::release_notice("e6paint-desktop")?
+                    .map_or_else(String::new, |v| format!("E6Paint {v} is available")))
+            })?;
+        }
+        if let Some(rx) = self.service.take() {
+            match rx.try_recv() {
+                Ok(Ok(message)) => {
+                    if !message.is_empty() && !chrome.servers_open {
+                        chrome.servers_open = true;
+                    }
+                    self.service_status = message;
+                }
+                Ok(Err(e)) => {
+                    self.service_status = e.clone();
+                    return Err(e);
+                }
+                Err(mpsc::TryRecvError::Empty) => self.service = Some(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err("Service worker stopped".into());
+                }
+            }
+        }
+        if let Some(local) = &mut self.local
+            && let Some(exit) = local.exited()?
+        {
+            self.local = None;
+            self.servers = None;
+            self.selected = 0;
+            self.connected = false;
+            self.status =
+                format!("Local server exited ({exit}). Check the server port and database.");
+            return Err(self.status.clone());
+        }
         let elapsed = if let Some(inbox) = inbox {
             inbox
                 .1
@@ -249,7 +365,13 @@ impl Connections {
         }
         if self.servers.is_none() {
             match client_config::servers() {
-                Ok(servers) => self.servers = Some(servers),
+                Ok(mut servers) => {
+                    self.agents = super::desktop::detect();
+                    if let Some(local) = &self.local {
+                        servers.insert(0, local.target.clone());
+                    }
+                    self.servers = Some(servers);
+                }
                 Err(e) => {
                     chrome.servers_open = false;
                     return Err(e);
@@ -281,6 +403,9 @@ impl Connections {
                 self.server_menu(ui,ctx,doc,generation,inbox.is_some())
             }).inner?;
             ui.label(&self.status);
+            ui.separator();
+            ui.add_enabled_ui(self.service.is_none()&&self.pending.is_none(),|ui|self.services(ui,inbox.is_some())).inner?;
+            ui.label(&self.service_status);
             Ok::<(),String>(())
         }).and_then(|r|r.inner).transpose()?;
         Ok(())

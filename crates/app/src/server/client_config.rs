@@ -48,6 +48,7 @@ struct Config {
 pub(super) struct Target {
     pub name: String,
     pub origin: Url,
+    pub managed_token: Option<String>,
     pub shauth: Option<OAuth>,
 }
 
@@ -114,6 +115,7 @@ impl Target {
         Ok(Self {
             name: name.into(),
             origin,
+            managed_token: None,
             shauth: instance.shauth,
         })
     }

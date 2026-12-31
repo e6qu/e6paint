@@ -44,6 +44,11 @@ pub(super) fn send(target: &Target, input: Value, stdio: bool) -> Result<Value, 
                 client_auth::access_token(target, config)?
             )),
         ),
+        None if let Some(token) = &target.managed_token
+            && loopback(&target.origin) =>
+        {
+            ("/api/v1/command", Some(format!("Bearer {token}")))
+        }
         None => ("/api/v1/command", super::token()?),
     };
     let url = target

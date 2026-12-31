@@ -30,6 +30,8 @@ folder alongside the downloaded checksum file.
 
 ## Highlights in v1.3.0
 
+- **Local server and MCP** — extract the `services` folder alongside the desktop executable. From **Servers and MCP**, start the bundled server or enable the canvas listener and register it with a detected Claude Code, Codex, OpenCode 2 or Pi installation.
+- **Updates** — published desktop builds and interactive CLI sessions check GitHub for a stable platform release, caching successful checks for a day. Set `E6PAINT_NO_UPDATE_CHECK=1` to skip automatic checks. Use **Update desktop** or `e6paint-cli update` to install. Stop the local server before updating and restart the desktop afterwards.
 - **Animated GIF** — choose a scene, trim the time range, set pixel width and frame interval, and export a looping or single-play animation.
 - **Desktop connections** — use the share icon to open Servers and MCP. Check local activity, sign in to a server and sync a board on demand.
 - **Vector editing** — merge and split contours, edit Bézier handles, erase with a brush and move rotation pivots.
