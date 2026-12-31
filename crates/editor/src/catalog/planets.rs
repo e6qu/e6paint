@@ -153,7 +153,7 @@ impl Slide<'_> {
             (0,"Route","Follow the line from Earth. Select a world to jump there. The discs share one diameter scale."),
             (8000,"Read the map","Delta-v measures the change in velocity a vehicle must supply. The first number adds departure and capture."),
             (16000,"Gravity wells","The second number is an ideal climb to a 200 km orbit. We budget the same for descent, ignoring air drag."),
-            (24000,"Use local resources","A scout tests ice. A refinery splits water into hydrogen and oxygen. If the test fails, a tanker must already be waiting."),
+            (24000,"Use local resources","Limit ice extraction to seven days. Send any missing ascent propellant ahead of the scout."),
             (33000,"Exceptions","Venus gets a balloon instead of a landing. Gonggong and Charon are close enough in size that their order could change."),
             (40500,"Departure","Start with a test landing on Earth.")
         ]);
@@ -308,7 +308,7 @@ impl Slide<'_> {
         }
         panel(
             14500,
-            "ROTATION  /  MODEL",
+            &format!("ROTATION  /  {:.2} AU", body.system.au),
             body.feature,
             &format!(
                 "Spin {:.2} h{}",
@@ -349,14 +349,15 @@ impl Slide<'_> {
             "Brake from 4 m/s to rest over the last 16 metres.",
             &boost,
         );
-        let ground = if flight::Supply::for_body(body) == flight::Supply::Depot {
-            "DEPOT TRANSFER".into()
-        } else if body.orbit > 0. && body.name != "Titan" {
-            format!("ICE  /  {}", body.system.name.to_uppercase())
-        } else {
-            "WATER PLANT  /  100 kW".into()
+        let sortie = flight::Flight::at(i, 39.);
+        let ground = match sortie.supply {
+            flight::Supply::Depot => "DEPOT TRANSFER",
+            flight::Supply::Water => "WATER PLANT",
+            flight::Supply::Ice if sortie.needs_cargo() => "ICE  /  RESUPPLY",
+            flight::Supply::Ice => "ICE PLANT",
+            flight::Supply::Atmosphere => "CO2 PLANT",
         };
-        set(39000, &ground, body.plan, &horizon);
+        set(39000, ground, body.plan, &horizon);
         let dusk = match body.name {
             "Earth" => "A long path through the air scatters blue light away, leaving a warm rim.",
             "Mars" => {
@@ -398,7 +399,14 @@ impl Slide<'_> {
             }
             _ => "Watch the horizon rise on the attitude sphere as the rocket tips toward orbit.",
         };
-        set(52000, "ASCENT  /  MODEL", climb, "Launch");
+        let hull = sortie.stack.shape(false);
+        let launch = format!(
+            "{} stage{}  /  {:.1} m tall",
+            sortie.stack.count,
+            if sortie.stack.count == 1 { "" } else { "s" },
+            hull.length()
+        );
+        set(52000, &launch, climb, "Launch");
         set(
             62000,
             "PARKING ORBIT",
@@ -427,8 +435,8 @@ impl Slide<'_> {
             (18000, "Approach", &approach),
             (24000, "Radar", body.water),
             (31000, "Descent", &descent),
-            (39000, "Resources", if flight::Supply::for_body(body)==flight::Supply::Depot { "A waiting depot fills a separate return vehicle with hydrogen and oxygen." } else {"A 100 kW plant splits purified water. The tanks take six kilograms of oxygen per kilogram of hydrogen."}),
-            (46000,"Sunset",dusk),
+            (39000, "Resources", &sortie.briefing()),
+            (46000, "Sunset", dusk),
         ]);
         if body.name == "Mars" {
             self.notes(&[(
@@ -454,8 +462,10 @@ impl Slide<'_> {
         let width = format!("Length {:.0} to {:.0} m", air.length(0.), air.length(1.));
         let heat = format!("Net lift {:.2} kg/m³ at 323 K", Aerostat::lift(323.));
         let gas = format!("At 343 K  /  {:.2} kg/m³", Aerostat::lift(343.));
+        let rocket = flight::Stack::ascent(&BODIES[2]).shape(true);
         let load = format!(
-            "Three stages carry a one tonne payload. The separate envelope holds {:.1} tonnes of air.",
+            "The {:.1} m rocket has three stages for a one tonne payload. The envelope holds {:.1} tonnes of air.",
+            rocket.length(),
             air.gas_mass() / 1000.
         );
         let drift = format!("52° N  /  {wind:.1} m/s west");

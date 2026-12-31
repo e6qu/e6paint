@@ -2,7 +2,7 @@
 //! Compile expressions once into a straight-line register program. Evaluate
 //! across a strip of pixels per instruction to amortize interpreter dispatch.
 mod fluid;
-mod program;
+pub(crate) mod program;
 
 use e6_scene::{
     Element, ElementId, ElementKind, Form, ImageAsset, Point, Size,

@@ -653,11 +653,17 @@ Offscreen viewport capture and PNG export use the SVG rasterizer. A headless
 host can render a viewport without an editor surface. See the
 [screenshot scopes](API.md#see-the-current-board).
 
+The Planets survey samples [WGSL optical curves](docs/planets.md#light-and-weather)
+once per active world. The atlas caches terrain and weather separately. Cloud
+motion derives from the playhead so seeking needs no simulation history.
+
 Projection skips identical scenes before SVG generation. It rasterizes at
 the source viewport size up to 2560 pixels on the longest edge for an
 audience window or 1920 for a Presentation API receiver. The receiver
 acknowledges each frame after drawing it, so a slow link cannot accumulate
-frames. Chrome handles Chromecast tab mirroring from the audience window.
+frames. Chrome mirrors the audience window to Chromecast. The hidden-tab
+clock charges render time to each period and skips missed deadlines. Slow
+frames reduce the decode resolution in steps. Sustained headroom restores it.
 [Display setup](UX.md#project-to-a-tv-or-second-display)
 
 ## 9. Collaboration

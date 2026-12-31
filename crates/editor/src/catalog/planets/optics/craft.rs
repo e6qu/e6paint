@@ -88,10 +88,21 @@ impl Pose {
     }
 }
 
-pub(super) fn draw_stack(p: &mut Plate, stack: flight::Stack, progress: f32, pose: Pose, t: f32) {
+pub(super) fn draw_stack(
+    p: &mut Plate,
+    stack: flight::Stack,
+    hull: &flight::Hull,
+    progress: f32,
+    pose: Pose,
+    t: f32,
+) {
     let burn = stack.burn(progress.into());
-    let height = 262. / stack.count as f32;
-    pose.raster(p, 19., 0., 56., |u, v| {
+    let unit = 318. / hull.length() as f32;
+    let mut v = hull.nose as f32 * unit;
+    let radius = hull.diameter as f32 * unit / 2.;
+    pose.raster(p, radius + 1., 0., v, |u, y| {
+        let v = y * 56. / v;
+        let u = u * 17. / radius;
         let r = 17. * (1. - (1. - v / 42.).max(0.).powi(2)).sqrt();
         let glass = ((u + 3.) / 8.).powi(2) + ((v - 30.) / 6.).powi(2);
         let ink = if glass < 0.7 {
@@ -105,7 +116,9 @@ pub(super) fn draw_stack(p: &mut Plate, stack: flight::Stack, progress: f32, pos
         };
         pose.metal(u, r, ink)
     });
-    for j in 0..stack.count {
+    for (j, &(length, diameter)) in hull.stages.iter().enumerate() {
+        let height = length as f32 * unit;
+        let r = diameter as f32 * unit / 2.;
         let number = stack.count - j;
         if number + 1 < burn.stage {
             continue;
@@ -124,11 +137,11 @@ pub(super) fn draw_stack(p: &mut Plate, stack: flight::Stack, progress: f32, pos
             tilt: pose.tilt + sep * 0.45,
             scale: pose.scale,
         };
-        let v = 56. + j as f32 * height;
-        let r = 17. + j as f32 * 4.;
+
         let skirt = number > burn.stage;
         stage.raster(p, r + 5., v, v + height, |u, y| {
-            let h = y - v;
+            let height = 100.;
+            let h = (y - v) * height / (length as f32 * unit);
             let aft = height - h;
             let side = u / r;
             if aft < 18. {
@@ -173,6 +186,7 @@ pub(super) fn draw_stack(p: &mut Plate, stack: flight::Stack, progress: f32, pos
         if burn.stage == number && burn.firing {
             stage.plume(p, v + height, r, t, progress);
         }
+        v += height;
     }
 }
 
@@ -263,7 +277,7 @@ mod tests {
                 scale: 1.13,
             };
             let mut p = Plate::new();
-            draw_stack(&mut p, stack, 0., pose, 52.);
+            draw_stack(&mut p, stack, &stack.shape(false), 0., pose, 52.);
             for j in 3..317 {
                 let (x, y) = pose.point(0., j as f32);
                 let i = (y.round() as usize * N + x.round() as usize) * 4;

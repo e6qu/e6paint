@@ -18,6 +18,19 @@ pub(super) struct Stack {
     dry: f64,
 }
 
+pub(super) struct Hull {
+    pub nose: f64,
+    pub diameter: f64,
+    // Length and diameter in metres, payload end first.
+    pub stages: Vec<(f64, f64)>,
+}
+
+impl Hull {
+    pub fn length(&self) -> f64 {
+        self.nose + self.stages.iter().map(|stage| stage.0).sum::<f64>()
+    }
+}
+
 pub(super) struct Burn {
     pub stage: usize,
     pub mass: f64,
@@ -31,14 +44,46 @@ impl Stack {
         Self::with_settings(b, FlightSettings::STOCK)
     }
     pub(super) fn with_settings(b: &Body, settings: FlightSettings) -> Self {
-        let (count, isp, loss) = match b.name {
-            "Venus" => (3, 260., 1.2),
-            "Earth" => (2, 410., 1.45),
-            "Mars" => (1, 450., 0.5),
-            "Titan" => (1, 450., 0.6),
-            _ => (1, 450., 0.15),
+        let (isp, loss) = match b.name {
+            "Venus" => (260., 1.2),
+            "Earth" => (410., 1.45),
+            "Mars" => (450., 0.5),
+            "Titan" => (450., 0.6),
+            _ => (450., 0.15),
         };
-        Self::new(count, isp * 0.00980665, b.surface() + loss, settings)
+        let exhaust: f64 = isp * 0.00980665;
+        let dv = b.surface() + loss;
+        // Limit both the per-stage velocity increment and ignition/burnout
+        // mass ratio. Smaller worlds can keep a single ascent engine.
+        let limit = (exhaust * 3.25_f64.ln()).min(4.);
+        Self::new((dv / limit).ceil() as usize, exhaust, dv, settings)
+    }
+
+    pub fn shape(self, venus: bool) -> Hull {
+        let payload = self.wet / self.ratio.powi(self.count as i32);
+        let unit = (payload / 1000.).cbrt();
+        let mut hull = Hull {
+            nose: 2.4 * unit,
+            diameter: 1.6 * unit,
+            stages: Vec::new(),
+        };
+        // Specific tank volume in m³/kg for the actual mixture, plus 20%
+        // allowance for insulation, domes and ullage.
+        let volume = if venus {
+            (28. / 790. + 16. / 1141.) / 44.
+        } else {
+            (1. / 70.79 + 6. / 1141.) / 7.
+        };
+        let mut above = payload;
+        for _ in 0..self.count {
+            let wet = above * (self.ratio - 1.);
+            let tanks = wet * (1. - self.dry) * volume * 1.2;
+            let diameter = (tanks / std::f64::consts::PI).cbrt().max(hull.diameter);
+            let length = tanks * 4. / (std::f64::consts::PI * diameter * diameter) + 1.1 * diameter;
+            hull.stages.push((length, diameter));
+            above += wet;
+        }
+        hull
     }
     fn new(count: usize, exhaust: f64, dv: f64, settings: FlightSettings) -> Self {
         // Solve (upper + stage) / (upper + dry stage) for each stage
@@ -90,8 +135,9 @@ impl Supply {
         match b.name {
             "Venus" => Self::Atmosphere,
             "Earth" => Self::Water,
-            "Europa" | "Io" | "Makemake" | "Gonggong" | "Haumea" | "Eris" => Self::Depot,
-            _ => Self::Ice,
+            "Moon" | "Mercury" | "Mars" | "Callisto" | "Ganymede" | "Rhea" | "Titan"
+            | "Iapetus" | "Titania" | "Oberon" | "Triton" | "Pluto" | "Charon" => Self::Ice,
+            _ => Self::Depot,
         }
     }
     fn feed(self, prop: f64) -> f64 {
@@ -120,9 +166,43 @@ impl Supply {
     }
 }
 
+// Scenario allocations of recovered water per sortie, not geological estimates.
+// Ground crews pre-position the shortfall before dispatching the scout.
+struct Load {
+    local: f64,
+    cargo: f64,
+    days: f64,
+}
+
+fn load(b: &Body, prop: f64, power: f64) -> Load {
+    let source = Supply::for_body(b);
+    let local = match source {
+        Supply::Depot => 0.,
+        Supply::Water | Supply::Atmosphere => prop,
+        Supply::Ice => {
+            let allocation: f64 = match b.name {
+                "Moon" => 450.,
+                "Mercury" => 350.,
+                "Mars" => 1200.,
+                "Titan" | "Triton" => 300.,
+                _ => 900.,
+            };
+            let recovered = allocation.min(7. * 24. * power / 10.);
+            prop.min(recovered * 7. / 9.)
+        }
+    };
+    let cargo = prop - local;
+    Load {
+        local,
+        cargo,
+        days: source.days(local, power) + Supply::Depot.days(cargo, power),
+    }
+}
+
 pub(super) struct Flight {
     pub stack: Stack,
     pub supply: Supply,
+    budget: Load,
     pub fill: f64,
     pub launch: f64,
     ascending: bool,
@@ -136,11 +216,12 @@ fn coast(i: usize) -> f64 {
     if i == 0 { 0. } else { transfer(i).days }
 }
 fn stop(b: &Body, settings: FlightSettings) -> f64 {
-    let time = Supply::for_body(b).days(
+    let time = load(
+        b,
         Stack::with_settings(b, settings).propellant,
         f64::from(settings.power_kw),
     );
-    1. + time + if b.name == "Venus" { 4. } else { 0. }
+    1. + time.days + if b.name == "Venus" { 4. } else { 0. }
 }
 
 impl Flight {
@@ -176,15 +257,17 @@ impl Flight {
         };
         // One day of local operations, including a ten-minute ascent.
         let launch = fraction(t, ignition, if venus { 110. } else { 62. });
+        let budget = load(b, stack.propellant, f64::from(settings.power_kw));
         let elapsed = prior
             + trip
             + drift
             + approach * (1. - 600. / DAY)
-            + fill * supply.days(stack.propellant, f64::from(settings.power_kw))
+            + fill * budget.days
             + launch * 600. / DAY;
         Self {
             stack,
             supply,
+            budget,
             fill,
             launch,
             ascending: t >= ignition,
@@ -194,17 +277,46 @@ impl Flight {
             settings,
         }
     }
+    pub fn needs_cargo(&self) -> bool {
+        self.budget.cargo > 0.
+    }
+    pub fn briefing(&self) -> String {
+        if self.supply == Supply::Depot {
+            return format!(
+                "Deliver all {:.0} kg of ascent propellant before arrival. Allow {:.1} hours to transfer it.",
+                self.budget.cargo,
+                self.budget.days * 24.
+            );
+        }
+        if !self.needs_cargo() {
+            return format!(
+                "Produce all {:.0} kg of ascent propellant locally in {:.1} hours.",
+                self.budget.local,
+                self.budget.days * 24.
+            );
+        }
+        format!(
+            "Plan {:.0} kg local propellant and {:.0} kg delivered before arrival. Allow {:.1} hours to fill the ascent stack.",
+            self.budget.local,
+            self.budget.cargo,
+            self.budget.days * 24.
+        )
+    }
     fn process(&self) -> String {
-        let prop = self.stack.propellant * self.fill;
+        let local = self.budget.local * self.fill;
+        let cargo = self.budget.cargo * self.fill;
         let source = if self.supply == Supply::Depot {
-            "Depot transfer".into()
+            format!("Depot {cargo:.0} kg")
         } else {
-            format!("{} {:.0} kg", self.supply.label(), self.supply.feed(prop))
+            let mut source = format!("{} {:.0} kg", self.supply.label(), self.supply.feed(local));
+            if self.needs_cargo() {
+                source.push_str(&format!(" + cargo {cargo:.0}"));
+            }
+            source
         };
         format!(
-            "{source}  /  {:.0}%\nTanks {:.0} / {:.0} kg",
-            self.fill * 100.,
-            prop,
+            "{source}\nTanks {:.0} / {:.0} kg",
+            local + cargo,
             self.stack.propellant
         )
     }
@@ -371,22 +483,51 @@ mod tests {
             let (start, finish) = if end == 110 { (73., 91.) } else { (39., 46.) };
             let empty = Flight::at(i, start);
             let full = Flight::at(i, finish);
-            assert!(
-                (full.elapsed
-                    - empty.elapsed
-                    - full.supply.days(
-                        full.stack.propellant,
-                        f64::from(FlightSettings::STOCK.power_kw)
-                    ))
-                .abs()
-                    < 1e-7
-            );
+            assert!((full.elapsed - empty.elapsed - full.budget.days).abs() < 1e-7);
             assert!(
                 (full.vehicle(i, finish).1 - empty.vehicle(i, start).1 - full.stack.propellant)
                     .abs()
                     < 1e-7
             );
         }
+    }
+
+    #[test]
+    fn staging_and_volume_follow_the_sortie() {
+        for (i, count) in [(0, 3), (1, 1), (2, 3), (3, 1), (4, 2)] {
+            let stack = Stack::ascent(&BODIES[i]);
+            assert_eq!(stack.count, count);
+            let hull = stack.shape(i == 2);
+            assert_eq!(hull.stages.len(), count);
+            assert!(hull.length() > 4. && hull.length() < 45.);
+            let larger = Stack::with_settings(
+                &BODIES[i],
+                FlightSettings {
+                    payload_kg: 8000.,
+                    ..FlightSettings::STOCK
+                },
+            );
+            assert!((larger.shape(i == 2).length() / hull.length() - 2.).abs() < 1e-6);
+            assert!(hull.stages.windows(2).all(|pair| pair[1].0 > pair[0].0));
+        }
+    }
+
+    #[test]
+    fn local_output_is_bounded_by_ice_power_and_tank_capacity() {
+        for b in &BODIES {
+            let plan = load(b, 1000., 1.);
+            assert!((plan.local + plan.cargo - 1000.).abs() < 1e-8);
+            match Supply::for_body(b) {
+                Supply::Ice => assert!((plan.local - 16.8 * 7. / 9.).abs() < 1e-8),
+                Supply::Depot => assert_eq!(plan.local, 0.),
+                _ => assert_eq!(plan.cargo, 0.),
+            }
+        }
+        let moon = load(&BODIES[1], 500., 100.);
+        assert_eq!(moon.local, 350.);
+        assert_eq!(moon.cargo, 150.);
+        assert!((moon.days * 24. - 45.15).abs() < 1e-8);
+        assert_eq!(load(&BODIES[1], 100., 100.).cargo, 0.);
     }
 
     #[test]

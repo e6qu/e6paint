@@ -62,22 +62,15 @@ fn primary_disc(p: &mut Plate, b: &Body) {
 }
 
 fn landscape(a: &Atlas, b: &Body) -> Plate {
-    let atmosphere = match b.name {
-        "Earth" => [99, 174, 225],
-        "Titan" => [233, 151, 53],
-        "Mars" => [212, 139, 92],
-        "Pluto" | "Triton" => [42, 66, 103],
-        _ => DARK,
-    };
     let mut p = Plate::new();
     let horizon = 368.;
     for y in 0..512 {
-        let color = blend(DARK, atmosphere, (y as f32 / horizon).powi(2));
+        let color = a.air.at(y as f32 / horizon).sky;
         for x in 0..512 {
             p.pixel(x, y, color);
         }
     }
-    if atmosphere == DARK {
+    if a.air.at(1.).limb == 0. {
         p.stars();
     }
     primary_disc(&mut p, b);
@@ -102,7 +95,11 @@ fn landscape(a: &Atlas, b: &Body) -> Plate {
                 } else {
                     b.tint
                 };
-                let color = blend(light(tint, shade), atmosphere, z / 550.);
+                let color = blend(
+                    light(tint, shade),
+                    a.air.at(1.).sky,
+                    a.air.at(1.).limb * z / 550.,
+                );
                 for row in y.max(0)..top {
                     let grain = hash(x, row);
                     let rock = if grain < 0.03 {
@@ -283,7 +280,8 @@ pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32, settings: FlightSettings)
         // scout stays where it landed and does not receive the fuel.
         let stack = flight::Stack::with_settings(b, settings);
         let x = 374.;
-        let scale = 0.43 * (stack.wet as f32 / 1600.).cbrt();
+        let hull = stack.shape(false);
+        let scale = (hull.length() as f32 * k).min(ground - 18.) / 318.;
         p.line(
             (140., ground + 14.),
             (x - 37., ground + 14.),
@@ -310,6 +308,7 @@ pub(super) fn surface(a: &mut Atlas, b: &Body, t: f32, settings: FlightSettings)
         draw_stack(
             &mut p,
             stack,
+            &hull,
             0.,
             Pose {
                 x,
@@ -339,7 +338,13 @@ fn vortex(a: &Atlas, t: f32) -> Plate {
             let d = ((u.abs() - 68.).powi(2) + (v + u * 0.2).powi(2)).sqrt();
             let warp = d * 0.068 - r * 0.016 + t * 0.6;
             let theta = v.atan2(u) / TAU;
-            let fog = a.color(theta + warp * 0.04, r / C * 2. - 1.);
+            let fog = a.sky(
+                &BODIES[2],
+                theta + warp * 0.04,
+                r / C * 2. - 1.,
+                t,
+                BODIES[2].tint,
+            );
             let hot = (0.49
                 + 0.18 * warp.cos()
                 + 0.55 * (fog[1] as f32 / 255. - 0.5)
@@ -377,7 +382,13 @@ pub(super) fn venus(a: &Atlas, t: f32, settings: FlightSettings) -> Plate {
                 let (u, v) = (x as f32 - C, y as f32 - C);
                 let d = (u * u + v * v).sqrt();
                 if d < 219. {
-                    let shade = a.color(v.atan2(u) / TAU - days / 243., d / 110. - 1.);
+                    let shade = a.sky(
+                        &BODIES[2],
+                        v.atan2(u) / TAU - days / 243.,
+                        d / 110. - 1.,
+                        t,
+                        BODIES[2].tint,
+                    );
                     p.pixel(x, y, light(shade, 0.95 - 0.7 * d / 219.));
                 }
             }
@@ -393,7 +404,8 @@ pub(super) fn venus(a: &Atlas, t: f32, settings: FlightSettings) -> Plate {
     if t >= 99. {
         return ascent(a, b, t, (t - 99.) / 11., settings);
     }
-    let air = Aerostat::new(b);
+    let stack = flight::Stack::with_settings(b, settings);
+    let air = Aerostat::from_stack(stack);
     let fill = flight::fraction(t.into(), 73., 91.);
     let deploy = smooth((t - 36.) / 9.);
     let release = (t - 97.).max(0.);
@@ -408,9 +420,15 @@ pub(super) fn venus(a: &Atlas, t: f32, settings: FlightSettings) -> Plate {
     for row in 0..512 {
         let h = row as f32 / 512.;
         let glow = (1. - (h - 0.64).abs() * 1.7).max(0.);
-        let shade = blend([49, 25, 48], [233, 103, 30], glow);
+        let shade = blend([49, 25, 48], [233, 103, 30], a.air.at(glow).path);
         for x in 0..512 {
-            let cloud = a.color((x as f32 + t * 12.) / 512., h * 2. - 1.);
+            let cloud = a.sky(
+                &BODIES[2],
+                (x as f32 + t * 12.) / 1024.,
+                h * 0.65 - 0.32,
+                t,
+                BODIES[2].tint,
+            );
             let gas = blend([91, 47, 47], cloud, 0.27 + h * 0.75);
             p.pixel(
                 x,
@@ -475,16 +493,17 @@ pub(super) fn venus(a: &Atlas, t: f32, settings: FlightSettings) -> Plate {
     } else {
         cradle + 7.
     };
-    let stack = flight::Stack::with_settings(b, settings);
+    let hull = stack.shape(true);
     draw_stack(
         &mut p,
         stack,
+        &hull,
         0.,
         Pose {
             x: C + run * 69.,
             y: ship_top,
             tilt: 0.,
-            scale: 0.43,
+            scale: hull.length() as f32 * k / 318.,
         },
         t,
     );
@@ -543,14 +562,9 @@ pub(super) fn ascent(
     let start = 0.1 / stack.count as f32;
     let climb = smooth((progress - start) * 1.8);
     let pitch = 1.48 * smooth((progress - 0.15) / 0.84);
-    let sky = match b.name {
-        "Earth" => [94, 166, 224],
-        "Mars" => [212, 139, 92],
-        "Venus" | "Titan" => [216, 139, 64],
-        _ => DARK,
-    };
+    let sky = a.air.at(1.).sky;
     let horizon = 396. - climb * 62.;
-    let rim = if sky == DARK { 2. } else { 22. };
+    let rim = 22. * a.air.at(1.).limb;
     let ground = if b.name == "Earth" {
         [82, 134, 66]
     } else {
@@ -563,7 +577,7 @@ pub(super) fn ascent(
             let color = if d >= 0. {
                 let u = (x as f32 - C) * 0.00087 + progress * 0.39;
                 let v = 0.25 + (d * 0.003).sqrt();
-                let land = a.color(u, v);
+                let land = a.sky(b, u, v, t, a.color(u, v));
                 let shade = 0.94 - x as f32 * 0.00072;
                 let surface = blend(ground, light(land, shade), climb);
                 blend(
@@ -575,13 +589,13 @@ pub(super) fn ascent(
                 blend(
                     haze,
                     [135, 208, 255],
-                    climb * (1. + d / rim).max(0.).powi(2),
+                    climb * (1. + d / rim.max(1.)).max(0.).powi(2),
                 )
             };
             p.pixel(x, y, color);
         }
     }
-    if sky == DARK || climb > 0.9 {
+    if rim == 0. || climb > 0.9 {
         for i in 0..400 {
             let x = hash(i, 6) * 512.;
             let y = hash(i, 2) * 512.;
@@ -591,12 +605,16 @@ pub(super) fn ascent(
         }
     }
     let burn = stack.burn(progress.into());
-    let dropped = if burn.stage == 1 {
-        0.
-    } else {
-        (burn.stage - 2) as f32 + smooth(burn.progress as f32 / 0.4)
-    };
-    let remaining = 318. - 262. * dropped / stack.count as f32;
+    let hull = stack.shape(b.name == "Venus");
+    let mut remaining = 318.;
+    for (index, &(length, _)) in hull.stages.iter().rev().take(burn.stage - 1).enumerate() {
+        let fraction = if index + 2 == burn.stage {
+            smooth(burn.progress as f32 / 0.4)
+        } else {
+            1.
+        };
+        remaining -= 318. * fraction * (length / hull.length()) as f32;
+    }
     let lift = smooth((progress - start) / 0.18);
     let scale = 0.86 + lift * (318. / remaining - 1.) * 0.32;
     let offset = remaining * scale * 0.5;
@@ -614,7 +632,7 @@ pub(super) fn ascent(
     if b.name != "Venus" {
         launch_pad(&mut p, progress, start, b.name == "Earth");
     }
-    draw_stack(&mut p, stack, progress, pose, t);
+    draw_stack(&mut p, stack, &hull, progress, pose, t);
     hud::attitude(&mut p, std::f32::consts::FRAC_PI_2 - pitch);
     hud::stages(&mut p, stack.count, &burn);
     p

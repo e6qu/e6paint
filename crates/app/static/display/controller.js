@@ -86,6 +86,7 @@
         if (!document.hidden) {
             s.clock?.terminate();
             s.clock = null;
+            s.next = 0;
             return;
         }
         if (s.clock) return;
@@ -99,7 +100,7 @@
                 if (session !== s || s.clock !== clock || !document.hidden) return;
                 try {
                     tick();
-                    if (session === s) clock.postMessage("continue");
+                    if (session === s) clock.postMessage(1000 / (s.popup ? 30 : 20));
                 } catch (e) { failed("Background playback stopped. " + e.message); }
             };
         } catch (e) { failed("Cannot start background playback. " + e.message); }
@@ -112,7 +113,7 @@
         syncClock();
     }
     function begin() {
-        session = { id: ++sessionId, connected: false, waiting: false, next: 0 };
+        session = { id: ++sessionId, connected: false, waiting: false, next: 0, slow: 0, fast: 0, quality: 0 };
         update();
         return session;
     }
@@ -161,7 +162,7 @@
                     if (!s.connected) connected(s);
                 } else if (data === "painted" && s.waiting) {
                     clearTimeout(s.timeout);
-                    s.waiting = false;
+                    painted(s);
                 } else failed("The display could not show the board.");
             };
             const hello = () => {
@@ -180,6 +181,18 @@
             } else failed("Cannot connect to this display. " + e.message);
         }
     }
+    function painted(s) {
+        s.waiting = false;
+        const cost = performance.now() - s.started;
+        const period = 1000 / (s.popup ? 30 : 20);
+        s.slow = cost > period * 1.25 ? s.slow + 1 : 0;
+        s.fast = cost < period * 0.65 ? s.fast + 1 : 0;
+        if (s.slow >= 3 || s.fast >= 45) {
+            s.quality = Math.min(3, Math.max(0, s.quality + (s.slow ? 1 : -1)));
+            s.slow = s.fast = 0;
+        }
+    }
+
     function ready(presenting) {
         const s = session;
         if (!s) return 0;
@@ -188,8 +201,13 @@
             return 0;
         }
         const now = performance.now();
-        if (!s.connected || s.waiting || now < s.next) return 0;
-        s.next = now + 1000 / (s.popup ? 30 : 20);
+        if (!s.connected || s.waiting) return 0;
+        // The worker already paces hidden tabs. A second limiter there
+        // drops every other frame when a worker timer fires slightly early.
+        if (!s.clock && now + 1 < s.next) return 0;
+        const period = 1000 / (s.popup ? 30 : 20);
+        s.next = s.next && now - s.next < period ? s.next + period : now + period;
+        s.started = now;
         return s.id;
     }
 
@@ -202,14 +220,20 @@
         s.text = caption;
         // An SVG in image mode cannot execute document content. Only the
         // resulting pixels and the current caption go to the receiver.
-        const source = svg.replace("<svg ", '<svg font-family="system-ui, sans-serif" ');
+        const limit = (s.popup ? [2560, 1600, 1280, 960] : [1920, 1440, 1080, 800])[s.quality];
+        // Downsample before decoding. Preserve the SVG viewBox and aspect.
+        const source = svg.replace(/^(<svg [^>]*?)width="([0-9.]+)" height="([0-9.]+)"/,
+            (match, head, width, height) => {
+                const scale = limit / Math.max(width, height);
+                return scale >= 1 ? match : head + 'width="' + Math.max(1, Math.round(width * scale)) +
+                    '" height="' + Math.max(1, Math.round(height * scale)) + '"';
+            }).replace("<svg ", '<svg font-family="system-ui, sans-serif" ');
         const url = URL.createObjectURL(new Blob([source], {type:"image/svg+xml"}));
         try {
             const frame = new Image();
             frame.src = url;
             await frame.decode();
             if (s !== session) return;
-            const limit = s.popup ? 2560 : 1920;
             const edge = Math.max(frame.width, frame.height);
             const scale = Math.min(1, limit / edge);
             const width = Math.max(1, Math.round(frame.width * scale));
@@ -227,9 +251,9 @@
             if (s.popup) {
                 clearTimeout(s.timeout);
                 if (s.caption.textContent !== caption) s.caption.textContent = caption;
-                s.waiting = false;
+                painted(s);
             } else {
-                const jpeg = await new Promise(resolve => s.output.toBlob(resolve, "image/jpeg", 0.9));
+                const jpeg = await new Promise(resolve => s.output.toBlob(resolve, "image/jpeg", 0.9 - s.quality * 0.06));
                 if (!jpeg) throw new Error("Cannot encode this frame.");
                 const bytes = await jpeg.arrayBuffer();
                 if (s !== session) return;

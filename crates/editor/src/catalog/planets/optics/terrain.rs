@@ -21,15 +21,42 @@ fn terrain(u: f32, v: f32, seed: i32) -> f32 {
     total
 }
 
+// Distort the weather field independently of the continents. Use the
+// shortest longitude distance so a front can cross the atlas seam.
+fn fronts(mut u: f32, mut v: f32, seed: i32) -> f32 {
+    for (cx, cy, radius) in [
+        (0.92, 0.21, 0.18),
+        (0.13, 0.79, 0.21),
+        (0.47, 0.34, 0.15),
+        (0.64, 0.71, 0.16),
+    ] {
+        let dx = (u - cx + 0.5).rem_euclid(1.) - 0.5;
+        let dy = (v - cy) / std::f32::consts::PI;
+        let d2 = (dx * dx + dy * dy) / (radius * radius * 0.052);
+        if d2 < 1. {
+            let (s, c) = (2.6 * (1. - d2).powi(3) * (cy - 0.5).signum()).sin_cos();
+            u += dx * (c - 1.) - dy * s;
+            v += (dy * (c - 1.) + dx * s) * std::f32::consts::PI;
+        }
+    }
+    let wave = noise(u, v, 9, seed + 13) - 0.5;
+    let field = terrain(5. * u + 0.32 * v + 0.12 * wave, v * 2. + 0.18 * wave, seed)
+        + 0.09 * (noise(u, v, 47, seed) - 0.5);
+    smooth((field + 0.07) * 3.8)
+}
+
 pub(super) struct Atlas {
+    pub air: atmosphere::Atmosphere,
     texture: Vec<Ink>,
+    weather: Vec<u8>,
     relief: Vec<f32>,
     pub landscape: Option<Plate>,
 }
 impl Atlas {
-    pub fn new(i: usize) -> Self {
+    pub fn new(i: usize) -> Result<Self, String> {
         let body = &BODIES[i];
         let seed = 47 * i as i32 + 3;
+        let mut weather = Vec::new();
         let mut texture = Vec::with_capacity(N * N);
         let mut relief = Vec::with_capacity(N * N);
         for y in 0..N {
@@ -54,16 +81,11 @@ impl Atlas {
                         if lat.abs() + h * 0.4 > 0.92 {
                             color = WHITE;
                         }
-                        let clouds = terrain(u + lat.sin() * 0.13, v * 3., seed + 5);
-                        color = blend(color, WHITE, smooth((clouds + 0.02) * 4.5));
+                        weather.push((255. * fronts(u, v, seed + 5)) as u8);
                     }
                     "Venus" | "Titan" => {
-                        let w = terrain(u, v * 4. + h, seed + 7);
-                        color = blend(
-                            light(body.tint, 0.6 + w),
-                            [255, 225, 164],
-                            0.42 + 0.2 * ridges + h,
-                        );
+                        let w = terrain(4. * u, v * 2. + 0.15 * (u * TAU * 3.).sin(), seed + 7);
+                        weather.push((255. * smooth(0.5 + w + 0.07 * ridges)) as u8);
                     }
                     "Mars" => {
                         if lat.abs() + 0.12 * h > 0.94 {
@@ -122,9 +144,17 @@ impl Atlas {
                 let px = (hash(j, seed) * 512.) as i32;
                 let py = (hash(j, seed + 4) * 512.) as i32;
                 let r = 1 + (hash(j, seed + 7).powi(7) * 12.) as i32;
+                // Atlas rows store sin(latitude). Compensate both axes for
+                // the local map scale before projecting the crater rim.
+                let cos = (1. - (py as f32 / C - 1.).powi(2)).sqrt().max(0.16);
+                let rx = r as f32 / (std::f32::consts::PI * cos);
+                let ry = r as f32 * cos;
+                let half = rx.ceil() as i32;
                 for y in (py - r).max(0)..=(py + r).min(511) {
-                    for x in px - r..=px + r {
-                        let d = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt() / r as f32;
+                    for x in px - half..=px + half {
+                        let dx = (x - px) as f32 / rx;
+                        let dy = (y - py) as f32 / ry;
+                        let d = (dx * dx + dy * dy).sqrt();
                         if d > 1. {
                             continue;
                         }
@@ -134,17 +164,46 @@ impl Atlas {
                         } else if d > 0.83 {
                             1.33
                         } else {
-                            0.85 + 0.31 * (x - px + y - py) as f32 / r as f32
+                            0.85 + 0.31 * (dx + dy)
                         };
                         *c = light(*c, k);
                     }
                 }
             }
         }
-        Self {
+        Ok(Self {
+            air: atmosphere::Atmosphere::new(body)?,
             texture,
+            weather,
             relief,
             landscape: None,
+        })
+    }
+    // Drift in body coordinates. Two currents shear the same seeded field
+    // at different rates, so a full turn restores the land but not the sky.
+    pub fn sky(&self, b: &Body, u: f32, v: f32, t: f32, land: Ink) -> Ink {
+        if self.weather.is_empty() {
+            return land;
+        }
+        let row = (((v + 1.) * C) as usize).min(N - 1) * N;
+        let sample = |longitude: f32| {
+            let x = longitude.rem_euclid(1.) * N as f32;
+            let left = self.weather[row + x as usize % N] as f32;
+            let right = self.weather[row + (x as usize + 1) % N] as f32;
+            (left + (right - left) * x.fract()) / 255.
+        };
+        let (speed, tint) = match b.name {
+            "Venus" => (-0.037, [255, 229, 174]),
+            "Titan" => (0.012, [255, 197, 118]),
+            _ => (0.004, WHITE),
+        };
+        let drift = t * speed * (1. - 2. * v * v);
+        let density = 0.72 * sample(u - drift) + 0.28 * sample(u + drift * 0.42 + 0.32);
+        let density = self.air.at(density).cloud;
+        if b.name == "Earth" {
+            blend(land, tint, density * 0.85)
+        } else {
+            blend(light(b.tint, 0.63), tint, density)
         }
     }
     pub fn color(&self, u: f32, v: f32) -> Ink {
@@ -196,5 +255,38 @@ impl Atlas {
             p.line((0., y), (512., y), 1., GOLD);
         }
         p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fronts_wrap_across_the_prime_meridian() {
+        for y in 0..N {
+            let v = y as f32 / N as f32;
+            assert!((fronts(0., v, 8) - fronts(1., v, 8)).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn weather_shears_over_fixed_longitudes_and_replays() -> Result<(), String> {
+        for i in [0, 1, 2, 10] {
+            let a = Atlas::new(i)?;
+            let strip = |t, shift| {
+                (0..128)
+                    .map(|x| {
+                        let u = x as f32 / 128. + shift;
+                        a.sky(&BODIES[i], u, 0.25, t, a.color(u, 0.25))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let first = strip(0., 0.);
+            assert_eq!(first, strip(0., 1.));
+            assert_eq!(first == strip(12., 0.), i == 1);
+            assert_eq!(first, strip(0., 0.));
+        }
+        Ok(())
     }
 }

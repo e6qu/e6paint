@@ -61,6 +61,13 @@ unrounded values. There is no return leg from Eris. This is an energy
 comparison across generations. It cannot establish launch windows or
 the feasibility of flying one ship through every encounter.
 
+## Light and weather
+
+- The [WGSL shader](../crates/editor/src/catalog/planets/optics/atmosphere.wgsl) computes cloud opacity, sky colour, limb scattering and solar limb darkening. Each world caches 512 samples of each curve.
+- [Mean orbital distance](../crates/editor/src/catalog/planets/mission.rs) sets the angular radius of the Sun and inverse-square incident flux. Moons share their parent’s solar distance. Exposure compresses the brightness range.
+- Earth, Venus and Titan have independently drifting cloud fields. Two currents shear with latitude. Seeking restores the same weather. Archive stills appear in the Observation cuts, the Venus radar comparison and the Mars sunset comparison.
+- Mars has a dusty sky. Pluto and Triton have faint haze. Worlds with negligible visible scattering, including [Mercury](https://science.nasa.gov/mercury/facts/), have a dark sky. Optical weights and winds are illustrative.
+
 ## How to read the simulation
 
 The bar above the film shows playback time within the chapter. The three
@@ -168,22 +175,38 @@ at touchdown. Earlier braking and entry hardware are outside this model.
 
 | Return vehicle | Stages | Assumed Isp, seconds | Added loss allowance, km/s |
 | --- | ---: | ---: | ---: |
-| Earth | 2 | 410 | 1.45 |
+| Earth | 3 | 410 | 1.45 |
 | Venus | 3 | 260 | 1.20 |
-| Mars | 1 | 450 | 0.50 |
+| Mars | 2 | 450 | 0.50 |
 | Titan | 1 | 450 | 0.60 |
 | Other surfaces | 1 | 450 | 0.15 |
 
-The map retains the ideal comparison. Only the return vehicle adds these
-illustrative allowances. No stage design or loss estimate is flight-qualified.
+The map shows ideal delta-v. The ascent model adds the losses above.
+
+- **Stage count** — divide the ascent budget into the fewest equal burns that each stay within 4 km/s and an ignition-to-cutoff mass ratio of 3.25. These are design assumptions. [NASA’s Mars ascent concept](https://science.nasa.gov/mission/mars-sample-return/mars-ascent-vehicle/) also uses two stages, with a different payload and solid motors.
+- **Tank volume** — divide each propellant mass by its liquid density. Use [70.79 kg/m³ for hydrogen and 1,141 for oxygen](https://ntrs.nasa.gov/api/citations/19890010752/downloads/19890010752.pdf#page=631) and assume 790 for carbon monoxide. Add 20% for packaging.
+- **Shape** — size each tank for a cylinder four diameters long, at least as wide as the payload. Add 1.1 diameters for engines and adapters. A one-tonne payload gets a 1.6 m wide, 2.4 m long fairing. Dimensions scale with the cube root of payload mass.
+- **Camera** — the pad uses the scout scale until the vehicle fills the frame. The Venus cradle uses the airship scale. Ascent tracks the remaining stages after separation.
+- **Limits** — this estimates dimensions and mass. It does not solve engine thrust, structural loads or atmospheric trajectories.
 
 ### Making fuel at a stop
 
-**Resources** shows how much feedstock has been processed and how much
-propellant has reached the tanks. In-situ resource utilization (ISRU)
-depends on local geology and available power. A successful assay is assumed
-at the selected ice sites. The tour assumes a continuous 100 kW plant
-and fixed energy costs including processing. These are scenario inputs.
+**Resources** tracks processed feedstock, delivered propellant and total tank mass. The chapter caption gives the stock mission plan.
+
+```mermaid
+flowchart TD
+    Start[Ascent propellant required] --> Site{Supply at site}
+    Site -->|Earth or Venus| Plant[Process water or CO₂]
+    Site -->|Ice| Limit[Limit water by site allocation and seven days of power]
+    Limit --> Plant
+    Plant --> Short{Shortfall?}
+    Short -->|Yes| Depot[Deliver missing propellant before arrival]
+    Site -->|No approved extraction| Depot
+    Short -->|No| Ready[Full ascent tanks]
+    Depot --> Ready
+```
+
+**Illustrative recovered water per sortie** — 450 kg on the Moon, 350 kg on Mercury, 1,200 kg on Mars, 300 kg on Titan and Triton, and 900 kg at other approved ice sites. These are mission allocations, not measured reserves. Earth water and Venus CO₂ have no supply cap in this scenario.
 
 | Source | Processing model |
 | --- | --- |
@@ -191,8 +214,7 @@ and fixed energy costs including processing. These are scenario inputs.
 | Venus atmosphere | Allow 6 kWh per kg of filtered CO₂. Both products go into the ascent tanks. |
 | Waiting depot | On Europa, Io, Haumea, Makemake, Gonggong and Eris, transfer 1,000 kg per hour with no local extraction. |
 
-Processing time in hours equals feedstock mass times energy per kg divided
-by plant power. The model omits ore grade, downtime, losses, cryogenic
+The stock plant supplies 100 kW. Allow feedstock mass × energy per kg ÷ plant power in hours, plus one hour per tonne of delivered propellant. The model omits ore grade, downtime, losses, cryogenic
 boil-off and the cost of building and resupplying depots. [NASA's lunar water
 assessment](https://ntrs.nasa.gov/citations/20230005189) describes the
 extraction, purification and storage systems that would be needed.

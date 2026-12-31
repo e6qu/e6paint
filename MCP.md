@@ -1,26 +1,27 @@
 # Connect an agent to e6paint
 
+| Board | Connection | State |
+| --- | --- | --- |
+| [Guest](#guest-board-without-sign-in) | Private link, Streamable HTTP | One hosted guest board |
+| [Account](#saved-account-board-with-oauth) | Shauth OAuth, Streamable HTTP | Latest saved revision |
+| [Local](#optional-local-modes) | stdio or authenticated loopback HTTP | Private process or running host |
+
+[Implementation map](#how-mcp-works) · [Test the connection](#verify-the-connection) · [Troubleshooting](#troubleshooting)
+
 ## Guest board without sign-in
 
-Open [Guest mode](https://paint.dev.e6qu.dev/#guest) and select **Create guest board**.
-Open **Guest** on the canvas. Use **Copy MCP URL** with a Streamable HTTP client
-without OAuth, or run the command from **Copy Codex command**. Ask your agent
-to call `board_read`. Reload the editor to see changes made by the agent.
-Use **Copy board link** to return on another device.
+1. Open [Guest mode](https://paint.dev.e6qu.dev/#guest) and select **Create guest board**.
+2. In **Guest**, choose **Copy Codex command** or **Copy MCP URL** for another Streamable HTTP client. Disable OAuth for that URL.
+3. Ask the agent to call `board_read`. Reload the editor to see saved changes.
 
-Keep both links private. Anyone with either link can change or delete the board.
-After 15 minutes without a request the board releases its active slot. Reopen
-the link to resume. Ten boards can be active and 100 can be saved. If all
-100 are saved, a guest must explicitly delete a board to make space.
-
-[GitHub Pages guests](https://e6qu.github.io/e6paint/#guest) stay in the current
-browser's IndexedDB. Export a file before switching browsers or clearing site
-data. Pages has no remote guest MCP server.
+- **Copy board link** opens the same board on another device. Anyone with either link can change or delete it.
+- After 15 idle minutes the active slot is released. Reopen the link to resume.
+- Capacity is 10 active and 100 saved. At capacity, a guest must delete a board to free a saved slot.
+- [GitHub Pages](https://e6qu.github.io/e6paint/#guest) stores boards in browser IndexedDB only. Export before switching devices.
 
 ## Saved account board with OAuth
 
-Use your existing MCP client with the saved board on [E6Paint](https://paint.dev.e6qu.dev).
-No local E6Paint installation, adapter, API key or client secret is needed.
+Use an existing MCP client. Hosted access requires no local e6paint installation or API key.
 
 Open [AI setup](https://paint.dev.e6qu.dev/#ai) or jump straight to
 [Codex](https://paint.dev.e6qu.dev/#ai/codex),
@@ -81,12 +82,10 @@ Create opencode.jsonc with this block or merge the server entry into your existi
 
 ## Saved board behavior
 
-Each HTTP tool call loads the current saved revision for your account.
-A write fails if someone saved a newer revision during the call. Read again
-before retrying. Use names or IDs across calls. A selection or undo stack
-in one request does not persist to the next. Use a single macro for steps
-that depend on a selection. Editor capture and interactive controls need a
-live host. [Operator configuration](deploy/README.md#account-mcp-over-oauth)
+- Each call loads your saved revision. Download and open it to refresh the live canvas. Save local edits first.
+- A concurrent save rejects the write. Read again before retrying.
+- Use IDs or names across calls. Keep selection-dependent steps in one macro. Undo history and selection are request-local.
+- Editor capture and interactive controls require a live host. [Operator configuration](deploy/README.md#account-mcp-over-oauth)
 
 ## Optional local modes
 
@@ -149,45 +148,26 @@ It reports an error if that host is missing or refuses access.
 
 ## Inspect or control the workspace
 
-Use `board_read` for current tab IDs, the active panel and window state.
-Use `board_workspace` with `{"action":{"canvas":"new"}}` for another
-view or `{"action":{"window":{"name":"code","state":"open"}}}` for
-the code inspector. The CLI uses `workspace` with the same arguments.
-Use `board_export` with `{"format":"json"}` for the editable document.
-The local Actions log and REPL transcripts stay private. See the
-[workspace operations](API.md#workspace-control).
+| Task | Tools and arguments |
+| --- | --- |
+| Inspect tabs and panels | `board_read` |
+| Open a view | `board_workspace` with `{"action":{"canvas":"new"}}` |
+| Open the code inspector | `board_workspace` with `{"action":{"window":{"name":"code","state":"open"}}}` |
+| Find scenes and shaders | `board_work_area`, `board_scenes`, `board_get_workspace_source` |
+| Export editable JSON | `board_export` with `{"format":"json"}` |
+
+The Actions log and REPL transcripts stay private. [Workspace operations](API.md#workspace-control)
 
 ## Edit a demo presentation
 
-Use `board_project`, `board_get_project`, `board_export_bpmn` and
-`board_delete_project` for [agile boards and diagrams](API.md#projects-and-scheduling).
-`board_critical_path` analyzes task dependencies without drawing.
-`board_macro` records, checks or runs [editable commands](API.md#macros).
-To keep bindings across calls, use `board_macro` with
-`{"action":{"kind":"eval","source":"let dot = ellipse(120,140,80,80)"}}`
-and then `{"action":{"kind":"eval","source":"dot.move(30,0)"}}` on the
-same board. See [scene code](API.md#scene-language). Recording also
-returns an editable `animation` and its `animation_attached` flag.
+- **Create** — call `board_create_presentation`, `board_create_animation`, `board_create_shader` or `board_create_mandelbrot` with `{}`.
+- **Inspect** — find owners with `board_work_area`, then read `board_get_script` or `board_get_appearance`.
+- **Preview** — use `board_rehearse_script` or `board_rehearse_appearance`. Return with `board_edit_presentation`.
+- **Commit** — use `board_set_script`, `board_set_button` or `board_set_appearance`. Editing an attached browser demo or calling `board_keep_demo_copy` saves a local copy.
 
-Stopping a recording returns the scene frame ID alongside the editable code.
-Use `board_toolbar` after `board_select` for `{"command":{"MergeShapes":"union"}}`,
-`{"command":"SplitShapes"}`, `{"command":{"FillAlpha":128}}` or
-`{"command":{"LineAlpha":255}}`. The CLI uses the same names without the `board_` prefix.
+[Presentation operations](API.md#edit-a-running-presentation) · [Macros](API.md#macros) · [Curves and effects](API.md#curves-erasing-and-stroke-effects) · [Projects](API.md#projects-and-scheduling)
 
-Use `board_style` with `{"id":1,"stroke_curve":"Smooth"}` on freehand ink.
-Append a translucent effect with `board_create_shader` and
-`{"id":1,"effect":"glow"}`. Use `board_erase` for a swept vector cut.
-See [curves and effects](API.md#curves-erasing-and-stroke-effects) for parameters.
-
-Start with `board_work_area` to list presentations, animation owners and
-individual shaders, including gradients. Use `board_create_presentation`,
-`board_create_animation` or `board_create_shader` with empty arguments for
-editable starters. For growth and wind scenes, fetch `board_plant_presets`,
-edit one recipe and pass it as the `recipe` field of `board_create_plant`.
-`board_create_mandelbrot` takes empty arguments. Both operations return a
-frame ID for `board_get_script`. Supply a gradient to `board_create_shader` and use
-`board_convert_to_shader` to edit the generated formula. The same calls are
-available from a terminal on a connected host.
+Equivalent CLI examples for a connected host
 
 ```sh
 e6paint-cli create_presentation '{"name":"Orbit"}'
@@ -195,17 +175,6 @@ e6paint-cli create_animation '{"name":"Moonrise"}'
 e6paint-cli create_shader '{"name":"Horizon","gradient":{"from":4283647703,"to":4280864700}}'
 e6paint-cli work_area
 ```
-
-See [work area operations](API.md#create-and-browse-the-work-area) for IDs
-and paint paths. Use `board_scenes` to find slides and clickable objects, and `board_get_script`
-or `board_get_appearance` to inspect their authored values.
-`board_rehearse_script` and `board_rehearse_appearance` update playback.
-Call `board_edit_presentation` to return to the board and focus the target.
-On a live host, its `editor` option opens code, motion, or fill controls.
-Use `board_set_script`, `board_set_button`, or `board_set_appearance`
-to commit edits. For an attached temporary browser demo, editing a
-presentation or calling `board_keep_demo_copy` creates a persistent copy
-on that device. [Presentation operations](API.md#edit-a-running-presentation)
 
 To move an editable board between hosts, call `board_export` with
 `{"format":"snapshot"}`. Pass its base64 data to `board_open_board` with
@@ -260,6 +229,46 @@ covers drawing, presentations, scripts, lessons and export. See the
 To remove the Codex entry, run `codex mcp remove e6paint`. Stop any
 separately launched host when finished. Removing a registration leaves
 saved board files in place.
+
+## How MCP works
+
+e6paint implements MCP directly in Rust. Axum and Tokio serve HTTP. Serde JSON handles JSON-RPC 2.0. Schemars generates the tool inputs. There is no MCP SDK dependency.
+
+```mermaid
+flowchart LR
+    Command[BoardCommand enum] --> Schema[Schemars JSON Schema]
+    Schema --> Catalog[Tool catalog]
+    Catalog --> Named[board_create and other named tools]
+    Catalog --> Generic[board_command with op]
+    Named --> Execute[BoardApi.execute]
+    Generic --> Execute
+    CLI[CLI and HTTP commands] --> Execute
+```
+
+- [BoardCommand and execution](crates/app/src/app/api.rs) define operations and their behavior.
+- [Schema generation](crates/app/src/server.rs) and [tool catalog](crates/app/src/server/tools.rs) turn each command variant into a named tool. For example, `board_read` takes `{}` and `board_command` takes `{"op":"read"}`.
+- [RPC dispatch](crates/app/src/server/rpc.rs) handles protocol validation, discovery, `tools/list` and `tools/call`. [stdio](crates/app/src/server/stdio.rs) and [Streamable HTTP](crates/app/src/server.rs) share it.
+
+```mermaid
+sequenceDiagram
+    participant C as MCP client
+    participant A as Account API
+    participant S as Shauth
+    C->>A: Request without a bearer token
+    A-->>C: 401 with resource metadata
+    C->>S: Open browser for sign-in and consent
+    S-->>C: Authorization code
+    C->>S: Exchange code for token
+    S-->>C: Access token
+    C->>A: tools/call with bearer token
+    A->>A: Check access and load caller's board
+    A->>A: Execute and conditionally save edits
+    A-->>C: Tool result or revision conflict
+```
+
+- [Account handler](crates/server/src/account_api.rs) requires the account resource and `e6paint.mcp` scope.
+- [Guest handler](crates/server/src/guest.rs) resolves a single board by UUID. Treat the URL as a secret.
+- [Integration tests](crates/app/tests/interfaces.rs) exercise discovery and run the tool table above.
 
 ## Protocol and documentation
 

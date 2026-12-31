@@ -21,7 +21,7 @@ pub(super) fn view(a: &Atlas, b: &Body, t: f32) -> Plate {
     let dust = matches!(b.name, "Earth" | "Titan" | "Mars");
     for y in 0..375 {
         let v = y as f32 / 320.;
-        let base = blend(zenith, sky, v * v);
+        let base = blend(zenith, sky, a.air.at(v).path * a.air.at(1.).limb);
         for x in 0..512 {
             let d = ((x as f32 - sx).powi(2) + (y as f32 - sy).powi(2)).sqrt();
             let glow = if dust {
@@ -29,9 +29,12 @@ pub(super) fn view(a: &Atlas, b: &Body, t: f32) -> Plate {
             } else {
                 1. / (1. + (d / (8. + r)).powi(2))
             };
-            let mut color = light(blend(base, halo, glow), 0.29 + 0.71 * fade);
+            let mut color = light(
+                blend(base, halo, glow * a.air.at(1.).limb),
+                (0.29 + 0.71 * fade) * a.air.at(v).daylight,
+            );
             if !diffuse {
-                color = blend(color, WHITE, r + 0.5 - d);
+                color = blend(color, light(WHITE, a.air.at(d / r).sun), r + 0.5 - d);
             }
             p.pixel(x, y, color);
         }
