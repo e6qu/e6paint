@@ -180,8 +180,7 @@ board at that point. A later error preserves earlier history operations.
 
 The editor expands bounded L-systems to editable paths and seekable growth
 events. The preview and inserted scenes share geometry and a wind field
-evaluated from the playhead. The Mandelbrot scene uses the existing shader
-interpreter with a bounded double-precision escape calculation. Boolean
+evaluated from the playhead. The Mandelbrot scene defines its orbit and camera in editable WGSL. Boolean
 outlines use bounded joins in web and preview meshes after projection.
 
 For background on bracketed branching and growth, see
@@ -520,8 +519,14 @@ A viewport capture reports an error if its active slide disappears.
 
 A [shader action](ANIMATION.md#fragment-shaders) compiles scalar expressions
 into a bounded sequence of register operations in the editor crate. The
-interpreter processes strips of pixels on the CPU. Board authors cannot
-submit code to graphics drivers. Native and web hosts pass the same RGBA
+interpreter processes strips of pixels on the CPU. For function shaders Naga checks WGSL
+and the editor lowers the supported expressions and branches to a bounded
+scalar register program. The CPU sampler uses wide intermediates, so f32
+GPU previews can differ near fractal boundaries. The code navigator offers
+an explicit WebGPU preview of the validated fragment with a generated entry
+point, uniform buffers and a shared loop guard. No browser script is
+generated. The workspace listing includes scenes outside the playback path,
+script owners and separate effect targets. Native and web hosts pass the same RGBA
 display copies through their image renderers. Only the script and original
 shape persist. Timed shaders use the same coverage as saved fills, including
 when an author changes the surface's form. Display copies retain the shape's

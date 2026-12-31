@@ -3537,3 +3537,50 @@ fn full_source_keeps_slide_order_and_excludes_other_presentations() -> TestResul
     );
     Ok(())
 }
+
+#[test]
+fn workspace_navigator_keeps_all_decks_and_distinguishes_shader_owners() -> TestResult<()> {
+    let mut api = BoardApi::empty();
+    let a = run(
+        &mut api,
+        json!({"op":"insert_template","template":"LinkedAnimation"}),
+    )?;
+    let b = run(
+        &mut api,
+        json!({"op":"insert_template","template":"Mandelbrot","present":true}),
+    )?;
+    let listing = run(&mut api, json!({"op":"get_workspace_source"}))?;
+    let rows = listing["entries"].as_array().ok_or("Missing entries")?;
+    for id in a["frames"]
+        .as_array()
+        .ok_or("Missing slides")?
+        .iter()
+        .chain(b["frames"].as_array().ok_or("Missing fractal")?)
+    {
+        assert!(
+            rows.iter()
+                .any(|e| e["attachment"]["kind"] == "Scene" && e["attachment"]["owner"] == *id)
+        );
+    }
+    let fractal = rows
+        .iter()
+        .find(|e| e["attachment"]["kind"] == "Shader" && e["attachment"]["owner"] == b["frames"][0])
+        .ok_or("Missing shader")?;
+    assert_ne!(
+        fractal["attachment"]["owner"],
+        fractal["attachment"]["target"]
+    );
+    assert!(
+        fractal["source"]
+            .as_str()
+            .ok_or("Missing source")?
+            .contains("fn mandelbrot(")
+    );
+    assert!(
+        fractal["attachment"]["gpu"]
+            .as_str()
+            .ok_or("Missing GPU program")?
+            .contains("@fragment")
+    );
+    Ok(())
+}

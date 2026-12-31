@@ -203,6 +203,7 @@ impl Editor {
                             .add(
                                 TextEdit::multiline(&mut self.source)
                                     .code_editor()
+                                    .layouter(&mut crate::syntax::editor)
                                     .text_color(Color32::from_rgb(200, 245, 237))
                                     .frame(egui::Frame::NONE)
                                     .hint_text("Record actions or paste commands here")

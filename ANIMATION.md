@@ -487,8 +487,10 @@ shaders are unsupported.
 ## Infinite zoom and linked scenes
 
 [Play Mandelbrot zoom](https://e6qu.github.io/e6paint/#demo/mandelbrot/iris/slide/1)
-or search Templates for **Mandelbrot**. Open Shader code to change the color
-bands during the repeating 28-second dive.
+or search Templates for **Mandelbrot**. Open Shader code to change the iteration
+limit, camera, escape calculation or palette. The 28-second dive repeats
+with an overlapping transition near the end. Edit `depth` to change the
+number of zoom doublings.
 
 Use the code icon in Presentations, Work area, playback or the scene editor
 to see the whole presentation. The listing groups object definitions, camera
@@ -580,3 +582,43 @@ and the [station team’s docking report](https://www.nasa.gov/blogs/spacestatio
 Soft capture occurred at 10:16 a.m. EDT. Hard capture was complete at 10:27.
 The schematic shows all twelve hooks closed together at the end. Individual
 hook times and the intervening orbital manoeuvres are omitted.
+
+## Code navigator and function shaders
+
+Open **Scenes** and use the code icon beside search, or choose the map
+icon in a source listing. Search names, object references and code across
+presentations. Filter to scenes, triggers or shaders. Locate the owner or
+affected shape on the canvas, play a scene or copy the selected source.
+Click an identifier to jump to its declaration. In the editable script use
+F12 or Ctrl/Cmd-click. Hover over built-ins to see where they are implemented.
+Their links open GitHub.
+
+Try this in a shader layer. Change the override value to adjust the speed.
+
+```wgsl
+override speed: f32 = 3.0;
+
+fn shade(p: vec2f, time: f32) -> vec4f {
+    let q = rotate2d(p, time * speed);
+    let wave = pulse(q.x + time);
+    return vec4f(cosinePalette(wave, vec3f(0.0, 0.3, 0.6)), 1.0);
+}
+```
+
+- Define `shade` returning `vec4f`. Declare the inputs you use by name.
+  `p` and `uv` are vec2f. `time` in seconds and `progress` in the range
+  0–1 are f32. `base` and `inputColor` are vec4f.
+- Use f32, i32, bool, vectors, swizzles, arithmetic, comparisons, functions,
+  local let and var declarations, numeric overrides, if/else, for, while,
+  break, continue and return. The shader subset excludes recursion, resource
+  bindings and arbitrary memory access.
+- Math includes dot, length, sin, cos, log2, exp2, mix, clamp and smoothstep.
+  [The shared WGSL library](crates/editor/src/animation/shader/library.wgsl)
+  defines rotate2d, pulse and cosinePalette.
+- Keep each fragment within 4096 ASCII bytes, 16 nested calls and 2048
+  expanded instructions. CPU playback and exports stop with an error after
+  16384 instructions per pixel. The editor samples function-shader clips at
+  a 144-pixel long edge during playback and 384 pixels on pause. The standalone WebGPU preview shares a
+  512-iteration guard across loops. It uses a white input, a 28-second
+  preview clock and a 3:2 canvas. Choose the motion icon on a shader
+  entry in a WebGPU browser or copy its generated WGSL with the code icon.

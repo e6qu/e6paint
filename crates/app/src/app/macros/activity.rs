@@ -323,7 +323,7 @@ impl BoardApi {
                 let id = serde_json::from_value(reply["id"].clone()).map_err(|e| e.to_string())?;
                 return self.drawn_shape(id, ShapeSource::Detailed);
             }
-            C::CreateMandelbrot {} => "mandelbrot()".into(),
+            C::CreateMandelbrot {} => r#"command({"op":"create_mandelbrot"})"#.into(),
             C::CreatePlant { recipe }
                 if e6_editor::botany::species(&recipe.species)?.recipe() == *recipe =>
             {
@@ -425,6 +425,7 @@ pub(super) fn visible(cmd: &C) -> bool {
                         | H::EditSlideCode
                         | H::ShowSlideCode
                         | H::ViewSource(_)
+                        | H::WorkspaceSource
                 }
         )
 }
@@ -447,6 +448,7 @@ pub(super) fn interactive(cmd: &C) -> bool {
         | C::GetAppearance { .. }
         | C::GetScript { .. }
         | C::GetSource { .. }
+        | C::GetWorkspaceSource {}
         | C::GetProject { .. }
         | C::WorkArea {}
         | C::PlantPresets {}

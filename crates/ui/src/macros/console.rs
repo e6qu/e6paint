@@ -210,6 +210,7 @@ impl Transcript {
                     TextEdit::multiline(&mut self.input)
                         .id(id)
                         .code_editor()
+                        .layouter(&mut crate::syntax::editor)
                         .desired_rows(3)
                         .desired_width(width)
                         .char_limit(65536)

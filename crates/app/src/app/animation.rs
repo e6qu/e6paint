@@ -549,8 +549,13 @@ impl BoardApi {
         let Some(a) = &self.animation else {
             return Ok(());
         };
+        // Iterative fragments can take thousands of operations per pixel.
+        // Restore full sampling on pause, inspection and exact seeks.
+        let edge=if a.running() && a.clip.events.iter().any(|(_,action)| matches!(action,e6_editor::animation::Action::Shader{program,..} if program.gpu_source().is_some())){
+            144
+        }else{384};
         a.clip
-            .transform_cached(ms, a.bounds, elements, &mut self.shaders.borrow_mut(), 384)?;
+            .transform_cached(ms, a.bounds, elements, &mut self.shaders.borrow_mut(), edge)?;
         if a.clip.has_instruments() {
             self.survey
                 .borrow_mut()

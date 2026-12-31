@@ -447,7 +447,6 @@ impl Session<'_> {
             ("panel", []) if self.interactive => self.send(json!({"op":"panel","tab":null})),
             ("panel", [s]) if self.interactive => self.send(json!({"op":"panel","tab":text(s)?})),
             ("tool", [s]) => self.send(json!({"op":"toolbar","command":{"Tool":text(s)?}})),
-            ("mandelbrot", []) => Ok(self.send(json!({"op":"create_mandelbrot"}))?["id"].clone()),
             ("plant", [species, rest @ ..]) if rest.len() <= 1 => {
                 let mut recipe = e6_editor::botany::species(text(species)?)?.recipe();
                 if let Some(mode) = rest.first() {
