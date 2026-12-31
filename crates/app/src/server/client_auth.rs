@@ -106,6 +106,16 @@ fn endpoint(issuer: &Url, value: &str) -> Result<Url, String> {
 }
 
 pub(super) fn login(target: &Target, device_code: bool) -> Result<(), String> {
+    login_with(target, device_code, |url| {
+        eprintln!("Open this URL in your browser to sign in with OAuth:\n{url}")
+    })
+}
+
+pub(super) fn login_with(
+    target: &Target,
+    device_code: bool,
+    open: impl FnOnce(String),
+) -> Result<(), String> {
     let config = target
         .shauth
         .as_ref()
@@ -115,7 +125,7 @@ pub(super) fn login(target: &Target, device_code: bool) -> Result<(), String> {
     let response = if device_code {
         device(provider, audience)?
     } else {
-        browser(provider, audience, config.callback_port)?
+        browser(provider, audience, config.callback_port, open)?
     };
     let credentials = Credentials::from_response(&response, None)?;
     super::client_http::verify_session(target, &credentials.access)?;
@@ -130,6 +140,7 @@ fn browser(
     provider: Provider,
     audience: String,
     port: Option<u16>,
+    open: impl FnOnce(String),
 ) -> Result<BasicTokenResponse, String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port.unwrap_or(0)))
         .map_err(|error| format!("Could not bind the OAuth browser callback: {error}"))?;
@@ -153,7 +164,7 @@ fn browser(
         .add_extra_param("audience", audience)
         .set_pkce_challenge(challenge)
         .url();
-    eprintln!("Open this URL in your browser to sign in with OAuth:\n{authorization}");
+    open(authorization.to_string());
     let code = await_callback(&listener, &host, &redirect, state.secret())?;
     client
         .exchange_code(AuthorizationCode::new(code))

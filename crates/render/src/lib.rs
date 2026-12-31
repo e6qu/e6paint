@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+pub mod animated_gif;
 pub mod artwork;
 pub mod hatch;
 pub mod label;

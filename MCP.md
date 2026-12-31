@@ -87,6 +87,18 @@ Create opencode.jsonc with this block or merge the server entry into your existi
 - Use IDs or names across calls. Keep selection-dependent steps in one macro. Undo history and selection are request-local.
 - Editor capture and interactive controls require a live host. [Operator configuration](deploy/README.md#account-mcp-over-oauth)
 
+## Desktop connections
+
+- Extract the complete desktop archive. **Start local server** runs the bundled SQLite server on loopback, normally port 7457. Its independent board persists in `desktop-server.db` under the local application data directory. The desktop generates a fresh server credential per launch. **Stop local server** or exit to stop the child process.
+- **Install desktop MCP in coding agents** detects Claude Code, Codex, OpenCode 2 and Pi. Enable the desktop listener and choose an agent to register `e6paint-desktop` for the current user. Review the displayed executable path before installing. Restart the agent to read the new entry.
+- Agent registration targets the open canvas. Keep the desktop listener running. Token-protected listeners require manual credential configuration.
+
+- Open **Servers and MCP** from the desktop share icon. Enable the loopback API or launch with `--api`. Local clients can edit the board. Set `E6PAINT_API_TOKEN` before launch to require a bearer token.
+- The toolbar highlights successful MCP traffic for a minute. The panel shows time since the last request. HTTP is stateless and cannot report a persistent client count.
+- Use **public** for the hosted service or **Add server** for another origin. Profiles share the CLI configuration. For OAuth, use the registered issuer and public client ID with the CLI callback port 17652.
+- For a local server listening on `http://127.0.0.1:7456`, leave the desktop listener off or choose a separate desktop port. Launch the desktop with the server’s `E6PAINT_API_TOKEN`.
+- **Sign in with OAuth** opens the browser. **Connect** checks read access. **Sync both ways now** exchanges the full edit history with the selected server’s automation board. Repeat after further changes. Disconnect clears the active selection’s connection status and keeps saved credentials.
+
 ## Optional local modes
 
 ### Private board

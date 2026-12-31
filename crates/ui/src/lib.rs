@@ -213,6 +213,18 @@ pub enum ExportFormat {
     Pdf,
     Html,
     PngZip,
+    Gif(GifSettings),
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GifSettings {
+    pub width: u32,
+    pub start_ms: u32,
+    pub duration_ms: u32,
+    pub interval_ms: u32,
+    pub repeat: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -32,6 +32,9 @@ pub(super) fn transport(origin: &Url) -> Result<Client, String> {
 }
 
 pub(super) fn call(target: &Target, input: Value) -> Result<Value, String> {
+    send(target, input, false)
+}
+pub(super) fn send(target: &Target, input: Value, stdio: bool) -> Result<Value, String> {
     let command: BoardCommand = serde_json::from_value(input).map_err(|error| error.to_string())?;
     let (path, authorization) = match &target.shauth {
         Some(config) => (
@@ -41,6 +44,11 @@ pub(super) fn call(target: &Target, input: Value) -> Result<Value, String> {
                 client_auth::access_token(target, config)?
             )),
         ),
+        None if let Some(token) = &target.managed_token
+            && loopback(&target.origin) =>
+        {
+            ("/api/v1/command", Some(format!("Bearer {token}")))
+        }
         None => ("/api/v1/command", super::token()?),
     };
     let url = target
@@ -48,6 +56,11 @@ pub(super) fn call(target: &Target, input: Value) -> Result<Value, String> {
         .join(path)
         .map_err(|error| error.to_string())?;
     let builder = transport(&target.origin)?.post(url).json(&command);
+    let builder = if stdio {
+        builder.header("x-e6paint-client", "mcp-stdio")
+    } else {
+        builder
+    };
     let request = match authorization {
         Some(value) => builder.header(reqwest::header::AUTHORIZATION, value),
         None => builder,

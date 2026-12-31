@@ -1419,6 +1419,9 @@ pub fn animation_controls(
                         playing: false,
                     };
                 }
+                if available >= 580. {
+                    chrome::gif_menu(ui, "GIF", clip.frame, Some((ms, duration)), &mut cmd);
+                }
                 let code = if clip.has_shaders() {
                     "Shader code"
                 } else {

@@ -166,6 +166,15 @@ test("exports scoped artwork and ordered slides in the browser", async ({ page, 
   expect(html).toMatch(/^<!doctype html>.*<svg/);
   expect(html).toContain("First slide");
   expect(html).not.toContain("Second slide");
+  await send({ op: "set_script", id: slide,
+    source: `frame ${slide}\ncamera\nat ms=0\nat ms=500 scale=2` });
+  const result = await exportAs({ gif: { width: 160, start_ms: 50, duration_ms: 300,
+    interval_ms: 100, repeat: true } }, scene);
+  expect(result.mimeType).toBe("image/gif");
+  const gif = Buffer.from(result.base64, "base64");
+  expect(gif.toString("ascii", 0, 6)).toBe("GIF89a");
+  expect(gif.readUInt16LE(6)).toBe(160);
+  expect(gif.at(-1)).toBe(0x3b);
   const png = Buffer.from((await exportAs("png", selection)).base64, "base64");
   expect(png.toString("hex", 0, 8)).toBe("89504e470d0a1a0a");
   const pdf = Buffer.from((await exportAs("pdf", presentation)).base64, "base64");

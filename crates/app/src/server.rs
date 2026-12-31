@@ -72,7 +72,12 @@ pub fn account_command(
     Ok((result, updated))
 }
 
-pub struct Inbox(mpsc::Receiver<Job>);
+type McpActivity = Arc<std::sync::Mutex<Option<std::time::Instant>>>;
+pub struct Inbox(mpsc::Receiver<Job>, McpActivity);
+mod connections;
+mod desktop;
+pub(crate) use connections::Connections;
+pub use desktop::release_notice;
 impl Inbox {
     pub(crate) fn drain(&self, api: &mut BoardApi, ctx: &egui::Context) {
         for job in self.0.try_iter().take(16) {
@@ -174,6 +179,7 @@ mod stdio;
 mod tools;
 #[derive(Clone)]
 struct Host {
+    activity: McpActivity,
     browser: Option<browser::Bridge>,
     tx: mpsc::SyncSender<Job>,
     authority: String,
@@ -259,7 +265,9 @@ fn router(
 ) -> Result<(Router, Inbox), String> {
     let (tx, rx) = mpsc::sync_channel(64);
     let schema = schema();
+    let activity = McpActivity::default();
     let host = Host {
+        activity: activity.clone(),
         browser: bridge.then(browser::Bridge::default),
         tx,
         authority: format!("127.0.0.1:{port}"),
@@ -294,7 +302,7 @@ fn router(
         .layer(DefaultBodyLimit::max(MAX_BYTES))
         .layer(middleware::from_fn_with_state(host.clone(), authorize))
         .with_state(host);
-    Ok((app, Inbox(rx)))
+    Ok((app, Inbox(rx, activity)))
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -347,15 +355,33 @@ async fn authorize(State(h): State<Host>, req: Request, next: Next) -> Response 
     next.run(req).await
 }
 
-async fn api(State(h): State<Host>, Json(input): Json<Value>) -> Response {
-    match h.run(input).await {
+async fn api(State(h): State<Host>, headers: HeaderMap, Json(input): Json<Value>) -> Response {
+    let via_mcp = headers
+        .get("x-e6paint-client")
+        .is_some_and(|v| v == "mcp-stdio");
+    let response = match h.run(input).await {
         Ok(data) => Json(data).into_response(),
         Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error":e}))).into_response(),
+    };
+    if via_mcp {
+        note_activity(&h, &response);
     }
+    response
 }
 
 async fn mcp(State(h): State<Host>, headers: HeaderMap, body: Bytes) -> Response {
-    mcp_request(headers, body, &h.tools, |input| h.run(input)).await
+    let response = mcp_request(headers, body, &h.tools, |input| h.run(input)).await;
+    note_activity(&h, &response);
+    response
+}
+
+fn note_activity(h: &Host, response: &Response) {
+    if response.status().is_success() {
+        match h.activity.lock() {
+            Ok(mut last) => *last = Some(std::time::Instant::now()),
+            Err(e) => log::error!("MCP activity unavailable: {e}"),
+        }
+    }
 }
 
 pub fn mcp_catalog() -> Result<Vec<Value>, String> {

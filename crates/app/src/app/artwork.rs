@@ -96,6 +96,60 @@ impl BoardApi {
     }
 
     fn artwork(&self, scope: ExportScope, format: ExportFormat) -> Result<Artwork, String> {
+        if let ExportFormat::Gif(options) = format {
+            let ExportScope::Scene { id } = scope else {
+                return Err("Choose an animated scene for GIF export".into());
+            };
+            let frame = self.export_frame(id.resolve(self)?)?;
+            let clip = if let Some(active) =
+                self.animation.as_ref().filter(|a| a.clip.frame == frame.id)
+            {
+                active.clip.clone()
+            } else {
+                self.validate_script(Some(frame.id), &frame.script)?
+            };
+            if clip.frame != frame.id {
+                return Err("Animation belongs to a different scene".into());
+            }
+            let mut view = BoardApi::empty();
+            view.doc = BoardDoc::from_snapshot(&self.doc.snapshot().map_err(api::error)?)
+                .map_err(api::error)?;
+            view.inline_stage = true;
+            view.last_viewport = frame.bounds.size();
+            view.start_animation(clip, &frame.script, Some(0))?;
+            options.validate(
+                view.animation
+                    .as_ref()
+                    .ok_or("Missing animation")?
+                    .duration(),
+            )?;
+            let count = options.duration_ms.div_ceil(options.interval_ms);
+            let height = (options.width as f32 * view.last_viewport.height
+                / view.last_viewport.width)
+                .round()
+                .max(1.);
+            if height > 2048. || height * (options.width * count) as f32 > 120_000_000. {
+                return Err("Reduce GIF dimensions or frame count".into());
+            }
+            let mut pages = Vec::new();
+            let mut bytes = 0;
+            for i in 0..count {
+                view.control_animation(Some(options.start_ms + i * options.interval_ms), false)?;
+                let page = view.viewport_svg()?;
+                bytes += page.len();
+                if bytes > 48 * 1024 * 1024 {
+                    return Err(
+                        "GIF source exceeds 48 MiB. Shorten duration or increase interval.".into(),
+                    );
+                }
+                pages.push(page);
+            }
+            return Ok(Artwork {
+                title: frame.text,
+                stem: "e6paint-animation",
+                pages,
+            });
+        }
         let presentation = matches!(scope, ExportScope::Presentation { .. });
         if (presentation && !matches!(format, ExportFormat::Pdf | ExportFormat::PngZip))
             || (!presentation && format == ExportFormat::PngZip)
@@ -202,7 +256,7 @@ impl BoardApi {
                 #[cfg(target_arch = "wasm32")]
                 {
                     Ok(json!({
-                        "rasterizeArtwork": {"format":kind,"pages":artwork.pages,"scale":2},
+                        "rasterizeArtwork": {"format":kind,"pages":artwork.pages,"scale":2,"options":format},
                         "mimeType": mime
                     }))
                 }
@@ -255,7 +309,8 @@ impl BoardApi {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let job = json!({"format":kind,"pages":artwork.pages,"scale":2}).to_string();
+            let job =
+                json!({"format":kind,"pages":artwork.pages,"scale":2,"options":format}).to_string();
             let notifications = self.artwork_notifications.clone();
             let promise = api::renderArtwork(&job);
             wasm_bindgen_futures::spawn_local(async move {
@@ -332,6 +387,7 @@ fn binary_format(
     format: ExportFormat,
 ) -> Result<(&'static str, &'static str, &'static str), String> {
     match format {
+        ExportFormat::Gif(_) => Ok(("gif", "image/gif", "gif")),
         ExportFormat::Png => Ok(("png", "image/png", "png")),
         ExportFormat::Pdf => Ok(("pdf", "application/pdf", "pdf")),
         ExportFormat::PngZip => Ok(("zip", "application/zip", "png_zip")),
@@ -342,6 +398,13 @@ fn binary_format(
 #[cfg(not(target_arch = "wasm32"))]
 fn binary_artwork(artwork: &Artwork, format: ExportFormat) -> Result<Vec<u8>, String> {
     match format {
+        ExportFormat::Gif(g) => e6_render::animated_gif::encode(
+            &artwork.pages,
+            g.width,
+            g.duration_ms,
+            g.interval_ms,
+            g.repeat,
+        ),
         ExportFormat::Png => e6_render::rasterize_svg_png(artwork.svg()?, 2),
         ExportFormat::Pdf => e6_render::artwork::pages_pdf(&artwork.pages, 2),
         ExportFormat::PngZip => e6_render::artwork::slides_zip(&artwork.pages, 2),
@@ -352,6 +415,45 @@ fn binary_artwork(artwork: &Artwork, format: ExportFormat) -> Result<Vec<u8>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gif_export_keeps_live_playhead_and_rejects_overrun() -> Result<(), String> {
+        let mut board = BoardApi::empty();
+        let bounds = Aabb::from_min_size(Point::new(0., 0.), Size::new(320., 180.));
+        let id = board
+            .doc
+            .insert_element(&ElementSpec::simple(ElementKind::Frame, bounds, 0))
+            .map_err(api::error)?;
+        let source = format!("frame {}\ncamera\nat ms=0\nat ms=500 scale=2", id.raw());
+        board.start_animation(board.validate_script(None, &source)?, &source, Some(300))?;
+        let options = e6_ui::GifSettings {
+            width: 160,
+            start_ms: 50,
+            duration_ms: 300,
+            interval_ms: 100,
+            repeat: false,
+        };
+        let export = |settings| {
+            board.export_result(
+                ExportScope::Scene { id: id.into() },
+                ExportFormat::Gif(settings),
+            )
+        };
+        let data = export(options)?;
+        let bytes = STANDARD
+            .decode(data["base64"].as_str().ok_or("Missing GIF")?)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(&bytes[..10], b"GIF89a\xa0\x00\x5a\x00");
+        assert!(
+            export(e6_ui::GifSettings {
+                start_ms: 250,
+                ..options
+            })
+            .is_err()
+        );
+        assert_eq!(board.animation.as_ref().map(|a| a.ms), Some(300));
+        Ok(())
+    }
 
     #[test]
     fn artwork_scopes_expand_groups_and_crop_scenes_without_other_content() -> Result<(), String> {

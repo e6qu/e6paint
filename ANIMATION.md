@@ -622,3 +622,14 @@ fn shade(p: vec2f, time: f32) -> vec4f {
   512-iteration guard across loops. It uses a white input, a 28-second
   preview clock and a 3:2 canvas. Choose the motion icon on a shader
   entry in a WebGPU browser or copy its generated WGSL with the code icon.
+
+## Export an animated GIF
+
+1. Open a scripted scene. Choose **GIF** during playback or **File → Export → Scene → Animated GIF**.
+2. Enter a start time or choose **Start at playhead** during playback. Set duration and frame interval in milliseconds. An interval of 100 ms gives 10 frames per second.
+3. Set pixel width. Height follows the scene aspect ratio. Clear **Loop continuously** for one pass.
+4. Choose **Export GIF**. The exporter samples forward in scene time on a separate board copy. Editor controls, audio and screen overlays are omitted.
+
+- Duration and interval use 10 ms steps from 20 ms to 60 seconds. The selected range must fit the scene. The last frame holds for the remaining time.
+- Both dimensions must fit 2048 pixels. The limits are 600 frames, 120 million sampled pixels and 48 MiB of source SVG. Reduce duration or increase interval for complex scenes.
+- Frames use up to 256 colors over white. LZW compression, merging identical frames and storing changed rectangles reduce size. Smaller widths and longer intervals usually produce smaller files.

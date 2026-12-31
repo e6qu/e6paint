@@ -383,6 +383,8 @@ pub enum BoardCommand {
     },
     /// Replace the current local board with a base64-encoded .e6p or JSON board file after confirmation.
     OpenBoard { base64: String, confirm: bool },
+    /// Merge a complete E6Paint CRDT snapshot and return the combined history.
+    SyncBoard { base64: String, confirm: bool },
 }
 
 pub(super) fn check_point(p: Point) -> Result<(), String> {
@@ -1154,6 +1156,19 @@ impl BoardApi {
             #[cfg(not(target_arch = "wasm32"))]
             RoomLink { .. } | RoomInvite { .. } | RoomProfile { .. } | RoomLocate { .. } => {
                 return Err("Room controls require a browser".into());
+            }
+            SyncBoard { base64, confirm } => {
+                if !confirm {
+                    return Err("Confirm two-way board sync".into());
+                }
+                #[cfg(target_arch = "wasm32")]
+                if self.room_first || self.collab.is_some() || self.join_flow.is_some() {
+                    return Err("Leave the shared room before syncing".into());
+                }
+                let bytes = STANDARD.decode(base64).map_err(|e| e.to_string())?;
+                self.doc.merge_snapshot(&bytes).map_err(error)?;
+                self.dirty = true;
+                return Ok(json!({"base64":STANDARD.encode(self.doc.snapshot().map_err(error)?)}));
             }
             OpenBoard { base64, confirm } => {
                 if !confirm {
@@ -1951,7 +1966,7 @@ async function workerBytes(job, field) {
     let timer;
     try {
         return await new Promise((resolve,reject) => {
-            timer = setTimeout(() => reject(new Error("Artwork rendering timed out")), 60000);
+            timer = setTimeout(() => reject(new Error("Artwork rendering timed out")), job.artwork?.format === "gif" ? 300000 : 60000);
             worker.onerror = event => reject(new Error(event.message));
             worker.onmessage = ({data}) => {
                 if (data.error) reject(new Error(data.error));

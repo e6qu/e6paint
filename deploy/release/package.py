@@ -254,6 +254,9 @@ def package(version: str, target: str, platform: str, product: str) -> Path:
             (Path("crates/render/fonts/OFL.txt"), "Emoji-OFL.txt"),
             (Path("docs/releases.md"), "README.md"),
         ]
+        if product == "e6paint-desktop":
+            companion = "e6paint-server" + extension
+            entries.append((Path("target") / target / "release" / companion, "services/" + companion))
         if windows:
             with zipfile.ZipFile(asset, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 for path, name in entries:
@@ -267,6 +270,10 @@ def package(version: str, target: str, platform: str, product: str) -> Path:
             with tarfile.open(asset) as archive:
                 archive.extractall(scratch / "extracted", filter="data")
         smoke(scratch / "extracted" / executable, product, version, platform)
+        if product == "e6paint-desktop":
+            local = scratch / "extracted" / "services" / companion
+            if subprocess.check_output([local, "--version"], text=True).strip() != f"e6paint-server {version}":
+                raise RuntimeError("The desktop local server has the wrong version")
 
     return asset
 

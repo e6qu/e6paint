@@ -71,6 +71,12 @@ impl Platform {
 }
 
 pub fn run(product: &str, check_only: bool) -> Result<(), String> {
+    let message = update(product, check_only)?;
+    println!("{message}");
+    Ok(())
+}
+
+pub fn update(product: &str, check_only: bool) -> Result<String, String> {
     if !matches!(
         product,
         "e6paint-desktop" | "e6paint-server" | "e6paint-cli" | "e6paint-mcp"
@@ -96,15 +102,15 @@ pub fn run(product: &str, check_only: bool) -> Result<(), String> {
     let version = release_version(&release)?;
     let current = Version::parse(crate::VERSION).map_err(|error| error.to_string())?;
     if version <= current {
-        println!("{product} {current} is up to date");
-        return Ok(());
+        return Ok(format!("{product} {current} is up to date"));
     }
 
     let name = platform.asset_name(product, &release.tag_name);
     let asset = find_asset(&release, &name)?;
     if check_only {
-        println!("{product} {version} is available (installed {current})");
-        return Ok(());
+        return Ok(format!(
+            "{product} {version} is available (installed {current})"
+        ));
     }
 
     let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -118,10 +124,56 @@ pub fn run(product: &str, check_only: bool) -> Result<(), String> {
         &replacement,
         platform.os == "windows",
     )?;
+    if product == "e6paint-desktop" {
+        let services = installed
+            .parent()
+            .ok_or("Missing installation directory")?
+            .join("services");
+        if services.is_symlink() {
+            return Err("Expected a regular services directory".into());
+        }
+        fs::create_dir_all(&services).map_err(|e| e.to_string())?;
+        let stage = tempfile::tempdir_in(&services).map_err(|e| e.to_string())?;
+        let name = format!("e6paint-server{}", platform.executable_suffix);
+        let path = stage.path().join(&name);
+        extract(
+            &archive_path,
+            &format!("services/{name}"),
+            &path,
+            platform.os == "windows",
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+        }
+        fs::rename(path, services.join(name))
+            .map_err(|e| format!("Stop the local server before updating. {e}"))?;
+    }
     self_replace::self_replace(&replacement)
         .map_err(|error| format!("Could not replace {}: {error}", installed.display()))?;
-    println!("Updated {product} from {current} to {version}");
-    Ok(())
+    Ok(format!("Updated {product} from {current} to {version}"))
+}
+
+/// Startup notices use a short timeout and never fetch an archive.
+pub fn available(product: &str) -> Result<Option<String>, String> {
+    let client = Client::builder()
+        .https_only(true)
+        .timeout(Duration::from_secs(3))
+        .user_agent(concat!("e6paint/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(network_error)?;
+    let release = latest_release(&client)?;
+    let version = release_version(&release)?;
+    if version <= Version::parse(crate::VERSION).map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    find_asset(
+        &release,
+        &Platform::current()?.asset_name(product, &release.tag_name),
+    )?;
+    Ok(Some(version.to_string()))
 }
 
 fn lock_installation(installed: &Path) -> Result<fs::File, String> {

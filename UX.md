@@ -672,6 +672,8 @@ The query string can contain your room invitation.
 
 ## Save and export
 
+For an animated scene choose **File → Export → Scene → Animated GIF** or **GIF** in the wide playback bar. [Choose a time range and size](ANIMATION.md#export-an-animated-gif). On desktop, open the share icon for [server sync and MCP activity](MCP.md#desktop-connections).
+
 On a Shauth-enabled site, open the editor directly to draw, autosave on this
 device, or download a board file. Choose the **face** at the top right to
 sign in with Shauth and share a board or join a room. After signing in, the

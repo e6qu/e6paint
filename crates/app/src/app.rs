@@ -242,6 +242,8 @@ pub struct E6App {
     renderer: Renderer,
     #[cfg(not(target_arch = "wasm32"))]
     inbox: Option<crate::server::Inbox>,
+    #[cfg(not(target_arch = "wasm32"))]
+    connections: crate::server::Connections,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -277,6 +279,8 @@ pub struct BoardApi {
     fill_error: Option<String>,
 
     doc: BoardDoc,
+    #[cfg(not(target_arch = "wasm32"))]
+    board_generation: u64,
     selection: Selection,
     gesture: e6_editor::gesture::GestureState,
     last_inserted: Option<ElementId>,
@@ -434,6 +438,8 @@ impl E6App {
             renderer,
             #[cfg(not(target_arch = "wasm32"))]
             inbox: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            connections: Default::default(),
         })
     }
 
@@ -470,6 +476,8 @@ impl BoardApi {
             map_drag: None,
             context_at: None,
             doc: BoardDoc::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            board_generation: 0,
             selection: Selection::new(),
             gesture: e6_editor::gesture::GestureState::default(),
             last_inserted: None,
@@ -883,6 +891,10 @@ impl BoardApi {
         }
         self.exit_present();
         self.chrome.close_motion();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.board_generation += 1;
+        }
         self.doc = doc;
         self.selection.clear();
         self.gesture = e6_editor::gesture::GestureState {
@@ -5358,6 +5370,20 @@ impl eframe::App for E6App {
         }
         // The inbox above contains explicit commands even on frames without UI input.
         self.api.passive_frame = !ui.input(has_editor_input);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let state = &mut self.api;
+            if let Err(e) = self.connections.update(
+                ui.ctx(),
+                &mut self.inbox,
+                &mut state.chrome,
+                &state.doc,
+                state.board_generation,
+                &mut state.dirty,
+            ) {
+                state.fail(e);
+            }
+        }
         self.api.board_ui(ui, &self.renderer);
         self.api.passive_frame = false;
         #[cfg(target_arch = "wasm32")]
