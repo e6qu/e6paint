@@ -31,16 +31,17 @@ fn fronts(mut u: f32, mut v: f32, seed: i32) -> f32 {
         (0.64, 0.71, 0.16),
     ] {
         let dx = (u - cx + 0.5).rem_euclid(1.) - 0.5;
-        let dy = (v - cy) / TAU;
-        let d2 = (dx * dx + dy * dy) / (radius * radius * 0.16);
+        let dy = (v - cy) / std::f32::consts::PI;
+        let d2 = (dx * dx + dy * dy) / (radius * radius * 0.052);
         if d2 < 1. {
-            let (s, c) = (4.5 * (1. - d2).powi(3) * (cy - 0.5).signum()).sin_cos();
+            let (s, c) = (2.6 * (1. - d2).powi(3) * (cy - 0.5).signum()).sin_cos();
             u += dx * (c - 1.) - dy * s;
-            v += (dy * (c - 1.) + dx * s) * TAU;
+            v += (dy * (c - 1.) + dx * s) * std::f32::consts::PI;
         }
     }
     let wave = noise(u, v, 9, seed + 13) - 0.5;
-    let field = terrain(3. * u + 0.32 * v + 0.09 * wave, v * 1.4 + 0.18 * wave, seed);
+    let field = terrain(5. * u + 0.32 * v + 0.12 * wave, v * 2. + 0.18 * wave, seed)
+        + 0.09 * (noise(u, v, 47, seed) - 0.5);
     smooth((field + 0.07) * 3.8)
 }
 
@@ -83,8 +84,8 @@ impl Atlas {
                         weather.push((255. * fronts(u, v, seed + 5)) as u8);
                     }
                     "Venus" | "Titan" => {
-                        let w = terrain(u, v * 4. + 0.15 * (u * TAU * 3.).sin(), seed + 7);
-                        weather.push((255. * smooth(0.5 + w + 0.25 * ridges)) as u8);
+                        let w = terrain(4. * u, v * 2. + 0.15 * (u * TAU * 3.).sin(), seed + 7);
+                        weather.push((255. * smooth(0.5 + w + 0.07 * ridges)) as u8);
                     }
                     "Mars" => {
                         if lat.abs() + 0.12 * h > 0.94 {
@@ -143,9 +144,17 @@ impl Atlas {
                 let px = (hash(j, seed) * 512.) as i32;
                 let py = (hash(j, seed + 4) * 512.) as i32;
                 let r = 1 + (hash(j, seed + 7).powi(7) * 12.) as i32;
+                // Atlas rows store sin(latitude). Compensate both axes for
+                // the local map scale before projecting the crater rim.
+                let cos = (1. - (py as f32 / C - 1.).powi(2)).sqrt().max(0.16);
+                let rx = r as f32 / (std::f32::consts::PI * cos);
+                let ry = r as f32 * cos;
+                let half = rx.ceil() as i32;
                 for y in (py - r).max(0)..=(py + r).min(511) {
-                    for x in px - r..=px + r {
-                        let d = (((x - px).pow(2) + (y - py).pow(2)) as f32).sqrt() / r as f32;
+                    for x in px - half..=px + half {
+                        let dx = (x - px) as f32 / rx;
+                        let dy = (y - py) as f32 / ry;
+                        let d = (dx * dx + dy * dy).sqrt();
                         if d > 1. {
                             continue;
                         }
@@ -155,7 +164,7 @@ impl Atlas {
                         } else if d > 0.83 {
                             1.33
                         } else {
-                            0.85 + 0.31 * (x - px + y - py) as f32 / r as f32
+                            0.85 + 0.31 * (dx + dy)
                         };
                         *c = light(*c, k);
                     }
@@ -192,7 +201,7 @@ impl Atlas {
         let density = 0.72 * sample(u - drift) + 0.28 * sample(u + drift * 0.42 + 0.32);
         let density = self.air.at(density).cloud;
         if b.name == "Earth" {
-            blend(land, tint, density)
+            blend(land, tint, density * 0.85)
         } else {
             blend(light(b.tint, 0.63), tint, density)
         }

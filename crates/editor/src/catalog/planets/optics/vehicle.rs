@@ -424,8 +424,8 @@ pub(super) fn venus(a: &Atlas, t: f32, settings: FlightSettings) -> Plate {
         for x in 0..512 {
             let cloud = a.sky(
                 &BODIES[2],
-                (x as f32 + t * 12.) / 512.,
-                h * 2. - 1.,
+                (x as f32 + t * 12.) / 1024.,
+                h * 0.65 - 0.32,
                 t,
                 BODIES[2].tint,
             );
