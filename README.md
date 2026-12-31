@@ -25,7 +25,7 @@ For Docker, run the web editor and open [localhost:8080](http://127.0.0.1:8080/)
 Boards are saved in your browser.
 
 ```sh
-docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/e6qu/e6paint-web:v1.2.1
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/e6qu/e6paint-web:v1.3.0
 ```
 
 [CLI and MCP downloads](docs/releases.md#cli-and-mcp) · [Server setup with SQLite](docs/releases.md#run-the-server)
