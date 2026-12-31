@@ -14,7 +14,7 @@ These observations retain their source credits. No endorsement is implied.
 | Earth.jpg | [PIA00114](https://images-assets.nasa.gov/image/PIA00114/PIA00114~small.jpg) | NASA/JPL-Caltech | `915e1c99703eb1354dc4fc09e631a3fa99087f8d6bcb29c6998474a019c2deff` |
 | Moon.jpg | [PIA00128](https://images-assets.nasa.gov/image/PIA00128/PIA00128~small.jpg) | NASA/JPL-Caltech | `e654fbc47d99250619cf1b57396273bd1bca0932782f3e653a14c2a36d7f19f8` |
 | Venus.jpg | [PIA00271](https://images-assets.nasa.gov/image/PIA00271/PIA00271~small.jpg) | NASA/JPL-Caltech | `09fa565830a924a1e127e623ae37a2e93d1c721c4d69f19cfe3199c9c6bb2744` |
-| Mercury.jpg | [PIA11406](https://images-assets.nasa.gov/image/PIA11406/PIA11406~orig.jpg) | NASA/JHUAPL/Carnegie Institution of Washington | `4076771240873983c2f0497a7b4ad8e9a02c199a75490a0f1e29337b1df45552` |
+| Mercury.jpg | [PIA13840](https://images-assets.nasa.gov/image/PIA13840/PIA13840~small.jpg) | NASA/JHUAPL/Carnegie Institution of Washington | `e39a14e62d8a41403dcd3bb4d6876864688f1550e9bac86fa37a871061add647` |
 | Mars.jpg | [PIA00407](https://images-assets.nasa.gov/image/PIA00407/PIA00407~small.jpg) | NASA/JPL-Caltech/USGS | `77ff162bc69d46c318b2990f7a89d56d5b1a8a95a63555df0c17dbe082bc7e8a` |
 | Callisto.jpg | [PIA03456](https://images-assets.nasa.gov/image/PIA03456/PIA03456~small.jpg) | NASA/JPL-Caltech/DLR | `4165a810ac7a40d8c87b14981c3a112d00371fc392bc453d6e4eb1ad78d66a0e` |
 | Ganymede.jpg | [PIA00706](https://images-assets.nasa.gov/image/PIA00706/PIA00706~small.jpg) | NASA/JPL-Caltech | `963ac387335f414e277e044063f6bf5118aea94534145abb0a4de8341d4cf4cc` |
@@ -34,3 +34,29 @@ These observations retain their source credits. No endorsement is implied.
 | Eris.jpg | [Hubble](https://assets.science.nasa.gov/dynamicimage/assets/science/psd/solar/2023/09/h/HubbleviewErisDysnomia.jpg?w=1024&h=1024&fit=clip) | NASA/ESA/M. Brown (Caltech) | `ffab101e3f46e86e6a5dbccd3d213cccbd7aefdd5a894d90d7fd6aa2d13d1ab3` |
 | Maxwell.jpg | [PIA00149](https://images-assets.nasa.gov/image/PIA00149/PIA00149~small.jpg) | NASA/JPL-Caltech | `468c19273b901d7dfd328f4cbcea85f4d89810085fe12e204defb94779b42e13` |
 | Gale.jpg | [PIA19400](https://images-assets.nasa.gov/image/PIA19400/PIA19400~small.jpg) | NASA/JPL-Caltech/MSSS/Texas A&M Univ. | `e1a3efa26f0df2a4157505b8b58d245232297bd3e04ab68d7a37948bac43cd48` |
+
+## Rotating globe maps
+
+The [map sampler](../crates/editor/src/catalog/planets/optics/maps.rs) projects cylindrical maps onto the rotating surface. The observation photos above stay on their own slides.
+
+- NASA publishes [NASA 3D Resources](https://github.com/nasa/NASA-3D-Resources/tree/11ebb4ee043715aefbba6aeec8a61746fad67fa7) as free of copyright. Links below pin that revision. NASA archive products follow the media and JPL policies above.
+- The table pins each original by SHA-256. The repository pins the [512 × 256 JPEG textures](../crates/editor/src/catalog/planets/maps/). The conversion used FFmpeg with `-vf scale=512:256:flags=lanczos -q:v 5 -frames:v 1`.
+- Mercury uses the brightness of an enhanced-colour mosaic. Several icy moons use tinted grayscale. Colours, sun angle and exposure illustrate the model.
+- Partial coverage on Callisto, Io, Oberon, Titania, Triton, Pluto and Charon blends into synthetic terrain. Regions beyond the mapped area have no measured surface detail in this demo.
+
+| World | Original | Credit | Original SHA-256 |
+| --- | --- | --- | --- |
+| Moon | [LROC](https://assets.science.nasa.gov/dynamicimage/assets/science/cds/svs/a000000/a004700/a004720/lroc_color_2k.jpg) | NASA/GSFC/Arizona State University | `55cd38f6944d9fd581b775c2453d8218225f1185601e28c0bac1024617fda569` |
+| Mercury | [PIA17386](https://images-assets.nasa.gov/image/PIA17386/PIA17386~small.jpg) | NASA/JHUAPL/Carnegie Institution of Washington | `c4fd5bc7777e825e1eb191c9584db563669377919f011ba8909f517e88a96cb1` |
+| Mars | [Mars.jpg](https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/Images%20and%20Textures/Mars/Mars.jpg) | NASA 3D Resources | `12ec6bf02ebd42a246edc778cb2ce8c595b4d9f0892badf0bfff8abb2303c780` |
+| Callisto | [Jupiter - Callisto.jpg](https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/Images%20and%20Textures/Jupiter%20-%20Callisto/Jupiter%20-%20Callisto.jpg) | NASA 3D Resources | `b9f4fa5db94debabd12814853fd132db3449889646a490b6f95a897b2c47b121` |
+| Ganymede | [Jupiter - Ganymede.jpg](https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/Images%20and%20Textures/Jupiter%20-%20Ganymede/Jupiter%20-%20Ganymede.jpg) | NASA 3D Resources | `1aa9d5a6f20e72230c13ce3d78592fc056e22f1e1ee39ea7acfa7e08d09fe173` |
+| Europa | [Jupiter - Europa.jpg](https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/Images%20and%20Textures/Jupiter%20-%20Europa/Jupiter%20-%20Europa.jpg) | NASA 3D Resources | `50d01ca5c01352d1c507bb17fefd1c46ba11260305656250062c6cdac89c8ebf` |
+| Io | [Jupiter - Io (A).jpg](https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/Images%20and%20Textures/Jupiter%20-%20Io%20%28A%29/Jupiter%20-%20Io%20%28A%29.jpg) | NASA 3D Resources | `fdd79a58331864ec1f93035b3ebb92767b01715d2ce75d5b73cf8537b6af3382` |
+| Rhea | [PIA12821](https://images-assets.nasa.gov/image/PIA12821/PIA12821~small.jpg) | NASA/JPL/Space Science Institute | `e82e569eeb51cc7d9378740e9a7007706bc9ea087accba6384df07e27e17000f` |
+| Iapetus | [Saturn - Iapetus.jpg](https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/Images%20and%20Textures/Saturn%20-%20Iapetus/Saturn%20-%20Iapetus.jpg) | NASA 3D Resources | `9acb66830defdeffcf7938976c737d772600d9bc808e8cf45829690e8d1c7405` |
+| Titania | [Uranus - Titania.jpg](https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/Images%20and%20Textures/Uranus%20-%20Titania/Uranus%20-%20Titania.jpg) | NASA 3D Resources | `087425752c8f5090965f5a4fac7d50a4c450563edd50b807bbc1d45ebeedd312` |
+| Oberon | [Uranus - Oberon.jpg](https://raw.githubusercontent.com/nasa/NASA-3D-Resources/11ebb4ee043715aefbba6aeec8a61746fad67fa7/Images%20and%20Textures/Uranus%20-%20Oberon/Uranus%20-%20Oberon.jpg) | NASA 3D Resources | `ed29842e1b1fb96ee9626a62d4ee7bbf53756997ef33b1edda2dbead43383460` |
+| Triton | [PIA18668](https://images-assets.nasa.gov/image/PIA18668/PIA18668~small.jpg) | NASA/JPL-Caltech/Lunar & Planetary Institute | `d1f04a311cfed799230ddae55bde335085f2b2b60a26755f94ed3274653541ed` |
+| Pluto | [PIA19858](https://images-assets.nasa.gov/image/PIA19858/PIA19858~small.jpg) | NASA/JHUAPL/Southwest Research Institute | `209a8889acd51ffa7d815ac766f244475c456693bdc5339823287556ea0a304d` |
+| Charon | [PIA19866](https://images-assets.nasa.gov/image/PIA19866/PIA19866~small.jpg) | NASA/JHUAPL/Southwest Research Institute | `7a215904da57a2df23f0f7326b4aebf43542ffaa6b2226a905ef2a94367c894c` |

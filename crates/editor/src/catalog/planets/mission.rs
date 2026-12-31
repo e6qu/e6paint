@@ -227,7 +227,7 @@ pub static BODIES: [Body; 21] = [
         1.02596,
         0.,
         [226, 105, 64],
-        "Rift valleys cut into rusty highlands. Dust storms can hide the surface.",
+        "Thin ice clouds drift high above the rust-coloured surface. Dust can obscure the ground.",
         "Buried midlatitude ice supplies water. The air supplies carbon dioxide.",
         "Heat shallow ice, trap the vapour and split purified water for the return stage."
     ),

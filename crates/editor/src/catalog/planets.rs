@@ -320,8 +320,19 @@ impl Slide<'_> {
                 }
             ),
         );
+        let model = match body.name {
+            "Haumea" | "Makemake" | "Gonggong" | "Eris" => {
+                "Illustrated surface. No resolved global map."
+            }
+            "Charon" | "Pluto" | "Titania" | "Oberon" | "Triton" | "Io" | "Callisto" => {
+                "Partial map with reconstructed gaps."
+            }
+            "Venus" | "Titan" => "Modelled cloud deck.",
+            "Earth" => "Mapped coastlines with simulated weather.",
+            _ => "Projected spacecraft map.",
+        };
         self.script.push_str(&format!(
-            "cue 0 Transfer\ncaption 0 {departure}\ncue 9000 Observation\ncaption 9000 Archive observation. The next view models the rotation and relief.\ncue 14500 Globe\ncaption 14500 {}\n",
+            "cue 0 Transfer\ncaption 0 {departure}\ncue 9000 Observation\ncaption 9000 Archive observation. The next view models the rotation and relief.\ncue 14500 Globe\ncaption 14500 {model} {}\n",
             body.feature
         ));
         let turn = if i.is_multiple_of(2) { 9. } else { -12. };

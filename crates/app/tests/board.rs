@@ -1889,6 +1889,7 @@ fn survey_decodes_each_archived_observation_and_preserves_its_aspect() -> TestRe
     };
     let mut survey = Survey::default();
     let mut observations = 0;
+    let mut maps = 0;
     let elements = Preset::Planets.build(Scheme::Iris).elements;
     for frame in elements.iter().filter(|e| e.story_frame()) {
         let clip = compile(&frame.script)?;
@@ -1915,6 +1916,25 @@ fn survey_decodes_each_archived_observation_and_preserves_its_aspect() -> TestRe
             .iter()
             .find(|e| e.id == id)
             .ok_or("missing survey surface")?;
+        let mut orbit = [plate.clone()];
+        let decoded = std::cell::Cell::new(0);
+        survey.sample_clip(&clip, 15500, &mut orbit, |bytes| {
+            let image = e6_doc::decode_image(bytes).map_err(|e| e.to_string())?;
+            if (image.width, image.height) != (512, 256) {
+                return Err("Non-cylindrical map".into());
+            }
+            decoded.set(decoded.get() + 1);
+            Ok(image)
+        })?;
+        let expected = !matches!(
+            world.name(),
+            "Earth" | "Venus" | "Titan" | "Haumea" | "Makemake" | "Gonggong" | "Eris"
+        );
+        assert_eq!(decoded.get(), usize::from(expected), "{}", world.name());
+        maps += decoded.get();
+        let mut spun = [plate.clone()];
+        survey.sample_clip(&clip, 16100, &mut spun, |_| Err("decoded map twice".into()))?;
+        assert!(orbit[0].image != spun[0].image, "{}", world.name());
         let extra = match world.name() {
             "Venus" => Some(27000),
             "Mars" => Some(49000),
@@ -1940,6 +1960,7 @@ fn survey_decodes_each_archived_observation_and_preserves_its_aspect() -> TestRe
         }
     }
     assert_eq!(observations, 23);
+    assert_eq!(maps, 14);
     Ok(())
 }
 

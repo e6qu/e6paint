@@ -47,7 +47,7 @@ fn fronts(mut u: f32, mut v: f32, seed: i32) -> f32 {
 
 pub(super) struct Atlas {
     pub air: atmosphere::Atmosphere,
-    texture: Vec<Ink>,
+    pub(super) texture: Vec<Ink>,
     weather: Vec<u8>,
     relief: Vec<f32>,
     pub landscape: Option<Plate>,
@@ -88,37 +88,18 @@ impl Atlas {
                         weather.push((255. * smooth(0.5 + w + 0.07 * ridges)) as u8);
                     }
                     "Mars" => {
-                        if lat.abs() + 0.12 * h > 0.94 {
-                            color = WHITE;
-                        }
-                        if (v - 0.51 - h * 0.075).abs() < 0.008 && (0.25..0.54).contains(&u) {
-                            color = light(color, 0.46);
-                        }
+                        // Sparse ice wisps, independent of the dusty sky.
+                        let wave = noise(u, v, 8, seed + 7);
+                        let ice = terrain(u, v * 6. + wave * 0.26, seed + 17);
+                        weather.push((255. * smooth((ice - 0.13) * 5.)) as u8);
                     }
-                    "Io" => {
-                        color = blend([255, 220, 116], [213, 47, 14], smooth(h * 4.));
-                    }
-                    "Europa" | "Ganymede" | "Titania" => {
-                        let r = (u * 27. - v * 19. + h * 3.).sin();
-                        if r.abs() < 0.045 || ridges.abs() < 0.07 {
-                            color = blend(color, [132, 65, 41], 0.56);
-                        }
-                    }
-                    "Iapetus" => {
-                        if (u * TAU).cos() + h < 0. {
-                            color = light(color, 0.27);
-                        }
-                        if lat.abs() < 0.018 {
-                            color = light(color, 1.3);
-                        }
-                    }
-                    "Pluto" => {
-                        if ((u - 0.42) * 6.).powi(2) + ((v - 0.5) * 5.).powi(2) < 0.6 + h {
-                            color = blend(color, WHITE, 0.74);
-                        }
-                    }
+                    "Triton" if lat > 0.4 + h => color = blend(color, WHITE, 0.58),
                     "Charon" if lat + h * 0.38 < -0.75 => {
                         color = blend(color, [151, 56, 36], 0.64);
+                    }
+                    "Haumea" | "Gonggong" | "Makemake" | "Eris" => {
+                        // Spectral colour is better constrained than geography.
+                        color = light(body.tint, 0.94 + h * 0.22);
                     }
                     _ => {}
                 }
@@ -136,9 +117,9 @@ impl Atlas {
                 relief.push(profile * mountain * flat);
             }
         }
-        if !matches!(
+        if matches!(
             body.name,
-            "Earth" | "Venus" | "Titan" | "Europa" | "Eris" | "Makemake"
+            "Titania" | "Oberon" | "Charon" | "Callisto" | "Pluto"
         ) {
             for j in 0..850 {
                 let px = (hash(j, seed) * 512.) as i32;
@@ -159,9 +140,7 @@ impl Atlas {
                             continue;
                         }
                         let c = &mut texture[y as usize * N + x.rem_euclid(512) as usize];
-                        let k = if body.name == "Io" {
-                            if d < 0.7 { 0.24 } else { 0.87 }
-                        } else if d > 0.83 {
+                        let k = if d > 0.83 {
                             1.33
                         } else {
                             0.85 + 0.31 * (dx + dy)
@@ -194,22 +173,33 @@ impl Atlas {
         };
         let (speed, tint) = match b.name {
             "Venus" => (-0.037, [255, 229, 174]),
-            "Titan" => (0.012, [255, 197, 118]),
+            "Titan" => (0.012, [240, 178, 98]),
+            "Mars" => (0.006, [218, 227, 236]),
             _ => (0.004, WHITE),
         };
         let drift = t * speed * (1. - 2. * v * v);
         let density = 0.72 * sample(u - drift) + 0.28 * sample(u + drift * 0.42 + 0.32);
         let density = self.air.at(density).cloud;
-        if b.name == "Earth" {
-            blend(land, tint, density * 0.85)
-        } else {
-            blend(light(b.tint, 0.63), tint, density)
+        match b.name {
+            "Earth" => blend(land, tint, density * 0.85),
+            "Mars" => blend(land, tint, density * 0.095),
+            "Titan" => blend([202, 133, 61], tint, 0.32 + density * 0.23),
+            _ => blend([208, 169, 112], [255, 238, 199], 0.42 + density * 0.57),
         }
     }
     pub fn color(&self, u: f32, v: f32) -> Ink {
-        let x = (u.rem_euclid(1.) * N as f32) as usize % N;
-        let y = (((v + 1.) * C) as usize).min(N - 1);
-        self.texture[y * N + x]
+        let col = u.rem_euclid(1.) * N as f32;
+        let row = ((v + 1.) * C - 0.5).clamp(0., (N - 1) as f32);
+        let x = col as usize % N;
+        let y = row as usize;
+        let along = |r| {
+            blend(
+                self.texture[r * N + x],
+                self.texture[r * N + (x + 1) % N],
+                col.fract(),
+            )
+        };
+        blend(along(y), along((y + 1).min(N - 1)), row.fract())
     }
     pub fn height(&self, x: f32, y: f32) -> f32 {
         let grid =
@@ -268,6 +258,31 @@ mod tests {
             let v = y as f32 / N as f32;
             assert!((fronts(0., v, 8) - fronts(1., v, 8)).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn only_cloud_bearing_worlds_have_weather_and_mars_stays_translucent() -> Result<(), String> {
+        for (i, b) in BODIES.iter().enumerate() {
+            let a = Atlas::new(i)?;
+            assert_eq!(
+                a.weather.is_empty(),
+                !matches!(b.name, "Earth" | "Mars" | "Venus" | "Titan"),
+                "{}",
+                b.name
+            );
+            if b.name == "Mars" {
+                let mut visible = 0;
+                for y in 0..64 {
+                    for x in 0..128 {
+                        let c = a.sky(b, x as f32 / 128., y as f32 / 32. - 1., 16., [0; 3]);
+                        assert!(c[2] < 24);
+                        visible += usize::from(c[2] > 2);
+                    }
+                }
+                assert!(visible > 0 && visible < 128 * 64 / 4);
+            }
+        }
+        Ok(())
     }
 
     #[test]

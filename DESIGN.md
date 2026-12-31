@@ -654,7 +654,9 @@ host can render a viewport without an editor surface. See the
 [screenshot scopes](API.md#see-the-current-board).
 
 The Planets survey samples [WGSL optical curves](docs/planets.md#light-and-weather)
-once per active world. The atlas caches terrain and weather separately. Cloud
+once per active world. The atlas caches terrain and weather separately. The host decoder supplies
+[projected maps](docs/flight-images.md#rotating-globe-maps) on world changes.
+The editor samples surface normals and cloud shells independently. Cloud
 motion derives from the playhead so seeking needs no simulation history.
 
 Projection skips identical scenes before SVG generation. It rasterizes at

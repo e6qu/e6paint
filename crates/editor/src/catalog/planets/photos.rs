@@ -30,8 +30,8 @@ pub(super) fn observation(name: &str) -> Option<Observation> {
         "Mercury" => (
             include_bytes!("photos/Mercury.jpg"),
             "MESSENGER",
-            "Two views of one hemisphere. Enhanced colour on the right reveals differences in the rocks.",
-            "NASA / PIA11406",
+            "The first flyby revealed new terrain. Look for bright rays around young craters.",
+            "NASA / PIA13840",
         ),
         "Mars" => (
             include_bytes!("photos/Mars.jpg"),

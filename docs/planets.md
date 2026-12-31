@@ -66,7 +66,14 @@ the feasibility of flying one ship through every encounter.
 - The [WGSL shader](../crates/editor/src/catalog/planets/optics/atmosphere.wgsl) computes cloud opacity, sky colour, limb scattering and solar limb darkening. Each world caches 512 samples of each curve.
 - [Mean orbital distance](../crates/editor/src/catalog/planets/mission.rs) sets the angular radius of the Sun and inverse-square incident flux. Moons share their parent’s solar distance. Exposure compresses the brightness range.
 - Earth, Venus and Titan have independently drifting cloud fields. Two currents shear with latitude. Seeking restores the same weather. Archive stills appear in the Observation cuts, the Venus radar comparison and the Mars sunset comparison.
-- Mars has a dusty sky. Pluto and Triton have faint haze. Worlds with negligible visible scattering, including [Mercury](https://science.nasa.gov/mercury/facts/), have a dark sky. Optical weights and winds are illustrative.
+- Mars has a dusty sky with sparse wisps at a model altitude of 80 km, inspired by [Curiosity observations](https://science.nasa.gov/resource/curiosity-captures-drifting-clouds-on-dec-12-2021/). Their opacity stays below 10%. The Moon has no cloud layer or visible atmospheric rim. Pluto and Triton have faint haze. Worlds with negligible visible scattering, including [Mercury](https://science.nasa.gov/mercury/facts/), have a dark sky. Optical weights and winds are illustrative.
+
+### Rotation
+
+- Each visible point samples a longitude and latitude on the near hemisphere. The surface rotates under a fixed light. Clouds drift on a separate shell above the surface.
+- Earth and Mars use oblate shapes derived from the [JPL equatorial and mean radii](https://ssd.jpl.nasa.gov/planets/phys_par.html). Haumea uses a triaxial ellipsoid. The other bodies use spheres at their mean radii.
+- Fourteen worlds use [spacecraft maps and NASA textures](flight-images.md#rotating-globe-maps). Captions distinguish partial maps, simulated cloud decks, Earth’s mapped coastlines and illustrated surfaces.
+- Haumea, Makemake, Gonggong and Eris lack resolved global surface maps. Their colours and brightness are illustrative. No individual craters are inferred from the distant observations.
 
 ## How to read the simulation
 
