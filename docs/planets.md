@@ -65,7 +65,7 @@ the feasibility of flying one ship through every encounter.
 
 - The [WGSL shader](../crates/editor/src/catalog/planets/optics/atmosphere.wgsl) computes cloud opacity, sky colour, limb scattering and solar limb darkening. Each world caches 512 samples of each curve.
 - [Mean orbital distance](../crates/editor/src/catalog/planets/mission.rs) sets the angular radius of the Sun and inverse-square incident flux. Moons share their parent’s solar distance. Exposure compresses the brightness range.
-- Earth, Venus and Titan have independently drifting cloud fields. Two currents shear with latitude. Seeking restores the same weather. Archive stills appear only during Observation.
+- Earth, Venus and Titan have independently drifting cloud fields. Two currents shear with latitude. Seeking restores the same weather. Archive stills appear in the Observation cuts, the Venus radar comparison and the Mars sunset comparison.
 - Mars has a dusty sky. Pluto and Triton have faint haze. Worlds with negligible visible scattering, including [Mercury](https://science.nasa.gov/mercury/facts/), have a dark sky. Optical weights and winds are illustrative.
 
 ## How to read the simulation

@@ -21,6 +21,29 @@ fn terrain(u: f32, v: f32, seed: i32) -> f32 {
     total
 }
 
+// Distort the weather field independently of the continents. Use the
+// shortest longitude distance so a front can cross the atlas seam.
+fn fronts(mut u: f32, mut v: f32, seed: i32) -> f32 {
+    for (cx, cy, radius) in [
+        (0.92, 0.21, 0.18),
+        (0.13, 0.79, 0.21),
+        (0.47, 0.34, 0.15),
+        (0.64, 0.71, 0.16),
+    ] {
+        let dx = (u - cx + 0.5).rem_euclid(1.) - 0.5;
+        let dy = (v - cy) / TAU;
+        let d2 = (dx * dx + dy * dy) / (radius * radius * 0.16);
+        if d2 < 1. {
+            let (s, c) = (4.5 * (1. - d2).powi(3) * (cy - 0.5).signum()).sin_cos();
+            u += dx * (c - 1.) - dy * s;
+            v += (dy * (c - 1.) + dx * s) * TAU;
+        }
+    }
+    let wave = noise(u, v, 9, seed + 13) - 0.5;
+    let field = terrain(3. * u + 0.32 * v + 0.09 * wave, v * 1.4 + 0.18 * wave, seed);
+    smooth((field + 0.07) * 3.8)
+}
+
 pub(super) struct Atlas {
     pub air: atmosphere::Atmosphere,
     texture: Vec<Ink>,
@@ -57,11 +80,10 @@ impl Atlas {
                         if lat.abs() + h * 0.4 > 0.92 {
                             color = WHITE;
                         }
-                        let clouds = terrain(u + lat.sin() * 0.13, v * 3., seed + 5);
-                        weather.push((255. * smooth((clouds + 0.02) * 4.5)) as u8);
+                        weather.push((255. * fronts(u, v, seed + 5)) as u8);
                     }
                     "Venus" | "Titan" => {
-                        let w = terrain(u, v * 4. + h, seed + 7);
+                        let w = terrain(u, v * 4. + 0.15 * (u * TAU * 3.).sin(), seed + 7);
                         weather.push((255. * smooth(0.5 + w + 0.25 * ridges)) as u8);
                     }
                     "Mars" => {
@@ -230,6 +252,14 @@ impl Atlas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fronts_wrap_across_the_prime_meridian() {
+        for y in 0..N {
+            let v = y as f32 / N as f32;
+            assert!((fronts(0., v, 8) - fronts(1., v, 8)).abs() < 0.001);
+        }
+    }
 
     #[test]
     fn weather_shears_over_fixed_longitudes_and_replays() -> Result<(), String> {
