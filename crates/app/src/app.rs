@@ -5377,7 +5377,7 @@ impl eframe::App for E6App {
                 ui.ctx(),
                 &mut self.inbox,
                 &mut state.chrome,
-                &state.doc,
+                &mut state.doc,
                 state.board_generation,
                 &mut state.dirty,
             ) {
